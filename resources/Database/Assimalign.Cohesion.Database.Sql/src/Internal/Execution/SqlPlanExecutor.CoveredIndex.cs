@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -58,13 +57,13 @@ internal sealed partial class SqlPlanExecutor
         return layout.Supplies(reads) && TryResolveSeekTree(table, index, out tree) ? layout : null;
     }
 
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ReadCoveredAccess(
+    private IEnumerable<(SqlRowId Row, object?[] Values)> ReadCoveredAccess(
         SqlRelationSource source, SqlCoveredIndexPath path, SqlStatementContext statement, CancellationToken token)
         => path.FetchHeap || ForceHeapForCoveredReads
             ? SeekRowsCore<DataRow>(source, path.Seek, path.Tree, statement, token, null, path.Columns.Keys)
             : CoveredRows(source, path.Seek, path.Tree, path.Columns, statement, token);
 
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> CoveredRows(
+    private IEnumerable<(SqlRowId Row, object?[] Values)> CoveredRows(
         SqlRelationSource source, SqlIndexSeekPath seek, BTreeIndex tree, SqlIndexColumns layout,
         SqlStatementContext statement, CancellationToken token)
     {
@@ -97,7 +96,7 @@ internal sealed partial class SqlPlanExecutor
                 // only the cursor can deliver them all in the required order.
                 if (!others)
                 {
-                    yield return ReadLeaf(reads, layout, statement, entry, key, found.Payload.Span, token);
+                    yield return ReadLeaf(reads, layout, statement, new SqlRowId(entry), key, found.Payload.Span, token);
                     continue;
                 }
             }
@@ -107,7 +106,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 while (cursor.MoveNextAsync(token).GetAwaiter().GetResult())
                 {
-                    yield return ReadLeaf(reads, layout, statement, cursor.CurrentEntryReference,
+                    yield return ReadLeaf(reads, layout, statement, new SqlRowId(cursor.CurrentEntryReference),
                         cursor.CurrentKey.Encoded.Span, cursor.CurrentPayload.Span, token);
                 }
             }
@@ -115,11 +114,10 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    private ((PageId PageId, int SlotIndex) Location, object?[] Values) ReadLeaf(
-        SqlReadColumns reads, SqlIndexColumns layout, SqlStatementContext statement, ulong entry,
+    private (SqlRowId Row, object?[] Values) ReadLeaf(
+        SqlReadColumns reads, SqlIndexColumns layout, SqlStatementContext statement, SqlRowId rowId,
         ReadOnlySpan<byte> key, ReadOnlySpan<byte> payload, CancellationToken token)
     {
-        var location = SqlRecordLocation.Unpack(entry);
         var table = reads.Table;
         var values = new object?[table.Columns.Count];
         try
@@ -136,7 +134,7 @@ internal sealed partial class SqlPlanExecutor
                     foreach (int ordinal in layout.Originals)
                     {
                         if (!reads.Contains(ordinal)) { continue; }
-                        if (TryReadSeekRow(table, reads, entry, statement.Snapshot, statement,
+                        if (TryReadSeekRow(table, reads, rowId, statement.Snapshot, statement,
                             _definitions.Get(table, token).MissingValues, false, out var row)) { return row; }
                         throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid);
                     }
@@ -151,11 +149,11 @@ internal sealed partial class SqlPlanExecutor
             }
         }
         catch (Exception exception) when (exception is DatabaseTypeException or ArgumentException or OverflowException)
-        { throw new StorageCorruptionException(location.PageId, location.SlotIndex, ErrorMessages.CoveredIndexTupleInvalid, exception); }
+        { throw SqlRowVersions.Corrupt(table, rowId, ErrorMessages.CoveredIndexTupleInvalid, exception); }
         statement.Metrics.RecordsExamined++;
         statement.Metrics.RecordIndexEntry(reads);
         statement.Metrics.RecordRowRead();
-        return (location, values);
+        return (rowId, values);
     }
 
     private static void ReadPayload(ref DatabaseKeyReader reader, int[] ordinals, SqlReadColumns reads, object?[] values)

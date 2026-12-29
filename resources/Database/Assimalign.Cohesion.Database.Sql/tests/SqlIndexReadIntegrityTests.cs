@@ -276,7 +276,7 @@ public sealed class SqlIndexReadIntegrityTests
         ids.Order().ShouldBe([1, 3]);
         session.LastStatementMetrics.ShouldNotBeNull().AccessPath.ShouldBe("seek:ix_val");
         session.LastStatementMetrics!.RecordsExamined.ShouldBe(3);
-        database.DataStorage.FreeSpaceMap.IsAllocated(reclaimed.PageId).ShouldBeTrue();
+        database.DataStorage.FreeSpaceMap.IsAllocated(reclaimed.Unpack().PageId).ShouldBeTrue();
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Index reads: an entry whose row page was freed beneath it is skipped (#1342)")]
@@ -291,7 +291,7 @@ public sealed class SqlIndexReadIntegrityTests
         await session.ExecuteAsync("INSERT INTO t (id, val) VALUES (2, 20)");
         var reclaimed = RowLocation(database, "t", id: 2);
         DeleteBeneathIndex(database, reclaimed);
-        database.DataStorage.FreeSpaceMap.IsAllocated(reclaimed.PageId).ShouldBeFalse();
+        database.DataStorage.FreeSpaceMap.IsAllocated(reclaimed.Unpack().PageId).ShouldBeFalse();
 
         // Act
         var ids = await Ids(session, seek);
@@ -317,7 +317,7 @@ public sealed class SqlIndexReadIntegrityTests
         DeleteBeneathIndex(database, reclaimed);
         await session.ExecuteAsync("CREATE TABLE u (id INT NOT NULL)");
         await session.ExecuteAsync("CREATE INDEX ix_u ON u (id)");
-        using (var reused = database.DataStorage.PageManager.GetPage(reclaimed.PageId))
+        using (var reused = database.DataStorage.PageManager.GetPage(reclaimed.Unpack().PageId))
         {
             reused.Page.Type.ShouldBe(PageType.Index);
         }
@@ -414,7 +414,7 @@ public sealed class SqlIndexReadIntegrityTests
         return table;
     }
 
-    private static (PageId PageId, int SlotIndex) RowLocation(SqlDatabase database, string tableName, int id)
+    private static SqlRowId RowLocation(SqlDatabase database, string tableName, int id)
     {
         var table = Table(database, tableName);
         using var iterator = database.DataStorage.GetUnitIterator(table.ObjectId);
@@ -423,7 +423,7 @@ public sealed class SqlIndexReadIntegrityTests
             var unit = iterator.Current;
             if (Convert.ToInt32(SqlRowCodec.Decode(unit.Data.Span, table, out _, out _, out _)[0]) == id)
             {
-                return (unit.PageId, unit.SlotIndex);
+                return SqlRowId.Stored(unit.PageId, unit.SlotIndex);
             }
         }
 
@@ -433,10 +433,11 @@ public sealed class SqlIndexReadIntegrityTests
     /// <summary>
     /// Deletes a row version's slot in its own storage bracket, leaving its index entry in place.
     /// </summary>
-    private static void DeleteBeneathIndex(SqlDatabase database, (PageId PageId, int SlotIndex) location)
+    private static void DeleteBeneathIndex(SqlDatabase database, SqlRowId location)
     {
         using var bracket = database.DataStorage.BeginTransaction();
-        database.DataStorage.DeleteRow(bracket, location.PageId, location.SlotIndex);
+        var (page, slot) = location.Unpack();
+        database.DataStorage.DeleteRow(bracket, page, slot);
         bracket.Commit();
     }
 

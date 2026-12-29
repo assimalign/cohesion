@@ -16,12 +16,12 @@ internal sealed partial class SqlPlanExecutor
 {
     private const int maximumLockedRows = 10_000;
 
-    private static (ulong Location, TransactionSequence Writer) LockTarget(SqlLockRowsPlan plan, int index, object?[] row)
+    private static (SqlRowId Row, TransactionSequence Writer) LockTarget(SqlLockRowsPlan plan, int index, object?[] row)
     {
         var target = plan.Targets[index];
         int ordinal = plan.Input is SqlJoinPlan join
             ? join.Bindings[target.Binding].HiddenOrdinal : target.Table.Columns.Count;
-        return SqlRecordLocation.Read(row, ordinal);
+        return SqlRowId.Read(row, ordinal);
     }
 
     private async Task<DatabaseResult> ExecuteLockRowsAsync(SqlLockRowsPlan plan, SqlStatementContext statement,
@@ -60,12 +60,12 @@ internal sealed partial class SqlPlanExecutor
         if (input is SqlSelectPlan)
         {
             // A single table binds its ordering aliases after the SQL columns.
-            // The lock reader puts them after the two physical cells instead.
-            width += SqlRecordLocation.FrameCells;
+            // The lock reader puts them after the two hidden cells instead.
+            width += SqlRowId.FrameCells;
             if (ordering.Exists(static order => order.Key is SqlBoundSlot))
             {
                 ordering = ordering.MapToArray(static order => order.Key is SqlBoundSlot slot
-                    ? order with { Key = new SqlBoundSlot(slot.Ordinal + SqlRecordLocation.FrameCells) } : order);
+                    ? order with { Key = new SqlBoundSlot(slot.Ordinal + SqlRowId.FrameCells) } : order);
             }
         }
         var orderedOutputs = ordering.Count == 0 ? null : OutputSlots(input is SqlSelectPlan single
@@ -86,7 +86,7 @@ internal sealed partial class SqlPlanExecutor
         SqlSelectMemory retained = default;
         try
         {
-            var acquired = new Dictionary<LockResource, (SqlCatalogTable Table, ulong Location, TransactionSequence Writer)>();
+            var acquired = new Dictionary<(ulong ObjectId, SqlRowId Row), (SqlCatalogTable Table, TransactionSequence Writer)>();
             var keysToReturn = new List<object?[]>();
             await foreach (var candidate in CandidatesAsync().ConfigureAwait(false))
             {
@@ -108,16 +108,16 @@ internal sealed partial class SqlPlanExecutor
                 {
                     var target = plan.Targets[i].Table;
                     var mark = LockTarget(plan, i, candidate);
-                    var key = LockResource.Entry(target.ObjectId, mark.Location);
-                    if (acquired.TryAdd(key, (target, mark.Location, mark.Writer)))
+                    var key = (target.ObjectId, mark.Row);
+                    if (acquired.TryAdd(key, (target, mark.Writer)))
                     {
                         if (skip)
                         {
                             // No input holds a latch across a yield. The snapshot protects the
-                            // slot and the successful nonwaiting grant protects this version.
+                            // row and the successful nonwaiting grant protects this version.
                             using var gate = TransactionCheckpointInterlock.ForStorage(_storage).Enter("LockRows",
                                 unchecked((long)owner.Value), cancellationToken);
-                            RevalidateLockedRow(plan.Clause, owner, key, target, mark.Location, mark.Writer);
+                            RevalidateLockedRow(plan.Clause, owner, target, mark.Row, mark.Writer);
                         }
                         if (RecursiveState is { } state) { state.Memory.Reserve(160); }
                         else { ReserveSelectMemory(ref bytes, 160); }
@@ -129,14 +129,14 @@ internal sealed partial class SqlPlanExecutor
             }
             if (!skip)
             {
-                // The snapshot protects the old slots. This is the gate of a write, but the read is
+                // The snapshot protects the old versions. This is the gate of a write, but the read is
                 // not enrolled as a durable writer. Never await while it is held.
                 using var gate = TransactionCheckpointInterlock.ForStorage(_storage).Enter("LockRows",
                     unchecked((long)owner.Value), cancellationToken);
-                foreach (var (key, (table, location, writer)) in acquired)
+                foreach (var ((_, rowId), (table, writer)) in acquired)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    RevalidateLockedRow(plan.Clause, owner, key, table, location, writer);
+                    RevalidateLockedRow(plan.Clause, owner, table, rowId, writer);
                 }
             }
             for (int i = 0; i < keysToReturn.Count; i++)
@@ -264,13 +264,13 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private static void CheckLockCount(SqlLockRowsPlan plan, object?[] row,
-        Dictionary<LockResource, (SqlCatalogTable Table, ulong Location, TransactionSequence Writer)> acquired)
+        Dictionary<(ulong ObjectId, SqlRowId Row), (SqlCatalogTable Table, TransactionSequence Writer)> acquired)
     {
-        var additional = new HashSet<LockResource>();
+        var additional = new HashSet<(ulong ObjectId, SqlRowId Row)>();
         for (int i = 0; i < plan.Targets.Count; i++)
         {
             var mark = LockTarget(plan, i, row);
-            var key = LockResource.Entry(plan.Targets[i].Table.ObjectId, mark.Location);
+            var key = (plan.Targets[i].Table.ObjectId, mark.Row);
             if (!acquired.ContainsKey(key) && additional.Add(key) && acquired.Count + additional.Count > maximumLockedRows)
             { throw new SqlExecutionException("CS04078", string.Format(CultureInfo.CurrentCulture, ErrorMessages.LockRowsLimit, maximumLockedRows)); }
         }
@@ -291,7 +291,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private static async ValueTask<bool> LockCandidateAsync(SqlLockRowsPlan plan, object?[] candidate,
-        Dictionary<LockResource, (SqlCatalogTable Table, ulong Location, TransactionSequence Writer)> acquired, SqlStatementContext statement,
+        Dictionary<(ulong ObjectId, SqlRowId Row), (SqlCatalogTable Table, TransactionSequence Writer)> acquired, SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
         var context = statement.Transaction;
@@ -306,9 +306,9 @@ internal sealed partial class SqlPlanExecutor
         {
             cancellationToken.ThrowIfCancellationRequested();
             var table = plan.Targets[i].Table;
-            var row = LockTarget(plan, i, candidate);
-            var resource = LockResource.Entry(table.ObjectId, row.Location);
-            if (acquired.ContainsKey(resource)) { continue; }
+            var (row, _) = LockTarget(plan, i, candidate);
+            if (acquired.ContainsKey((table.ObjectId, row))) { continue; }
+            var resource = SqlRowVersions.Lock(table, row);
             if (plan.Clause.WaitPolicy == SqlLockWaitPolicy.Wait)
             { await AcquireReadLockAsync(statement, resource, mode, cancellationToken).ConfigureAwait(false); }
             else if (!locks.TryAcquire(context.Sequence, resource, mode))
@@ -329,17 +329,16 @@ internal sealed partial class SqlPlanExecutor
     private static SqlExecutionException Unavailable(SqlCatalogTable table)
         => new("CS04077", string.Format(CultureInfo.CurrentCulture, ErrorMessages.LockRowsUnavailable, table.Schema, table.Name));
 
-    private void RevalidateLockedRow(SqlLockingClause clause, TransactionSequence owner, LockResource key,
-        SqlCatalogTable table, ulong location, TransactionSequence expected)
+    private void RevalidateLockedRow(SqlLockingClause clause, TransactionSequence owner,
+        SqlCatalogTable table, SqlRowId rowId, TransactionSequence expected)
     {
-        var (page, slot) = SqlRecordLocation.Unpack(location);
-        var (writer, deleter) = ReadVersionStamps(table, page, slot);
+        var (writer, deleter) = ReadVersionStamps(table, rowId);
         if (writer != expected || deleter != TransactionSequence.None && deleter != owner)
         {
             // NOWAIT and SKIP LOCKED never wait, so the statement begins again without the row.
             throw SqlExecutionException.SerializationFailure(new SqlWriteConflictException(
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.DmlTargetVersionChanged, table.Schema, table.Name),
-                clause.WaitPolicy == SqlLockWaitPolicy.Wait ? key : null, clause.IsUpdate ? LockMode.Exclusive : LockMode.Shared));
+                clause.WaitPolicy == SqlLockWaitPolicy.Wait ? (table, rowId) : null, clause.IsUpdate ? LockMode.Exclusive : LockMode.Shared));
         }
     }
 }

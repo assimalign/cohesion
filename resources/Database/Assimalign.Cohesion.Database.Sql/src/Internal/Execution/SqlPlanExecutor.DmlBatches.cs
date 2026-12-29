@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -24,7 +23,7 @@ internal sealed partial class SqlPlanExecutor
 
     // The search ends before the first write, so the statement never meets a row it wrote. Rows that do
     // not fit one bracket are dropped again: only their places stay, and each batch reads its own rows.
-    private void AddTarget(SqlDmlTargets targets, ((PageId PageId, int SlotIndex) Location, object?[] Values) row, SqlPlan plan,
+    private void AddTarget(SqlDmlTargets targets, (SqlRowId Row, object?[] Values) row, SqlPlan plan,
         SqlStatementContext statement, CancellationToken cancellationToken)
     {
         long budget = _definitions.StatementMemoryBudget;
@@ -40,16 +39,16 @@ internal sealed partial class SqlPlanExecutor
             targets.Clear();
             targets.Capacity = 0;
         }
-        targets.Batches!.Places.Add(SqlRecordLocation.Pack(row.Location.PageId, row.Location.SlotIndex), cancellationToken);
+        targets.Batches!.Places.Add(row.Row, cancellationToken);
     }
 
     private void StartBatches(SqlDmlTargets targets, SqlStatementContext statement, CancellationToken cancellationToken)
     {
         var owner = statement.ExecutionSession;
         targets.Batches = new SqlDmlBatches(statement.Metrics, _definitions.StatementMemoryBudget, owner?.Database.Engine.TempSpace is null ? null : owner);
-        foreach (var (location, _) in targets)
+        foreach (var (rowId, _) in targets)
         {
-            targets.Batches.Places.Add(SqlRecordLocation.Pack(location.PageId, location.SlotIndex), cancellationToken);
+            targets.Batches.Places.Add(rowId, cancellationToken);
         }
     }
 
@@ -171,22 +170,21 @@ internal sealed partial class SqlPlanExecutor
         await AcquirePreparationLockAsync(statement, LockResource.Object(table.ObjectId), LockMode.IntentExclusive, cascade, cancellationToken).ConfigureAwait(false);
 
         int size = (int)Math.Clamp(_definitions.StatementMemoryBudget / 512, 1, maximumSortedPlaces);
-        var part = new List<ulong>((int)Math.Min(places.Count, size));
+        var part = new List<SqlRowId>((int)Math.Min(places.Count, size));
         using var reader = places.Read();
         bool more = true;
         while (more)
         {
-            more = reader.TryRead(out ulong place, cancellationToken);
+            more = reader.TryRead(out SqlRowId place, cancellationToken);
             if (more) { part.Add(place); }
             if (more && part.Count < size) { continue; }
 
             cancellationToken.ThrowIfCancellationRequested();
             part.Sort();
-            foreach (ulong key in part)
+            foreach (var key in part)
             {
-                await AcquirePreparationLockAsync(statement, LockResource.Entry(table.ObjectId, key), LockMode.Exclusive, cascade, cancellationToken).ConfigureAwait(false);
-                var (pageId, slotIndex) = SqlRecordLocation.Unpack(key);
-                EnsureLatestVersion(table, pageId, slotIndex, statement.Transaction.Sequence);
+                await AcquirePreparationLockAsync(statement, SqlRowVersions.Lock(table, key), LockMode.Exclusive, cascade, cancellationToken).ConfigureAwait(false);
+                EnsureLatestVersion(table, key, statement.Transaction.Sequence);
             }
             part.Clear();
         }
@@ -208,11 +206,10 @@ internal sealed partial class SqlPlanExecutor
             targets.TryAdd(pending, budget);
             batches.Pending = null;
         }
-        while (batches.Reader.TryRead(out ulong place, cancellationToken))
+        while (batches.Reader.TryRead(out SqlRowId place, cancellationToken))
         {
-            var location = SqlRecordLocation.Unpack(place);
-            var record = _storage.ReadRow(location.PageId, location.SlotIndex);
-            var row = (location, DecodeRow(record, location.PageId, location.SlotIndex, table, defaults, out _, out _));
+            var record = SqlRowVersions.Read(_storage, table, place);
+            var row = (place, DecodeRow(record, place, table, defaults, out _, out _));
             if (!targets.TryAdd(row, budget))
             {
                 batches.Pending = row;
@@ -262,11 +259,10 @@ internal sealed partial class SqlPlanExecutor
         {
             await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
             {
-                foreach (var (location, values) in targets)
+                foreach (var (rowId, values) in targets)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    await InsertEntriesAsync(statement, bracket, indexes, table, values,
-                        SqlRecordLocation.Pack(location.PageId, location.SlotIndex), cancellationToken).ConfigureAwait(false);
+                    await InsertEntriesAsync(statement, bracket, indexes, table, values, rowId, cancellationToken).ConfigureAwait(false);
                 }
                 return true;
             }, durable: false, cancellationToken).ConfigureAwait(false);

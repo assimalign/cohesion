@@ -171,7 +171,7 @@ public sealed class SqlCascadeRetryTests
             while (iterator.MoveNext())
             {
                 var unit = iterator.Current;
-                children.Add(LockResource.Entry(child.ObjectId, SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex)));
+                children.Add(SqlRowVersions.Lock(child, SqlRowId.Stored(unit.PageId, unit.SlotIndex)));
             }
         }
         children.Count.ShouldBe(2);
@@ -271,6 +271,6 @@ public sealed class SqlCascadeRetryTests
         using var iterator = database.DataStorage.GetUnitIterator(objectId);
         iterator.MoveNext().ShouldBeTrue();
         var unit = iterator.Current;
-        return LockResource.Entry(objectId, SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex));
+        return LockResource.Entry(objectId, SqlRowId.Stored(unit.PageId, unit.SlotIndex).Number);
     }
 }

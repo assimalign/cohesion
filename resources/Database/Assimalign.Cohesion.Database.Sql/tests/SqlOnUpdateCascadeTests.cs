@@ -83,7 +83,7 @@ public sealed class SqlOnUpdateCascadeTests
                 iterator.MoveNext().ShouldBeTrue();
                 var unit = iterator.Current;
                 await db.Coordinator.LockManager.AcquireAsync(holder.Sequence,
-                    LockResource.Entry(child.ObjectId, SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex)), LockMode.Exclusive, guard.Token);
+                    SqlRowVersions.Lock(child, SqlRowId.Stored(unit.PageId, unit.SlotIndex)), LockMode.Exclusive, guard.Token);
             }
             var pending = session.ExecuteAsync(SqlOnUpdateClosureTests.UpdateKey(path, "2"), cancellationToken: guard.Token).AsTask();
             try

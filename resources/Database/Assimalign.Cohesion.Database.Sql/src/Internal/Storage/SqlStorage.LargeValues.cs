@@ -57,7 +57,7 @@ internal sealed partial class SqlStorage
             value.Slice(offset, size).CopyTo(buffer.AsSpan(chunkHeader));
             var chunk = InsertRow(transaction, owner, buffer.AsSpan(0, chunkHeader + size));
             versions?.RecordCreated(writer, chunk.PageId, chunk.SlotIndex);
-            next = SqlRecordLocation.Pack(chunk.PageId, chunk.SlotIndex);
+            next = SqlStorage.PackLocation(chunk.PageId, chunk.SlotIndex);
         }
         return next;
     }
@@ -103,7 +103,7 @@ internal sealed partial class SqlStorage
     {
         for (int remaining = length; remaining > 0; remaining -= LargeValueChunkCapacity)
         {
-            var (page, slot) = SqlRecordLocation.Unpack(location);
+            var (page, slot) = SqlStorage.UnpackLocation(location);
             if (!TryReadChunk(tableObjectId, checksum, location, remaining, out var chunk, out location)) { return; }
             UpdateRow(transaction, page, slot, RecordVersionStamp.WithDeleter(chunk.Span, deleter));
             versions.RecordTombstoned(deleter, page, slot);
@@ -116,7 +116,7 @@ internal sealed partial class SqlStorage
         out ReadOnlyMemory<byte> chunk, out ulong next)
     {
         next = 0;
-        var (page, slot) = SqlRecordLocation.Unpack(location);
+        var (page, slot) = SqlStorage.UnpackLocation(location);
         if (!TryReadRecord(page, slot, LargeValueOwner(tableObjectId), out chunk) ||
             chunk.Length != chunkHeader + Math.Min(remaining, LargeValueChunkCapacity))
         {

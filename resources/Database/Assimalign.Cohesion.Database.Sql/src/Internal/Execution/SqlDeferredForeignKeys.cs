@@ -90,7 +90,7 @@ internal sealed class SqlDeferredForeignKeys
     private long PassedTo(SqlCatalogConstraint constraint)
         => _modes.TryGetValue(constraint, out var mode) ? mode.PassedTo : _all?.PassedTo ?? 0;
 
-    internal void Record(SqlStatementContext statement, SqlBoundReference reference, bool isParentRemoval, ulong location)
+    internal void Record(SqlStatementContext statement, SqlBoundReference reference, bool isParentRemoval, SqlRowId row)
     {
         if (SkipRecordingForTest) { return; }
         var identity = (reference.Constraint, isParentRemoval);
@@ -98,7 +98,7 @@ internal sealed class SqlDeferredForeignKeys
             !ReferenceEquals(check.Reference.Parent, reference.Parent))
         { _checks[identity] = check = new SqlDeferredForeignKeyCheck(reference, isParentRemoval); }
         _snapshot = statement.Transaction.IsolationLevel == IsolationLevel.ReadCommitted ? null : statement.Snapshot;
-        statement.Coordinator.VersionStore.RecordIndexEntryCreated(statement.Transaction.Sequence, check, default, location);
+        statement.Coordinator.VersionStore.RecordIndexEntryCreated(statement.Transaction.Sequence, check, default, row.Number);
         _transaction.BeforeCommit = _validate;
     }
 
@@ -134,7 +134,7 @@ internal sealed class SqlDeferredForeignKeys
                         if (!IsPending(constraint, recorded, selected)) { continue; }
                         if (!parents.TryGetValue(constraint, out var parent))
                         { parents.Add(constraint, parent = executor.BindDeferredParent(check.Reference, statement)); }
-                        if (executor.ReadDeferredRow(parent, check.IsParentRemoval, location, cancellationToken) is { } row) { rows.Add(row); }
+                        if (executor.ReadDeferredRow(parent, check.IsParentRemoval, new SqlRowId(location), cancellationToken) is { } row) { rows.Add(row); }
                     }
                     return count;
                 }, cancellationToken);

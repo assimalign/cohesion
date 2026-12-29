@@ -278,14 +278,14 @@ public sealed class SqlDdlDurabilityTests
             var table = current.Catalog.Tables.Single();
             (table.ObjectId != original).ShouldBe(replacement && published);
             int rows = published && sql == Truncate ? 0 : 130;
-            var entries = new HashSet<ulong>();
+            var entries = new HashSet<SqlRowId>();
             var values = new List<int>();
             using (var scan = current.DataStorage.GetUnitIterator(table.ObjectId))
             {
                 while (scan.MoveNext())
                 {
                     var unit = scan.Current;
-                    entries.Add(SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex));
+                    entries.Add(SqlRowId.Stored(unit.PageId, unit.SlotIndex));
                     values.Add(Convert.ToInt32(SqlRowCodec.Decode(unit.Data.Span, table, out _, out _, out _)[0]));
                 }
             }
@@ -303,11 +303,11 @@ public sealed class SqlDdlDurabilityTests
                     continue;
                 }
                 current.IndexManager.TryGetPosting(table.ObjectId, registration.Definition.Name, out var posting).ShouldBeTrue();
-                var found = new HashSet<ulong>();
+                var found = new HashSet<SqlRowId>();
                 foreach (var term in posting.EnumerateTerms(IndexKeyRange.All))
                 {
                     await using var cursor = posting.OpenCursor(pin.Context.Snapshot, term);
-                    while (await cursor.MoveNextAsync(token)) { found.Add(cursor.CurrentEntryReference); }
+                    while (await cursor.MoveNextAsync(token)) { found.Add(new SqlRowId(cursor.CurrentEntryReference)); }
                 }
                 found.Order().ShouldBe(entries.Order());
             }

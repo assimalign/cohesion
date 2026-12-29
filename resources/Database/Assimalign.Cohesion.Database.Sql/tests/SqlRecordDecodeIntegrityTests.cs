@@ -60,7 +60,7 @@ public sealed class SqlRecordDecodeIntegrityTests
         // Act / Assert
         var failure = await Should.ThrowAsync<DatabaseCorruptionException>(async () => await session.ExecuteAsync(
             "INSERT INTO t VALUES (1,20) ON CONFLICT(id) DO UPDATE SET val = EXCLUDED.val"));
-        failure.PageId.ShouldBe(damaged.PageId);
+        failure.PageId.ShouldBe(damaged.Unpack().PageId);
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Record decode: ON CONFLICT reports a damaged row that a newer transaction wrote as damage, not as a conflict to retry (#1524)")]
@@ -161,12 +161,13 @@ public sealed class SqlRecordDecodeIntegrityTests
         var neighbour = await Ids(session, "SELECT id FROM t WHERE val = 10");
 
         // Assert: the failure names the record; the page itself reads, so the row beside it does.
-        failure.PageId.ShouldBe(damaged.PageId);
+        var (page, slot) = damaged.Unpack();
+        failure.PageId.ShouldBe(page);
         var corruption = failure.InnerException.ShouldBeOfType<StorageCorruptionException>();
-        corruption.SlotIndex.ShouldBe(damaged.SlotIndex);
+        corruption.SlotIndex.ShouldBe(slot);
         corruption.InnerException.ShouldBeOfType<DatabaseTypeException>();
         corruption.Message.ShouldStartWith(
-            $"Corrupt record at page {(long)damaged.PageId}, slot {damaged.SlotIndex}: Row of table 'dbo.t' (object {Table(database).ObjectId}) does not decode: ", Case.Sensitive);
+            $"Corrupt record at page {(long)page}, slot {slot}: Row of table 'dbo.t' (object {Table(database).ObjectId}) does not decode: ", Case.Sensitive);
         neighbour.ShouldBe([1]);
         session.LastStatementMetrics.ShouldNotBeNull().AccessPath.ShouldBe("seek:ix_val");
     }
@@ -194,12 +195,13 @@ public sealed class SqlRecordDecodeIntegrityTests
         var failure = await Should.ThrowAsync<DatabaseCorruptionException>(() => Ids(session, "SELECT id FROM t"));
 
         // Assert
-        failure.PageId.ShouldBe(damaged.PageId);
+        var (page, slot) = damaged.Unpack();
+        failure.PageId.ShouldBe(page);
         var corruption = failure.InnerException.ShouldBeOfType<StorageCorruptionException>();
-        corruption.SlotIndex.ShouldBe(damaged.SlotIndex);
+        corruption.SlotIndex.ShouldBe(slot);
         corruption.InnerException.ShouldBeOfType<DatabaseTypeException>();
         corruption.Message.ShouldStartWith(
-            $"Corrupt record at page {(long)damaged.PageId}, slot {damaged.SlotIndex}: Row of table 'dbo.t' (object {Table(database).ObjectId}) does not decode: ", Case.Sensitive);
+            $"Corrupt record at page {(long)page}, slot {slot}: Row of table 'dbo.t' (object {Table(database).ObjectId}) does not decode: ", Case.Sensitive);
         failure.Message.ShouldContain("does not decode", Case.Sensitive);
     }
 
@@ -223,7 +225,7 @@ public sealed class SqlRecordDecodeIntegrityTests
         var failure = await Record.ExceptionAsync(async () => rows = await SqlPartialIndexTests.Rows(session, "SELECT COUNT(*) FROM t"));
 
         // Assert
-        if (corrupt) { failure.ShouldBeOfType<DatabaseCorruptionException>().PageId.ShouldBe(damaged.PageId); }
+        if (corrupt) { failure.ShouldBeOfType<DatabaseCorruptionException>().PageId.ShouldBe(damaged.Unpack().PageId); }
         else
         {
             failure.ShouldBeNull();
@@ -242,10 +244,10 @@ public sealed class SqlRecordDecodeIntegrityTests
         await session.ExecuteAsync("INSERT INTO t VALUES (1,10)");
         var location = RowLocation(database, 1);
         int capacity = database.DataStorage.BufferPoolCapacity, refusals = 0;
-        using var pinned = database.DataStorage.PageManager.GetPage(location.PageId);
+        using var pinned = database.DataStorage.PageManager.GetPage(location.Unpack().PageId);
 
         // Act: the observed refusal releases the competing lease, without a timing window.
-        Evict(database, location.PageId, () => { if (refusals++ == 0) { pinned.Dispose(); } });
+        Evict(database, location.Unpack().PageId, () => { if (refusals++ == 0) { pinned.Dispose(); } });
 
         // Assert
         refusals.ShouldBeGreaterThan(0);
@@ -275,8 +277,8 @@ public sealed class SqlRecordDecodeIntegrityTests
 
         // Assert: with the record repaired, the table reads as it did; neither statement left an
         // effect behind.
-        update.PageId.ShouldBe(damaged.PageId);
-        build.PageId.ShouldBe(damaged.PageId);
+        update.PageId.ShouldBe(damaged.Unpack().PageId);
+        build.PageId.ShouldBe(damaged.Unpack().PageId);
         values.Order().ShouldBe([10, 20, 30]);
         session.LastStatementMetrics.ShouldNotBeNull().AccessPath.ShouldBe("scan");
         database.Catalog.TryGetIndex(Table(database).ObjectId, "ix_val", out _).ShouldBeFalse();
@@ -288,9 +290,10 @@ public sealed class SqlRecordDecodeIntegrityTests
         var failure = await Should.ThrowAsync<DatabaseCorruptionException>(
             () => SqlPartialIndexTests.Rows(session, "SELECT label FROM t"));
         failure.Code.ShouldBe("CK06003");
-        failure.PageId.ShouldBe(damaged.PageId);
+        var (page, slot) = damaged.Unpack();
+        failure.PageId.ShouldBe(page);
         var corruption = failure.InnerException.ShouldBeOfType<StorageCorruptionException>();
-        corruption.SlotIndex.ShouldBe(damaged.SlotIndex);
+        corruption.SlotIndex.ShouldBe(slot);
         corruption.InnerException.ShouldBeOfType<DatabaseTypeException>().Message.ShouldStartWith("CK02016:", Case.Sensitive);
     }
 
@@ -311,16 +314,16 @@ public sealed class SqlRecordDecodeIntegrityTests
         await session.ExecuteAsync("CREATE INDEX ix_val ON t (val)");
         await session.ExecuteAsync("INSERT INTO t (id, val) VALUES (2, 20)");
         await session.ExecuteAsync("CREATE TABLE u (id INT NOT NULL, val INT NOT NULL)");
-        var stale = RowLocation(database, id: 2);
+        var (page, slot) = RowLocation(database, id: 2).Unpack();
         using (var bracket = database.DataStorage.BeginTransaction())
         {
-            database.DataStorage.DeleteRow(bracket, stale.PageId, stale.SlotIndex);
+            database.DataStorage.DeleteRow(bracket, page, slot);
             bracket.Commit();
         }
 
         await session.ExecuteAsync("INSERT INTO u (id, val) VALUES (7, 20)");
-        database.DataStorage.GetOwnerPages(Table(database, "u").ObjectId).ShouldBe([stale.PageId]);
-        database.DataStorage.TryReadRecord(stale.PageId, stale.SlotIndex, out _).ShouldBeTrue("u's row sits in the slot t's entry names");
+        database.DataStorage.GetOwnerPages(Table(database, "u").ObjectId).ShouldBe([page]);
+        database.DataStorage.TryReadRecord(page, slot, out _).ShouldBeTrue("u's row sits in the slot t's entry names");
 
         // Act
         var ids = await Ids(session, seek);
@@ -340,10 +343,10 @@ public sealed class SqlRecordDecodeIntegrityTests
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE t (id INT NOT NULL, val INT NOT NULL)");
         await session.ExecuteAsync("INSERT INTO t (id, val) VALUES (1, 10), (2, 20), (3, 30)");
-        var reclaimed = RowLocation(database, id: 2);
+        var (page, slot) = RowLocation(database, id: 2).Unpack();
         using (var bracket = database.DataStorage.BeginTransaction())
         {
-            database.DataStorage.DeleteRow(bracket, reclaimed.PageId, reclaimed.SlotIndex);
+            database.DataStorage.DeleteRow(bracket, page, slot);
             bracket.Commit();
         }
 
@@ -389,9 +392,10 @@ public sealed class SqlRecordDecodeIntegrityTests
 
         // Assert: the latest-version check reported it, not the decode; the waiter's statement
         // rolled back its change to row 1.
-        failure.PageId.ShouldBe(target.PageId);
+        var (page, slot) = target.Unpack();
+        failure.PageId.ShouldBe(page);
         failure.InnerException.ShouldBeOfType<StorageCorruptionException>().Message.ShouldBe(
-            $"The row record in slot {target.SlotIndex} of page {(long)target.PageId} of table 'dbo.t' holds 8 bytes, " +
+            $"The row record in slot {slot} of page {(long)page} of table 'dbo.t' holds 8 bytes, " +
             $"fewer than its {SqlRowCodec.StampHeaderSize}-byte version-stamp header.");
         values.Order().ShouldBe([10, 21]);
     }
@@ -422,7 +426,7 @@ public sealed class SqlRecordDecodeIntegrityTests
         long cycles = 0;
         var writer = DedicatedTestTask.Run(() =>
         {
-            var live = new List<(PageId PageId, int SlotIndex)>();
+            var live = new List<SqlRowId>();
             int id = 0;
             while (!stop.IsCancellationRequested)
             {
@@ -430,7 +434,8 @@ public sealed class SqlRecordDecodeIntegrityTests
                 {
                     for (int index = 0; index < 16; index++)
                     {
-                        live.Add(storage.InsertRow(bracket, table.ObjectId, Row(table, id++, label)));
+                        var (page, slot) = storage.InsertRow(bracket, table.ObjectId, Row(table, id++, label));
+                        live.Add(SqlRowId.Stored(page, slot));
                     }
 
                     bracket.Commit();
@@ -445,7 +450,8 @@ public sealed class SqlRecordDecodeIntegrityTests
                 foreach (var location in live)
                 {
                     using var bracket = storage.BeginTransaction();
-                    storage.DeleteRow(bracket, location.PageId, location.SlotIndex);
+                    var (page, slot) = location.Unpack();
+                    storage.DeleteRow(bracket, page, slot);
                     bracket.Commit();
                 }
 
@@ -514,7 +520,7 @@ public sealed class SqlRecordDecodeIntegrityTests
         return table;
     }
 
-    private static (PageId PageId, int SlotIndex) RowLocation(SqlDatabase database, int id)
+    private static SqlRowId RowLocation(SqlDatabase database, int id)
     {
         var table = Table(database);
         using var iterator = database.DataStorage.GetUnitIterator(table.ObjectId);
@@ -523,7 +529,7 @@ public sealed class SqlRecordDecodeIntegrityTests
             var unit = iterator.Current;
             if (Convert.ToInt32(SqlRowCodec.Decode(unit.Data.Span, table, out _, out _, out _)[0]) == id)
             {
-                return (unit.PageId, unit.SlotIndex);
+                return SqlRowId.Stored(unit.PageId, unit.SlotIndex);
             }
         }
 
@@ -534,9 +540,10 @@ public sealed class SqlRecordDecodeIntegrityTests
     /// Rewrites a row record damaged (<see cref="Rewrite"/>).
     /// </summary>
     /// <returns>The record as it was.</returns>
-    private static byte[] Damage(SqlDatabase database, (PageId PageId, int SlotIndex) location, RecordDamage damage)
+    private static byte[] Damage(SqlDatabase database, SqlRowId location, RecordDamage damage)
     {
-        byte[] record = database.DataStorage.ReadRow(location.PageId, location.SlotIndex).ToArray();
+        var (page, slot) = location.Unpack();
+        byte[] record = database.DataStorage.ReadRow(page, slot).ToArray();
         const int idTag = SqlRowCodec.StampHeaderSize + 9;
         record[idTag].ShouldBe((byte)DatabaseType.Int32);
 
@@ -559,16 +566,17 @@ public sealed class SqlRecordDecodeIntegrityTests
     /// which writes it back with its checksum recomputed: the next read verifies the page and finds
     /// the record in a live slot.
     /// </summary>
-    private static void Rewrite(SqlDatabase database, (PageId PageId, int SlotIndex) location, byte[] record)
+    private static void Rewrite(SqlDatabase database, SqlRowId location, byte[] record)
     {
+        var (page, slot) = location.Unpack();
         var storage = database.DataStorage;
         using (var bracket = storage.BeginTransaction())
         {
-            storage.UpdateRow(bracket, location.PageId, location.SlotIndex, record);
+            storage.UpdateRow(bracket, page, slot, record);
             bracket.Commit();
         }
 
-        Evict(database, location.PageId);
+        Evict(database, page);
     }
 
     /// <summary>
@@ -576,11 +584,11 @@ public sealed class SqlRecordDecodeIntegrityTests
     /// row locks after its target scan, so the scan has finished by then. The probe owner is one no
     /// transaction uses, and gives back any lock it gets at once.
     /// </summary>
-    private static async Task WaitUntilRowLockIsHeld(SqlDatabase database, (PageId PageId, int SlotIndex) location)
+    private static async Task WaitUntilRowLockIsHeld(SqlDatabase database, SqlRowId location)
     {
         var locks = database.Coordinator.LockManager;
         var probe = new TransactionSequence(ulong.MaxValue);
-        var resource = LockResource.Entry(Table(database).ObjectId, SqlRecordLocation.Pack(location.PageId, location.SlotIndex));
+        var resource = SqlRowVersions.Lock(Table(database), location);
         var timeout = TestTimeout.Token();
 
         while (locks.TryAcquire(probe, resource, LockMode.Shared))

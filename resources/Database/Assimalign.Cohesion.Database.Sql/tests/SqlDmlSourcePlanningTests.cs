@@ -82,9 +82,10 @@ public sealed class SqlDmlSourcePlanningTests
         // Allow 4,000 bytes of headroom, below one extra captured reference (8,000/1000).
         allocated.ShouldBeLessThanOrEqualTo(delete ? 10_836_000 : 11_412_000);
         // The x64 .NET 11 readers specialize on the row shape. A plain key lookup
-        // has no captured target flag, even when the seek finds no row.
+        // has no captured target flag, even when the seek finds no row. The empty
+        // lock list is sorted directly. DELETE also keeps the joined association reference.
         if (RuntimeInformation.ProcessArchitecture == Architecture.X64)
-        { allocated.ShouldBe(delete ? 5_256_000 : 5_856_000); }
+        { allocated.ShouldBe(delete ? 5_232_000 : 5_824_000); }
 
         long Measure(int count)
         {
@@ -424,7 +425,7 @@ public sealed class SqlDmlSourcePlanningTests
         {
             rows.MoveNext().ShouldBeTrue();
             var row = rows.Current;
-            childRow = LockResource.Entry(child.ObjectId, SqlRecordLocation.Pack(row.PageId, row.SlotIndex));
+            childRow = SqlRowVersions.Lock(child, SqlRowId.Stored(row.PageId, row.SlotIndex));
         }
         await coordinator.LockManager.AcquireAsync(holder.Sequence, childRow, LockMode.Exclusive, timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);

@@ -39,7 +39,7 @@ internal sealed partial class SqlPlanExecutor
 
         StorageCorruptionException Damaged(Exception? defect)
         {
-            var (page, slot) = SqlRecordLocation.Unpack(pointer.Location);
+            var (page, slot) = SqlStorage.UnpackLocation(pointer.Location);
             return new(page, slot, string.Format(CultureInfo.CurrentCulture, ErrorMessages.LargeValueDamaged, column.Name, table.Schema, table.Name), defect);
         }
     }

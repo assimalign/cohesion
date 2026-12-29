@@ -177,8 +177,8 @@ public sealed class SqlHiddenVersionTests
         // Assert
         foreach (var failure in new[] { scan, update, copy })
         {
-            failure.PageId.ShouldBe(damaged.PageId);
-            failure.InnerException.ShouldBeOfType<StorageCorruptionException>().SlotIndex.ShouldBe(damaged.SlotIndex);
+            failure.PageId.ShouldBe(damaged.Unpack().PageId);
+            failure.InnerException.ShouldBeOfType<StorageCorruptionException>().SlotIndex.ShouldBe(damaged.Unpack().SlotIndex);
         }
     }
 
@@ -206,8 +206,8 @@ public sealed class SqlHiddenVersionTests
         visible.Length.ShouldBe(rows);
         visible[6].ShouldBe([7, 8]);
         written.AffectedCount.ShouldBe(1);
-        read.PageId.ShouldBe(damaged.PageId);
-        build.PageId.ShouldBe(damaged.PageId);
+        read.PageId.ShouldBe(damaged.Unpack().PageId);
+        build.PageId.ShouldBe(damaged.Unpack().PageId);
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Hidden versions: Should decode no row that an index entry leads to and its own stamps hide")]
@@ -396,7 +396,7 @@ public sealed class SqlHiddenVersionTests
     /// <summary>
     /// Damages the stored version of a row that holds a value, in a committed bracket.
     /// </summary>
-    private static (PageId PageId, int SlotIndex) Damage(SqlDatabase database, int id, int val, VersionDamage damage)
+    private static SqlRowId Damage(SqlDatabase database, int id, int val, VersionDamage damage)
         => Rewrite(database, id, val, record =>
         {
             record[SqlRowCodec.VersionPrefixSize].ShouldBe((byte)DatabaseType.Int32);
@@ -416,25 +416,26 @@ public sealed class SqlHiddenVersionTests
     /// Replaces the stored bytes of the last version of a row that holds a value, in a committed
     /// bracket and without a change of its index entries.
     /// </summary>
-    private static (PageId PageId, int SlotIndex) Rewrite(SqlDatabase database, int id, int val, Func<byte[], byte[]> change)
+    private static SqlRowId Rewrite(SqlDatabase database, int id, int val, Func<byte[], byte[]> change)
     {
         var table = Table(database);
         var storage = database.DataStorage;
-        (PageId PageId, int SlotIndex, byte[] Record) found = default;
+        (SqlRowId Row, byte[] Record) found = default;
         using (var iterator = storage.GetUnitIterator(table.ObjectId))
         {
             while (iterator.MoveNext())
             {
                 var unit = iterator.Current;
                 var values = SqlRowCodec.Decode(unit.Data.Span, table, out _, out _, out _);
-                if (Equals(values[0], id) && Equals(values[1], val)) { found = (unit.PageId, unit.SlotIndex, unit.Data.ToArray()); }
+                if (Equals(values[0], id) && Equals(values[1], val)) { found = (SqlRowId.Stored(unit.PageId, unit.SlotIndex), unit.Data.ToArray()); }
             }
         }
 
         byte[] record = change(found.Record.ShouldNotBeNull());
         using var bracket = storage.BeginTransaction();
-        storage.UpdateRow(bracket, found.PageId, found.SlotIndex, record);
+        var (page, slot) = found.Row.Unpack();
+        storage.UpdateRow(bracket, page, slot, record);
         bracket.Commit();
-        return (found.PageId, found.SlotIndex);
+        return found.Row;
     }
 }

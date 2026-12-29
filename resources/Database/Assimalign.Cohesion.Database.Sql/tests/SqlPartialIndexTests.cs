@@ -233,8 +233,7 @@ public sealed class SqlPartialIndexTests
         {
             while (await cursor.MoveNextAsync(CancellationToken.None))
             {
-                var (page, slot) = SqlRecordLocation.Unpack(cursor.CurrentEntryReference);
-                database.DataStorage.TryReadRecord(page, slot, table.ObjectId, out var record).ShouldBeTrue();
+                SqlRowVersions.TryRead(database.DataStorage, table, new SqlRowId(cursor.CurrentEntryReference), out var record).ShouldBeTrue();
                 var values = SqlRowCodec.Decode(record.Span, table, out _, out _, out _);
                 var key = new DatabaseKeyWriter();
                 var ends = new int[metadata.ColumnNames.Count];

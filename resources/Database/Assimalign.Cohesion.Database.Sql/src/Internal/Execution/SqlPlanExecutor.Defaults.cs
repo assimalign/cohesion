@@ -23,10 +23,8 @@ internal sealed partial class SqlPlanExecutor
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The record came from a slot the read found live on a data page of the table's own chain
-    /// (<c>Storage.TryReadRecord</c> with the table's object id, or the owner-scoped unit
-    /// iterator), so it is not another object's record and was not reclaimed, and one that does
-    /// not decode is damaged. The statement fails with <see cref="StorageCorruptionException"/>,
+    /// The version belongs to the table and was still present at the read. A record that
+    /// fails to decode is damaged. The statement fails with <see cref="StorageCorruptionException"/>,
     /// carrying the page id, instead of reading the row as absent (#1362), as PostgreSQL raises
     /// <c>ERRCODE_DATA_CORRUPTED</c> for a stored value inconsistent with its own header
     /// (<c>src/backend/access/heap/heaptoast.c:740-760</c>).
@@ -38,8 +36,7 @@ internal sealed partial class SqlPlanExecutor
     /// </para>
     /// </remarks>
     /// <param name="record">The stored record.</param>
-    /// <param name="pageId">The page the record was read from.</param>
-    /// <param name="slotIndex">The slot the record was read from.</param>
+    /// <param name="rowId">The version the record was read from.</param>
     /// <param name="table">The table version the statement is bound to.</param>
     /// <param name="defaults">That version's frozen missing values, by ordinal (<see cref="SqlBoundTable.MissingValues"/>).</param>
     /// <param name="writer">The record's writer stamp.</param>
@@ -48,12 +45,12 @@ internal sealed partial class SqlPlanExecutor
     /// <param name="reads">The requested columns of this source, or null for all columns.</param>
     /// <returns>The row's values.</returns>
     /// <exception cref="StorageCorruptionException">The confirmed record does not decode through the table's definition.</exception>
-    private object?[] DecodeRow(ReadOnlyMemory<byte> record, PageId pageId, int slotIndex, SqlCatalogTable table,
+    private object?[] DecodeRow(ReadOnlyMemory<byte> record, SqlRowId rowId, SqlCatalogTable table,
         IReadOnlyList<SqlBoundExpression?> defaults, out TransactionSequence writer, out TransactionSequence deleter, bool target = false,
         SqlReadColumns? reads = null)
     {
         _metrics?.RecordRowRead();
-        var values = SqlRowCodec.DecodeStored(record.Span, pageId, slotIndex, table,
+        var values = SqlRowCodec.DecodeStored(record.Span, rowId, table,
             out writer, out deleter, out int storedColumnCount, this, target, reads);
 
         int end = reads?.End ?? table.Columns.Count;
@@ -75,7 +72,7 @@ internal sealed partial class SqlPlanExecutor
                 if (table.Columns[ordinal].IsVirtual && (reads is null || reads.Contains(ordinal))) { values[ordinal] = _virtualRowPresent; }
             }
         }
-        if (target) { SqlRecordLocation.Write(values, table.Columns.Count, pageId, slotIndex, writer); }
+        if (target) { rowId.Write(values, table.Columns.Count, writer); }
         RowDecoded?.Invoke(values);
         return values;
     }

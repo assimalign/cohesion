@@ -19,21 +19,21 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed class SqlRowVersionLinks
 {
     private readonly object _sync = new();
-    private readonly Dictionary<ulong, Link> _links = [];
-    private readonly Queue<(ulong Predecessor, Link Link)> _retired = [];
+    private readonly Dictionary<SqlRowId, Link> _links = [];
+    private readonly Queue<(SqlRowId Predecessor, Link Link)> _retired = [];
 
     private Dictionary<ulong, UndoScope>? _scopes;
     internal int ForgetLockCount { get; private set; }
 
     // Whether undo has to forget the link: a writer that has used markers can write the row again.
     // While no such writer is active, the answer takes no lock.
-    internal bool HasUndoLink(ulong predecessor)
+    internal bool HasUndoLink(SqlRowId predecessor)
     {
         if (Volatile.Read(ref _scopes) is null) { return false; }
         lock (_sync) { return _links.TryGetValue(predecessor, out var link) && _scopes?.ContainsKey(link.Writer.Value) == true; }
     }
 
-    internal void Forget(ulong predecessor, TransactionSequence writer = default)
+    internal void Forget(SqlRowId predecessor, TransactionSequence writer = default)
     {
         RecordUndo(predecessor, writer, forgets: true);
         lock (_sync)
@@ -43,7 +43,7 @@ internal sealed class SqlRowVersionLinks
         }
     }
 
-    internal void Add(ulong predecessor, ulong successor, TransactionSequence writer)
+    internal void Add(SqlRowId predecessor, SqlRowId successor, TransactionSequence writer)
     {
         RecordUndo(predecessor, writer);
         lock (_sync)
@@ -85,7 +85,7 @@ internal sealed class SqlRowVersionLinks
 
     // Records what the predecessor has now as the key of one effect. The caller changes it next.
     // To forget a link that is not there has no effect.
-    private void RecordUndo(ulong predecessor, TransactionSequence writer, bool forgets = false)
+    private void RecordUndo(SqlRowId predecessor, TransactionSequence writer, bool forgets = false)
     {
         if (Volatile.Read(ref _scopes) is null) { return; }
         UndoScope? scope;
@@ -100,7 +100,7 @@ internal sealed class SqlRowVersionLinks
         scope.Record(predecessor, writer);
     }
 
-    private void Restore(ulong predecessor, Link? before, int retired, UndoScope scope)
+    private void Restore(SqlRowId predecessor, Link? before, int retired, UndoScope scope)
     {
         lock (_sync)
         {
@@ -135,27 +135,27 @@ internal sealed class SqlRowVersionLinks
         }
 
         internal bool Active { get; set; }
-        internal List<(ulong Predecessor, Link Link)> Retired { get; } = new();
+        internal List<(SqlRowId Predecessor, Link Link)> Retired { get; } = new();
 
         internal void Capture(Link? before)
         {
             BinaryPrimitives.WriteInt32LittleEndian(_before, Retired.Count);
             _size = sizeof(int);
             if (before is not { } link) { return; }
-            BinaryPrimitives.WriteUInt64LittleEndian(_before.AsSpan(sizeof(int)), link.Successor);
+            BinaryPrimitives.WriteUInt64LittleEndian(_before.AsSpan(sizeof(int)), link.Successor.Number);
             BinaryPrimitives.WriteUInt64LittleEndian(_before.AsSpan(sizeof(int) + sizeof(ulong)), link.Writer.Value);
             _size = _before.Length;
         }
 
-        internal void Record(ulong predecessor, TransactionSequence writer)
-            => _ledger.RecordIndexEntryCreated(writer, this, _before.AsMemory(0, _size), predecessor);
+        internal void Record(SqlRowId predecessor, TransactionSequence writer)
+            => _ledger.RecordIndexEntryCreated(writer, this, _before.AsMemory(0, _size), predecessor.Number);
 
         protected override void OnEntryRolledBackCore(ReadOnlyMemory<byte> key, ulong entryReference, TransactionSequence writer)
         {
             Link? before = key.Length == sizeof(int) ? null
-                : new Link(BinaryPrimitives.ReadUInt64LittleEndian(key.Span[sizeof(int)..]),
+                : new Link(new SqlRowId(BinaryPrimitives.ReadUInt64LittleEndian(key.Span[sizeof(int)..])),
                     new TransactionSequence(BinaryPrimitives.ReadUInt64LittleEndian(key.Span[(sizeof(int) + sizeof(ulong))..])));
-            _links.Restore(entryReference, before, BinaryPrimitives.ReadInt32LittleEndian(key.Span), this);
+            _links.Restore(new SqlRowId(entryReference), before, BinaryPrimitives.ReadInt32LittleEndian(key.Span), this);
         }
 
         protected override ValueTask EraseCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference, TransactionSequence writer, CancellationToken cancellationToken)
@@ -169,7 +169,7 @@ internal sealed class SqlRowVersionLinks
         private sealed class DebugView { public DebugView(UndoScope value) { _ = value; } }
     }
 
-    internal bool TryGet(ulong predecessor, TransactionSequence deleter, out ulong successor)
+    internal bool TryGet(SqlRowId predecessor, TransactionSequence deleter, out SqlRowId successor)
     {
         lock (_sync)
         {
@@ -179,7 +179,7 @@ internal sealed class SqlRowVersionLinks
                 return true;
             }
         }
-        successor = 0;
+        successor = default;
         return false;
     }
 
@@ -220,7 +220,7 @@ internal sealed class SqlRowVersionLinks
 
     internal int Count { get { lock (_sync) { return _links.Count; } } }
 
-    private readonly record struct Link(ulong Successor, TransactionSequence Writer);
+    private readonly record struct Link(SqlRowId Successor, TransactionSequence Writer);
 
     private sealed class DebugView
     {

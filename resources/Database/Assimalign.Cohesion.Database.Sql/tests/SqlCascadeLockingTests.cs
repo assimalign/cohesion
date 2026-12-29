@@ -233,7 +233,7 @@ public sealed class SqlCascadeLockingTests
         while (iterator.MoveNext())
         {
             var unit = iterator.Current;
-            row = LockResource.Entry(objectId, SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex));
+            row = LockResource.Entry(objectId, SqlRowId.Stored(unit.PageId, unit.SlotIndex).Number);
         }
         return row!.Value;
     }

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types.Text;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -30,12 +29,12 @@ internal sealed partial class SqlPlanExecutor
             PostingTopKResult result = posting.FindTopK(statement.Snapshot, query, count, int.MaxValue, budget,
                 coverDensity: path.CoverDensity, cancellationToken: token);
             if (result.StoppedAtBound) { return null; }
-            return RowValues(FetchPostings(source, result.Matches.MapToArray(hit => hit.EntryReference), statement, token));
+            return RowValues(FetchPostings(source, result.Matches.MapToArray(hit => new SqlRowId(hit.EntryReference)), statement, token));
         }
         catch (IndexException error) when (RequiresTextScan(error)) { return null; }
     }
 
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> SearchRows(
+    private IEnumerable<(SqlRowId Row, object?[] Values)> SearchRows(
         SqlRelationSource source, SqlFullTextPath path, SqlStatementContext statement, CancellationToken token, bool target = false)
     {
         long budget = _definitions.StatementMemoryBudget - statement.Metrics.HashMemoryBytes;
@@ -55,15 +54,13 @@ internal sealed partial class SqlPlanExecutor
         return Scan(source, statement, token, target: target);
     }
 
-    private static IEnumerable<ulong> References(PostingQueryScan scan, int column, CancellationToken token)
+    private static IEnumerable<SqlRowId> References(PostingQueryScan scan, int column, CancellationToken token)
     {
         try
         {
-            ulong tag = (ulong)column << postingColumnShift;
             while (scan.MoveNextAsync(token).GetAwaiter().GetResult())
             {
-                ulong document = scan.CurrentEntryReference;
-                if ((document & postingColumnMask) == tag) { yield return document & ~postingColumnMask; }
+                if (SqlRowId.TryReadDocument(scan.CurrentEntryReference, column, out var row)) { yield return row; }
             }
             if (scan.StoppedAtBound)
             { throw new SqlExecutionException(SqlExecutionException.StatementMemoryBudgetCode, ErrorMessages.TextScanBudget); }
@@ -71,20 +68,20 @@ internal sealed partial class SqlPlanExecutor
         finally { scan.DisposeAsync().GetAwaiter().GetResult(); }
     }
 
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> FetchPostings(
-        SqlRelationSource source, IEnumerable<ulong> references, SqlStatementContext statement, CancellationToken token, bool target = false)
+    private IEnumerable<(SqlRowId Row, object?[] Values)> FetchPostings(
+        SqlRelationSource source, IEnumerable<SqlRowId> references, SqlStatementContext statement, CancellationToken token, bool target = false)
     {
         var defaults = _definitions.Get(source.Table!, token).MissingValues;
-        foreach (ulong reference in references)
+        foreach (SqlRowId reference in references)
         {
             token.ThrowIfCancellationRequested();
             if (FetchPosting(source, reference, defaults, statement, target) is { } values)
-            { yield return (SqlRecordLocation.Unpack(reference), values); }
+            { yield return (reference, values); }
         }
     }
 
     // Null when the statement does not see the version.
-    private object?[]? FetchPosting(SqlRelationSource source, ulong reference,
+    private object?[]? FetchPosting(SqlRelationSource source, SqlRowId reference,
         IReadOnlyList<SqlBoundExpression?> defaults, SqlStatementContext statement, bool target = false)
     {
         var table = source.Table!;
@@ -92,8 +89,7 @@ internal sealed partial class SqlPlanExecutor
         statement.Metrics.RecordsExamined++;
         statement.Metrics.RecordIndexEntry(source.Reads);
         statement.Metrics.RecordBaseFetch(source.Reads);
-        var (page, slot) = SqlRecordLocation.Unpack(reference);
-        if (!_storage.TryReadRecord(page, slot, table.ObjectId, out var record)) { return null; }
-        return MustDecode(record.Span, table, statement.Snapshot) ? DecodeRow(record, page, slot, table, defaults, out _, out _, target, source.Reads) : null;
+        if (!SqlRowVersions.TryRead(_storage, table, reference, out var record)) { return null; }
+        return MustDecode(record.Span, table, statement.Snapshot) ? DecodeRow(record, reference, table, defaults, out _, out _, target, source.Reads) : null;
     }
 }

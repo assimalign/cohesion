@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -31,10 +30,10 @@ internal sealed partial class SqlPlanExecutor
     /// copy of its record, so a table of old versions costs a reader the versions it can see. The
     /// token is read here for each of them, because the scan returns nothing in between.
     /// </summary>
-    private StorageUnitIterator OpenVisibleVersions(SqlCatalogTable table, TransactionSnapshot snapshot,
+    private SqlRowVersions.Cursor OpenVisibleVersions(SqlCatalogTable table, TransactionSnapshot snapshot,
         SqlStatementMetrics? metrics, CancellationToken cancellationToken)
     {
-        return _storage.GetUnitIterator(table.ObjectId, SqlRowCodec.VersionPrefixSize, prefix =>
+        return SqlRowVersions.Scan(_storage, table, prefix =>
         {
             if (MustDecode(prefix, table, snapshot))
             {
@@ -80,7 +79,7 @@ internal sealed partial class SqlPlanExecutor
         }
         metrics.AccessPath = "scan";
         var defaults = _definitions.Get(table, token).MissingValues;
-        using var iterator = _storage.GetUnitIterator(table.ObjectId, SqlRowCodec.VersionPrefixSize, prefix =>
+        using var iterator = SqlRowVersions.Scan(_storage, table, prefix =>
         {
             token.ThrowIfCancellationRequested();
             if (!SqlRowCodec.TryReadStamps(prefix, table.ObjectId, out var writer, out var deleter)) { return true; }
@@ -97,7 +96,7 @@ internal sealed partial class SqlPlanExecutor
         while (iterator.MoveNext())
         {
             var unit = iterator.Current;
-            DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, table, defaults, out _, out _, reads: scan.Source.Reads);
+            DecodeRow(unit.Data, unit.Row, table, defaults, out _, out _, reads: scan.Source.Reads);
         }
         _definitions.ObserveSelectRetention?.Invoke("group-input", true, 0);
     }
@@ -105,12 +104,12 @@ internal sealed partial class SqlPlanExecutor
     /// <summary>
     /// Scans the versions that at least one of two snapshots shows.
     /// </summary>
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ScanEither(SqlCatalogTable table,
+    private IEnumerable<(SqlRowId Row, object?[] Values)> ScanEither(SqlCatalogTable table,
         TransactionSnapshot first, TransactionSnapshot second, SqlStatementContext statement, CancellationToken cancellationToken)
     {
         var defaults = _definitions.Get(table, cancellationToken).MissingValues;
         var metrics = statement.Metrics;
-        using var iterator = _storage.GetUnitIterator(table.ObjectId, SqlRowCodec.VersionPrefixSize, prefix =>
+        using var iterator = SqlRowVersions.Scan(_storage, table, prefix =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             metrics.RecordBaseFetch();
@@ -121,7 +120,7 @@ internal sealed partial class SqlPlanExecutor
         while (iterator.MoveNext())
         {
             var unit = iterator.Current;
-            yield return ((unit.PageId, unit.SlotIndex), DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, table, defaults, out _, out _));
+            yield return (unit.Row, DecodeRow(unit.Data, unit.Row, table, defaults, out _, out _));
         }
     }
 }

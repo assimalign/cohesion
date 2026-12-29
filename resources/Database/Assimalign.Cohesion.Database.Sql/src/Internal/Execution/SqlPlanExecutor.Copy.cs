@@ -15,7 +15,7 @@ internal sealed partial class SqlPlanExecutor
 {
     // COPY-only observations for deterministic scan-cost and reclamation regressions.
     internal static Action<StorageUnitIterator>? CopyIteratorOpened { get; set; }
-    internal static Action<StorageUnit>? CopyUnitRead { get; set; }
+    internal static Action<SqlRowId>? CopyUnitRead { get; set; }
 
     internal Task<DatabaseResult> CopyToAsync(SqlSelectPlan plan, SqlCopyOptions options, Stream destination,
         SqlStatementContext statement, SqlDatabaseSession owner, CancellationToken cancellationToken)
@@ -163,14 +163,14 @@ internal sealed partial class SqlPlanExecutor
         // copies the row, so neither unrelated rows/indexes nor a later page-header lookup
         // can race an already retired owner's reclamation.
         using var iterator = OpenVisibleVersions(plan.Table, statement.Snapshot, metrics: null, cancellationToken);
-        CopyIteratorOpened?.Invoke(iterator);
+        iterator.Observe(CopyIteratorOpened);
         while (iterator.MoveNext())
         {
             cancellationToken.ThrowIfCancellationRequested();
             var unit = iterator.Current;
-            CopyUnitRead?.Invoke(unit);
+            CopyUnitRead?.Invoke(unit.Row);
             statement.Metrics.RecordsExamined++;
-            yield return DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, plan.Table, defaults, out _, out _);
+            yield return DecodeRow(unit.Data, unit.Row, plan.Table, defaults, out _, out _);
         }
     }
 }

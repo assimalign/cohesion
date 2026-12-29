@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 
-using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -14,7 +13,7 @@ internal sealed partial class SqlPlanExecutor
 
     // A join compares the rows of its inputs with each other, or keeps them. So it gets only the rows of the key,
     // also in a run that reads the table. A table on its own passes all rows, and the condition is their first check.
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ReadKeyedRows(SqlRelationSource source,
+    private IEnumerable<(SqlRowId Row, object?[] Values)> ReadKeyedRows(SqlRelationSource source,
         SqlKeyedRowsPath path, bool isJoined, SqlSubqueryValues? frame, SqlStatementContext statement, CancellationToken token, bool target = false)
     {
         var kept = statement.Metrics.BeginSpill().Kept ??= new SqlKeptRows(statement.Metrics, _definitions.StatementMemoryBudget);
@@ -28,7 +27,7 @@ internal sealed partial class SqlPlanExecutor
             : KeyedSource(source, path, statement, token, target);
     }
 
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> KeyedSource(
+    private IEnumerable<(SqlRowId Row, object?[] Values)> KeyedSource(
         SqlRelationSource source, SqlKeyedRowsPath path, SqlStatementContext statement, CancellationToken token, bool target)
         => path is SqlKeyedIndexPath indexed && TryResolveSeekTree(source.Table!, indexed.Seek.Index, out var tree)
             ? SeekRows(source, indexed.Seek, tree, statement, token, target: target) : Scan(source, statement, token, target: target);
@@ -36,7 +35,7 @@ internal sealed partial class SqlPlanExecutor
     // A reservation can drop the kept rows in the middle of a run. The run then reads their source again and
     // skips the returned rows, so both reads need one order. Another session can drop the index between them:
     // the tree of the first read stays readable until the statement ends.
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> KeyedSource(SqlKeptScan scan,
+    private IEnumerable<(SqlRowId Row, object?[] Values)> KeyedSource(SqlKeptScan scan,
         SqlStatementContext statement, CancellationToken token)
     {
         if (scan.Path is not SqlKeyedIndexPath indexed) { return Scan(scan.Source, statement, token, target: scan.IsTarget); }
@@ -45,7 +44,7 @@ internal sealed partial class SqlPlanExecutor
             : Scan(scan.Source, statement, token, target: scan.IsTarget);
     }
 
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> LookUpRows(SqlKeptScan scan, bool isKept,
+    private IEnumerable<(SqlRowId Row, object?[] Values)> LookUpRows(SqlKeptScan scan, bool isKept,
         bool isJoined, SqlSubqueryValues? frame, SqlStatementContext statement, CancellationToken token)
     {
         // A frame remembers what the condition computed for its row. A term is computed here for other

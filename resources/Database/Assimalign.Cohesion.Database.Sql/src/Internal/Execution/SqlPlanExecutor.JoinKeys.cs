@@ -4,7 +4,6 @@ using System.Threading;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -130,7 +129,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     // The rows that a route leads to. When its index is gone, as after DROP INDEX, the table's own path remains.
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> JoinKeyRows(SqlRelationSource source, SqlJoinKeysPath path,
+    private IEnumerable<(SqlRowId Row, object?[] Values)> JoinKeyRows(SqlRelationSource source, SqlJoinKeysPath path,
         SqlStatementContext statement, CancellationToken cancellationToken, bool target = false)
     {
         var index = path.Route.Steps[^1].Seek.Index;
@@ -138,7 +137,7 @@ internal sealed partial class SqlPlanExecutor
             : EnumerateRows(source, path.Own, _subqueryValues, statement, cancellationToken, target);
     }
 
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> KeyRows(SqlRelationSource source, SqlCatalogIndex index,
+    private IEnumerable<(SqlRowId Row, object?[] Values)> KeyRows(SqlRelationSource source, SqlCatalogIndex index,
         BTreeIndex tree, IReadOnlyCollection<object?[]> keys, SqlStatementContext statement, CancellationToken cancellationToken, bool target = false)
     {
         var ordinals = _definitions.Get(source.Table!, cancellationToken).GetKey(index.ColumnNames).Ordinals;

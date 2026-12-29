@@ -1,16 +1,15 @@
 using System;
 using System.Collections.Generic;
 
-using Assimalign.Cohesion.Database.Storage;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 // What a later batch has to know of the earlier ones: the rows ON CONFLICT DO UPDATE may not
 // touch again, and the parents that rows of the table still wait for.
 internal sealed partial class SqlInsertBatch
 {
-    // One bit for each slot, by page: consecutive rows of a page share an entry.
-    private Dictionary<long, ulong[]>? _writtenSlots;
+    // A sparse bitmap in blocks of 65,536 consecutive row numbers.
+    private const int blockSize = 1 << 16;
+    private Dictionary<ulong, ulong[]>? _writtenRows;
     private long _writtenBytes;
 
     private Dictionary<SqlCatalogConstraint, Dictionary<object?[], (long Order, object?[] Key)>>? _missing;
@@ -21,30 +20,33 @@ internal sealed partial class SqlInsertBatch
     // A batch that writes nothing still has to settle what the rows before it refer to.
     internal bool TracksParents => _batchKeys is { Count: > 0 } || _missingMemory.Bytes != 0;
 
-    internal void AddWrittenRow(PageId pageId, int slotIndex)
+    internal void AddWrittenRow(SqlRowId row)
     {
-        _writtenSlots ??= [];
-        _writtenSlots.TryGetValue((long)pageId, out ulong[]? slots);
-        int word = slotIndex >> 6;
-        if (slots is null || word >= slots.Length)
+        ulong block = row.Number / blockSize;
+        int bit = (int)(row.Number % blockSize);
+        _writtenRows ??= [];
+        _writtenRows.TryGetValue(block, out ulong[]? words);
+        int word = bit >> 6;
+        if (words is null || word >= words.Length)
         {
-            // Room for twice the slot lets a page fill up without a copy for every word.
+            // Double the capacity so filling a block takes few copies.
             int length = Math.Max(4, 2 * word);
-            long bytes = 8L * (length - (slots?.Length ?? 0)) + (slots is null ? 64 : 0);
+            long bytes = 8L * (length - (words?.Length ?? 0)) + (words is null ? 64 : 0);
             _metrics.ReservePlainSelectMemory(bytes, _budget);
             _writtenBytes += bytes;
-            Array.Resize(ref slots, length);
-            _writtenSlots[(long)pageId] = slots;
+            Array.Resize(ref words, length);
+            _writtenRows[block] = words;
         }
-        slots[word] |= 1UL << slotIndex;
+        words[word] |= 1UL << bit;
     }
 
-    internal bool HasWrittenRow(ulong location)
+    internal bool HasWrittenRow(SqlRowId row)
     {
-        if (_writtenSlots is null) { return false; }
-        var (pageId, slotIndex) = SqlRecordLocation.Unpack(location);
-        return _writtenSlots.TryGetValue((long)pageId, out ulong[]? slots) && slotIndex >> 6 < slots.Length &&
-            (slots[slotIndex >> 6] & 1UL << slotIndex) != 0;
+        if (_writtenRows is null) { return false; }
+        ulong block = row.Number / blockSize;
+        int bit = (int)(row.Number % blockSize);
+        return _writtenRows.TryGetValue(block, out ulong[]? words) && bit >> 6 < words.Length &&
+            (words[bit >> 6] & 1UL << bit) != 0;
     }
 
     /// <summary>

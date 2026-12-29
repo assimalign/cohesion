@@ -16,14 +16,14 @@ internal sealed class SqlWriteConflictException : TransactionAbortedException
     /// <param name="message">The message.</param>
     /// <param name="row">The row version that lost, or null when the statement can begin again without a wait for it.</param>
     /// <param name="mode">The lock the statement needs on the row.</param>
-    internal SqlWriteConflictException(string message, LockResource? row = null, LockMode mode = LockMode.Exclusive)
+    internal SqlWriteConflictException(string message, (SqlCatalogTable Table, SqlRowId Row)? row = null, LockMode mode = LockMode.Exclusive)
         : base(message)
     {
         Row = row;
         Mode = mode;
     }
 
-    internal LockResource? Row { get; }
+    internal (SqlCatalogTable Table, SqlRowId Row)? Row { get; }
 
     internal LockMode Mode { get; }
 

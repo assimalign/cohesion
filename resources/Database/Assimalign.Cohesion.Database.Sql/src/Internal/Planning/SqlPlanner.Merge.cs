@@ -157,7 +157,7 @@ internal sealed partial class SqlPlanner
             Bindings = bindings,
             Columns = columns,
             Projections = associations.Projections.MapToArray((projection, i) =>
-                projection with { IsNullable = columns[i < source.Target.HiddenOrdinal ? i : i + SqlRecordLocation.FrameCells].IsNullable }),
+                projection with { IsNullable = columns[i < source.Target.HiddenOrdinal ? i : i + SqlRowId.FrameCells].IsNullable }),
             Steps = associations.Steps.MapToArray(existing => ReferenceEquals(existing, boundary) ? step : existing),
             Tree = root is null ? null : root with { Step = step },
         };

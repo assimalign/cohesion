@@ -140,7 +140,7 @@ internal sealed partial class SqlPlanExecutor
                                     cancellationToken.ThrowIfCancellationRequested();
                                     // The abandonment intent undoes the entire unreachable owner;
                                     // no per-row undo ledger needs to survive each bounded bracket.
-                                    _storage.InsertVersion(bracket, table.ObjectId, record, versions: null);
+                                    SqlRowVersions.Insert(_storage, table, bracket, record);
                                 }
                                 return ValueTask.FromResult(true);
                             }, false, cancellationToken).ConfigureAwait(false);

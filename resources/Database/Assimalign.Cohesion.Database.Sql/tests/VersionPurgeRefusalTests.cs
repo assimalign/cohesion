@@ -31,18 +31,19 @@ public sealed class VersionPurgeRefusalTests
         await SetupAsync(session, timeout.Token);
         await PutAsync(session, 1, timeout.Token);
         var storage = database.DataStorage;
-        var location = default((PageId PageId, int SlotIndex));
+        var location = default(SqlRowId);
         using (var iterator = storage.GetUnitIterator(database.Catalog.Tables.Single().ObjectId))
         {
             iterator.MoveNext().ShouldBeTrue();
-            location = (iterator.Current.PageId, iterator.Current.SlotIndex);
+            location = SqlRowId.Stored(iterator.Current.PageId, iterator.Current.SlotIndex);
         }
         await session.ExecuteAsync("UPDATE items SET id=2", cancellationToken: timeout.Token);
-        var original = storage.ReadRow(location.PageId, location.SlotIndex).ToArray();
+        var (page, slot) = location.Unpack();
+        var original = storage.ReadRow(page, slot).ToArray();
         void WriteVersion(ReadOnlySpan<byte> bytes)
         {
             using var bracket = storage.BeginTransaction();
-            storage.UpdateRow(bracket, location.PageId, location.SlotIndex, bytes);
+            storage.UpdateRow(bracket, page, slot, bytes);
             bracket.Commit();
         }
         WriteVersion([0]);

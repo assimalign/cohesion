@@ -238,6 +238,6 @@ public sealed class SqlOnUpdateConcurrencyTests
         using var iterator = database.DataStorage.GetUnitIterator(objectId);
         iterator.MoveNext().ShouldBeTrue();
         var unit = iterator.Current;
-        return LockResource.Entry(objectId, SqlRecordLocation.Pack(unit.PageId,unit.SlotIndex));
+        return LockResource.Entry(objectId, SqlRowId.Stored(unit.PageId, unit.SlotIndex).Number);
     }
 }

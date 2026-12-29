@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -13,7 +12,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlPlanExecutor
 {
     private static readonly string _upsertSnapshotConflict = ErrorMessages.UpsertSnapshotConflict;
-    private sealed record SqlUpsertWrite(ulong? OldLocation, object?[]? OldValues, object?[] Values, byte[] Record);
+    private sealed record SqlUpsertWrite(SqlRowId? OldRow, object?[]? OldValues, object?[] Values, byte[] Record);
     private sealed record SqlPartialUpsertPreparation(IEnumerable<(object?[] Values, IndexKey[] Keys)> Rows,
         HashSet<(object?[] Values, SqlCatalogIndex Index)> Failures);
 
@@ -90,7 +89,7 @@ internal sealed partial class SqlPlanExecutor
             // Reversed proposal orders can deadlock; the lock manager reports a retryable victim.
             var arbiterOrdinals = arbiters.MapToArray(arbiter => unique.IndexOf(arbiter));
             var pending = new Dictionary<(string Index, IndexKey Key), SqlUpsertWrite?>();
-            var affected = new HashSet<ulong>();
+            var affected = new HashSet<SqlRowId>();
             writes = [];
             var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
             var bound = _definitions.Get(table, cancellationToken);
@@ -107,7 +106,7 @@ internal sealed partial class SqlPlanExecutor
                     AddUpsertKeyHashes(proposal.Keys, hashes);
                     await AcquireUniqueKeyLocksAsync(statement, table.ObjectId, hashes, cancellationToken).ConfigureAwait(false);
                 }
-                ulong? conflict = null;
+                SqlRowId? conflict = null;
                 bool pendingConflict = false;
                 for (int arbiterIndex = 0; arbiterIndex < arbiters.Count; arbiterIndex++)
                 {
@@ -128,7 +127,7 @@ internal sealed partial class SqlPlanExecutor
                         break;
                     }
                     ulong? live = (await arbiter.Index.FindLiveEntryAsync(statement.Transaction, key, cancellationToken).ConfigureAwait(false))?.EntryReference;
-                    if (live is { } location) { conflict = location; break; }
+                    if (live is { } number) { conflict = new SqlRowId(number); break; }
                 }
 
                 SqlUpsertWrite write;
@@ -142,23 +141,23 @@ internal sealed partial class SqlPlanExecutor
                     // Without batches the pending keys above find such a row.
                     if (plan.DoUpdate && batch?.HasWrittenRow(reference) == true)
                     { throw new SqlPlanningException("CS05036", ErrorMessages.UpsertRepeatedRow); }
-                    var row = LockResource.Entry(table.ObjectId, reference);
+                    var row = SqlRowVersions.Lock(table, reference);
                     // DO NOTHING needs only the arbiter key and the visibility check below
                     // (PostgreSQL nodeModifyTable.c:1207-1211). DO UPDATE locks before WHERE.
                     if (plan.DoUpdate && !locks.TryAcquire(owner, row, LockMode.Exclusive))
                     {
-                        mark = await WaitForUpsertRowAsync(row, LockMode.Exclusive, mark, statement, table, cancellationToken).ConfigureAwait(false);
+                        mark = await WaitForUpsertRowAsync(row, LockMode.Exclusive, mark, statement, (table, reference), cancellationToken).ConfigureAwait(false);
                         goto RetryArbitration;
                     }
-                    var (pageId, slotIndex) = SqlRecordLocation.Unpack(reference);
-                    if (!_storage.TryReadRecord(pageId, slotIndex, table.ObjectId, out var record)) { throw DamagedRow(); }
+                    if (!SqlRowVersions.TryRead(_storage, table, reference, out var record))
+                    { throw SqlRowVersions.MissingLiveRow(table, reference); }
                     // DO NOTHING asks no more of the row than its stamps. Bytes that do not name a version
                     // of the table reach the decoder, which reports the damage.
                     object?[] oldValues = [];
                     if (plan.DoUpdate || !SqlRowCodec.TryReadStamps(record.Span, table.ObjectId, out var writer, out _))
-                    { oldValues = DecodeRow(record, pageId, slotIndex, table, bound.MissingValues, out writer, out _); }
+                    { oldValues = DecodeRow(record, reference, table, bound.MissingValues, out writer, out _); }
                     if (statement.Transaction.IsolationLevel != IsolationLevel.ReadCommitted && !statement.Snapshot.IsVisible(writer))
-                    { throw SnapshotConflict(row); }
+                    { throw SnapshotConflict(reference); }
                     if (!plan.DoUpdate) { continue; }
                     if (affected.Contains(reference)) { throw new SqlPlanningException("CS05036", ErrorMessages.UpsertRepeatedRow); }
                     var scope = new object?[oldValues.Length * 2];
@@ -177,8 +176,6 @@ internal sealed partial class SqlPlanExecutor
                     ValidateRows(table, [updated], statement, cancellationToken, checksOnly: true);
                     affected.Add(reference);
                     write = new(reference, oldValues, updated, ReserveStagedRow(statement, SqlRowCodec.Encode(table, updated, statement.Transaction.Sequence), batch, isUpdate: true));
-                    StorageCorruptionException DamagedRow() => new(pageId, string.Format(CultureInfo.CurrentCulture,
-                        ErrorMessages.UpsertLiveRowDamaged, table.Schema, table.Name, slotIndex, (long)pageId));
                     for (int arbiterIndex = 0; arbiterIndex < arbiters.Count; arbiterIndex++)
                     {
                         var arbiter = arbiters[arbiterIndex];
@@ -194,9 +191,9 @@ internal sealed partial class SqlPlanExecutor
                 for (int arbiterIndex = 0; arbiterIndex < arbiters.Count; arbiterIndex++)
                 {
                     var arbiter = arbiters[arbiterIndex];
-                    if (write.OldLocation.HasValue && arbiter.Metadata.Predicate is not null &&
+                    if (write.OldRow.HasValue && arbiter.Metadata.Predicate is not null &&
                         (!MatchesIndex(table, arbiter.Metadata, write.Values, cancellationToken: cancellationToken) || PartialNullKey(arbiter.Metadata, arbiter.KeyOrdinals, write.Values))) { continue; }
-                    var key = write.OldLocation.HasValue ? BuildIndexKey(table, arbiter.KeyOrdinals, write.Values, arbiter.Metadata.KeyOrders)
+                    var key = write.OldRow.HasValue ? BuildIndexKey(table, arbiter.KeyOrdinals, write.Values, arbiter.Metadata.KeyOrders)
                         : proposal.Keys[arbiterOrdinals[arbiterIndex]];
                     if (key.Length == 0) { continue; }
                     pending[(arbiter.Metadata.Name, key)] = write;
@@ -226,7 +223,7 @@ internal sealed partial class SqlPlanExecutor
             // releases new keys before waiting (WaitForUpsertRowAsync). Size checks stay
             // inside this release scope and precede the coordinator gate and page latches.
             await AcquireUniqueKeyLocksAsync(statement, table.ObjectId, hashes, cancellationToken).ConfigureAwait(false);
-            var replacements = writes.FindAll(static write => write.OldLocation.HasValue);
+            var replacements = writes.FindAll(static write => write.OldRow.HasValue);
             if (replacements.Count != 0 && HasUpdateActions(table, plan.Assignments))
             {
                 try
@@ -254,9 +251,9 @@ internal sealed partial class SqlPlanExecutor
             // Pending inserts can supply an old NO ACTION key, even when no changing
             // action exists. Ordinary upserts retain their original replacement-only map.
             bool includeInserts = replacements.Count != 0 && writes.Count != replacements.Count && HasUpdateActions(table, plan.Assignments, changingOnly: false);
-            long insertion = 0;
+            int insertion = 0;
             var pendingUpdates = BuildConstraintUpdates(table, includeInserts ? writes : replacements,
-                write => (write.OldLocation ?? SqlRecordLocation.Pack(new PageId(-1L - insertion++), 0), write.OldValues ?? [], write.Values), plan.Assignments);
+                write => (write.OldRow ?? SqlRowId.Planned(insertion++), write.OldValues ?? [], write.Values), plan.Assignments);
             foreach (var write in writes)
             {
                 if (write.OldValues is not null)
@@ -305,26 +302,20 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var write in writes)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (write.OldLocation is { } oldReference)
+                    if (write.OldRow is { } oldReference)
                     {
-                        var (pageId, slotIndex) = SqlRecordLocation.Unpack(oldReference);
-                        EnsureLatestVersion(table, pageId, slotIndex, statement.Transaction.Sequence);
-                        TombstoneVersion(statement, bracket, table, pageId, slotIndex, write.Record);
-                        await TombstoneIndexEntriesAsync(statement, indexes, table, write.OldValues!, oldReference, cancellationToken, write.Values).ConfigureAwait(false);
+                        EnsureLatestVersion(table, oldReference, statement.Transaction.Sequence);
+                        await RemoveVersionAsync(statement, bracket, table, oldReference, write.OldValues!, cancellationToken,
+                            (write.Record, write.Values), indexes).ConfigureAwait(false);
                     }
                 }
                 // Release all replaced unique mappings before publishing any replacement.
                 // NO ACTION can therefore accept a different final parent in an upsert swap.
                 foreach (var write in writes)
                 {
-                    statement.Metrics.Spill?.Kept?.Forget();
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var location = _storage.InsertVersion(bracket, table.ObjectId, write.Record, statement.Coordinator.VersionStore);
-                    if (write.OldLocation is { } predecessor)
-                    { _storage.RowVersionLinks.Add(predecessor, SqlRecordLocation.Pack(location.PageId, location.SlotIndex), statement.Transaction.Sequence); }
-                    if (plan.DoUpdate && batch is { HasMore: true }) { batch.AddWrittenRow(location.PageId, location.SlotIndex); }
-                    await InsertIndexEntriesAsync(statement, bracket, indexes, table, write.Values,
-                        SqlRecordLocation.Pack(location.PageId, location.SlotIndex), cancellationToken).ConfigureAwait(false);
+                    await AddVersionAsync(statement, bracket, table, write.Record, write.Values, cancellationToken,
+                        write.OldRow is { } old ? (old, write.OldValues!) : null, indexes,
+                        writtenRows: plan.DoUpdate && batch is { HasMore: true } ? batch : null).ConfigureAwait(false);
                     if (returned is not null && !HasSequenceProjection(returning))
                     {
                         AddReturned(batch, returned, batch is null ? ProjectReturning(write.Values, returning!, evaluator, cancellationToken)
@@ -345,8 +336,8 @@ internal sealed partial class SqlPlanExecutor
             throw;
         }
 
-        SqlWriteConflictException SnapshotConflict(LockResource row) => new(string.Format(CultureInfo.CurrentCulture,
-            _upsertSnapshotConflict, table.Schema, table.Name), plan.DoUpdate ? row : null);
+        SqlWriteConflictException SnapshotConflict(SqlRowId row) => new(string.Format(CultureInfo.CurrentCulture,
+            _upsertSnapshotConflict, table.Schema, table.Name), plan.DoUpdate ? (table, row) : null);
     }
 
     private IEnumerable<(object?[] Values, IndexKey[] Keys)> PrepareUpsert(SqlCatalogTable table, List<SqlLiveIndex> indexes,
@@ -402,19 +393,18 @@ internal sealed partial class SqlPlanExecutor
     // Keep the waited row across every restart: releasing it would let two waiters hand it
     // back and forth forever. A fresh mark also preserves rows kept by earlier waits.
     private async ValueTask<LockStatementMark> WaitForUpsertRowAsync(LockResource row, LockMode mode, LockStatementMark mark,
-        SqlStatementContext statement, SqlCatalogTable? conflictTable, CancellationToken cancellationToken)
+        SqlStatementContext statement, (SqlCatalogTable Table, SqlRowId Row)? conflict, CancellationToken cancellationToken)
     {
         var locks = statement.Coordinator.LockManager;
         locks.ReleaseSince(mark);
         await locks.AcquireAsync(statement.Transaction.Sequence, row, mode, cancellationToken).ConfigureAwait(false);
         var retained = locks.MarkStatement(statement.Transaction.Sequence);
         cancellationToken.ThrowIfCancellationRequested();
-        if (conflictTable is not null && statement.Transaction.IsolationLevel != IsolationLevel.ReadCommitted)
+        if (conflict is { } target && statement.Transaction.IsolationLevel != IsolationLevel.ReadCommitted)
         {
             // A committed rekey/delete must still abort Snapshot even if re-arbitration would
             // find no live index entry. Rollback has undone the deleter before releasing the row.
-            var (pageId, slotIndex) = SqlRecordLocation.Unpack(row.EntryId);
-            EnsureLatestVersion(conflictTable, pageId, slotIndex, statement.Transaction.Sequence);
+            EnsureLatestVersion(target.Table, target.Row, statement.Transaction.Sequence);
         }
         return retained;
     }
@@ -423,7 +413,7 @@ internal sealed partial class SqlPlanExecutor
     {
         foreach (var reference in references)
         {
-            var row = LockResource.Entry(reference.Parent.ObjectId, reference.EntryId);
+            var row = SqlRowVersions.Lock(reference.Parent, reference.Row);
             if (!statement.Coordinator.LockManager.TryAcquire(statement.Transaction.Sequence, row, LockMode.Shared))
             {
                 return row;

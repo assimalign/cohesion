@@ -249,7 +249,7 @@ public sealed class SqlSelectLockWireTests
         while (units.MoveNext())
         {
             var row = units.Current;
-            targets.Add(LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(row.PageId, row.SlotIndex)));
+            targets.Add(SqlRowVersions.Lock(table, SqlRowId.Stored(row.PageId, row.SlotIndex)));
         }
         targets.Count.ShouldBe(3);
         return targets;

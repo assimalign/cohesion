@@ -283,7 +283,7 @@ public sealed class SqlKeyLookupTests
         await session.ExecuteAsync("INSERT INTO child VALUES (1, 8)");
         var parent = database.Catalog.TryGetTable("dbo", "parent", out var table) ? table : throw new InvalidOperationException();
         var storage = database.DataStorage;
-        (PageId PageId, int SlotIndex) location = default;
+        SqlRowId location = default;
         byte[] record = [];
         using (var iterator = storage.GetUnitIterator(parent.ObjectId))
         {
@@ -291,24 +291,25 @@ public sealed class SqlKeyLookupTests
             {
                 var unit = iterator.Current;
                 if (!Equals(SqlRowCodec.Decode(unit.Data.Span, parent, out _, out _, out _)[0], 7)) { continue; }
-                location = (unit.PageId, unit.SlotIndex);
+                location = SqlRowId.Stored(unit.PageId, unit.SlotIndex);
                 record = unit.Data.ToArray();
             }
         }
         await using var transaction = await session.BeginTransactionAsync();
 
         // Act: the row's first column is no value any more, then its stamps hide it, then it is gone from beneath its entry.
+        var (page, slot) = location.Unpack();
         byte[] damaged = record.ToArray();
         damaged[SqlRowCodec.VersionPrefixSize] = 0xEE;
-        Write(storage, bracket => storage.UpdateRow(bracket, location.PageId, location.SlotIndex, damaged));
+        Write(storage, bracket => storage.UpdateRow(bracket, page, slot, damaged));
         await session.ExecuteAsync("SAVEPOINT s");
         var checkedAlone = await session.ExecuteAsync(sql);
         await session.ExecuteAsync("ROLLBACK TO SAVEPOINT s");
         byte[] deleted = SqlRowCodec.WithDeleter(record, SqlRowCodec.ReadStamps(record).Writer);
-        Write(storage, bracket => storage.UpdateRow(bracket, location.PageId, location.SlotIndex, deleted));
+        Write(storage, bracket => storage.UpdateRow(bracket, page, slot, deleted));
         var hidden = await Record.ExceptionAsync(() => session.ExecuteAsync(sql).AsTask());
         await session.ExecuteAsync("ROLLBACK TO SAVEPOINT s");
-        Write(storage, bracket => storage.DeleteRow(bracket, location.PageId, location.SlotIndex));
+        Write(storage, bracket => storage.DeleteRow(bracket, page, slot));
         var gone = await Record.ExceptionAsync(() => session.ExecuteAsync(sql).AsTask());
 
         // Assert
@@ -336,7 +337,7 @@ public sealed class SqlKeyLookupTests
             var unit = iterator.Current;
             var key = new IndexKey(SqlIndexKeyEncoding.EncodeKey(new DatabaseKeyWriter(), parent, null, [0], [7], null, Collation.Binary));
             using var bracket = storage.BeginTransaction();
-            await tree!.InsertVersionAsync(bracket, key, SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex + 40),
+            await tree!.InsertVersionAsync(bracket, key, SqlRowId.Stored(unit.PageId, unit.SlotIndex + 40).Number,
                 SqlRowCodec.ReadStamps(unit.Data.Span).Writer, TransactionSequence.None);
             bracket.Commit();
         }

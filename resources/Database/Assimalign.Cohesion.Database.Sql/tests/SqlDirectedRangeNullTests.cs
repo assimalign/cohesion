@@ -83,8 +83,7 @@ public sealed class SqlDirectedRangeNullTests
             {
                 while (await cursor.MoveNextAsync(CancellationToken.None))
                 {
-                    var (page, slot) = SqlRecordLocation.Unpack(cursor.CurrentEntryReference);
-                    database.DataStorage.TryReadRecord(page, slot, plan.Table.ObjectId, out var record).ShouldBeTrue();
+                    SqlRowVersions.TryRead(database.DataStorage, plan.Table, new SqlRowId(cursor.CurrentEntryReference), out var record).ShouldBeTrue();
                     candidates.Add((int)SqlRowCodec.Decode(record.Span, plan.Table, out _, out _, out _)[0]!);
                 }
             }

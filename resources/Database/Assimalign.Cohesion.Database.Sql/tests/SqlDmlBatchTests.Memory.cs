@@ -136,7 +136,7 @@ public sealed partial class SqlDmlBatchTests
             bool spilled;
             using (var places = new SqlRowPlaces(metrics, files ? 65536 : 1024 * 1024, files ? session : null))
             {
-                foreach (ulong place in expected) { places.Add(place, CancellationToken.None); }
+                foreach (ulong place in expected) { places.Add(new SqlRowId(place), CancellationToken.None); }
                 places.Complete(CancellationToken.None);
                 spilled = places.IsSpilled;
                 places.Count.ShouldBe(count);
@@ -144,7 +144,7 @@ public sealed partial class SqlDmlBatchTests
                 {
                     actual[pass] = [];
                     using var reader = places.Read();
-                    while (reader.TryRead(out ulong place, CancellationToken.None)) { actual[pass].Add(place); }
+                    while (reader.TryRead(out var place, CancellationToken.None)) { actual[pass].Add(place.Number); }
                     reader.TryRead(out _, CancellationToken.None).ShouldBeFalse();
                 }
                 metrics.HashMemoryBytes.ShouldBeInRange(1, files ? 16384 : 1024 * 1024);
