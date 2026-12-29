@@ -83,10 +83,10 @@ public sealed partial class SqlSetInnerSpillTests
             var transaction = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
             try
             {
-                Check("SELECT id FROM t", 64, 21432000);
-                Check("SELECT o.id,t.id FROM o CROSS JOIN t", 192, 45064000);
-                Check("SELECT id FROM t UNION ALL SELECT id FROM t", 128, 64312000);
-                Check("SELECT id FROM t ORDER BY id DESC", 64, 26824000);
+                Check("SELECT id FROM t", 64, 13176000);
+                Check("SELECT o.id,t.id FROM o CROSS JOIN t", 192, 36808000);
+                Check("SELECT id FROM t UNION ALL SELECT id FROM t", 128, 47800000);
+                Check("SELECT id FROM t ORDER BY id DESC", 64, 18568000);
             }
             finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
 

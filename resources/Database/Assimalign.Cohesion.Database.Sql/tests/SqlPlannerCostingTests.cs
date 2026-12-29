@@ -73,9 +73,9 @@ public sealed class SqlPlannerCostingTests
     [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.name='n7'", 3, 0)]
     [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.name='n7' AND o.id=7", 0, 0)]
     [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.name='n7' AND o.id BETWEEN 1 AND 9", 1, 0)]
-    [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.id BETWEEN 1 AND 90 AND o.id BETWEEN 1 AND 90", 4, 0)]
+    [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.id BETWEEN 1 AND 90 AND o.id BETWEEN 1 AND 90", 3, 0)]
     [InlineData("orders o JOIN customers c ON c.id=o.customer JOIN lines l ON l.id=o.id WHERE c.name='n7'", 7, 1)]
-    [InlineData("orders o JOIN customers c ON c.id=o.customer JOIN lines l ON l.id=o.id WHERE c.id BETWEEN 1 AND 90", 7, 1)]
+    [InlineData("orders o JOIN customers c ON c.id=o.customer JOIN lines l ON l.id=o.id WHERE c.id BETWEEN 1 AND 90", 6, 1)]
     public async Task Cost_WayToTheStartOfAJoin_ShouldBoundProbeWork(string from, int counts, int searches)
     {
         // Arrange: 100 customers with ten orders each, and one line for each order.

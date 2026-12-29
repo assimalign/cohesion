@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Indexing;
@@ -11,161 +10,160 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
-    // Binding has already proved partial-index membership and any removable ordering.
-    // Resolve the winning tree in this statement, before EXPLAIN can advertise it.
-    private SqlCoveredIndexPath? FindCoveredAccess(SqlSelectPlan select, CancellationToken token)
-    {
-        var table = select.Table;
-        var indexes = _catalog.GetPlanningIndexes(table.ObjectId);
-        if (indexes.Count == 0 || !_catalog.TryGetTable(table.Schema, table.Name, out var current)
-            || !ReferenceEquals(current, table)) { return null; }
+    internal bool ForceHeapForCoveredReads { get; set; }
 
-        // A covering scan of another index would discard the selected bounds.
-        if (select.Access is SqlIndexSeekPath chosen) { return TryCover(select, chosen.Index, chosen, token); }
+    // A bounded path already carries the planner's proof of partial-index membership.
+    // Only a complete index can replace an unrestricted scan.
+    internal SqlCoveredIndexPath? FindCoveredAccess(SqlRelationSource source, SqlIndexSeekPath? seek, CancellationToken token)
+    {
+        if (source.Reads is not { } reads) { return null; }
+        var table = reads.Table;
+        if (seek is not null)
+        {
+            return Cover(source, seek.Index, token, out var tree) is { } columns
+                ? new(seek, tree, columns) { FetchHeap = ForceHeapForCoveredReads } : null;
+        }
+        var indexes = _catalog.GetPlanningIndexes(table.ObjectId);
+        SqlIndexColumns? best = null;
+        BTreeIndex? chosen = null;
+        int pages = int.MaxValue;
         for (int i = 0; i < indexes.Count; i++)
         {
             var index = indexes[i];
-            if (index.Posting is null && index.Predicate is null && TryCover(select, index, null, token) is { } full) { return full; }
+            if (index.Predicate is null && Cover(source, index, token, out var candidate) is { } layout &&
+                layout.EntryBytes <= layout.RowBytes)
+            {
+                int size = _indexManager.PageCount(index, candidate);
+                if (size > pages || size == pages && (best is null || layout.EntryBytes >= best.EntryBytes)) { continue; }
+                pages = size;
+                best = layout;
+                chosen = candidate;
+            }
         }
-        return null;
+        return best is null ? null : new(new SqlIndexSeekPath(best.Index, SqlKeySet.All), chosen!, best)
+            { FetchHeap = ForceHeapForCoveredReads };
     }
 
-    private SqlCoveredIndexPath? TryCover(SqlSelectPlan select, SqlCatalogIndex index, SqlIndexSeekPath? seek, CancellationToken token)
+    private SqlCoveredIndexPath? FindCoveredAccess(SqlSelectPlan select, CancellationToken token)
+        => select.Access is SqlIndexSeekPath || select.Access.GetType() == typeof(SqlScanPath)
+            ? FindCoveredAccess(select.Source, select.Access as SqlIndexSeekPath, token) : null;
+
+    private SqlIndexColumns? Cover(SqlRelationSource source, SqlCatalogIndex index, CancellationToken token, out BTreeIndex tree)
     {
-        var table = select.Table;
-        for (int i = 0; i < select.Projections.Count; i++)
-        {
-            var projection = select.Projections[i];
-            if (projection.ColumnOrdinal is int ordinal ? !Available(ordinal) : !Supplied(projection.Value)) { return null; }
-        }
-        if (!Supplied(select.Where)) { return null; }
-        for (int i = 0; i < select.OrderBy.Count; i++)
-        {
-            var key = select.OrderBy[i].Key;
-            if (key is SqlBoundSlot slot && (uint)(slot.Ordinal - table.Columns.Count) < (uint)select.Projections.Count) { continue; }
-            if (!Supplied(key)) { return null; }
-        }
-        // ADD COLUMN missing tails are interpreted with the current type modifiers. A
-        // metadata-only widening can change a historical value after it was indexed.
-        if (HasMissingValue(index.ColumnNames) || HasMissingValue(index.IncludedColumns)
-            || HasMissingValue(index.PredicateColumns)) { return null; }
-        if (!TryResolveSeekTree(table, index, out var tree)) { return null; }
-        var definition = _definitions.Get(table, token);
-        return new SqlCoveredIndexPath(seek ?? new SqlIndexSeekPath(index, SqlKeySet.All), tree,
-            definition.GetKey(index.ColumnNames).Ordinals,
-            index.IncludedColumns.Count == 0 ? [] : definition.GetKey(index.IncludedColumns).Ordinals);
-
-        bool HasMissingValue(IReadOnlyList<string> names)
-        {
-            for (int i = 0; i < names.Count; i++)
-            { if (table.Columns[FindColumnOrdinal(table, names[i])].MissingValueLiteral is not null) { return true; } }
-            return false;
-        }
-
-        bool Available(int ordinal)
-        {
-            if ((uint)ordinal >= (uint)table.Columns.Count) { return false; }
-            var column = table.Columns[ordinal];
-            for (int i = 0; i < index.IncludedColumns.Count; i++)
-            { if (string.Equals(column.Name, index.IncludedColumns[i], StringComparison.OrdinalIgnoreCase)) { return true; } }
-            for (int i = 0; i < index.ColumnNames.Count; i++)
-            {
-                if (string.Equals(column.Name, index.ColumnNames[i], StringComparison.OrdinalIgnoreCase))
-                { return SqlIndexKeyEncoding.CanReconstruct(column.Type, column.Collation ?? _catalog.DefaultCollation); }
-            }
-            return false;
-        }
-
-        // Closed admission: a new expression must declare all its source dependencies here.
-        bool Supplied(SqlBoundExpression? value)
-        {
-            if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) { return false; }
-            return value switch
-            {
-                null or SqlBoundConstant or SqlBoundParameter => true,
-                SqlBoundColumn column => Available(column.Ordinal),
-                SqlBoundBinary binary => Supplied(binary.Left) && Supplied(binary.Right),
-                SqlBoundUnary unary => Supplied(unary.Operand),
-                SqlBoundIsNull test => Supplied(test.Operand),
-                SqlBoundBooleanTest test => Supplied(test.Operand),
-                SqlBoundDistinct distinct => Supplied(distinct.Left) && Supplied(distinct.Right),
-                SqlBoundBetween range => Supplied(range.LowOperand) && Supplied(range.HighOperand) && Supplied(range.Low) && Supplied(range.High),
-                SqlBoundLike like => Supplied(like.Operand) && Supplied(like.Pattern) && Supplied(like.Escape),
-                SqlBoundLogical logical => AllSupplied(logical.Operands),
-                SqlBoundIn member => Supplied(member.Operand) && AllSupplied(member.Candidates),
-                _ => false
-            };
-        }
-
-        bool AllSupplied(SqlBoundExpression[] terms)
-        {
-            foreach (var term in terms) { if (!Supplied(term)) { return false; } }
-            return true;
-        }
+        tree = null!;
+        if (source.Reads is not { } reads || index.Posting is not null) { return null; }
+        var table = reads.Table;
+        if (!_catalog.IsCurrent(table, index)) { return null; }
+        var layout = _definitions.Get(table, token).GetIndex(index);
+        return layout.Supplies(reads) && TryResolveSeekTree(table, index, out tree) ? layout : null;
     }
 
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ReadCoveredAccess(
-        SqlCatalogTable table, SqlCoveredIndexPath path, SqlStatementContext statement, CancellationToken token)
-        => path.FetchHeap ? SeekRows(table, path.Seek, path.Tree, statement, token, indexOrdinals: path.KeyOrdinals)
-            : CoveredRows(table, path, statement, token);
+        SqlRelationSource source, SqlCoveredIndexPath path, SqlStatementContext statement, CancellationToken token)
+        => path.FetchHeap || ForceHeapForCoveredReads
+            ? SeekRowsCore<DataRow>(source, path.Seek, path.Tree, statement, token, null, path.Columns.Keys)
+            : CoveredRows(source, path.Seek, path.Tree, path.Columns, statement, token);
 
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> CoveredRows(
-        SqlCatalogTable table, SqlCoveredIndexPath path, SqlStatementContext statement, CancellationToken token)
+        SqlRelationSource source, SqlIndexSeekPath seek, BTreeIndex tree, SqlIndexColumns layout,
+        SqlStatementContext statement, CancellationToken token)
     {
+        var reads = source.Reads!;
+        reads.Close();
+        var table = reads.Table;
         var snapshot = statement.Snapshot;
-        for (int i = 0; i < path.Seek.Keys.Count; i++)
+        for (int i = 0; i < seek.Keys.Count; i++)
         {
             token.ThrowIfCancellationRequested();
-            bool reverse = path.Seek is SqlOrderedIndexPath { Reverse: true };
-            int position = reverse ? path.Seek.Keys.Count - i - 1 : i;
-            // A key-only unique lookup already has all the bytes it needs. An INCLUDE
-            // payload belongs to a particular version and is read through its cursor.
-            if (path.IncludedOrdinals.Length == 0 && path.Seek.Keys.UniquePoint(path.Seek.Index, position))
+            bool reverse = seek is SqlOrderedIndexPath { Reverse: true };
+            int position = reverse ? seek.Keys.Count - i - 1 : i;
+            if (seek.Keys.UniquePoint(seek.Index, position))
             {
-                var key = path.Seek.Keys.Ranges is { } points ? points[position].Start.Bytes! :
-                    EncodeUniqueKey(table, path.Seek, path.KeyOrdinals);
-                if (!path.Tree.TryFindVisible(snapshot, key, out ulong entry, out bool others)) { continue; }
+                var key = seek.Keys.Ranges is { } points ? points[position].Start.Bytes! :
+                    EncodeUniqueKey(table, seek, layout.Keys);
+                BTreeEntry found = default;
+                bool others;
+                ulong entry;
+                if (layout.Included.Length == 0 || reads.Count == 0)
+                {
+                    if (!tree.TryFindVisible(snapshot, key, out entry, out others)) { continue; }
+                }
+                else
+                {
+                    if (!tree.TryReadVisible(snapshot, key, out found, out others)) { continue; }
+                    entry = found.EntryReference;
+                }
+                // Several versions can be visible under an old snapshot. In that case
+                // only the cursor can deliver them all in the required order.
                 if (!others)
                 {
-                    statement.Metrics.RecordsExamined++;
-                    statement.Metrics.RecordIndexEntry();
-                    var location = SqlRecordLocation.Unpack(entry);
-                    yield return (location, DecodeCoveredRow(table, path, key, default, location));
+                    yield return ReadLeaf(reads, layout, statement, entry, key, found.Payload.Span, token);
                     continue;
                 }
             }
-            var range = BuildSeekRange(table, path.Seek, path.KeyOrdinals, position);
-            var cursor = path.Tree.OpenCursor(snapshot, range, reverse, cancellationToken: token);
+            var range = BuildSeekRange(table, seek, layout.Keys, position);
+            var cursor = tree.OpenCursor(snapshot, range, reverse, cancellationToken: token);
             try
             {
                 while (cursor.MoveNextAsync(token).GetAwaiter().GetResult())
                 {
-                    statement.Metrics.RecordsExamined++;
-                    statement.Metrics.RecordIndexEntry();
-                    var location = SqlRecordLocation.Unpack(cursor.CurrentEntryReference);
-                    var values = DecodeCoveredRow(table, path, cursor.CurrentKey.Encoded.Span, cursor.CurrentPayload.Span, location);
-                    yield return (location, values);
+                    yield return ReadLeaf(reads, layout, statement, cursor.CurrentEntryReference,
+                        cursor.CurrentKey.Encoded.Span, cursor.CurrentPayload.Span, token);
                 }
             }
             finally { cursor.DisposeAsync().GetAwaiter().GetResult(); }
         }
     }
 
-    private object?[] DecodeCoveredRow(SqlCatalogTable table, SqlCoveredIndexPath path, ReadOnlySpan<byte> key, ReadOnlySpan<byte> payload,
-        (PageId PageId, int SlotIndex) location)
+    private ((PageId PageId, int SlotIndex) Location, object?[] Values) ReadLeaf(
+        SqlReadColumns reads, SqlIndexColumns layout, SqlStatementContext statement, ulong entry,
+        ReadOnlySpan<byte> key, ReadOnlySpan<byte> payload, CancellationToken token)
     {
+        var location = SqlRecordLocation.Unpack(entry);
+        var table = reads.Table;
         var values = new object?[table.Columns.Count];
         try
         {
-            SqlIndexKeyEncoding.DecodeCoveredKey(key, table, path.KeyOrdinals,
-                path.Seek.Index.KeyOrders, _catalog.DefaultCollation, values);
-            var reader = new DatabaseKeyReader(payload);
-            foreach (int ordinal in path.IncludedOrdinals)
-            { values[ordinal] = SqlRowCodec.ReadColumn(ref reader, table.Columns[ordinal]); }
-            if (!reader.IsAtEnd) { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
-            return values;
+            if (reads.Count != 0)
+            {
+                SqlIndexKeyEncoding.DecodeCoveredKey(key, table, layout.Keys,
+                    layout.Index.KeyOrders, _catalog.DefaultCollation, values, reads, layout.Originals.Length != 0);
+                var reader = new DatabaseKeyReader(payload);
+                ReadPayload(ref reader, layout.Included, reads, values);
+                if (layout.Originals.Length != 0 && (byte)reader.PeekType() == byte.MaxValue)
+                {
+                    reader = new DatabaseKeyReader(default);
+                    foreach (int ordinal in layout.Originals)
+                    {
+                        if (!reads.Contains(ordinal)) { continue; }
+                        if (TryReadSeekRow(table, reads, entry, statement.Snapshot, statement,
+                            _definitions.Get(table, token).MissingValues, false, out var row)) { return row; }
+                        throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid);
+                    }
+                }
+                else { ReadPayload(ref reader, layout.Originals, reads, values); }
+                if (!reader.IsAtEnd) { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
+                if (table.HasVirtualColumns)
+                {
+                    for (int i = 0; i < reads.End; i++)
+                    { if (table.Columns[i].IsVirtual && reads.Contains(i)) { values[i] = _virtualRowPresent; } }
+                }
+            }
         }
         catch (Exception exception) when (exception is DatabaseTypeException or ArgumentException or OverflowException)
         { throw new StorageCorruptionException(location.PageId, location.SlotIndex, ErrorMessages.CoveredIndexTupleInvalid, exception); }
+        statement.Metrics.RecordsExamined++;
+        statement.Metrics.RecordIndexEntry(reads);
+        statement.Metrics.RecordRowRead();
+        return (location, values);
+    }
+
+    private static void ReadPayload(ref DatabaseKeyReader reader, int[] ordinals, SqlReadColumns reads, object?[] values)
+    {
+        foreach (int ordinal in ordinals)
+        {
+            if (reads.Contains(ordinal)) { values[ordinal] = SqlRowCodec.ReadColumn(ref reader, reads.Table.Columns[ordinal]); }
+            else { reader.Skip(); }
+        }
     }
 }

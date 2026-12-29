@@ -41,10 +41,10 @@ public sealed class SqlWhereJoinOrderTests
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM shop s, sale f, day d WHERE f.shop = s.id AND f.day = d.id AND f.id BETWEEN 5 AND 9",
         "f by key, s by key, d by key", "5,35")]
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f JOIN shop s ON s.id > 0, item i WHERE f.item = i.id AND f.shop = s.id " +
-        "AND i.kind = 4", "i scan, f by sale_item, s hash", "120,181260")]
+        "AND i.kind = 4", "i scan, f by sale_item, s hash by key", "120,181260")]
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, item i JOIN tiny t ON t.id = i.id WHERE f.item = i.id", "t scan, i by key, f hash", "45,70095")]
     [InlineData("SELECT COUNT(*), SUM(i.id) FROM item i, tiny q, tiny t WHERE t.id = i.id AND q.id = t.v AND t.id > 1",
-        "t by key, q loop, i by key", "0,NULL")]
+        "t by key, q by key, i by key", "0,NULL")]
     public Task Execute_RestrictedTable_ShouldStartThereWhenAnIndexLeadsOn(string sql, string plan, string expected) => CheckAsync(sql, plan, expected);
 
     /// <summary>
@@ -95,7 +95,7 @@ public sealed class SqlWhereJoinOrderTests
     /// <param name="expected">The rows, those of PostgreSQL 16.</param>
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join order: two columns of one key find one row together")]
-    [InlineData("SELECT COUNT(*), SUM(a.nr) FROM line a, line b WHERE a.sale = b.sale AND a.nr = b.nr AND NOT a.item < 50", "b scan, a hash", "4530,6810")]
+    [InlineData("SELECT COUNT(*), SUM(a.nr) FROM line a, line b WHERE a.sale = b.sale AND a.nr = b.nr AND NOT a.item < 50", "a scan, b by key", "4530,6810")]
     [InlineData("SELECT COUNT(*), SUM(a.nr) FROM line a, line b, item i WHERE a.sale = b.sale AND a.nr = b.nr AND a.item IN " +
         "(3, 5) AND i.id = b.item", "a scan, b by key, i hash", "60,60")]
     public Task Execute_KeyOfTwoColumns_ShouldFindOneRow(string sql, string plan, string expected) => CheckAsync(sql, plan, expected);
@@ -175,7 +175,7 @@ public sealed class SqlWhereJoinOrderTests
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, item i WHERE f.item = i.id AND i.kind IS NULL", "i scan, f by sale_item", "0,NULL")]
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, item i WHERE f.item = i.id AND i.kind IS NOT NULL", "f scan, i hash", "3000,4501500")]
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM shop s, sale f, item i WHERE f.shop = s.id AND f.item = i.id AND i.id IN (3, " +
-        "5, 7, 9, 11, 13) AND f.id < 900", "i by key, f by sale_item, s hash", "25,11380")]
+        "5, 7, 9, 11, 13) AND f.id < 900", "i by key, f by sale_item, s by key", "25,11380")]
     public Task Execute_ConditionOnOneTable_ShouldCountTheRowsItKeeps(string sql, string plan, string expected) => CheckAsync(sql, plan, expected);
 
     /// <summary>
@@ -253,7 +253,7 @@ public sealed class SqlWhereJoinOrderTests
         "shop s WHERE s.id < 4 ORDER BY 1", "f by value, i hash", "1,15;2,0;3,15")]
     [InlineData("SELECT COUNT(*), SUM(s.id) FROM shop s WHERE EXISTS (SELECT 1 FROM plain p, sale f WHERE f.amount = p.b AND " +
         "f.shop = s.id AND p.a > 20)", "f by value, p hash", "40,820")]
-    [InlineData("SELECT CASE WHEN EXISTS (SELECT 1 FROM sale f, item i WHERE f.item = i.id) THEN 1 ELSE 0 END", "f scan, i hash", "1")]
+    [InlineData("SELECT CASE WHEN EXISTS (SELECT 1 FROM sale f, item i WHERE f.item = i.id) THEN 1 ELSE 0 END", "i scan, f by sale_item", "1")]
     [InlineData("SELECT SUM(n) FROM (SELECT (SELECT COUNT(*) FROM day a, plain b WHERE a.month = b.b AND b.a = o.region AND " +
         "a.id > o.id) AS n FROM shop o) q", "b by value, a hash", "68")]
     [InlineData("SELECT SUM(n) FROM (SELECT (SELECT COUNT(*) FROM day a, plain b, plain c WHERE b.b = c.a AND a.id = o.region " +

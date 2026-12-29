@@ -133,9 +133,10 @@ internal sealed partial class SqlExpressionEvaluator
     /// <param name="alternativeTypes">Resolved alternative types for NULLIF's first operand, when applicable.</param>
     /// <param name="jsonPosition">Whether to report JSON operand signature errors.</param>
     /// <param name="requiresCollation">Whether the operation compares its inputs.</param>
+    /// <param name="comparison">Whether a bare input needs only its comparison identity.</param>
     /// <returns>The bound arguments.</returns>
     internal SqlBoundExpression[] BindArguments(IReadOnlyList<SqlExpression> arguments, out SqlBoundCollation collation, bool statisticsInput = false,
-        Dictionary<SqlExpression, DatabaseType>? alternativeTypes = null, bool jsonPosition = false, bool requiresCollation = true)
+        Dictionary<SqlExpression, DatabaseType>? alternativeTypes = null, bool jsonPosition = false, bool requiresCollation = true, bool comparison = false)
     {
         if (arguments.Count == 1 && arguments[0] is SqlStarExpression star)
         {
@@ -144,7 +145,7 @@ internal sealed partial class SqlExpressionEvaluator
         }
         if (arguments.Count == 1)
         {
-            var value = alternativeTypes is null ? Bind(arguments[0], out SqlCollationCandidate candidate, statisticsInput: statisticsInput)
+            var value = alternativeTypes is null ? Bind(arguments[0], out SqlCollationCandidate candidate, statisticsInput: statisticsInput, comparison: comparison)
                 : BindAlternativeOperand(arguments[0], out candidate, statisticsInput, alternativeTypes, jsonPosition);
             collation = requiresCollation ? SqlBoundCollation.Of(candidate.Comparand, default, _defaultCollation)
                 : new SqlBoundCollation(_defaultCollation);

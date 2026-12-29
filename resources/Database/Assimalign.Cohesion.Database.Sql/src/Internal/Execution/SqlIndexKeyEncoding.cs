@@ -15,6 +15,7 @@ internal static class SqlIndexKeyEncoding
     {
         // A key holds the number and no scale.
         DatabaseType.Decimal => type.Scale is not null,
+        DatabaseType.Character => type.MaxLength is not null && collation == Collation.Binary,
         DatabaseType.String or DatabaseType.Json => collation == Collation.Binary,
         DatabaseType.Boolean or DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64
             or DatabaseType.Binary or DatabaseType.Guid
@@ -22,8 +23,11 @@ internal static class SqlIndexKeyEncoding
         _ => false,
     };
 
+    internal static bool CanCompare(DatabaseType type) => type is DatabaseType.DateTime or DatabaseType.DateTimeOffset
+        or DatabaseType.Float32 or DatabaseType.Float64 or DatabaseType.Decimal;
+
     internal static void DecodeCoveredKey(ReadOnlySpan<byte> key, SqlCatalogTable table, int[] keyOrdinals,
-        IReadOnlyList<SqlCatalogIndexKeyOrder> orders, Collation defaultCollation, object?[] values)
+        IReadOnlyList<SqlCatalogIndexKeyOrder> orders, Collation defaultCollation, object?[] values, SqlReadColumns? reads = null, bool originals = false)
     {
         if (key.Length > BTreeIndex.MaxKeyLength) { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
         // Keep both directions available, so a composite with alternating directions
@@ -65,9 +69,13 @@ internal static class SqlIndexKeyEncoding
 
             int length = i == keyOrdinals.Length - 1 ? component.Length : SqlRowCodec.ComponentLength(component);
             var reader = new DatabaseKeyReader(component[..length]);
-            if (column.Enum is { } definition) { values[ordinal] = definition.ReadKey(reader.ReadBinary()); }
-            else if (!CanReconstruct(column.Type, collation)) { reader.Skip(); }
-            else if (type == DatabaseType.Decimal) { values[ordinal] = SqlCastConverter.AtScale(reader.ReadDecimal(), column.Type.Scale!.Value); }
+            if (reads is not null && !reads.Contains(ordinal)) { reader.Skip(); }
+            else if (column.Enum is { } definition) { values[ordinal] = definition.ReadKey(reader.ReadBinary()); }
+            else if (!CanReconstruct(column.Type, collation) && (originals || reads is null || !CanCompare(type))) { reader.Skip(); }
+            else if (type == DatabaseType.Decimal && column.Type.Scale is { } scale)
+            { values[ordinal] = SqlCastConverter.AtScale(reader.ReadDecimal(), scale); }
+            else if (type == DatabaseType.Character)
+            { values[ordinal] = SqlCastConverter.ApplyModifiers(reader.ReadString(out _), column.Type); }
             else { values[ordinal] = SqlRowCodec.ReadValue(ref reader, type); }
             if (!reader.IsAtEnd) { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
             offset += length;

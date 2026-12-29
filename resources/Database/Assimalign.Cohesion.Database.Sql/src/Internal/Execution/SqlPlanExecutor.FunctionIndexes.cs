@@ -45,7 +45,7 @@ internal sealed partial class SqlPlanExecutor
         var evaluator = ExecutionEvaluator(null, cancellationToken, containsLike: true, transactionTimestamp: statement.TransactionStart);
         // Function publication cannot swap physical trees. Compare both predicates on every
         // live row, including rows absent from the index. FALSE and UNKNOWN both exclude a row.
-        foreach (var (_, values) in Scan(table, statement, cancellationToken, ConstraintCurrentSnapshot(statement)))
+        foreach (var (_, values) in Scan(new(table), statement, cancellationToken, ConstraintCurrentSnapshot(statement)))
         {
             if (evaluator.Matches(current, values) != evaluator.Matches(proposed, values))
             {

@@ -137,7 +137,7 @@ public sealed class SqlCostAndHashJoinTests
             await session.ExecuteAsync($"CREATE TABLE {table}(id INT PRIMARY KEY,k INT,payload CHAR(1000))", cancellationToken: CancellationToken.None);
             await session.ExecuteAsync($"INSERT INTO {table} VALUES " + string.Join(',', Enumerable.Range(1, 80).Select(id => $"({id},{id},'x')")), cancellationToken: CancellationToken.None);
         }
-        var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("SELECT l.id FROM l JOIN r ON l.k=r.k", cancellationToken: CancellationToken.None));
+        var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("SELECT l.id FROM l JOIN r ON l.k=r.k WHERE l.payload IS NOT NULL AND r.payload IS NOT NULL", cancellationToken: CancellationToken.None));
         failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS05067");
         session.LastStatementMetrics.ShouldNotBeNull().HashMemoryBytes.ShouldBe(0);
         session.LastStatementMetrics.PeakHashMemoryBytes.ShouldBeLessThanOrEqualTo(20_000);

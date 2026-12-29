@@ -61,8 +61,8 @@ internal sealed partial class SqlPlanExecutor
     // The whole table at once, as a hash table is built. Null in the first run, and when it does not fit.
     private SqlKeyedRows? ReadKeptTable(SqlJoinPlan plan, int binding, SqlKeyedRowsPath path, SqlStatementContext statement, CancellationToken token)
     {
-        var table = plan.Bindings[binding].Source.Table!;
-        if (statement.Metrics.Spill!.Kept!.Begin(path, table, plan.Bindings[binding].IsTarget) is not { } scan) { return null; }
+        var source = plan.Bindings[binding].Source;
+        if (statement.Metrics.Spill!.Kept!.Begin(path, source, plan.Bindings[binding].IsTarget) is not { } scan) { return null; }
         scan.Open(KeyedSource(scan, statement, token));
         ReadToKey(scan, ExecutionEvaluator(null, token), null, token);
         return scan.Rows;

@@ -45,9 +45,9 @@ public sealed partial class SqlSelectWideMemoryTests
         success.Code.ShouldBeNull(); exact.Code.ShouldBeNull(); refused.Code.ShouldBe("CS05067");
         success.Values.Count.ShouldBe(shape < 3 ? 1 : 2);
         foreach (var row in success.Values) { row[^1].ShouldBe(shape < 3 ? values.Max(StringComparer.Ordinal) : shape == 4 ? "z" : parameters[shape == 5 ? "a" : "b"]); }
-        long[] peaks = forceBase ? [16888, 16888, 16696, 2160, 2184, 2640] : [8464, 8464, 12464, 1856, 1160, 1856];
-        long[] least = forceBase ? [16888, 16888, 14696, 1888, 1912, 2096] : [8464, 8464, 12464, 1856, 1160, 1856];
-        long[] refusals = forceBase ? [12832, 12832, 10640, 1432, 1832, 1912] : [4312, 4312, 6312, 1752, 808, 1752];
+        long[] peaks = forceBase ? [16792, 16792, 16632, 2160, 2184, 2640] : [8464, 8464, 12464, 1856, 1160, 1856];
+        long[] least = forceBase ? [16792, 16792, 14632, 1888, 1912, 2096] : [8464, 8464, 12464, 1856, 1160, 1856];
+        long[] refusals = forceBase ? [12736, 12736, 10576, 1432, 1832, 1912] : [4312, 4312, 6312, 1752, 808, 1752];
         success.Peak.ShouldBe(peaks[shape]);
         exact.Peak.ShouldBe(least[shape]);
         refused.Peak.ShouldBe(refusals[shape]);

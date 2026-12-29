@@ -193,6 +193,72 @@ public sealed class SqlCoveredVisibilityTests
         (await CompareAsync(ddl)).ShouldBe([11, 30]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - A unique index built after a snapshot gives that snapshot every row of a key")]
+    public async Task ExecuteAsync_UniqueIndexAfterSnapshot_ShouldReadEveryRowOfAKey()
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("covered-unique", new());
+        var database = await engine.CreateDatabaseAsync("db");
+        await using var writer = await database.CreateSessionAsync();
+        await using var reader = await database.CreateSessionAsync();
+        await writer.ExecuteAsync("CREATE TABLE t(k INT,v INT)");
+        await writer.ExecuteAsync("INSERT INTO t VALUES(1,10),(1,11),(2,20)");
+        await using var snapshot = await reader.BeginTransactionAsync(IsolationLevel.Snapshot);
+        await writer.ExecuteAsync("DELETE FROM t WHERE v=11");
+        await writer.ExecuteAsync("CREATE UNIQUE INDEX ix ON t(k) INCLUDE(v)");
+
+        // Act
+        int[] before = await ValuesAsync(reader, "SELECT v FROM t WHERE k=1 ORDER BY v", 2);
+        int[] after = await ValuesAsync(writer, "SELECT v FROM t WHERE k=1 ORDER BY v", 1);
+
+        // Assert
+        before.ShouldBe([10, 11]);
+        after.ShouldBe([10]);
+    }
+
+    private static async Task<int[]> ValuesAsync(SqlDatabaseSession session, string sql, int entries)
+    {
+        var rows = await SqlPartialIndexTests.Rows(session, sql);
+        session.LastStatementMetrics!.IndexEntriesRead.ShouldBe(entries, sql);
+        session.LastStatementMetrics.BaseRowsFetched.ShouldBe(0, sql);
+        return rows.Select(row => (int)row[0]!).ToArray();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - COUNT(*) counts the rows of its snapshot, from the table or from an index")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_CountAll_ShouldCountVisibleVersions(bool indexed)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("covered-count", new());
+        var database = await engine.CreateDatabaseAsync("db");
+        await using var writer = await database.CreateSessionAsync();
+        await using var reader = await database.CreateSessionAsync();
+        await writer.ExecuteAsync("CREATE TABLE t(k INT,v INT)");
+        if (indexed) { await writer.ExecuteAsync("CREATE INDEX ix ON t(k)"); }
+        await writer.ExecuteAsync("INSERT INTO t VALUES(1,10),(2,20),(3,30)");
+        await using var snapshot = await reader.BeginTransactionAsync(IsolationLevel.Snapshot);
+
+        // Act: three stored versions have ended for the writer and none has for the reader.
+        await using var transaction = await writer.BeginTransactionAsync();
+        await writer.ExecuteAsync("DELETE FROM t WHERE k=1");
+        await writer.ExecuteAsync("UPDATE t SET v=v+1");
+        await writer.ExecuteAsync("INSERT INTO t VALUES(4,40),(5,50)");
+        long own = await CountAsync(writer), open = await CountAsync(reader);
+        await transaction.CommitAsync();
+        long later = await CountAsync(writer), pinned = await CountAsync(reader);
+
+        // Assert
+        (own, open, later, pinned).ShouldBe((4, 3, 4, 3));
+
+        async Task<long> CountAsync(SqlDatabaseSession session)
+        {
+            var rows = await SqlPartialIndexTests.Rows(session, "SELECT COUNT(*) FROM t");
+            session.LastStatementMetrics!.AccessPath.ShouldBe(indexed ? "seek:ix" : "scan");
+            return (long)rows.Single()[0]!;
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Heap and index pruning in either order retain every pinned version")]
     [InlineData(false)]
     [InlineData(true)]

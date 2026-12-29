@@ -17,7 +17,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSetInnerSpillTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql] - Fitting set and nested-loop allocations equal the archived base on each architecture (#1789)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Fitting set and nested-loop allocations account for projected input cells (#1789)")]
     [InlineData(0, false)] [InlineData(0, true)] [InlineData(1, false)] [InlineData(1, true)]
     [InlineData(3, false)] [InlineData(3, true)] [InlineData(4, false)] [InlineData(4, true)]
     [InlineData(9, false)] [InlineData(9, true)]
@@ -65,12 +65,12 @@ public sealed partial class SqlSetInnerSpillTests
                 // #2272 takes LINQ and its closures off the path of a statement.
                 long expected = (RuntimeInformation.ProcessArchitecture, shape) switch
                 {
-                    (Architecture.Arm64 or Architecture.X64, 0) => 64312000,
-                    (Architecture.Arm64 or Architecture.X64, 1) => 63552000,
-                    (Architecture.Arm64 or Architecture.X64, 3) => 67080000,
-                    (Architecture.Arm64 or Architecture.X64, 4) => 62304000,
+                    (Architecture.Arm64 or Architecture.X64, 0) => 47800000,
+                    (Architecture.Arm64 or Architecture.X64, 1) => 47040000,
+                    (Architecture.Arm64 or Architecture.X64, 3) => 50568000,
+                    (Architecture.Arm64 or Architecture.X64, 4) => 45792000,
                     // Removing the DML target argument saves 72 bytes per flat join.
-                    (Architecture.Arm64 or Architecture.X64, 9) => 45064000,
+                    (Architecture.Arm64 or Architecture.X64, 9) => 36808000,
                     _ => throw new InvalidOperationException("Record the archived base for this architecture."),
                 };
                 measured.ShouldBe(expected);

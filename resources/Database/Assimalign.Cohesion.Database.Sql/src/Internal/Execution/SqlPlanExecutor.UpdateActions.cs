@@ -292,7 +292,7 @@ internal sealed partial class SqlPlanExecutor
                         }
                         else
                         {
-                            foreach (var row in EnumerateRows(plan.Table, plan.Access, statement, cancellationToken))
+                            foreach (var row in EnumerateRows(new(plan.Table), plan.Access, statement, cancellationToken))
                             {
                                 await PrepareSubqueriesAsync(plan.Where, row.Values, statement, cancellationToken).ConfigureAwait(false);
                                 if (evaluator.Matches(plan.Where, row.Values)) { targets.Add(row); }

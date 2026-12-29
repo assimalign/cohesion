@@ -111,7 +111,7 @@ internal sealed partial class SqlPlanner
         };
 
     internal static DatabasePlanDescription Describe(SqlPlan plan, IEnumerable<Diagnostic>? diagnostics = null,
-        SqlStatementMetrics? metrics = null, bool allowHashSpill = false, SqlCatalog? catalog = null)
+        SqlStatementMetrics? metrics = null, bool allowHashSpill = false, SqlCatalog? catalog = null, SqlPlanExecutor? executor = null)
     {
         var nodes = new List<DatabasePlanNode>();
         var spillPlan = plan;
@@ -311,7 +311,7 @@ internal sealed partial class SqlPlanner
                             (metrics is null ? "" : $"; candidates={metrics.ActualCandidates(search) ?? 0}"), actual: metrics?.ActualCandidates(select));
                         break;
                     }
-                    Access(select.Table, select.Access, id, actual: metrics?.ActualCandidates(select), where: select.Where, nearest: select as SqlNearestSelectPlan);
+                    Access(select.Table, select.Access, id, actual: metrics?.ActualCandidates(select), where: select.Where, nearest: select as SqlNearestSelectPlan, source: select.Source);
                     break;
                 case SqlJoinPlan join:
                     if (join.Tree is { } root)
@@ -330,7 +330,7 @@ internal sealed partial class SqlPlanner
                                 var treeSeek = treeStep.Access!;
                                 string bounds = string.Join(" AND ", treeSeek.InnerColumns.Select((column, i) =>
                                     $"{column.Name} = {JoinProbeReference(join.Bindings, treeSeek.OuterOrdinals[i])}"));
-                                Add("IndexSeek", next.Parent, Target(join.Bindings[treeSeek.InnerBinding].Source), treeSeek.Index.Name, bounds + PartialProof(treeSeek));
+                                Index("IndexSeek", next.Parent, join.Bindings[treeSeek.InnerBinding].Source, treeSeek.Index, bounds + PartialProof(treeSeek));
                                 continue;
                             }
                             int treeId = nodes.Count;
@@ -385,7 +385,7 @@ internal sealed partial class SqlPlanner
                                 estimated: estimated, actual: metrics?.ActualCandidates(step));
                             if (step.Access is { } seek)
                             {
-                                Add("IndexSeek", stepId, Target(binding.Source), seek.Index.Name, JoinBounds(seek) + PartialProof(seek));
+                                Index("IndexSeek", stepId, binding.Source, seek.Index, JoinBounds(seek) + PartialProof(seek));
                             }
                             else { JoinInput(inner, stepId); }
                         }
@@ -401,17 +401,17 @@ internal sealed partial class SqlPlanner
                             {
                                 var seek = path.Route.Steps[i].Seek;
                                 bool last = i == path.Route.Steps.Count - 1;
-                                Add("KeyListSeek", parentId, Target(join.Bindings[seek.InnerBinding].Source), seek.Index.Name, JoinBounds(seek) +
+                                Index("KeyListSeek", parentId, join.Bindings[seek.InnerBinding].Source, seek.Index, JoinBounds(seek) +
                                     (last ? $"; keys={path.Keys.Count}; estimate_kind=exact_probe; probe_entries={path.Estimate.EntriesExamined}; probe_pages={path.Estimate.PagesVisited}" : ""),
                                     estimated: last ? path.Estimate.Count : null, actual: last ? metrics?.ActualCandidates(join.Bindings[binding]) : null);
                                 parentId = nodes.Count - 1;
                             }
-                            Access(join.Bindings[path.Route.Binding].Source.Table!, path.Route.Start, parentId);
+                            Access(join.Bindings[path.Route.Binding].Source.Table!, path.Route.Start, parentId, source: join.Bindings[path.Route.Binding].Source);
                         }
                         else if (source.Table is { } table && join.Inputs.Count > 0)
                         {
                             Access(table, join.Inputs[binding].Access, parentId, join.InputEstimates?[binding],
-                                metrics?.ActualCandidates(join.Bindings[binding]), join.Where, join.Bindings[binding].Offset);
+                                metrics?.ActualCandidates(join.Bindings[binding]), join.Where, join.Bindings[binding].Offset, source: source);
                         }
                         else { RelationScan(join.Bindings[binding], parentId); }
                     }
@@ -502,7 +502,8 @@ internal sealed partial class SqlPlanner
                 using var analysis = metrics?.EnterRelationAnalysis(derived);
                 Visit(derived.Query, id);
             }
-            else { Add(source.View is not null ? "SystemView" : "TableScan", parent, Target(source)); }
+            else if (source.Table is { } table) { Access(table, SqlScanPath.Instance, parent, source: source); }
+            else { Add("SystemView", parent, Target(source)); }
         }
 
         // Null when the search was not chosen or gave up. The sort then reads through the ordinary path.
@@ -513,10 +514,29 @@ internal sealed partial class SqlPlanner
             => "; NEAREST unused: " + (plan.Path is not { } path ? plan.Reason ?? "the statement sorts all rows"
                 : $"the search gave up after {metrics!.ActualCandidates(path) ?? 0} candidates");
 
-        void Access(SqlCatalogTable table, SqlAccessPath access, int parent, BTreeRangeCount? estimate = null,
-            long? actual = null, SqlBoundExpression? where = null, int offset = 0, SqlNearestSelectPlan? nearest = null)
+        void Index(string name, int parent, SqlRelationSource source, SqlCatalogIndex? index,
+            string detail, long? estimated = null, long? actual = null, SqlCoveredIndexPath? leaf = null)
         {
+            leaf ??= executor?.FindCoveredAccess(source, index is null ? null : new SqlIndexSeekPath(index, SqlKeySet.All), default);
+            if (leaf is not null)
+            {
+                var work = metrics?.Analysis(source.Reads!);
+                name = leaf.FetchHeap || work?.BaseRowsFetched > 0 ? "IndexScanWithHeapFetch" : "IndexOnlyScan";
+                if (metrics is not null)
+                { detail += $"; index_entries_read={work?.IndexEntriesRead ?? 0}; base_rows_fetched={work?.BaseRowsFetched ?? 0}"; }
+                index = leaf.Seek.Index;
+            }
+            Add(name, parent, Target(source), index?.Name, detail, estimated, actual);
+        }
+
+        void Access(SqlCatalogTable table, SqlAccessPath access, int parent, BTreeRangeCount? estimate = null,
+            long? actual = null, SqlBoundExpression? where = null, int offset = 0, SqlNearestSelectPlan? nearest = null,
+            SqlRelationSource source = default)
+        {
+            if (source.Table is null) { source = new(table); }
             var leaf = access as SqlCoveredIndexPath;
+            if (access is SqlIndexSeekPath || access.GetType() == typeof(SqlScanPath))
+            { leaf = executor?.FindCoveredAccess(source, access as SqlIndexSeekPath, default); }
             if (leaf is not null) { access = leaf.Seek; }
             // Join costing may still have the first count for this input.
             // Show the probe used by the final access decision.
@@ -569,13 +589,13 @@ internal sealed partial class SqlPlanner
                 var keys = new List<string>();
                 for (int i = 0; i < outer.Keys.Count; i++) { keys.Add($"{outer.Index.ColumnNames[i]} = {OuterKey(outer.Keys[i])}"); }
                 string alternative = !outer.IsUniqueKey && outer.Fallback is SqlIndexSeekPath constant ? "; alternative=" + constant.Index.Name : "";
-                Add("IndexSeek", parent, Target(table), outer.Index.Name, string.Join(" AND ", keys) + alternative, estimated: outer.IsUniqueKey ? 1 : null, actual: actual);
+                Index("IndexSeek", parent, source, outer.Index, string.Join(" AND ", keys) + alternative, estimated: outer.IsUniqueKey ? 1 : null, actual: actual);
                 return;
             }
             if (access is SqlKeyedRowsPath keyed)
             {
                 var index = (keyed as SqlKeyedIndexPath)?.Seek.Index;
-                Add(index is null ? "KeyedTableScan" : "KeyedIndexSeek", parent, Target(table), index?.Name,
+                Index(index is null ? "KeyedTableScan" : "KeyedIndexSeek", parent, source, index,
                     detail: KeyedRowsDetail(keyed, table, metrics?.Spill?.Kept?.Find(keyed), metrics is not null) +
                     (probe is null ? "" : "; " + probe), actual: actual);
                 return;
@@ -586,15 +606,10 @@ internal sealed partial class SqlPlanner
             if (access is not SqlIndexSeekPath seek) { throw new UnreachableException(); }
             string? proof = seek switch { SqlPartialIndexSeekPath partial => partial.Proof, SqlOrderedIndexPath ordered => ordered.Proof, _ => null };
             string name = seek is SqlOrderedIndexPath ? "OrderedIndexScan" : "IndexSeek";
-            if (leaf is not null)
-            {
-                name = leaf.FetchHeap || metrics?.BaseRowsFetched > 0 ? "IndexScanWithHeapFetch" : "IndexOnlyScan";
-            }
-            Add(name, parent, Target(table), seek.Index.Name,
+            Index(name, parent, source, seek.Index,
                 DescribeKeys(seek) + (seek is SqlOrderedIndexPath order ? "; direction=" + (order.Reverse ? "backward" : "forward") + "; sort_removed=true" : "") +
-                (proof is not null ? "; partial_predicate=" + seek.Index.Predicate + "; implied_by=" + proof : "") + (probe is null ? string.Empty : "; " + probe) +
-                (leaf is not null && metrics is not null ? $"; index_entries_read={metrics.IndexEntriesRead}; base_rows_fetched={metrics.BaseRowsFetched}" : ""),
-                estimated: estimate?.Count ?? (seek.Keys.AllUnique(seek.Index) ? seek.Keys.Count : null), actual: actual);
+                (proof is not null ? "; partial_predicate=" + seek.Index.Predicate + "; implied_by=" + proof : "") + (probe is null ? string.Empty : "; " + probe),
+                estimated: estimate?.Count ?? (seek.Keys.AllUnique(seek.Index) ? seek.Keys.Count : null), actual: actual, leaf: leaf);
         }
 
         static string SpatialCounts(SqlSpatialComparisonCost comparison)

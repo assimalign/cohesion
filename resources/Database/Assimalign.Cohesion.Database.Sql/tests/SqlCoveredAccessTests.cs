@@ -24,10 +24,10 @@ public sealed class SqlCoveredAccessTests
     [InlineData("SELECT extra FROM t WHERE k=1", false)]
     [InlineData("SELECT k FROM t WHERE extra=1", false)]
     [InlineData("SELECT v FROM t ORDER BY extra", false)]
-    [InlineData("SELECT COUNT(*) FROM t", false)]
-    [InlineData("SELECT a.v FROM t a JOIN t b ON a.k=b.k", false)]
-    [InlineData("SELECT k FROM t WHERE k IN (SELECT k FROM t)", false)]
-    [InlineData("SELECT k,ROW_NUMBER() OVER (ORDER BY k) FROM t", false)]
+    [InlineData("SELECT COUNT(*) FROM t", true)]
+    [InlineData("SELECT a.v FROM t a JOIN t b ON a.k=b.k", true)]
+    [InlineData("SELECT k FROM t WHERE k IN (SELECT k FROM t)", true)]
+    [InlineData("SELECT k,ROW_NUMBER() OVER (ORDER BY k) FROM t", true)]
     public async Task ExplainAnalyze_Select_ShouldIdentifyAccessThatOnlyReadsLeaves(string sql, bool expected)
     {
         await using var engine = SqlDatabaseEngine.Create("coverage", new());
@@ -43,9 +43,11 @@ public sealed class SqlCoveredAccessTests
         var metrics = session.LastStatementMetrics!;
         (metrics.BaseRowsFetched == 0).ShouldBe(expected);
         if (!expected) { return; }
-        var detail = (string)analyzed.Single(row => Equals(row[2], "IndexOnlyScan"))[5]!;
-        detail.ShouldContain($"index_entries_read={metrics.IndexEntriesRead}");
-        detail.ShouldContain("base_rows_fetched=0");
+        int inputs = sql.Contains("JOIN", StringComparison.Ordinal) || sql.Contains("IN (SELECT", StringComparison.Ordinal) ? 2 : 1;
+        var details = analyzed.Where(row => Equals(row[2], "IndexOnlyScan")).Select(row => (string)row[5]!).ToArray();
+        details.Length.ShouldBe(inputs);
+        details.Sum(detail => Counter(detail, "index_entries_read")).ShouldBe(metrics.IndexEntriesRead);
+        foreach (var detail in details) { detail.ShouldContain("base_rows_fetched=0"); }
         metrics.IndexEntriesRead.ShouldBeGreaterThan(0);
         var actual = await Rows(session, sql);
         session.ForceHeapForCoveredReads = true;
@@ -55,10 +57,15 @@ public sealed class SqlCoveredAccessTests
         actual.Select(r => string.Join("|", r)).ToArray().ShouldBe(reference.Select(r => string.Join("|", r)).ToArray());
         var mixed = await Rows(session, "EXPLAIN ANALYZE " + sql);
         mixed.Any(row => Equals(row[2], "IndexOnlyScan")).ShouldBeFalse();
-        var heapNode = mixed.Single(row => Equals(row[2], "IndexScanWithHeapFetch"));
-        ((string)heapNode[5]!).ShouldContain($"base_rows_fetched={session.LastStatementMetrics!.BaseRowsFetched}");
+        var heap = mixed.Where(row => Equals(row[2], "IndexScanWithHeapFetch")).ToArray();
+        heap.Length.ShouldBe(inputs);
+        heap.Sum(row => Counter((string)row[5]!, "base_rows_fetched")).ShouldBe(session.LastStatementMetrics!.BaseRowsFetched);
         session.LastStatementMetrics!.BaseRowsFetched.ShouldBeGreaterThan(0);
     }
+
+    private static long Counter(string detail, string name)
+        => long.Parse(detail.Split(name + "=", StringSplitOptions.None)[1].Split(';')[0],
+            System.Globalization.CultureInfo.InvariantCulture);
 
     [Theory(DisplayName = "Cohesion Test [Sql] - A query that an index alone can answer reads the keys of its condition and no row of the table")]
     [InlineData(1000)]

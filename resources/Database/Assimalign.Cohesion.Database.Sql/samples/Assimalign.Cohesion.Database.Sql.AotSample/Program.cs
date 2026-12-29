@@ -751,7 +751,7 @@ internal static class Program
             [[1, "seed", null], [2, "seed", null], [7, "seed", null]]);
         Check("in process: SQL function and domain", await RowsAsync(session, "SELECT sql_increment(n) FROM sql_defined"), [[5]]);
         var explained = await RowsAsync(session, "EXPLAIN SELECT c FROM fixed_codes WHERE c = 'a'");
-        Check("in process: EXPLAIN retains index and shared columns", explained.Any(row => Equals(row[2], "IndexSeek") && row[4] is string && row.Length == 8), true);
+        Check("in process: EXPLAIN retains index and shared columns", explained.Any(row => Equals(row[2], "IndexOnlyScan") && row[4] is string && row.Length == 8), true);
         await RowsAsync(session, "EXPLAIN DELETE FROM default_guard");
         Check("in process: EXPLAIN DELETE has no effects", await RowsAsync(session, "SELECT COUNT(*) FROM default_guard"), [[3L]]);
         var mergePlan = await RowsAsync(session, "EXPLAIN " + mergeBinding);
@@ -928,7 +928,7 @@ internal static class Program
 
         Check("over the wire: CHAR storage, cast, length, concat, LIKE and seek", await RowsAsync(connection, characters, timeout.Token), _characters);
         var explained = await RowsAsync(connection, "EXPLAIN SELECT c FROM fixed_codes WHERE c = 'a'", timeout.Token);
-        Check("over the wire: EXPLAIN uses existing result rows", explained.Any(row => Equals(row[2], "IndexSeek") && row[4] is string && row.Length == 8), true);
+        Check("over the wire: EXPLAIN uses existing result rows", explained.Any(row => Equals(row[2], "IndexOnlyScan") && row[4] is string && row.Length == 8), true);
         var mergePlan = await RowsAsync(connection, "EXPLAIN " + mergeBinding, timeout.Token);
         Check("over the wire: MERGE binding and ordered actions", mergePlan.Any(row => Equals(row[2], "Merge")) &&
             mergePlan.Count(row => Equals(row[2], "MergeAction")) == 3, true);

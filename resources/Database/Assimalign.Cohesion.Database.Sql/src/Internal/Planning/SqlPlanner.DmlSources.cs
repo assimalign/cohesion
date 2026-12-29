@@ -82,7 +82,7 @@ internal sealed partial class SqlPlanner
             for (int i = 0; i < binding.Source.Columns.Count; i++)
             {
                 int ordinal = binding.Offset + i;
-                projections.Add(PassThrough(columns[ordinal].Name, ordinal, columns, evaluator));
+                projections.Add(PassThrough(columns[ordinal].Name, ordinal, columns, evaluator, keepsLargeValue: true));
             }
         }
         var associations = new SqlJoinPlan(bindings, columns, steps, projections, null, [], null, null, false) { Tree = tree };

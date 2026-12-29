@@ -440,6 +440,8 @@ public sealed partial class SqlSortSpillConformanceTests
 
     private static async Task SeedComputedJoin(SqlDatabaseSession session, int probes, int builds)
     {
+        // These handoff and quota cases size the grant for the padded build.
+        session.Database.Catalog.ReadAllColumnsForTest = true;
         var bytes = new byte[768];
         new Random(1850).NextBytes(bytes);
         string payload = Convert.ToBase64String(bytes);

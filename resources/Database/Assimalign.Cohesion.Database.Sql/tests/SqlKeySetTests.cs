@@ -231,7 +231,7 @@ public sealed class SqlKeySetTests
         explanation.ShouldContain(row => Equals(row[5], "id IN (SELECT ...); chosen=when_lists_are_read"));
         await Should.ThrowAsync<DatabaseException>(() => Rows(session, read + "id IN (SELECT 1/0 FROM s)"));
         var actual = await Rows(session, "EXPLAIN ANALYZE " + read + "id IN (SELECT k FROM s)");
-        actual.ShouldContain(row => Equals(row[2], "IndexSeek") && row[5]!.ToString()!.Contains("ranges=2"));
+        actual.ShouldContain(row => Equals(row[2], "IndexOnlyScan") && row[5]!.ToString()!.Contains("ranges=2"));
         await Execute(session, "CREATE VIEW listed AS SELECT id FROM t WHERE id IN (SELECT k FROM s)");
         var listed = await Rows(session, "SELECT id FROM listed");
         listed.Select(row => (int)row[0]!).Order().ToArray().ShouldBe([2, 4]);

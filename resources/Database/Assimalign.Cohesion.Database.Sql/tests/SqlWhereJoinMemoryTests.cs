@@ -510,6 +510,9 @@ public sealed class SqlWhereJoinMemoryTests
     private static async Task<SqlDatabaseSession> SeedAsync(SqlDatabaseEngine engine)
     {
         var database = await engine.CreateDatabaseAsync("db");
+        // The restart, spill and refusal cases below size their grants for all three
+        // cells, including the 500-character body. Exercise both widths explicitly.
+        database.Catalog.ReadAllColumnsForTest = true;
         var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE note (id INT PRIMARY KEY, k INT, body VARCHAR(600))");
         await session.ExecuteAsync("CREATE TABLE mark (id INT PRIMARY KEY, k INT, v INT)");
@@ -525,6 +528,20 @@ public sealed class SqlWhereJoinMemoryTests
         await session.ExecuteAsync("INSERT INTO big SELECT n, MOD(n * 7, 1200) + 1, MOD(n, 25) FROM GENERATE_SERIES(1, 1200) AS s(n)");
         return session;
     }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Narrow inputs use covered keys and fitting hashes")]
+    [InlineData(15000, "SELECT COUNT(*), SUM(b.id) FROM note a, note b WHERE b.id = a.id AND b.id > 13",
+        "b by key, a by key", "57,2394")]
+    [InlineData(45000, "SELECT COUNT(*), SUM(kind.id) FROM mark a, kind, mark c WHERE kind.id = a.k AND c.v = kind.v",
+        "c scan, kind hash, a hash", "274,2852")]
+    [InlineData(60000, "SELECT COUNT(*), SUM(note.id) FROM note, mark b, mark c WHERE c.k = note.id AND b.k = note.id",
+        "b scan, note hash, c hash", "336,9930")]
+    public Task Execute_NarrowInputs_ShouldFitInHalfTheGrant(int memory, string sql, string plan, string expected)
+        => RunAsync(memory, false, async session =>
+        {
+            session.Database.Catalog.ReadAllColumnsForTest = false;
+            (await JoinPlan.RunAsync(session, sql), await RowsAsync(session, sql)).ShouldBe((plan, expected), sql);
+        });
 
     private static async Task<string> RowsAsync(SqlDatabaseSession session, string sql)
     {

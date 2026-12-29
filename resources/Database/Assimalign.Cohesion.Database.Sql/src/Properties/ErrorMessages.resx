@@ -1198,4 +1198,5 @@
   <data name="UserDeclared" xml:space="preserve"><value>The program declares user '{0}'. Change its declaration in the program.</value></data>
   <data name="UserWithoutPassword" xml:space="preserve"><value>User '{0}' signs in through an external provider and cannot have a password.</value></data>
   <data name="UserScript" xml:space="preserve"><value>A declared script cannot create, alter or drop a user.</value></data>
+  <data name="ReadColumnsClosed" xml:space="preserve"><value>A column was bound after its reader opened.</value></data>
 </root>

@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [global::System.Diagnostics.DebuggerDisplay("SqlSelectPlan")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlSelectPlan.DebugView))]
 internal record SqlSelectPlan(
-    SqlCatalogTable Table,
+    SqlRelationSource Source,
     IReadOnlyList<SqlProjection> Projections,
     SqlBoundExpression? Where,
     IReadOnlyList<SqlBoundOrdering> OrderBy,
@@ -17,6 +17,7 @@ internal record SqlSelectPlan(
     SqlAccessPath Access,
     IReadOnlyDictionary<SqlExpression, int>? OrderByProjections = null) : SqlRelationPlan
 {
+    internal SqlCatalogTable Table => Source.Table!;
     internal override IReadOnlyList<SqlProjection> OutputProjections => Projections;
     internal override IReadOnlyList<SqlCatalogColumn> OutputColumns => Table.Columns;
 

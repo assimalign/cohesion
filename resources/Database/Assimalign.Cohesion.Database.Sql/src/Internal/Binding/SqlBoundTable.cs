@@ -22,6 +22,21 @@ internal sealed class SqlBoundTable
     private readonly (IReadOnlyList<string> Columns, SqlBoundConstraintKey Key)[]? _foreignKeys;
     private ConditionalWeakTable<IReadOnlyList<string>, SqlBoundConstraintKey>? _keys;
     private readonly object _keySync = new();
+    private ConditionalWeakTable<SqlCatalogIndex, SqlIndexColumns>? _indexes;
+
+    internal SqlIndexColumns GetIndex(SqlCatalogIndex index)
+    {
+        var indexes = Volatile.Read(ref _indexes);
+        if (indexes is not null && indexes.TryGetValue(index, out var cached)) { return cached; }
+        lock (_keySync)
+        {
+            indexes = _indexes ??= new();
+            if (indexes.TryGetValue(index, out cached)) { return cached; }
+            var columns = new SqlIndexColumns(this, index, _defaultCollation);
+            indexes.Add(index, columns);
+            return columns;
+        }
+    }
     private int _keyBindCount;
 
     // The bound domain of each column by ordinal, null where the column has none; null when no column has one.

@@ -47,6 +47,8 @@ public sealed partial class SqlSortSpillConformanceTests
         {
             await using var engine = await Create("column-keys-" + grant, grant);
             await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+            // Both grants exercise the full payload on each side of the hash.
+            session.Database.Catalog.ReadAllColumnsForTest = true;
             await session.ExecuteAsync($"CREATE TABLE a(id INT,k {leftType},payload TEXT)");
             await session.ExecuteAsync($"CREATE TABLE b(id INT,n {rightType},payload TEXT)");
             for (int first = 0; first < 600; first += 100)
@@ -99,6 +101,7 @@ public sealed partial class SqlSortSpillConformanceTests
         const int count = 160;
         foreach (var session in new[] { a, b })
         {
+            session.Database.Catalog.ReadAllColumnsForTest = true;
             await SeedSide(session, "a", leftType, leftKey);
             await SeedSide(session, "b", rightType, rightKey);
         }

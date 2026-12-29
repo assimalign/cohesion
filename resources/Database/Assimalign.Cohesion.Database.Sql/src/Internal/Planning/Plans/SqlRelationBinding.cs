@@ -14,11 +14,13 @@ internal sealed record SqlRelationBinding(SqlRelationSource Source, SqlRelationR
     internal bool IsNullExtended { get; set; }
     internal bool TracksPresence { get; init; }
     internal int FrameWidth => Source.Columns.Count + (IsTarget ? SqlRecordLocation.FrameCells : TracksPresence ? 1 : 0);
+    internal int ReadWidth => Source.Reads is { } reads ? reads.Count + FrameWidth - Source.Columns.Count : FrameWidth;
+    internal int EstimatedRowBytes => 24 + 8 * FrameWidth + 32 * ReadWidth;
     // The location of a target's record is there, or the mark of a source that is present.
     internal int HiddenOrdinal => Offset + Source.Columns.Count;
 
     // USING hides only unqualified right columns, never their qualified references.
-    internal HashSet<int> HiddenColumns { get; } = [];
+    internal HashSet<int>? HiddenColumns { get; set; }
 
     /// <summary>Merged USING expressions keyed by their preserved physical column ordinal.</summary>
     internal Dictionary<int, SqlUsingColumn>? UsingColumns { get; set; }

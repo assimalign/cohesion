@@ -2,7 +2,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSetInnerSpillTests
 {
-    // Exact unspilled charges from the independently built batch base.
+    // Unspilled charges with the projected input cells retained.
     private static (long Grant, long Peak) BaseFittingMemory(int shape) => shape switch
     {
         0 => (1048576, 690048),
@@ -14,17 +14,17 @@ public sealed partial class SqlSetInnerSpillTests
         6 => (1048576, 720896),
         7 => (524288, 524288),
         8 => (2097152, 1228800),
-        9 => (1048576, 590304),
-        10 => (1048576, 589488),
-        11 => (1048576, 590304),
-        12 => (262144, 173024),
-        13 => (262144, 181576),
-        14 => (1048576, 589488),
-        15 => (262144, 189952),
-        16 => (2097152, 1108464),
+        9 => (1048576, 532480),
+        10 => (1048576, 531664),
+        11 => (1048576, 532480),
+        12 => (262144, 115200),
+        13 => (262144, 123752),
+        14 => (1048576, 531664),
+        15 => (262144, 132064),
+        16 => (2097152, 934992),
         17 => (1048576, 557056),
         18 => (524288, 393216),
-        19 => (16777216, 9358752),
+        19 => (16777216, 7506752),
         _ => throw new System.ArgumentOutOfRangeException(nameof(shape)),
     };
 }

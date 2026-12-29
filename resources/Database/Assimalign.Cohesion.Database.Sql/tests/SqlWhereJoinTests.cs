@@ -183,7 +183,7 @@ public sealed class SqlWhereJoinTests
         "t.id AND p.id < 8 ORDER BY p.id", "1,1;2,1;5,1;6,2", 4, "join-seek:PrimaryKey_town_id_0")]
     [InlineData("SELECT p.id, t.id FROM person p, town t WHERE p.town = t.id AND p.id < 6 ORDER BY p.id FOR UPDATE", "1,7;2,14;5,10", 3, "join-seek:PrimaryKey_town_id_0")]
     [InlineData("SELECT COUNT(*) FROM (SELECT p.id FROM person p, town t WHERE p.town = t.id UNION ALL SELECT p.id FROM person " +
-        "p, trip r WHERE r.person = p.id) AS u", "89", 89, "join-hash")]
+        "p, trip r WHERE r.person = p.id) AS u", "89", 89, "join-seek:trip_person")]
     [InlineData("SELECT GROUPING(t.name), COUNT(*) FROM person p, town t WHERE p.town = t.id AND t.id < 4 GROUP BY ROLLUP " +
         "(t.name) ORDER BY 1, 2", "0,1;0,1;1,2", 2, "join-hash")]
     public Task Execute_ConsumerOfTheJoin_ShouldReadTheJoinedRows(string sql, string expected, long pairs, string paths)
@@ -198,8 +198,8 @@ public sealed class SqlWhereJoinTests
     /// <param name="paths">How the last join finds the rows of its tables.</param>
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join: columns of different types compare as the condition says")]
-    [InlineData("SELECT COUNT(*), SUM(p.id * g.id) FROM person p, tag g WHERE g.person = p.id", "21,4470", 21, "join-hash")]
-    [InlineData("SELECT COUNT(*), SUM(p.id * t.id) FROM person p, town t WHERE t.size = p.id", "20,2870", 20, "join-hash")]
+    [InlineData("SELECT COUNT(*), SUM(p.id * g.id) FROM person p, tag g WHERE g.person = p.id", "21,4470", 21, "join-seek:PrimaryKey_person_id_0")]
+    [InlineData("SELECT COUNT(*), SUM(p.id * t.id) FROM person p, town t WHERE t.size = p.id", "20,2870", 20, "join-seek:PrimaryKey_person_id_0")]
     [InlineData("SELECT COUNT(*), SUM(p.id * t.id) FROM person p, town t WHERE p.code = t.code", "69,11016", 69, "join-hash")]
     [InlineData("SELECT COUNT(*), SUM(g.id * h.id) FROM tag g, tag h WHERE g.parts = h.parts", "125,21375", 125, "join-hash")]
     [InlineData("SELECT COUNT(*), SUM(g.id * h.id) FROM tag g, tag h WHERE g.parts = h.parts AND g.notes = h.notes", "25,5525", 25, "join-hash")]

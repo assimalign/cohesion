@@ -17,7 +17,7 @@ internal sealed partial class SqlPlanExecutor
     internal static Func<bool>? PreferGreedyJoinSearchForTest { get; set; }
 
     private SqlJoinPlan? SearchJoinOrder(SqlJoinPlan plan,
-        Func<SqlCatalogTable, SqlAccessPath, SqlAccessPath> choose,
+        Func<SqlRelationSource, SqlAccessPath, SqlAccessPath> choose,
         Func<SqlCatalogTable, SqlIndexSeekPath?, BTreeRangeCount?> probe,
         Func<SqlJoinInput[], BTreeRangeCount?[], SqlJoinPlan> costBound, CancellationToken cancellationToken)
     {
@@ -64,7 +64,7 @@ internal sealed partial class SqlPlanExecutor
             return SearchLargeJoinOrder(plan, largeTerms, choose, probe, costBound, cancellationToken);
         }
         var inputs = plan.Inputs.MapToArray((input, i) =>
-            input with { Access = choose(plan.Bindings[i].Source.Table!, input.Access) });
+            input with { Access = choose(plan.Bindings[i].Source, input.Access) });
         var boundInputs = inputs.CopyToArray();
         var estimates = new BTreeRangeCount?[plan.Bindings.Count];
         var baseRows = new double[count];
@@ -167,7 +167,7 @@ internal sealed partial class SqlPlanExecutor
             if (leftMask == 0)
             {
                 int binding = BitOperations.TrailingZeroCount(mask);
-                int width = plan.Bindings[binding].FrameWidth;
+                int width = plan.Bindings[binding].ReadWidth;
                 double output = rows[mask] * (24 + 8 * plan.Columns.Count + 32 * width);
                 return new(output, output, width, true, false, 0);
             }
@@ -185,7 +185,7 @@ internal sealed partial class SqlPlanExecutor
             if (flat)
             {
                 int inner = BitOperations.TrailingZeroCount(rightMask);
-                int width = 24 + 40 * plan.Bindings[inner].FrameWidth;
+                int width = plan.Bindings[inner].EstimatedRowBytes;
                 flatBytes += join.Hash is not null ? JoinBuildBytes(baseRows[inner], width) :
                     join.Access is null ? JoinBufferBytes(baseRows[inner], width) : 0;
             }
@@ -351,7 +351,7 @@ internal sealed partial class SqlPlanExecutor
             var step = plan.Steps[i];
             int binding = bound && i == 0 && plan.FirstBinding == 1 ? 0 : step.Binding;
             double rows = AccessRows(plan.Inputs[binding].Access, plan.InputEstimates?[binding]);
-            int width = 24 + 40 * plan.Bindings[binding].FrameWidth;
+            int width = plan.Bindings[binding].EstimatedRowBytes;
             retained += step.Hash is not null ? JoinBuildBytes(rows, width) : step.Access is null ? JoinBufferBytes(rows, width) : 0;
         }
         return retained;

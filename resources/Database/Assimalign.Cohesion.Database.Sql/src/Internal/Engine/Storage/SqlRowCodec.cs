@@ -57,7 +57,7 @@ internal static class SqlRowCodec
     /// The SQL record-space version stored in the catalog. It covers the catalog tuples,
     /// row layouts and physical index registrations, including posting methods and spatial bounds.
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 54;
+    internal const int RecordSpaceFormatVersion = 55;
 
     // What a row that moves values is brought down to, so that four of them share a page
     // (PostgreSQL's TOAST_TUPLE_TARGET, src/include/access/heaptoast.h:34-50).
@@ -265,11 +265,11 @@ internal static class SqlRowCodec
     /// <summary>Attaches the physical location to a confirmed row that fails to decode.</summary>
     internal static object?[] DecodeStored(ReadOnlySpan<byte> record, PageId pageId, int slotIndex,
         SqlCatalogTable table, out TransactionSequence writer, out TransactionSequence deleter, out int storedColumnCount,
-        SqlPlanExecutor? executor = null, bool target = false)
+        SqlPlanExecutor? executor = null, bool target = false, SqlReadColumns? reads = null)
     {
         try
         {
-            return Decode(record, table, out writer, out deleter, out storedColumnCount, executor, target);
+            return Decode(record, table, out writer, out deleter, out storedColumnCount, executor, target, reads);
         }
         catch (DatabaseTypeException defect)
         {
@@ -279,11 +279,10 @@ internal static class SqlRowCodec
     }
 
     /// <summary>
-    /// Decodes a stamped record of a table through one of the table's definitions. Every
-    /// physical component up to the definition's <see cref="SqlCatalogTable.PhysicalColumnCount"/>
-    /// that the record stores is walked; a component at a dropped ordinal is skipped without
-    /// being materialized, and components past the definition's physical columns (written under
-    /// a later definition) are ignored. Returns how many live columns the record stores, so the
+    /// Decodes a stamped record of a table through one of the table's definitions. The
+    /// reader walks through the last requested live column. Unrequested and dropped
+    /// components before it are skipped. Components past the definition's physical columns (written under
+    /// a later definition) are ignored. Returns how many live columns it walked, so the
     /// caller can resolve absent trailing fields from its bound catalog definition without
     /// confusing them with explicitly stored NULLs: physical ordinals ascend with the live
     /// columns, so the stored columns are always a prefix. Visibility is the caller's decision,
@@ -291,9 +290,9 @@ internal static class SqlRowCodec
     /// </summary>
     /// <remarks>
     /// Every caller reads the record from the table's own page chain, so a record that does not
-    /// decode is damaged, not another object's or reclaimed (#1362), and every defect throws: a
+    /// decode is damaged, not another object's or reclaimed (#1362), and a defect in the part read throws: a
     /// record too short for its stamp header, an object-id prefix that names another object, a
-    /// malformed or truncated component, a live column's component that is neither NULL nor of
+    /// malformed or truncated component, a requested column's component that is neither NULL nor of
     /// the column's storage type, and a value outside its type's range. The caller knows the
     /// record's location and reports it as corrupt. A component of another type cannot be a
     /// version the engine wrote: every value is coerced to its column's type before it is
@@ -303,9 +302,10 @@ internal static class SqlRowCodec
     /// <param name="table">The definition to decode through.</param>
     /// <param name="writer">The record's writer stamp.</param>
     /// <param name="deleter">The record's deleter stamp.</param>
-    /// <param name="storedColumnCount">How many of the definition's live columns the record stores.</param>
+    /// <param name="storedColumnCount">The length of the prefix walked, excluding dropped columns.</param>
     /// <param name="executor">The executor that reads the values stored outside the row when they are used.</param>
     /// <param name="target">Reserve the location and writer cells of a write or lock target.</param>
+    /// <param name="reads">Live cells to materialize, or null for the complete definition.</param>
     /// <returns>
     /// The live columns' values, by position in <see cref="SqlCatalogTable.Columns"/>. A value stored
     /// outside the row is a <see cref="SqlLargeValue"/>, and no page of it was read.
@@ -317,7 +317,7 @@ internal static class SqlRowCodec
         out TransactionSequence writer,
         out TransactionSequence deleter,
         out int storedColumnCount,
-        SqlPlanExecutor? executor = null, bool target = false)
+        SqlPlanExecutor? executor = null, bool target = false, SqlReadColumns? reads = null)
     {
         storedColumnCount = 0;
 
@@ -342,20 +342,22 @@ internal static class SqlRowCodec
 
             var values = new object?[table.Columns.Count + (target ? SqlRecordLocation.FrameCells : 0)];
             var dropped = table.DroppedColumnOrdinals;
-
-            for (int physical = 0, next = 0; physical < table.PhysicalColumnCount && !reader.IsAtEnd; physical++)
+            int end = reads is null || reads.Count == table.Columns.Count ? table.PhysicalColumnCount
+                : reads.End == 0 ? 0 : table.GetPhysicalOrdinal(reads.End - 1) + 1;
+            int nextDrop = dropped.Count == 0 ? end : dropped[0];
+            for (int physical = 0, next = 0; physical < end && !reader.IsAtEnd; physical++)
             {
                 // A record that ends early was written before the columns it lacks were added.
-                if (next < dropped.Count && dropped[next] == physical)
+                if (physical == nextDrop)
                 {
-                    next++;
+                    nextDrop = ++next < dropped.Count ? dropped[next] : end;
                     reader.Skip();
                     continue;
                 }
 
-                var column = table.Columns[storedColumnCount];
-                values[storedColumnCount] = ReadStored(ref reader, table, column, executor);
-                storedColumnCount++;
+                int ordinal = storedColumnCount++;
+                if (reads is not null && !reads.Contains(ordinal)) { reader.Skip(); continue; }
+                values[ordinal] = ReadStored(ref reader, table, table.Columns[ordinal], executor);
             }
 
             return values;

@@ -7,13 +7,13 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ReadOuterSeek(SqlCatalogTable table,
+    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ReadOuterSeek(SqlRelationSource source,
         SqlOuterSeekPath path, SqlSubqueryValues? frame, SqlStatementContext statement, CancellationToken token, bool target = false)
-        => ResolveOuterSeek(table, path, frame, token) switch
+        => ResolveOuterSeek(source.Table!, path, frame, token) switch
         {
             null => [],
-            SqlIndexSeekPath seek when TryResolveSeekTree(table, seek.Index, out var tree) => SeekRows(table, seek, tree, statement, token, target: target),
-            _ => Scan(table, statement, token, target: target),
+            SqlIndexSeekPath seek when TryResolveSeekTree(source.Table!, seek.Index, out var tree) => SeekRows(source, seek, tree, statement, token, target: target),
+            _ => Scan(source, statement, token, target: target),
         };
 
     /// <summary>

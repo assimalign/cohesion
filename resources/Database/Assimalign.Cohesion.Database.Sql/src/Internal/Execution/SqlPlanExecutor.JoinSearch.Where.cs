@@ -30,7 +30,7 @@ internal sealed partial class SqlPlanExecutor
     // table comes first and whether each other one is found by an index, by a hash or by a loop. The join as it is written runs
     // when no other order is cheaper, and also when a hash of the other order does not fit.
     private SqlJoinPlan? SearchWhereOrder(SqlJoinPlan plan,
-        Func<SqlCatalogTable, SqlAccessPath, SqlAccessPath> choose,
+        Func<SqlRelationSource, SqlAccessPath, SqlAccessPath> choose,
         Func<SqlCatalogTable, SqlIndexSeekPath?, BTreeRangeCount?> probe,
         Func<SqlJoinInput[], BTreeRangeCount?[], SqlJoinPlan> costBound, bool canSpill, CancellationToken cancellationToken)
     {
@@ -73,7 +73,7 @@ internal sealed partial class SqlPlanExecutor
         var equalities = new List<SqlBoundBinary>();
         foreach (var (expression, _) in crossing) { if (ColumnEquality(expression) is { } equality) { equalities.Add(equality); } }
 
-        var inputs = plan.Inputs.MapToArray((input, i) => input with { Access = choose(plan.Bindings[i].Source.Table!, input.Access) });
+        var inputs = plan.Inputs.MapToArray((input, i) => input with { Access = choose(plan.Bindings[i].Source, input.Access) });
         var boundInputs = inputs.CopyToArray();
         var estimates = new BTreeRangeCount?[count];
         var filters = new List<SqlBoundExpression>[count];
@@ -304,6 +304,7 @@ internal sealed partial class SqlPlanExecutor
 
         SqlLinearJoinInput Describe(int input)
         {
+            bool Covered(SqlCatalogIndex index) => Cover(plan.Bindings[input].Source, index, cancellationToken, out _) is not null;
             var table = plan.Bindings[input].Source.Table!;
             var definition = _definitions.Get(table, cancellationToken);
             int offset = plan.Bindings[input].Offset;
@@ -316,7 +317,8 @@ internal sealed partial class SqlPlanExecutor
                     counted = definition.GetKey(outerSeek.Index.ColumnNames).Ordinals.AsSpan(0, outerSeek.Keys.Count);
                     foreach (int ordinal in counted) { rows /= Values(offset + ordinal); }
                     rows = outerSeek.IsUniqueKey ? 1 : Math.Clamp(rows, 1, SqlOuterSeekPath.AssumedRows);
-                    cost = SqlLinearJoinSearch.SeekCost + rows * SqlLinearJoinSearch.FetchCost;
+                    cost = SqlLinearJoinSearch.SeekCost + rows * (Covered(outerSeek.Index)
+                        ? SqlLinearJoinSearch.ScanCost : SqlLinearJoinSearch.FetchCost);
                     break;
                 case SqlKeyedRowsPath keyed:
                     if (keyed is SqlKeyedIndexPath indexed)
@@ -330,7 +332,7 @@ internal sealed partial class SqlPlanExecutor
                     break;
                 case SqlIndexSeekPath seek:
                     rows = Unique(seek) ? 1 : estimates[input]?.Count ?? EstimateEntries(table, seek, cancellationToken);
-                    cost = KeyWork(seek, rows);
+                    cost = KeyWork(seek, rows, Covered(seek.Index));
                     counted = Counted(seek);
                     break;
                 default:
@@ -385,9 +387,9 @@ internal sealed partial class SqlPlanExecutor
                     }
                 }
                 candidates[input].Add((index, ordinals, proof));
-                paths.Add(new(given, fetched));
+                paths.Add(new(given, fetched, Covered(index)));
             }
-            return new(cost, rows, isSmall, JoinBuildBytes(rows, 24 + 40 * plan.Bindings[input].FrameWidth), partners[input], [.. paths])
+            return new(cost, rows, isSmall, JoinBuildBytes(rows, plan.Bindings[input].EstimatedRowBytes), partners[input], [.. paths])
             { BuildShare = isRepeated && inputs[input].Access.GetType() == typeof(SqlScanPath) ? repeatedBuild : 1 };
 
             ReadOnlySpan<int> Counted(SqlIndexSeekPath seek) => definition.GetKey(seek.Index.ColumnNames).Ordinals

@@ -556,7 +556,7 @@ public sealed class SqlJoinKeysTests
 
         // Assert
         plan.Skip(1).ShouldBe([
-            "1|0|KeyListSeek|dbo.lines|PrimaryKey_lines_order_id_line_0|order_id = o.id; keys=3; estimate_kind=exact_probe; probe_entries=12; probe_pages=6|9|9",
+            "1|0|IndexOnlyScan|dbo.lines|PrimaryKey_lines_order_id_line_0|order_id = o.id; keys=3; estimate_kind=exact_probe; probe_entries=12; probe_pages=6; index_entries_read=9; base_rows_fetched=0|9|9",
             "2|1|KeyListSeek|dbo.orders|order_customer|customer = c.id|~|~",
             "3|2|IndexSeek|dbo.customers|customer_name|name = 'n7'; estimate_kind=exact_probe; probe_entries=2; probe_pages=1|1|~",
             "4|0|JoinStep|dbo.orders|~|LeftOuter; IndexNestedLoop; estimate_kind=heuristic; hash_budget=no_spill|~|9",

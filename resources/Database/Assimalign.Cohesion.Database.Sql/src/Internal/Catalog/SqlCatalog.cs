@@ -56,6 +56,9 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalog.DebugView))]
 internal sealed partial class SqlCatalog
 {
+    // Per-database differential tests and fixtures that deliberately retain complete rows.
+    internal bool ReadAllColumnsForTest { get; set; }
+
     // Definitions and receipt chunks share the payload available in a single catalog slot.
     private const int maximumPayloadSize = SlottedPage.MaxRecordSize - RecordVersionStamp.HeaderSize;
 

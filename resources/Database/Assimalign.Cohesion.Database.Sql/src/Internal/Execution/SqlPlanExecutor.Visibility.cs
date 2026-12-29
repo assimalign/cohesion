@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 
+using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -49,6 +50,56 @@ internal sealed partial class SqlPlanExecutor
 
             return false;
         });
+    }
+
+    // A rejected prefix has already passed the page sequence check. The iterator
+    // advances past it even if a later slot overlaps a write. Accept only a defective
+    // prefix, so the normal decoder can report corruption at its physical location.
+    private void CountStoredRows(SqlSelectPlan scan, SqlAggregateAccumulator accumulator,
+        SqlStatementContext statement, CancellationToken token)
+    {
+        var table = scan.Table;
+        var metrics = statement.Metrics;
+        var snapshot = statement.Snapshot;
+        var work = metrics.Analysis(scan);
+        scan.Source.Reads!.Close();
+        if (FindCoveredAccess(scan.Source, null, token) is { FetchHeap: false } leaf)
+        {
+            var range = leaf.Tree.CountRange(snapshot, IndexKeyRange.All, int.MaxValue, int.MaxValue, token);
+            if (range.IsComplete)
+            {
+                metrics.AccessPath = $"seek:{leaf.Seek.Index.Name}";
+                metrics.RecordIndexEntry(scan.Source.Reads, range.Count);
+                metrics.RecordsExamined += range.Count;
+                if (work is not null) { work.Candidates += range.Count; }
+                metrics.RecordRowRead(range.Count);
+                SqlCountFunction.AddRow(accumulator, range.Count);
+                _definitions.ObserveSelectRetention?.Invoke("group-input", true, 0);
+                return;
+            }
+        }
+        metrics.AccessPath = "scan";
+        var defaults = _definitions.Get(table, token).MissingValues;
+        using var iterator = _storage.GetUnitIterator(table.ObjectId, SqlRowCodec.VersionPrefixSize, prefix =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (!SqlRowCodec.TryReadStamps(prefix, table.ObjectId, out var writer, out var deleter)) { return true; }
+            metrics.RecordBaseFetch(scan.Source.Reads);
+            metrics.RecordsExamined++;
+            if (work is not null) { work.Candidates++; }
+            if (IsVisibleVersion(writer, deleter, snapshot))
+            {
+                metrics.RecordRowRead();
+                SqlCountFunction.AddRow(accumulator);
+            }
+            return false;
+        });
+        while (iterator.MoveNext())
+        {
+            var unit = iterator.Current;
+            DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, table, defaults, out _, out _, reads: scan.Source.Reads);
+        }
+        _definitions.ObserveSelectRetention?.Invoke("group-input", true, 0);
     }
 
     /// <summary>

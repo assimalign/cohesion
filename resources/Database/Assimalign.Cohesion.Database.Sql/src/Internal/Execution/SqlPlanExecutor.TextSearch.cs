@@ -18,10 +18,10 @@ internal sealed partial class SqlPlanExecutor
     private static bool RequiresTextScan(IndexException error)
         => error.Message.StartsWith("CK06103:", StringComparison.Ordinal) || error.Message.StartsWith("CK06104:", StringComparison.Ordinal);
 
-    private IEnumerable<object?[]>? TryTopPostings(SqlCatalogTable table, SqlFullTextPath path, int count,
+    private IEnumerable<object?[]>? TryTopPostings(SqlRelationSource source, SqlFullTextPath path, int count,
         SqlExpressionEvaluator evaluator, SqlStatementContext statement, CancellationToken token)
     {
-        if (!ResolvePosting(table, path, statement, out var posting)) { return null; }
+        if (!ResolvePosting(source.Table!, path, statement, out var posting)) { return null; }
         if (evaluator.EvaluateSearch(path.Query, []) is not TextQuery query) { return []; }
         long budget = _definitions.StatementMemoryBudget - statement.Metrics.HashMemoryBytes;
         if (budget <= 0) { return null; }
@@ -30,16 +30,16 @@ internal sealed partial class SqlPlanExecutor
             PostingTopKResult result = posting.FindTopK(statement.Snapshot, query, count, int.MaxValue, budget,
                 coverDensity: path.CoverDensity, cancellationToken: token);
             if (result.StoppedAtBound) { return null; }
-            return RowValues(FetchPostings(table, result.Matches.MapToArray(hit => hit.EntryReference), statement, token));
+            return RowValues(FetchPostings(source, result.Matches.MapToArray(hit => hit.EntryReference), statement, token));
         }
         catch (IndexException error) when (RequiresTextScan(error)) { return null; }
     }
 
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> SearchRows(
-        SqlCatalogTable table, SqlFullTextPath path, SqlStatementContext statement, CancellationToken token, bool target = false)
+        SqlRelationSource source, SqlFullTextPath path, SqlStatementContext statement, CancellationToken token, bool target = false)
     {
         long budget = _definitions.StatementMemoryBudget - statement.Metrics.HashMemoryBytes;
-        if (budget > 0 && ResolvePosting(table, path, statement, out var posting))
+        if (budget > 0 && ResolvePosting(source.Table!, path, statement, out var posting))
         {
             var evaluator = ExecutionEvaluator(_subqueryValues, token);
             if (evaluator.EvaluateSearch(path.Query, []) is not TextQuery query) { return []; }
@@ -47,12 +47,12 @@ internal sealed partial class SqlPlanExecutor
             {
                 var scan = posting.OpenScan(statement.Snapshot, query, int.MaxValue, budget, cancellationToken: token);
                 statement.Metrics.AccessPath = "fulltext:" + path.Index.Name;
-                return FetchPostings(table, References(scan, path.Column, token), statement, token, target);
+                return FetchPostings(source, References(scan, path.Column, token), statement, token, target);
             }
             catch (IndexException error) when (RequiresTextScan(error)) { }
         }
         statement.Metrics.AccessPath = "scan";
-        return Scan(table, statement, token, target: target);
+        return Scan(source, statement, token, target: target);
     }
 
     private static IEnumerable<ulong> References(PostingQueryScan scan, int column, CancellationToken token)
@@ -72,26 +72,28 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> FetchPostings(
-        SqlCatalogTable table, IEnumerable<ulong> references, SqlStatementContext statement, CancellationToken token, bool target = false)
+        SqlRelationSource source, IEnumerable<ulong> references, SqlStatementContext statement, CancellationToken token, bool target = false)
     {
-        var defaults = _definitions.Get(table, token).MissingValues;
+        var defaults = _definitions.Get(source.Table!, token).MissingValues;
         foreach (ulong reference in references)
         {
             token.ThrowIfCancellationRequested();
-            if (FetchPosting(table, reference, defaults, statement, target) is { } values)
+            if (FetchPosting(source, reference, defaults, statement, target) is { } values)
             { yield return (SqlRecordLocation.Unpack(reference), values); }
         }
     }
 
     // Null when the statement does not see the version.
-    private object?[]? FetchPosting(SqlCatalogTable table, ulong reference,
+    private object?[]? FetchPosting(SqlRelationSource source, ulong reference,
         IReadOnlyList<SqlBoundExpression?> defaults, SqlStatementContext statement, bool target = false)
     {
+        var table = source.Table!;
+        source.Reads?.Close();
         statement.Metrics.RecordsExamined++;
-        statement.Metrics.RecordIndexEntry();
-        statement.Metrics.RecordBaseFetch();
+        statement.Metrics.RecordIndexEntry(source.Reads);
+        statement.Metrics.RecordBaseFetch(source.Reads);
         var (page, slot) = SqlRecordLocation.Unpack(reference);
         if (!_storage.TryReadRecord(page, slot, table.ObjectId, out var record)) { return null; }
-        return MustDecode(record.Span, table, statement.Snapshot) ? DecodeRow(record, page, slot, table, defaults, out _, out _, target) : null;
+        return MustDecode(record.Span, table, statement.Snapshot) ? DecodeRow(record, page, slot, table, defaults, out _, out _, target, source.Reads) : null;
     }
 }

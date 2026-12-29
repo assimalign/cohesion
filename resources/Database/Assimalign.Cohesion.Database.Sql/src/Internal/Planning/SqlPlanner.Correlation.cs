@@ -16,12 +16,14 @@ internal sealed partial class SqlPlanner
         _queryScopes ??= new();
         IReadOnlyList<SqlCatalogColumn> columns;
         IReadOnlyList<SqlRelationBinding>? bindings = null;
+        SqlReadColumns? reads = null;
         SqlRelationReference? reference;
         if (select is not null && select.From.Count > 0)
         {
             reference = select.From[0].Table;
             var source = ResolveRelation(reference, select);
             columns = source.Columns;
+            reads = source.Reads;
             if (select.From.Count > 1 || select.From[0].Joins.Count > 0 || source.Derived is not null || select.From[0].Table is SqlJoinedTableReference)
             {
                 bindings = BindJoin(select, source, out columns, out _, out _, out _, metadataOnly: true);
@@ -38,7 +40,7 @@ internal sealed partial class SqlPlanner
             columns = ResolveTable(dml).Columns;
         }
         var local = new SqlExpressionEvaluator(columns, _parameters, bindings, defaultCollation: _catalog.DefaultCollation,
-            subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants, relation: reference);
+            subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants, relation: reference, reads: reads);
         return new SqlCorrelationScope(NextCorrelationScope(), local, OuterScope) { Bindings = bindings };
     }
 

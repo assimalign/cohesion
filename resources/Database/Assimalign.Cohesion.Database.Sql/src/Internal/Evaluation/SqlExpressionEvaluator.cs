@@ -52,10 +52,10 @@ internal sealed partial class SqlExpressionEvaluator
     private readonly IReadOnlyList<SqlCatalogColumn> _columns;
     private readonly SqlBindingContext _bindingContext;
     private readonly IReadOnlyDictionary<string, object?>? _parameters;
-    // Either the original single-relation reference or the join bindings. Reuse one
-    // reference slot so ordinary queries allocate neither a wrapper nor a larger evaluator.
+    // A single source carries its reference in the read set. A join has one set per binding.
     private readonly object? _relations;
-    internal SqlRelationReference? Relation => _relations as SqlRelationReference;
+    internal SqlRelationReference? Relation => Reads?.Reference ?? _relations as SqlRelationReference;
+    internal SqlReadColumns? Reads => _relations as SqlReadColumns;
     internal IReadOnlyList<SqlRelationBinding>? RelationBindings => _relations as IReadOnlyList<SqlRelationBinding>;
     internal IReadOnlyList<SqlCatalogColumn> Columns => _columns;
     private readonly IReadOnlyDictionary<SqlExpression, int>? _valueOrdinals;
@@ -117,12 +117,12 @@ internal sealed partial class SqlExpressionEvaluator
         SqlRelationReference? relation = null,
         SqlCorrelationScope? outerScope = null,
         HashSet<int>? outerDependencies = null,
-        bool foldConstants = true)
+        bool foldConstants = true, SqlReadColumns? reads = null)
     {
         _columns = columns;
         _bindingContext = bindingContext;
         _parameters = parameters;
-        _relations = (object?)bindings ?? relation;
+        _relations = (object?)bindings ?? (object?)reads ?? relation;
         _valueOrdinals = valueOrdinals;
         _defaultCollation = defaultCollation ?? Collation.Binary;
         _projectionSources = projectionSources;
@@ -216,7 +216,7 @@ internal sealed partial class SqlExpressionEvaluator
         }
         return new SqlExpressionEvaluator(_columns, _parameters, _relations as IReadOnlyList<SqlRelationBinding>, ordinals,
             _defaultCollation, sources, _subquerySlots, _subqueryValues, _functions, _cancellationToken, _typing?.SlotScope, _bindingContext,
-            relation: _relations as SqlRelationReference, outerScope: _typing?.OuterScope,
+            relation: Relation, reads: Reads, outerScope: _typing?.OuterScope,
             outerDependencies: _typing?.OuterDependencies, foldConstants: _foldConstants);
     }
 
@@ -440,13 +440,13 @@ internal sealed partial class SqlExpressionEvaluator
         return expression is SqlColumnReferenceExpression || SqlPlanner.AnyChild(expression, ReferencesTableColumn);
     }
 
-    internal int ResolveColumn(SqlColumnReferenceExpression column)
+    internal int ResolveColumn(SqlColumnReferenceExpression column, bool comparison = false)
     {
         try { return ResolveLocalColumn(column); }
         catch (SqlPlanningException exception) when (exception.UnresolvedColumn is not null &&
             !exception.HasLocalQualifier && _typing?.OuterScope is not null)
         {
-            var reference = _typing.OuterScope.Resolve(column);
+            var reference = _typing.OuterScope.Resolve(column, comparison);
             _typing.OuterDependencies?.Add(reference.Scope);
             var references = _typing.OuterReferences ??= [];
             references.Add(reference);
@@ -460,8 +460,9 @@ internal sealed partial class SqlExpressionEvaluator
         {
             int resolved = -1;
             bool localQualifier = false;
-            foreach (var binding in bindings)
+            for (int position = 0; position < bindings.Count; position++)
             {
+                var binding = bindings[position];
                 if (!MatchesQualifier(binding, column))
                 {
                     continue;
@@ -470,7 +471,7 @@ internal sealed partial class SqlExpressionEvaluator
 
                 for (int i = 0; i < binding.Source.Columns.Count; i++)
                 {
-                    if (column.TableAlias is null && binding.HiddenColumns.Contains(i) ||
+                    if (column.TableAlias is null && binding.HiddenColumns?.Contains(i) == true ||
                         !string.Equals(binding.Source.Columns[i].Name, column.ColumnName, StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
@@ -488,7 +489,7 @@ internal sealed partial class SqlExpressionEvaluator
             return resolved >= 0 ? resolved : throw UnknownColumn(column, localQualifier);
         }
 
-        if (_relations is SqlRelationReference reference && !MatchesQualifier(reference, column))
+        if (Relation is { } reference && !MatchesQualifier(reference, column))
         {
             throw UnknownColumn(column);
         }
@@ -501,7 +502,7 @@ internal sealed partial class SqlExpressionEvaluator
             }
         }
 
-        throw UnknownColumn(column, column.TableAlias is not null && _relations is SqlRelationReference);
+        throw UnknownColumn(column, column.TableAlias is not null && Relation is not null);
     }
 
     /// <summary>Expands a local relation's own columns, including columns hidden by USING.</summary>
@@ -523,7 +524,7 @@ internal sealed partial class SqlExpressionEvaluator
                     ErrorMessages.ResolveLocalColumnSqlPlanning, star.TableName + ".*"), star.Location);
             }
         }
-        else if (_relations is SqlRelationReference reference && MatchesQualifier(reference, star.TableName, star.SchemaName))
+        else if (Relation is { } reference && MatchesQualifier(reference, star.TableName, star.SchemaName))
         {
             return SqlListExtensions.Ordinals(0, _columns.Count);
         }
@@ -551,7 +552,7 @@ internal sealed partial class SqlExpressionEvaluator
     /// <summary>Gets unqualified USING metadata while qualified names retain their physical types.</summary>
     internal SqlCatalogColumn ColumnMetadata(SqlColumnReferenceExpression column)
     {
-        int ordinal = ResolveColumn(column);
+        int ordinal = ResolveColumn(column, comparison: true);
         if (ordinal < 0) { return OuterReference(ordinal).Column; }
         return column.TableAlias is null && column.SchemaName is null && MergedColumn(ordinal) is { } merged
             ? merged.Column : _columns[ordinal];
@@ -562,8 +563,9 @@ internal sealed partial class SqlExpressionEvaluator
     {
         if (_relations is IReadOnlyList<SqlRelationBinding> bindings)
         {
-            foreach (var binding in bindings)
+            for (int position = 0; position < bindings.Count; position++)
             {
+                var binding = bindings[position];
                 if (binding.UsingColumns is { } merged && merged.TryGetValue(ordinal, out var column)) { return column; }
             }
         }
@@ -586,7 +588,7 @@ internal sealed partial class SqlExpressionEvaluator
 
     private SqlOuterReference OuterReference(int ordinal) => _typing!.OuterReferences![-ordinal - 1];
 
-    internal bool IsOuterColumn(SqlColumnReferenceExpression column) => ResolveColumn(column) < 0;
+    internal bool IsOuterColumn(SqlColumnReferenceExpression column) => ResolveColumn(column, comparison: true) < 0;
 
     internal SqlExpressionEvaluator ForRelations(IReadOnlyList<SqlRelationBinding> bindings)
         => new(_columns, _parameters, bindings, defaultCollation: _defaultCollation,
@@ -773,7 +775,7 @@ internal sealed partial class SqlExpressionEvaluator
 
         SqlCollationCandidate Resolve()
         {
-            int ordinal = ResolveColumn(column);
+            int ordinal = ResolveColumn(column, comparison: true);
             if (ordinal >= 0 && column.TableAlias is null && column.SchemaName is null && MergedColumn(ordinal) is { } merged)
             {
                 return ColumnCollation(merged.Column, column.Location);

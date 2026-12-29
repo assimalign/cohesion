@@ -346,6 +346,8 @@ public sealed partial class SqlSortSpillConformanceTests
     }
     private static async Task SeedHashJoin(SqlDatabaseSession session, int count = 2500)
     {
+        // Handoff, quota and damage checks depend on both 512-character payloads.
+        session.Database.Catalog.ReadAllColumnsForTest = true;
         await session.ExecuteAsync("CREATE TABLE jl(id INT,payload TEXT)");
         await session.ExecuteAsync("CREATE TABLE jr(id INT,payload TEXT)");
         string payload = new('x', 512);

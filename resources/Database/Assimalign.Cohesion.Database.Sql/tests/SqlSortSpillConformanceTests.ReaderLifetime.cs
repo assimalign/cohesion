@@ -254,6 +254,8 @@ public sealed partial class SqlSortSpillConformanceTests
         const long grant = 1048576, constant = 524288;
         await using var engine = await Create("live-stage", grant);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        // Exercise the staged spool with the enlarged note in its input.
+        session.Database.Catalog.ReadAllColumnsForTest = shape == 0;
         await Seed(session);
         if (shape == 0) { await session.ExecuteAsync("UPDATE t SET note=@note", new Dictionary<string, object?> { ["note"] = new string('x',1000) }); }
         string sql = shape switch

@@ -80,8 +80,16 @@ internal sealed class SqlStatementMetrics
     internal void MeasureSelectReads() => _measureSelectReads = true;
     internal long IndexEntriesRead => _measureSelectReads ? _indexEntriesOrConstraintVisits : 0;
     internal long BaseRowsFetched => _measureSelectReads ? _baseFetchesOrConstraintProbes : 0;
-    internal void RecordIndexEntry() { if (_measureSelectReads) { _indexEntriesOrConstraintVisits++; } }
-    internal void RecordBaseFetch() { if (_measureSelectReads) { _baseFetchesOrConstraintProbes++; } }
+    internal void RecordIndexEntry(SqlReadColumns? reads = null, long count = 1)
+    {
+        if (_measureSelectReads) { _indexEntriesOrConstraintVisits += count; }
+        if (IsAnalyzing && reads is not null) { Analysis(reads)!.IndexEntriesRead += count; }
+    }
+    internal void RecordBaseFetch(SqlReadColumns? reads = null)
+    {
+        if (_measureSelectReads) { _baseFetchesOrConstraintProbes++; }
+        if (IsAnalyzing && reads is not null) { Analysis(reads)!.BaseRowsFetched++; }
+    }
 
     /// <summary>Candidate rows visited while building self-reference key sets.</summary>
     internal long SelfReferenceCandidateVisits
@@ -195,9 +203,9 @@ internal sealed class SqlStatementMetrics
     /// </summary>
     internal long RowReads => (_accessPath as JoinedDmlWork)?.RowReads ?? 0;
 
-    internal void RecordRowRead()
+    internal void RecordRowRead(long count = 1)
     {
-        if (_accessPath is JoinedDmlWork work) { work.RowReads++; }
+        if (_accessPath is JoinedDmlWork work) { work.RowReads += count; }
     }
 
     /// <summary>Row reads while collecting target/source associations, before validation and apply.</summary>

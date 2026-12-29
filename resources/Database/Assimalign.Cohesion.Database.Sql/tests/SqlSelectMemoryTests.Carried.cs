@@ -22,7 +22,7 @@ public sealed partial class SqlSelectMemoryTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - SELECT memory: live plain caches can fill a window grant first (#1776)")]
-    [InlineData("SELECT (SELECT COUNT(*) FROM t),COUNT(*) OVER() FROM u", 4200L, 3712L)]
+    [InlineData("SELECT (SELECT COUNT(*) FROM t),COUNT(u.k) OVER() FROM u", 4200L, 3712L)]
     [InlineData("WITH c AS (SELECT k FROM t) SELECT k,COUNT(*) OVER() FROM c", 4603L, 4580L)]
     public async Task ExecuteAsync_WindowCacheOverlap_ShouldUsePlainRefusal(string sql, long budget, long expectedPeak)
     {

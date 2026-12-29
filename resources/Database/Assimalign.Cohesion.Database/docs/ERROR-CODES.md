@@ -331,7 +331,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS03083 | Type change of a column read by a partial-index predicate (0A000) |
 | CS03084 | Inconsistent index predicate text/dependency metadata (42P17) |
 | CS03085 | Invalid per-column index key orders or directed primary-key metadata (42P17) |
-| CS03086 | An INCLUDE list repeats a key or included column, or the index exceeds 32 key and included columns together. The repetition rule also applies to a key whose collation or encoding loses its original representation. |
+| CS03086 | An INCLUDE list repeats a key or included column, or the index exceeds 32 key and included columns together. An INCLUDE index stores the originals of lossy keys automatically. |
 | CS03087 | Invalid generation expression, including a subquery, aggregate or non-immutable array expression, or incompatible ALTER of a generated column. |
 | CS03088 | An explicit write targets a generated column. Use DEFAULT or omit the target. |
 | CS03089 | DROP EXPRESSION targets an ordinary column without IF EXISTS. |
@@ -391,7 +391,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05017 | Execution/budgets |
 | CS05032 | Execution/budgets |
 | CS05036 | Repeated target modification by ON CONFLICT or MERGE |
-| CS05042 | An execution limit is exceeded, including an 8,076-byte catalog definition limit or a 1,024-byte encoded index payload limit per row version (54000) |
+| CS05042 | An execution limit is exceeded, including an 8,076-byte catalog definition limit or a 1,024-byte limit on the encoded named INCLUDE values per row version (54000) |
 | CS05043 | Execution/budgets |
 | CS05045 | Execution/budgets |
 | CS05057 | Execution/budgets, including an aggregate in a CHECK |
@@ -443,7 +443,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05112 | A planar index requires an explicitly declared geometry SRID (42804) |
 | CS05113 | Missing required geometry extent or extent specified for geography (22023) |
 | CS05114 | Estimated SQL parse memory exceeds the configured byte limit |
-| CS06041 | Storage or index operation failure, including denied access and storage going offline during creation. Also reports a database record-space marker other than the supported format 54, checked before any file write |
+| CS06041 | Storage or index operation failure, including denied access and storage going offline during creation. Also reports a database record-space marker other than the supported format 55, checked before any file write |
 | CS06058 | Storage/durability |
 
 [The SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md) lists the SQLSTATE for each condition.

@@ -190,6 +190,8 @@ public sealed partial class SqlSortSpillConformanceTests
         {
             await using var engine = await Create("fix-linear-" + count, 262144);
             await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+            // Keep the wide input that drives these probes to disk.
+            session.Database.Catalog.ReadAllColumnsForTest = true;
             await session.ExecuteAsync("CREATE TABLE jl(id INT,payload TEXT)");
             await session.ExecuteAsync("CREATE TABLE jr(id INT,payload TEXT)");
             int[] keys = Enumerable.Range(0, count).ToArray(); new Random(178906).Shuffle(keys);
@@ -253,6 +255,7 @@ public sealed partial class SqlSortSpillConformanceTests
         {
             foreach (string table in new[] { "jl", "jr" })
             {
+                session.Database.Catalog.ReadAllColumnsForTest = true;
                 await session.ExecuteAsync($"CREATE TABLE {table}(id INT,payload TEXT,original_id INT)");
                 await session.ExecuteAsync($"INSERT INTO {table} VALUES" + string.Join(',', Enumerable.Range(0, 24)
                     .Select(i => $"(1,'{new string('x', 5800)}',{i})")));
@@ -300,6 +303,7 @@ public sealed partial class SqlSortSpillConformanceTests
         {
             foreach (string table in new[] { "jl", "jr" })
             {
+                session.Database.Catalog.ReadAllColumnsForTest = true;
                 await session.ExecuteAsync($"CREATE TABLE {table}(id INT,payload TEXT,original_id INT)");
                 for (int start = 0; start < 1200; start += 100)
                 {
@@ -433,6 +437,8 @@ public sealed partial class SqlSortSpillConformanceTests
 
     private static async Task SeedJoinFix(SqlDatabaseSession session, int count)
     {
+        // The spill policy under test budgets for the padded columns.
+        session.Database.Catalog.ReadAllColumnsForTest = true;
         await session.ExecuteAsync("CREATE TABLE jl(id INT,payload TEXT)");
         await session.ExecuteAsync("CREATE TABLE jr(id INT,payload TEXT)");
         string payload = new('x', 512);

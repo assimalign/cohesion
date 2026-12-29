@@ -83,8 +83,8 @@ public sealed partial class SqlSequenceSessionTests
     [InlineData(8192L, false)]
     public async Task Execute_DeferredSequenceLargeInput_ShouldChargeActualSource(long budget, bool refuses)
     {
-        // Arrange: deferral retains the existing full source, including its wide cell's 64 B entry.
-        // An ordinary projection keeps only its two narrow outputs. No retention changes.
+        // Arrange: both statements read the wide cell. Deferral retains the source with that cell
+        // and its 64 B entry. An ordinary projection keeps only its two narrow outputs.
         await using var engine = SqlDatabaseEngine.Create("second-pass", new() { StatementMemoryBudget = budget });
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
@@ -93,10 +93,11 @@ public sealed partial class SqlSequenceSessionTests
         await Exec(session, "CREATE TABLE t(k INT, payload TEXT)");
         await Exec(session, "CREATE TABLE u(k INT, v INT)");
         await Exec(session, "INSERT INTO t VALUES (1,'" + new string('x', 1024) + "')");
-        var ordinary = await Rows(session, "SELECT CAST(k AS BIGINT),(SELECT max(v) FROM u WHERE u.k=t.k) FROM t ORDER BY k LIMIT 1");
+        const string value = "(SELECT max(v) FROM u WHERE u.k=t.k AND t.payload<>'')";
+        var ordinary = await Rows(session, $"SELECT CAST(k AS BIGINT),{value} FROM t ORDER BY k LIMIT 1");
         ordinary.ShouldHaveSingleItem().ShouldBe(new object?[] { 1L, null });
         session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(320);
-        const string query = "SELECT nextval('s'), (SELECT max(v) FROM u WHERE u.k=t.k) FROM t ORDER BY k LIMIT 1";
+        const string query = $"SELECT nextval('s'), {value} FROM t ORDER BY k LIMIT 1";
 
         // Act / Assert
         if (refuses)

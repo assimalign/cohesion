@@ -70,8 +70,8 @@ public sealed class SqlIndexReadIntegrityTests
         // A single entry keeps the entire key in one leaf. The heap remains readable.
         string table = $"words{collation.Id}";
         string index = $"ix_words{collation.Id}";
-        await session.ExecuteAsync($"CREATE TABLE {table} (label TEXT COLLATE {collation.Name}, id INT)");
-        await session.ExecuteAsync($"INSERT INTO {table} VALUES ('café', 1)");
+        await session.ExecuteAsync($"CREATE TABLE {table} (label TEXT COLLATE {collation.Name}, id INT, extra TEXT, padding INT)");
+        await session.ExecuteAsync($"INSERT INTO {table} VALUES ('café', 1, 'padding for the stored spelling of a folded key', 7)");
         await session.ExecuteAsync($"CREATE INDEX {index} ON {table}(label) INCLUDE(id)");
         // A binary label can be reconstructed. A folded label is skipped to read the included id.
         bool binary = collation == Collation.Binary;

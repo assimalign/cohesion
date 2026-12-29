@@ -140,7 +140,7 @@ public sealed class SqlOuterSeekTests
         string rows = await RowsAsync(session, sql);
 
         // Assert
-        plan.ShouldNotMatch(@"IndexSeek\|[^;]*(= outer\.|\(expression\))");
+        plan.ShouldNotMatch(@"(?:IndexOnlyScan|IndexSeek)\|(?![^;]*; keeps_rows=)[^;]*(= outer\.|\(expression\))");
         rows.ShouldBe(expected);
     }
 
@@ -178,7 +178,8 @@ public sealed class SqlOuterSeekTests
         string rows = await RowsAsync(session, sql);
 
         // Assert
-        plan.ShouldContain($"IndexSeek|dbo.item|item_{column}|{column} = ");
+        string operation = column == "ci" ? "IndexSeek" : "IndexOnlyScan";
+        plan.ShouldContain($"{operation}|dbo.item|item_{column}|{column} = ");
         rows.ShouldBe(expected);
     }
 
@@ -248,8 +249,8 @@ public sealed class SqlOuterSeekTests
         string plan = await RowsAsync(session, "EXPLAIN ANALYZE SELECT o.id, (SELECT COUNT(*) FROM item i WHERE i.ord = o.id) FROM ord o WHERE o.id < 4", '|');
 
         // Assert
-        plan.ShouldContain("IndexSeek|dbo.item|item_ord|ord = outer.id");
-        plan.Split(';').Single(line => line.Contains("item_ord", StringComparison.Ordinal)).ShouldEndWith("|30");
+        plan.ShouldContain("IndexOnlyScan|dbo.item|item_ord|ord = outer.id");
+        plan.ShouldContain("ord = outer.id; index_entries_read=30; base_rows_fetched=0||30");
     }
 
     /// <summary>
@@ -632,7 +633,7 @@ public sealed class SqlOuterSeekTests
 
         // Assert
         changed.ShouldBe("1,11;2,8");
-        plan.ShouldNotMatch(@"IndexSeek\|[^;]*= outer\.");
+        plan.ShouldNotMatch(@"(?:IndexOnlyScan|IndexSeek)\|(?![^;]*; keeps_rows=)[^;]*= outer\.");
         scanned.ShouldBe(changed);
     }
 

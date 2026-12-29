@@ -56,8 +56,8 @@ public sealed class SqlHashFittingAllocationTests
             // #2272 takes LINQ and its closures off the path of a statement.
             // With temporary files a group whose states stay in memory collects its input as a
             // statement that may spill, 232 bytes more.
-            long[] originalBytes = temp ? [9616000, 9560000, 9208000, 3728000] : [9616000, 9328000, 8976000, 3728000];
-            long[] originalPeaks = [1440, 1112, 1112, 448];
+            long[] originalBytes = temp ? [9208000, 9400000, 9120000, 3680000] : [9208000, 9168000, 8888000, 3680000];
+            long[] originalPeaks = [1440, 1016, 1112, 448];
             for (int index = 0; index < sql.Length; index++)
             {
                 string statement = sql[index];

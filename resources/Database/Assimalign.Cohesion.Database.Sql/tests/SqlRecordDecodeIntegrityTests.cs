@@ -203,6 +203,34 @@ public sealed class SqlRecordDecodeIntegrityTests
         failure.Message.ShouldContain("does not decode", Case.Sensitive);
     }
 
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Record decode: COUNT(*) reads the stamps of a row alone and fails where they name no row of the table")]
+    [InlineData(RecordDamage.InvalidTag, false)]
+    [InlineData(RecordDamage.OtherObject, true)]
+    [InlineData(RecordDamage.ShorterThanStamps, true)]
+    public async Task Select_CountOverDamagedRow_ShouldReadItsStampsAlone(RecordDamage damage, bool corrupt)
+    {
+        // Arrange
+        await using var engine = CreateEngine();
+        var database = await engine.CreateDatabaseAsync("count-db");
+        await using var session = await database.CreateSessionAsync();
+        await session.ExecuteAsync("CREATE TABLE t (id INT NOT NULL, val INT NOT NULL)");
+        await session.ExecuteAsync("INSERT INTO t (id, val) VALUES (1, 10), (2, 20), (3, 30)");
+        var damaged = RowLocation(database, id: 2);
+        Damage(database, damaged, damage);
+        object?[][] rows = [];
+
+        // Act
+        var failure = await Record.ExceptionAsync(async () => rows = await SqlPartialIndexTests.Rows(session, "SELECT COUNT(*) FROM t"));
+
+        // Assert
+        if (corrupt) { failure.ShouldBeOfType<DatabaseCorruptionException>().PageId.ShouldBe(damaged.PageId); }
+        else
+        {
+            failure.ShouldBeNull();
+            rows.Single()[0].ShouldBe(3L);
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Record decode: eviction waits for a recorded pin release and restores the pool (#1789)")]
     public async Task Evict_OverlappingPin_ShouldWaitForReleaseAndRestoreCapacity()
     {

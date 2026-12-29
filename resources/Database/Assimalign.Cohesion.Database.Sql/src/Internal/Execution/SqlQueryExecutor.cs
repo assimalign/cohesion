@@ -163,7 +163,11 @@ internal sealed partial class SqlQueryExecutor
         var bound = plan;
         var sequenceUsage = plan.SequenceUsage;
         if (plan is SqlSequenceScopePlan sequenceScope) { plan = sequenceScope.Input; }
-        if (hit && plan is SqlSearchedJoinPlan) { statement.Metrics.MeasureSelectReads(); }
+        if (hit && plan is SqlSearchedJoinPlan)
+        {
+            executor.ForceHeapForCoveredReads = session?.ForceHeapForCoveredReads == true;
+            statement.Metrics.MeasureSelectReads();
+        }
         else
         {
             using var planning = SqlJsonPathExecution.BeginPlanning(statement.Metrics, _definitions.StatementMemoryBudget, cancellationToken);

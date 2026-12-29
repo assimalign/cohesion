@@ -210,7 +210,7 @@ internal sealed partial class SqlPlanExecutor
                 seek.Cost?.Estimate is { IsComplete: true, Count: 0 } &&
                 (i == 0 || plan is SqlSearchedJoinPlan || plan.Steps[i - 1].Kind != SqlJoinType.LeftOuter))
             {
-                using var check = SeekRows(plan.Bindings[i].Source.Table!, seek, tree, statement, cancellationToken).GetEnumerator();
+                using var check = SeekRows(plan.Bindings[i].Source, seek, tree, statement, cancellationToken).GetEnumerator();
                 if (!check.MoveNext()) { yield break; }
             }
         }
@@ -346,7 +346,7 @@ internal sealed partial class SqlPlanExecutor
                         else
                         {
                             var values = JoinProbeValues(access, outer);
-                            candidates = values is null ? [] : FilterInput(RowValues(SeekRows(inner.Source.Table!,
+                            candidates = values is null ? [] : FilterInput(RowValues(SeekRows(inner.Source,
                                 new SqlIndexSeekPath(access.Index, values), indexes[level]!, statement, cancellationToken,
                                 target: inner.IsTarget)), innerBinding);
                         }
@@ -399,15 +399,15 @@ internal sealed partial class SqlPlanExecutor
             var source = plan.Bindings[binding].Source;
             bool target = plan.Bindings[binding].IsTarget;
             var rows = inputIndexes[binding] is { } tree && plan.Inputs[binding].Access is SqlIndexSeekPath seek
-                ? RowValues(SeekRows(source.Table!, seek, tree, statement, cancellationToken, target: target))
+                ? RowValues(SeekRows(source, seek, tree, statement, cancellationToken, target: target))
                 : plan.Inputs[binding].Access is SqlSpatialPath spatial
-                    ? RowValues(SpatialRows(source.Table!, spatial, statement, cancellationToken, target))
+                    ? RowValues(SpatialRows(source, spatial, statement, cancellationToken, target))
                     : plan.Inputs[binding].Access is SqlOuterSeekPath outer
-                    ? RowValues(ReadOuterSeek(source.Table!, outer, _subqueryValues, statement, cancellationToken, target))
+                    ? RowValues(ReadOuterSeek(source, outer, _subqueryValues, statement, cancellationToken, target))
                     : plan.Inputs[binding].Access is SqlKeyedRowsPath keyed
-                    ? RowValues(ReadKeyedRows(source.Table!, keyed, true, _subqueryValues, statement, cancellationToken, target))
+                    ? RowValues(ReadKeyedRows(source, keyed, true, _subqueryValues, statement, cancellationToken, target))
                     : plan.Inputs[binding].Access is SqlJoinKeysPath keys
-                    ? RowValues(JoinKeyRows(source.Table!, keys, statement, cancellationToken, target))
+                    ? RowValues(JoinKeyRows(source, keys, statement, cancellationToken, target))
                     : ReadRelation(source, statement, cancellationToken, derivedRows, target);
             return FilterInput(rows, binding);
         }
@@ -438,7 +438,7 @@ internal sealed partial class SqlPlanExecutor
         IReadOnlyDictionary<SqlDerivedRelation, List<object?[]>>? derivedRows, bool target = false)
         => source switch
         {
-            { Table: { } table } => RowValues(Scan(table, statement, cancellationToken, target: target)),
+            { Table: not null } => RowValues(Scan(source, statement, cancellationToken, target: target)),
             { View: { } view } => ReadSystemRelation(view, statement, cancellationToken),
             { Derived: { Query: SqlRowScanPlan { StreamsRows: true } scan } function }
                 => ScanFunction(scan, derivedRows![function][0], _subqueryValues, statement, cancellationToken),

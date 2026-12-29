@@ -92,12 +92,12 @@ internal sealed partial class SqlPlanExecutor
         if (validatesValues)
         {
             var snapshot = ConstraintCurrentSnapshot(statement);
-            long total = statement.ProvisioningProgress is null ? 0 : Scan(plan.Table, statement, cancellationToken, snapshot).LongCount();
+            long total = statement.ProvisioningProgress is null ? 0 : Scan(new(plan.Table), statement, cancellationToken, snapshot).LongCount();
             statement.ProvisioningProgress?.Invoke(0, total);
             var virtualCheck = column.IsVirtual ? _definitions.Get(plan.Table, cancellationToken).GenerationAt(ordinal) : null;
             var evaluator = virtualCheck is null ? null : ExecutionEvaluator(null, cancellationToken);
             long processed = 0;
-            foreach (var row in Scan(plan.Table, statement, cancellationToken, snapshot))
+            foreach (var row in Scan(new(plan.Table), statement, cancellationToken, snapshot))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (virtualCheck is not null)

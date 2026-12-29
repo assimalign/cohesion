@@ -378,7 +378,7 @@ public sealed partial class SqlSortSpillConformanceTests
 
 #if !DEBUG
     [PreparedAllocationTheory(DisplayName = "Cohesion Test [Sql] - Fitting membership and recursive plans match exact Linux x64 Release allocations (#1789)")]
-    [InlineData("SELECT k IN (SELECT v FROM gates) FROM probes", 376320L)]
+    [InlineData("SELECT k IN (SELECT v FROM gates) FROM probes", 365568L)]
     [InlineData("SELECT k = ANY (SELECT v FROM gates WHERE p.i>0) FROM probes p", 1530880L)]
     [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 1703936L)]
     [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 1676288L)]

@@ -265,7 +265,7 @@ internal sealed partial class SqlPlanner
             return PlanConstantSelect(select);
         }
 
-        var source = cached is null ? ResolveRelation(select.From[0].Table, select) : new SqlRelationSource(cached.First!);
+        var source = cached is null ? ResolveRelation(select.From[0].Table, select) : cached.First;
         var table = source.Table;
         var systemView = source.View;
         IReadOnlyList<SqlRelationBinding>? bindings = null;
@@ -285,7 +285,7 @@ internal sealed partial class SqlPlanner
         }
         var evaluator = new SqlExpressionEvaluator(columns, _parameters, bindings, defaultCollation: _catalog.DefaultCollation,
             subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
-            outerScope: OuterScope, outerDependencies: OuterDependencies, relation: select.From[0].Table);
+            outerScope: OuterScope, outerDependencies: OuterDependencies, relation: select.From[0].Table, reads: source.Reads);
 
         if (ViewDefinitionBinding is not null) { CaptureViewSelect(select, columns, bindings, outputOrdinals, evaluator); }
         if (select.GroupBy.Count > 0 || select.Having is not null || ProjectsOrOrdersByAggregate(select))
@@ -299,7 +299,10 @@ internal sealed partial class SqlPlanner
         var output = !ignoresOutput ? evaluator : new SqlExpressionEvaluator(columns, _parameters, bindings, defaultCollation: _catalog.DefaultCollation,
             subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
             outerScope: OuterScope, outerDependencies: [], relation: select.From[0].Table);
-        var projections = cached?.Projections ?? BindProjections(select.Columns, columns, output, outputOrdinals);
+        IReadOnlyList<SqlProjection> projections;
+        SqlStatementBinding.IgnoresOutput = ignoresOutput;
+        try { projections = cached?.Projections ?? BindProjections(select.Columns, columns, output, outputOrdinals); }
+        finally { SqlStatementBinding.IgnoresOutput = false; }
 
         var where = cached?.Comparisons is { } comparisons
             ? SqlPlanCache.BindComparisons(select.Where, comparisons, _parameters) : null;
@@ -309,18 +312,25 @@ internal sealed partial class SqlPlanner
             where = evaluator.BindPredicate(select.Where);
         }
 
-        var orderByProjections = BindOrderByProjections(select, projections, outputOrdinals?.Count ?? columns.Count, output);
-        CaptureViewOrdering(select, columns, bindings, evaluator, orderByProjections);
-        for (int i = 0; i < select.DistinctOn.Count; i++) { ValidateExpression(select.DistinctOn[i], evaluator, _subqueryTypes, orderByProjections); }
-        foreach (var orderBy in select.OrderBy)
+        Dictionary<SqlExpression, int> orderByProjections;
+        IReadOnlyList<SqlBoundOrdering> ordering;
+        SqlStatementBinding.IgnoresOutput = ignoresOutput;
+        try
         {
-            ValidateExpression(orderBy.Expression, output, _subqueryTypes, orderByProjections);
-        }
+            orderByProjections = BindOrderByProjections(select, projections, outputOrdinals?.Count ?? columns.Count, output);
+            CaptureViewOrdering(select, columns, bindings, evaluator, orderByProjections);
+            for (int i = 0; i < select.DistinctOn.Count; i++) { ValidateExpression(select.DistinctOn[i], evaluator, _subqueryTypes, orderByProjections); }
+            foreach (var orderBy in select.OrderBy)
+            {
+                ValidateExpression(orderBy.Expression, output, _subqueryTypes, orderByProjections);
+            }
 
-        // Ordering keys that name an output by alias or position read it from the slots that
-        // follow the source row during one-pass projection/key evaluation; every other
-        // key reads the source row. Only outputs and fixed keys are retained.
-        var ordering = BindSelectOrdering(select, output, projections, orderByProjections, columns.Count);
+            // Ordering keys that name an output by alias or position read it from the slots that
+            // follow the source row during one-pass projection/key evaluation; every other
+            // key reads the source row. Only outputs and fixed keys are retained.
+            ordering = BindSelectOrdering(select, output, projections, orderByProjections, columns.Count);
+        }
+        finally { SqlStatementBinding.IgnoresOutput = false; }
         bool distinct = select.IsDistinct;
         var limit = BindCount(select.Limit, LimitClause(select));
         if (ignoresOutput)
@@ -348,7 +358,7 @@ internal sealed partial class SqlPlanner
         }
 
         var plan = new SqlSelectPlan(
-            table!,
+            source,
             projections,
             where,
             ordering,
@@ -417,7 +427,14 @@ internal sealed partial class SqlPlanner
             ViewDefinitionBinding?.Tables.Add(readTable.ObjectId);
             if (ViewDefinitionBinding is { Rename: { ColumnName: null } rename } binding && rename.Table.ObjectId == readTable.ObjectId)
             { binding.RenamedSources!.Add(named); }
-            return new SqlRelationSource(ResolveTable(named));
+            var table = ResolveTable(named);
+            if (owner?.Locking is not null) { return new SqlRelationSource(table); }
+            var reads = new SqlReadColumns(table, named);
+            if (_catalog.ReadAllColumnsForTest)
+            {
+                for (int i = 0; i < table.Columns.Count; i++) { reads.Mark(i); }
+            }
+            return new SqlRelationSource(table, reads);
         }
         if (TryReadView(named.SchemaName ?? DefaultSchema, named.TableName, out var storedView)) { return BindCatalogView(storedView); }
         // Future CTEs are a missing-relation hint, not a catalog shadow (PostgreSQL
@@ -444,12 +461,22 @@ internal sealed partial class SqlPlanner
         // Older frozen stars emitted AS source_name. Their same-name decoration cannot
         // be distinguished from an authored re-alias, so retain provenance conservatively.
         bool ambiguousStoredAlias = ViewDefinitionBinding?.Owner is not null && name == column.Name;
-        var value = output?.Value ?? (column.IsVirtual ? scope.BindSourceColumn(ordinal) : null);
-        return new(name, value is null ? ordinal : null, null, column.Type.Type)
+        // A grouping, window or DML input describes its frame, including unused cells. The cell of
+        // a virtual column only tells that its row exists. Each expression over the frame computes
+        // the value from the cells beside it.
+        bool marksRow = keepsLargeValue && column.IsVirtual;
+        var value = output?.Value ?? (column.IsVirtual && !marksRow ? scope.BindSourceColumn(ordinal) : null);
+        if (!keepsLargeValue)
+        {
+            if (value is null) { scope.MarkColumn(ordinal); }
+            else if (value is SqlBoundColumn raw) { scope.MarkColumn(raw.Ordinal); }
+        }
+        return new(name, value is null ? ordinal : null, null, marksRow ? DatabaseType.Boolean : column.Type.Type)
         {
             Value = value, Collation = new SqlBoundCollation(output is null ? scope.ResolveColumnCollation(ordinal) : column.Collation ?? _catalog.DefaultCollation),
             Metadata = CaptureProjectionMetadata(new SqlCollationCandidate(column.Collation, column.Collation is null ? 0 : 2, location), column),
-            ElementType = column.Type.ElementType?.Type, MaxLength = column.Type.MaxLength, IsNullable = column.IsNullable,
+            ElementType = marksRow ? null : column.Type.ElementType?.Type, MaxLength = marksRow ? null : column.Type.MaxLength,
+            IsNullable = column.IsNullable,
             HasUnresolvedResult = column.HasUnresolvedResult, KeepsLargeValue = keepsLargeValue,
             HasSynthesizedName = (!explicitName || ambiguousStoredAlias) && column.HasSynthesizedName,
         };
@@ -470,7 +497,7 @@ internal sealed partial class SqlPlanner
         for (int index = 0; index < ordering.Length; index++)
         {
             if (scope.HasOutputValues) { ValidateOrderingCalls(orderBy[index].Expression, scope); }
-            var key = scope.Bind(orderBy[index].Expression, out SqlBoundCollation collation);
+            var key = scope.BindKey(orderBy[index].Expression, out SqlBoundCollation collation);
             var syntax = orderBy[index];
             scope.RequireComparable(syntax.Expression, key);
             if (collectionAggregate && scope.StaticTypeOf(syntax.Expression) == DatabaseType.Json)
@@ -1555,7 +1582,7 @@ internal sealed partial class SqlPlanner
             case SqlSubqueryExpression or SqlExistsExpression or SqlQuantifiedComparisonExpression when !isBound:
                 throw new SqlPlanningException("CK00001", ErrorMessages.ValidateExpressionCoreSqlPlanning, expression.Location);
             case SqlColumnReferenceExpression reference:
-                evaluator.ResolveColumn(reference); // resolves innermost first, then enclosing query scopes
+                evaluator.ResolveColumn(reference, comparison: true); // validate the name before binding its use
                 break;
             case SqlInExpression { Values: null } when !isBound:
                 throw new SqlPlanningException("CK00001", ErrorMessages.ValidateExpressionCoreSqlPlanning2, expression.Location);

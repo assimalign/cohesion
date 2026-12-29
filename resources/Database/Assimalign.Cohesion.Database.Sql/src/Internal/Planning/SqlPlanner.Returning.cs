@@ -88,9 +88,12 @@ internal sealed partial class SqlPlanner
     private List<SqlProjection> BindProjections(IReadOnlyList<SqlSelectColumn> selectColumns,
         IReadOnlyList<SqlCatalogColumn> columns, SqlExpressionEvaluator evaluator, IReadOnlyList<int>? outputOrdinals = null)
     {
-        var projections = new List<SqlProjection>(Math.Min(selectColumns.Count, SqlTargetListLimits.MaximumTargets));
-        foreach (var column in selectColumns)
+        int count = selectColumns.Count == 1 && selectColumns[0].Expression is SqlStarExpression
+            ? outputOrdinals?.Count ?? columns.Count : selectColumns.Count;
+        var projections = new List<SqlProjection>(Math.Min(count, SqlTargetListLimits.MaximumTargets));
+        for (int position = 0; position < selectColumns.Count; position++)
         {
+            var column = selectColumns[position];
             if (column.Expression is SqlStarExpression)
             {
                 EnsureTargetCapacity(projections, outputOrdinals?.Count ?? columns.Count, column.Expression.Location);

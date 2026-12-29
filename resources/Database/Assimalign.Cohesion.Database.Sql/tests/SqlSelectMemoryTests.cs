@@ -41,7 +41,7 @@ public sealed partial class SqlSelectMemoryTests
             "SELECT COUNT(*) FROM (SELECT k FROM t) d",
             "SELECT COUNT(*) FROM view_t",
             "SELECT (SELECT COUNT(*) FROM t) FROM u",
-            "SELECT k,(SELECT COUNT(*) FROM t WHERE t.k=u.k) FROM u",
+            "SELECT k,(SELECT COUNT(*) FROM t WHERE t.k=u.k AND t.v>0) FROM u",
             "SELECT k FROM t WHERE k IN (SELECT k FROM u)",
             "SELECT k FROM t WHERE k IN (SELECT u.k FROM u WHERE u.k=t.k)",
             "SELECT k FROM t UNION ALL SELECT k FROM u",
@@ -54,7 +54,7 @@ public sealed partial class SqlSelectMemoryTests
             "SELECT STRING_AGG(CAST(v AS TEXT),',') FROM t",
             "SELECT DISTINCT t.k FROM t CROSS JOIN u",
             "SELECT t.k FROM t CROSS JOIN u ORDER BY t.k",
-            "SELECT STRING_AGG(DISTINCT note,',' ORDER BY note) FROM spell",
+            "SELECT STRING_AGG(DISTINCT note,',' ORDER BY note) FROM spell WHERE v>0",
             "SELECT nextval('s'),(SELECT u.k FROM u WHERE u.k=t.k) FROM t LIMIT 2",
             "SELECT nextval('s') AS id,(SELECT note FROM wide WHERE wide.k=t.k) AS note,t.k FROM t ORDER BY t.k",
             "SELECT (SELECT COUNT(*) FROM t),COUNT(*) OVER() FROM u",
@@ -72,17 +72,17 @@ public sealed partial class SqlSelectMemoryTests
             [480, 320, 480, 320],
             [160, 0, 160, 0],
             [448, 352, 544, 416],
-            [352, 256, 664, 408],
-            [976, 840, 976, 840, 1112],
-            [960, 864, 1080, 888, 1272],
+            [352, 256, 472, 216],
+            [976, 840, 976, 840, 1016],
+            [960, 864, 984, 792, 1176],
             [2016, 1840, 2016, 1840],
-            [768, 672, 1632, 1536],
+            [704, 608, 1248, 1152],
             [600, 536, 944, 832],
-            [1392, 1296, 1632, 1456],
+            [1296, 1200, 1440, 1296],
             [640, 576, 864, 768],
             [832, 736, 864, 768],
             [832, 736, 864, 768],
-            [352, 256, 664, 408],
+            [352, 256, 472, 216],
             [488, 392, 528, 272],
             [424, 328, 424, 328],
             [384, 328, 384, 328],
@@ -90,18 +90,18 @@ public sealed partial class SqlSelectMemoryTests
             [736, 640, 736, 640],
             [1376, 1280, 1376, 1280],
             [928, 832, 928, 832],
-            [1224, 1200, 1224, 1200],
-            [368, 264, 544, 536],
-            [352, 264, 544, 536],
-            [370, 266, 666, 664, 674],
-            [640, 544, 1888, 1760],
-            [1152, 992, 2016, 1856],
+            [1032, 1008, 1032, 1008],
+            [368, 264, 480, 472],
+            [352, 264, 480, 472],
+            [370, 266, 570, 568, 578],
+            [576, 480, 1504, 1376],
+            [1088, 928, 1632, 1472],
             [1432, 1256, 1432, 1256],
             [368, 272, 368, 272],
-            [17328, 17192, 17328, 17192],
-            [4272, 4248, 4272, 4248],
+            [17232, 17096, 17232, 17096],
+            [4224, 4200, 4224, 4200],
             [4508, 4484, 4508, 4484],
-            [4176, 4152, 4176, 4152],
+            [4128, 4104, 4128, 4104],
             [1480, 1376, 1656, 1440],
             [4924, 4724, 4924, 4724],
             [3460, 3324, 3460, 3324],
@@ -342,8 +342,8 @@ public sealed partial class SqlSelectMemoryTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - SELECT memory: top N charges binary clones and credits null replacements (#1776)")]
-    [InlineData(4407L, true)]
-    [InlineData(4408L, false)]
+    [InlineData(4343L, true)]
+    [InlineData(4344L, false)]
     public async Task ExecuteAsync_BinaryHeapReplacement_ShouldChargeRealClones(long budget, bool refuses)
     {
         // Arrange: delivery clones shared binary cells. NULL replaces a binary candidate
@@ -365,12 +365,12 @@ public sealed partial class SqlSelectMemoryTests
         {
             var failure = await Should.ThrowAsync<DatabaseException>(() => Read(session, sql));
             failure.Diagnostics.ShouldContain(item => item.Code == "CS05067");
-            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(192);
+            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(128);
         }
         else
         {
             await Read(session, sql);
-            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(4408);
+            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(4344);
         }
         session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
     }

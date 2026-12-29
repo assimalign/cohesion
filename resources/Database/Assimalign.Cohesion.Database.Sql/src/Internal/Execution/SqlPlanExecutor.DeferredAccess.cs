@@ -129,7 +129,7 @@ internal sealed partial class SqlPlanExecutor
             return true;
         }
 
-        SqlAccessPath Keys(SqlCatalogTable table, SqlAccessPath original, SqlBoundExpression? condition, int offset = 0)
+        SqlAccessPath Keys(SqlCatalogTable table, SqlAccessPath original, SqlBoundExpression? condition, int offset = 0, SqlRelationSource source = default)
         {
             if (condition is null || original is SqlEmptyPath or SqlFullTextPath or SqlOuterSeekPath { IsUniqueKey: true })
             { return original; }
@@ -139,7 +139,8 @@ internal sealed partial class SqlPlanExecutor
                 TryResolveSeekTree(table, index, out var tree) && tree.EstimateRange(IndexKeyRange.All) is long size)
             {
                 limit = (int)Math.Clamp(size * (SqlLinearJoinSearch.ScanCost + maximumListWork) /
-                    (SqlLinearJoinSearch.SeekCost + SqlLinearJoinSearch.FetchCost + maximumListWork), 16, int.MaxValue);
+                    (SqlLinearJoinSearch.SeekCost + (FindCoveredAccess(source, null, token) is null
+                        ? SqlLinearJoinSearch.FetchCost : SqlLinearJoinSearch.ScanCost) + maximumListWork), 16, int.MaxValue);
             }
             var path = planner.SelectAccessPath(table, condition, offset, frame: frame, evaluator: evaluator,
                 listLimit: limit, budget: budget);
@@ -167,7 +168,7 @@ internal sealed partial class SqlPlanExecutor
 
         SqlPlan Bind(SqlPlan plan) => plan switch
         {
-            SqlSelectPlan p => p with { Access = Keys(p.Table, p.Access, p.Where) },
+            SqlSelectPlan p => p with { Access = Keys(p.Table, p.Access, p.Where, source: p.Source) },
             SqlUpdatePlan { Source: null } p => p with { Access = Keys(p.Table, p.Access, p.Where) },
             SqlDeletePlan { Source: null } p => p with { Access = Keys(p.Table, p.Access, p.Where) },
             SqlUpdatePlan { Source: { } source } p => p with { Source = source with { Associations = Join(source.Associations, routes: !access.IsRepeated) } },
@@ -193,7 +194,7 @@ internal sealed partial class SqlPlanExecutor
                 if (binding.Source.Table is not { } table) { continue; }
                 var filter = added ? plan.Steps[i - 1].Condition : inputs[i].Filter;
                 var condition = optional[i] ? filter : SqlPlanner.JoinCondition(plan, filter);
-                inputs[i] = inputs[i] with { Access = Keys(table, inputs[i].Access, condition, binding.Offset) };
+                inputs[i] = inputs[i] with { Access = Keys(table, inputs[i].Access, condition, binding.Offset, binding.Source) };
             }
             if (planner.EmptyJoin(plan, inputs, frame, evaluator, budget) is { } empty) { return empty; }
             var chosen = SqlPlanner.WithoutEmptyProbes(plan with { Inputs = inputs });

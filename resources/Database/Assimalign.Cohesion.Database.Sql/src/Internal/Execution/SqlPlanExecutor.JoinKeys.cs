@@ -18,7 +18,7 @@ internal sealed partial class SqlPlanExecutor
     /// that costs less than the table's own path. Their number is known then, so costing chooses the methods of the join for
     /// them.
     /// </summary>
-    private SqlJoinPlan FollowRoutes(SqlRoutedJoinPlan join, SqlAccessPath own, Func<SqlCatalogTable, SqlAccessPath, SqlAccessPath> choose,
+    private SqlJoinPlan FollowRoutes(SqlRoutedJoinPlan join, SqlAccessPath own, Func<SqlRelationSource, SqlAccessPath, SqlAccessPath> choose,
         Func<SqlCatalogTable, SqlIndexSeekPath?, int, BTreeRangeCount?> count, SqlStatementContext statement, CancellationToken cancellationToken)
     {
         int first = join.Target;
@@ -37,7 +37,7 @@ internal sealed partial class SqlPlanExecutor
                 var source = join.Bindings[route.Binding].Source.Table!;
                 // Even a whole small dimension can lead to few keys of a much larger
                 // table. Price the route against that table before discarding the start.
-                var chosen = choose(source, route.Start);
+                var chosen = choose(join.Bindings[route.Binding].Source, route.Start);
                 if (chosen is SqlScanPath { Cost.Estimate.IsComplete: true }) { continue; }
                 var path = chosen as SqlIndexSeekPath ?? route.Start;
                 if (Rows(source, path) is { } rows) { starts.Add((route, path, rows)); }
@@ -79,8 +79,8 @@ internal sealed partial class SqlPlanExecutor
                 var next = new HashSet<object?[]>(new GroupKeyComparer(seek.InnerColumns.MapToArray(column => column.Collation ?? _catalog.DefaultCollation)));
                 long bytes = 0;
                 rows = new(0, true, 0, 0);
-                foreach (var (_, values) in keys is null ? SeekRows(source.Source.Table!, start, tree, statement, cancellationToken)
-                    : KeyRows(source.Source.Table!, index, tree, keys, statement, cancellationToken))
+                foreach (var (_, values) in keys is null ? SeekRows(source.Source, start, tree, statement, cancellationToken)
+                    : KeyRows(source.Source, index, tree, keys, statement, cancellationToken))
                 {
                     values.CopyTo(frame, source.Offset);
                     if (!evaluator.Matches(filter, frame) || JoinProbeValues(seek, frame) is not { } key || !next.Add(key)) { continue; }
@@ -130,21 +130,21 @@ internal sealed partial class SqlPlanExecutor
     }
 
     // The rows that a route leads to. When its index is gone, as after DROP INDEX, the table's own path remains.
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> JoinKeyRows(SqlCatalogTable table, SqlJoinKeysPath path,
+    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> JoinKeyRows(SqlRelationSource source, SqlJoinKeysPath path,
         SqlStatementContext statement, CancellationToken cancellationToken, bool target = false)
     {
         var index = path.Route.Steps[^1].Seek.Index;
-        return TryResolveSeekTree(table, index, out var tree) ? KeyRows(table, index, tree, path.Keys, statement, cancellationToken, target)
-            : EnumerateRows(table, path.Own, _subqueryValues, statement, cancellationToken, target);
+        return TryResolveSeekTree(source.Table!, index, out var tree) ? KeyRows(source, index, tree, path.Keys, statement, cancellationToken, target)
+            : EnumerateRows(source, path.Own, _subqueryValues, statement, cancellationToken, target);
     }
 
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> KeyRows(SqlCatalogTable table, SqlCatalogIndex index,
+    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> KeyRows(SqlRelationSource source, SqlCatalogIndex index,
         BTreeIndex tree, IReadOnlyCollection<object?[]> keys, SqlStatementContext statement, CancellationToken cancellationToken, bool target = false)
     {
-        var ordinals = _definitions.Get(table, cancellationToken).GetKey(index.ColumnNames).Ordinals;
+        var ordinals = _definitions.Get(source.Table!, cancellationToken).GetKey(index.ColumnNames).Ordinals;
         foreach (var key in keys)
         {
-            foreach (var row in SeekRows(table, new(index, key), tree, statement, cancellationToken, indexOrdinals: ordinals, target: target)) { yield return row; }
+            foreach (var row in SeekRows(source, new(index, key), tree, statement, cancellationToken, indexOrdinals: ordinals, target: target)) { yield return row; }
         }
     }
 }

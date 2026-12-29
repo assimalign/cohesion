@@ -241,7 +241,7 @@ public sealed partial class SqlSortSpillConformanceTests
         {
             string sql = shape switch
             {
-                1 => string.Concat("SELECT o.id FROM outer_rows o JOIN live t ON t.id<o.id*0 WHERE o.id<", count.ToString()),
+                1 => string.Concat("SELECT o.id,t.note FROM outer_rows o JOIN live t ON t.id<o.id*0 WHERE o.id<", count.ToString()),
                 2 => string.Concat("SELECT id FROM live WHERE id<", count.ToString(), " INTERSECT SELECT id FROM live WHERE id<", count.ToString()),
                 3 => string.Concat("SELECT id FROM live WHERE id<", count.ToString(), " UNION ALL SELECT id FROM live WHERE id<", count.ToString()),
                 _ => string.Concat("SELECT id FROM live WHERE id<", count.ToString(), " UNION SELECT id FROM live WHERE id<", count.ToString()),

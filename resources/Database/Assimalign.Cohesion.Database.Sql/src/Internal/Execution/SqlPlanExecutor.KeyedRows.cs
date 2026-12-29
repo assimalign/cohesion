@@ -14,24 +14,24 @@ internal sealed partial class SqlPlanExecutor
 
     // A join compares the rows of its inputs with each other, or keeps them. So it gets only the rows of the key,
     // also in a run that reads the table. A table on its own passes all rows, and the condition is their first check.
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ReadKeyedRows(SqlCatalogTable table,
+    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ReadKeyedRows(SqlRelationSource source,
         SqlKeyedRowsPath path, bool isJoined, SqlSubqueryValues? frame, SqlStatementContext statement, CancellationToken token, bool target = false)
     {
         var kept = statement.Metrics.BeginSpill().Kept ??= new SqlKeptRows(statement.Metrics, _definitions.StatementMemoryBudget);
-        if (kept.Begin(path, table, target) is { } scan)
+        if (kept.Begin(path, source, target) is { } scan)
         {
             statement.Metrics.AccessPath = "rows-by-key";
             return LookUpRows(scan, true, isJoined, frame, statement, token);
         }
         statement.Metrics.AccessPath = path is SqlKeyedIndexPath indexed ? $"seek:{indexed.Seek.Index.Name}" : "scan";
         return isJoined && kept.Find(path) is { } unread ? LookUpRows(unread, false, true, frame, statement, token)
-            : KeyedSource(table, path, statement, token, target);
+            : KeyedSource(source, path, statement, token, target);
     }
 
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> KeyedSource(
-        SqlCatalogTable table, SqlKeyedRowsPath path, SqlStatementContext statement, CancellationToken token, bool target)
-        => path is SqlKeyedIndexPath indexed && TryResolveSeekTree(table, indexed.Seek.Index, out var tree)
-            ? SeekRows(table, indexed.Seek, tree, statement, token, target: target) : Scan(table, statement, token, target: target);
+        SqlRelationSource source, SqlKeyedRowsPath path, SqlStatementContext statement, CancellationToken token, bool target)
+        => path is SqlKeyedIndexPath indexed && TryResolveSeekTree(source.Table!, indexed.Seek.Index, out var tree)
+            ? SeekRows(source, indexed.Seek, tree, statement, token, target: target) : Scan(source, statement, token, target: target);
 
     // A reservation can drop the kept rows in the middle of a run. The run then reads their source again and
     // skips the returned rows, so both reads need one order. Another session can drop the index between them:
@@ -39,10 +39,10 @@ internal sealed partial class SqlPlanExecutor
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> KeyedSource(SqlKeptScan scan,
         SqlStatementContext statement, CancellationToken token)
     {
-        if (scan.Path is not SqlKeyedIndexPath indexed) { return Scan(scan.Table, statement, token, target: scan.IsTarget); }
+        if (scan.Path is not SqlKeyedIndexPath indexed) { return Scan(scan.Source, statement, token, target: scan.IsTarget); }
         if (scan.Tree is null && TryResolveSeekTree(scan.Table, indexed.Seek.Index, out var tree)) { scan.Tree = tree; }
-        return scan.Tree is { } first ? SeekRows(scan.Table, indexed.Seek, first, statement, token, target: scan.IsTarget)
-            : Scan(scan.Table, statement, token, target: scan.IsTarget);
+        return scan.Tree is { } first ? SeekRows(scan.Source, indexed.Seek, first, statement, token, target: scan.IsTarget)
+            : Scan(scan.Source, statement, token, target: scan.IsTarget);
     }
 
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> LookUpRows(SqlKeptScan scan, bool isKept,

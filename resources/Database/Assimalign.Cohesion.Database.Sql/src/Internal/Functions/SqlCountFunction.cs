@@ -23,6 +23,15 @@ internal sealed class SqlCountFunction : SqlAggregateFunction
     /// <inheritdoc />
     protected override SqlAggregateAccumulator CreateAccumulatorCore(scoped in SqlFunctionContext context) => new Accumulator();
 
+    internal static void AddRow(SqlAggregateAccumulator accumulator, long count = 1)
+    {
+        try { accumulator.CountRow(count); }
+        catch (OverflowException exception)
+        {
+            throw SqlEvaluationException.NumericValueOutOfRange(ErrorMessages.AccumulatorAddCoreSqlEvaluation, exception);
+        }
+    }
+
     /// <summary>One group's count.</summary>
     [global::System.Diagnostics.DebuggerDisplay("Accumulator")]
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlCountFunction.Accumulator.DebugView))]
@@ -31,17 +40,7 @@ internal sealed class SqlCountFunction : SqlAggregateFunction
         /// <inheritdoc />
         /// <exception cref="SqlEvaluationException">The count passed BIGINT (<c>CS02002</c>).</exception>
         protected override void AddCore(scoped in SqlArguments arguments)
-        {
-            try
-            {
-                CountRow();
-            }
-            catch (OverflowException exception)
-            {
-                throw SqlEvaluationException.NumericValueOutOfRange(
-                    ErrorMessages.AccumulatorAddCoreSqlEvaluation, exception);
-            }
-        }
+            => AddRow(this);
 
         /// <inheritdoc />
         protected override SqlValue FinishCore() => SqlValue.FromInt64(RowCount);

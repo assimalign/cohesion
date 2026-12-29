@@ -621,6 +621,8 @@ public sealed partial class SqlSortSpillConformanceTests
 
     private static async Task SeedFix2(SqlDatabaseSession session, int count, int width, bool textKey = false, bool randomPayload = false)
     {
+        // The grants and run counts in these cases include both payloads.
+        session.Database.Catalog.ReadAllColumnsForTest = true;
         var random = new Random(178906);
         foreach (string table in new[] { "jl", "jr" })
         {
@@ -641,6 +643,7 @@ public sealed partial class SqlSortSpillConformanceTests
 
     private static async Task SeedFix2Owner(SqlDatabaseSession session, int count)
     {
+        session.Database.Catalog.ReadAllColumnsForTest = true;
         // Keep SeedJoinFix's physical history too: RecordsExamined includes versions.
         await session.ExecuteAsync("CREATE TABLE jl(id INT,payload TEXT)");
         await session.ExecuteAsync("CREATE TABLE jr(id INT,payload TEXT)");

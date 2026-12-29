@@ -63,7 +63,7 @@ internal sealed partial class SqlPlanner
         SqlSelectExpression? owner = null, SqlTableReference? dml = null, SqlCorrelationScope? scope = null, bool deferValues = false)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
-        var queries = new List<SqlSubqueryBinding>();
+        List<SqlSubqueryBinding>? queries = null;
         List<SqlExpression>? deferredRoots = null;
         foreach (var expression in sources)
         {
@@ -82,6 +82,7 @@ internal sealed partial class SqlPlanner
             }
             if (expression is not (SqlSubqueryExpression or SqlExistsExpression or SqlQuantifiedComparisonExpression or SqlInExpression { Subquery: not null }))
             { continue; }
+            queries ??= [];
             bool deferred = deferValues || IsDeferredSource(deferredRoots, expression);
             switch (expression)
             {
@@ -100,7 +101,7 @@ internal sealed partial class SqlPlanner
             }
         }
 
-        return queries;
+        return queries is null ? [] : queries;
     }
 
     // Keep child binding out of a closure: a stored-only query allocates no scope state.

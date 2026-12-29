@@ -206,11 +206,11 @@ internal sealed partial class SqlPlanExecutor
             primary, plan.Table.Owner, plan.Table.OwningSchema, plan.Table.Constraints.Concat(constraints).ToArray(),
             plan.Table.DroppedColumnOrdinals);
         var snapshot = ConstraintCurrentSnapshot(statement);
-        long total = statement.ProvisioningProgress is null ? 0 : Scan(plan.Table, statement, cancellationToken, snapshot).LongCount();
+        long total = statement.ProvisioningProgress is null ? 0 : Scan(new(plan.Table), statement, cancellationToken, snapshot).LongCount();
         _definitions.Get(replacement, cancellationToken).RequireBoundChecks();
         long processed = 0;
         statement.ProvisioningProgress?.Invoke(0, total);
-        foreach (var (_, row) in Scan(plan.Table, statement, cancellationToken, snapshot))
+        foreach (var (_, row) in Scan(new(plan.Table), statement, cancellationToken, snapshot))
         {
             cancellationToken.ThrowIfCancellationRequested();
             for (int i = 0; i < columns.Length; i++)
@@ -251,7 +251,7 @@ internal sealed partial class SqlPlanExecutor
             { SqlDefinitionBinder.PinCalls(expression, scope, column.DefaultFunctionCalls); SqlPersistedExpression.Bind(expression, scope, declaring: true); }
             var volatility = sequenceDefault ? SqlFunctionVolatility.Volatile : DefaultVolatility(expression, scope);
             if (volatility == SqlFunctionVolatility.Volatile &&
-                Scan(table, statement, cancellationToken, ConstraintCurrentSnapshot(statement)).Any())
+                Scan(new(table), statement, cancellationToken, ConstraintCurrentSnapshot(statement)).Any())
             {
                 throw new SqlPlanningException("CS03027", string.Format(CultureInfo.CurrentCulture, ErrorMessages.VolatileDefaultBackfill, column.Name));
             }
@@ -314,7 +314,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 // An empty table assigns no missing value. Keep that DDL legal even
                 // when all retained versions are tombstoned. Valid defaults never scan.
-                if (Scan(table, statement, cancellationToken, ConstraintCurrentSnapshot(statement)).Any())
+                if (Scan(new(table), statement, cancellationToken, ConstraintCurrentSnapshot(statement)).Any())
                 {
                     throw;
                 }
@@ -360,7 +360,7 @@ internal sealed partial class SqlPlanExecutor
         // replacement metadata. Existing row bytes and MVCC stamps never change;
         // one durable catalog publication makes the complete addition visible.
         var snapshot = ConstraintCurrentSnapshot(statement);
-        long total = statement.ProvisioningProgress is null ? 0 : Scan(replacement, statement, cancellationToken, snapshot).LongCount();
+        long total = statement.ProvisioningProgress is null ? 0 : Scan(new(replacement), statement, cancellationToken, snapshot).LongCount();
         var bound = plan.Column.DomainName is null ? null : _definitions.Get(replacement, cancellationToken);
         var virtualCheck = column.IsVirtual && !column.IsNullable ? declared.GenerationAt(columns.Length - 1) : null;
         var evaluator = bound is null && virtualCheck is null ? null : ExecutionEvaluator(null, cancellationToken, transactionTimestamp: statement.TransactionStart);
@@ -369,7 +369,7 @@ internal sealed partial class SqlPlanExecutor
         int[]? added = bound is null ? null : [columns.Length - 1];
         long processed = 0;
         statement.ProvisioningProgress?.Invoke(0, total);
-        foreach (var (_, row) in Scan(replacement, statement, cancellationToken, snapshot))
+        foreach (var (_, row) in Scan(new(replacement), statement, cancellationToken, snapshot))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (virtualCheck is not null) { ValidateVirtualNotNull(column, virtualCheck, row, evaluator!); }

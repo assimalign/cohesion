@@ -14,12 +14,12 @@ internal sealed partial class SqlPlanExecutor
     // uses arrays indexed by binding ordinal; no exact-search masks escape into here.
     private SqlJoinPlan SearchLargeJoinOrder(SqlJoinPlan plan,
         List<(int[] Bindings, SqlBoundExpression Expression)> terms,
-        Func<SqlCatalogTable, SqlAccessPath, SqlAccessPath> choose,
+        Func<SqlRelationSource, SqlAccessPath, SqlAccessPath> choose,
         Func<SqlCatalogTable, SqlIndexSeekPath?, BTreeRangeCount?> probe,
         Func<SqlJoinInput[], BTreeRangeCount?[], SqlJoinPlan> costBound, CancellationToken cancellationToken)
     {
         int count = plan.Bindings.Count;
-        var inputs = plan.Inputs.MapToArray((input, i) => input with { Access = choose(plan.Bindings[i].Source.Table!, input.Access) });
+        var inputs = plan.Inputs.MapToArray((input, i) => input with { Access = choose(plan.Bindings[i].Source, input.Access) });
         var estimates = new BTreeRangeCount?[plan.Bindings.Count];
         var baseRows = new double[count];
         var logRows = new double[count];
@@ -224,7 +224,7 @@ internal sealed partial class SqlPlanExecutor
 
         double Retained(int inner, SqlJoinIndexPath? access, SqlHashJoinPath? hash)
         {
-            int width = 24 + 40 * plan.Bindings[inner].FrameWidth;
+            int width = plan.Bindings[inner].EstimatedRowBytes;
             return hash is not null ? JoinBuildBytes(baseRows[inner], width) :
                 access is null ? JoinBufferBytes(baseRows[inner], width) : 0;
         }

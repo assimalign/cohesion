@@ -247,7 +247,7 @@ internal sealed partial class SqlPlanExecutor
     {
         if (input is SqlSelectPlan scan)
         {
-            foreach (var (_, row) in EnumerateRows(scan.Table, scan.Access, _subqueryValues, statement, cancellationToken, target: true))
+            foreach (var (_, row) in EnumerateRows(new(scan.Table), scan.Access, _subqueryValues, statement, cancellationToken, target: true))
             { yield return row; }
             yield break;
         }

@@ -89,6 +89,8 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var b = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         foreach (var session in new[] { a, b })
         {
+            // Both sides retain the 150-column frame used to starve the child sort.
+            session.Database.Catalog.ReadAllColumnsForTest = true;
             await session.ExecuteAsync("CREATE TABLE ja(id INT,payload TEXT)");
             await session.ExecuteAsync("INSERT INTO ja VALUES" + string.Join(',', Enumerable.Range(0, 250).Select(i => $"({i},'{new string('x', 2500)}')")));
             await session.ExecuteAsync("CREATE TABLE jb(id INT)");
@@ -203,6 +205,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var b = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         foreach (var session in new[] { a, b })
         {
+            session.Database.Catalog.ReadAllColumnsForTest = true;
             await session.ExecuteAsync("CREATE TABLE jl(id INT,payload TEXT)");
             await session.ExecuteAsync("INSERT INTO jl VALUES" + string.Join(',', Enumerable.Range(0, 200).Select(i => $"({i},'{new string('x', 2500)}')")));
             await session.ExecuteAsync("CREATE TABLE jr(id INT," + string.Join(',', Enumerable.Range(0, 150).Select(i => $"b{i} CHAR(30)")) + ")");

@@ -24,20 +24,21 @@ internal sealed class SqlKeptScan : IDisposable
     private bool _hasRun;
     private bool _isRefused;
 
-    internal SqlKeptScan(SqlKeptRows owner, SqlKeyedRowsPath path, SqlCatalogTable table, bool target = false)
+    internal SqlKeptScan(SqlKeptRows owner, SqlKeyedRowsPath path, SqlRelationSource source, bool target = false)
     {
         _owner = owner;
         Path = path;
-        Table = table;
+        Source = source;
         IsTarget = target;
-        _joined = path.Offset == 0 ? null : new object?[path.Offset + table.Columns.Count + (target ? SqlRecordLocation.FrameCells : 0)];
+        _joined = path.Offset == 0 ? null : new object?[path.Offset + source.Columns.Count + (target ? SqlRecordLocation.FrameCells : 0)];
     }
 
     internal SqlKeyedRowsPath Path { get; }
 
     internal bool IsTarget { get; }
 
-    internal SqlCatalogTable Table { get; }
+    internal SqlRelationSource Source { get; }
+    internal SqlCatalogTable Table => Source.Table!;
 
     /// <summary>
     /// Gets or sets the tree that the scan reads for the ranges of an index. A run that lost its kept rows

@@ -635,16 +635,16 @@ internal sealed partial class SqlPlanExecutor
         {
             var equalityValues = new object?[lookup.PrefixKeyOrdinals.Length];
             for (int ordinal = 0; ordinal < equalityValues.Length; ordinal++) { equalityValues[ordinal] = keys[lookup.PrefixKeyOrdinals[ordinal]]; }
-            candidates = SeekRows(table, new SqlIndexSeekPath(metadata, equalityValues), lookup.Index!, statement,
+            candidates = SeekRows(new(table), new SqlIndexSeekPath(metadata, equalityValues), lookup.Index!, statement,
                 cancellationToken, snapshot, lookup.IndexOrdinals);
             if (held is not null)
             {
-                heldCandidates = SeekRows(table, new SqlIndexSeekPath(metadata, equalityValues), lookup.Index!, statement,
+                heldCandidates = SeekRows(new(table), new SqlIndexSeekPath(metadata, equalityValues), lookup.Index!, statement,
                     cancellationToken, held, lookup.IndexOrdinals);
             }
         }
         // One pass over the table finds both.
-        else { candidates = held is null ? Scan(table, statement, cancellationToken, snapshot) : ScanEither(table, snapshot!, held, statement, cancellationToken); }
+        else { candidates = held is null ? Scan(new(table), statement, cancellationToken, snapshot) : ScanEither(table, snapshot!, held, statement, cancellationToken); }
         var overtakenBy = TransactionSequence.None;
         foreach (var row in candidates)
         {

@@ -3,8 +3,7 @@ using System.Collections.Generic;
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
-/// A closed source value over existing metadata. One reference keeps stored-only binding
-/// allocation-neutral; a virtual relation never acquires a fabricated storage identity.
+/// One reference carries the relation's metadata and, for projected reads, its columns.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlRelationSource")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlRelationSource.DebugView))]
@@ -12,11 +11,12 @@ internal readonly struct SqlRelationSource
 {
     private readonly object _metadata;
 
-    internal SqlRelationSource(SqlCatalogTable table) { _metadata = table; }
+    internal SqlRelationSource(SqlCatalogTable table, SqlReadColumns? reads = null) { _metadata = (object?)reads ?? table; }
+    internal SqlReadColumns? Reads => _metadata as SqlReadColumns;
     internal SqlRelationSource(SqlSystemViewDefinition view) { _metadata = view; }
     internal SqlRelationSource(SqlDerivedRelation derived) { _metadata = derived; }
 
-    internal SqlCatalogTable? Table => _metadata as SqlCatalogTable;
+    internal SqlCatalogTable? Table => _metadata as SqlCatalogTable ?? Reads?.Table;
     internal SqlSystemViewDefinition? View => _metadata as SqlSystemViewDefinition;
     internal SqlDerivedRelation? Derived => _metadata as SqlDerivedRelation;
     internal string Schema => Table?.Schema ?? View?.Schema ?? Derived?.CatalogView?.Schema ?? string.Empty;
