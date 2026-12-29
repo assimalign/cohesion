@@ -70,24 +70,9 @@ internal static class BTreeEntryOrder
     /// When the keys are equal it keeps the reference, and the writer only when the
     /// references are equal too.
     /// </remarks>
-    internal static Separator BuildSeparator(in BTreeNode leaf, int lastLeft, int firstRight)
+    internal static Separator BuildSeparator(BTreeSearchKey lastLeft, BTreeSearchKey firstRight)
     {
-        return Separator.FromSearchKey(GetLeafSeparator(leaf, lastLeft, firstRight));
-    }
-
-    /// <summary>
-    /// Borrows a leaf separator's key bytes for comparisons before the split copies its owned separator.
-    /// </summary>
-    internal static BTreeSearchKey GetLeafSeparator(in BTreeNode leaf, int lastLeft, int firstRight)
-        => GetLeafSeparator(leaf, lastLeft,
-            BTreeSearchKey.AtEntry(leaf.GetKey(firstRight), leaf.GetEntryReference(firstRight), leaf.GetWriter(firstRight)));
-
-    /// <summary>
-    /// Borrows the separator between a leaf entry and an entry after it that can be outside the leaf.
-    /// </summary>
-    internal static BTreeSearchKey GetLeafSeparator(in BTreeNode leaf, int lastLeft, BTreeSearchKey firstRight)
-    {
-        var leftKey = leaf.GetKey(lastLeft);
+        var leftKey = lastLeft.Key;
         var rightKey = firstRight.Key;
         int common = leftKey.CommonPrefixLength(rightKey);
 
@@ -95,15 +80,15 @@ internal static class BTreeEntryOrder
         {
             // The keys differ, first at byte `common` (or the left key ends there):
             // that byte decides, and nothing after it is needed.
-            return BTreeSearchKey.AtKey(rightKey[..(common + 1)]);
+            return Separator.FromSearchKey(BTreeSearchKey.AtKey(rightKey[..(common + 1)]));
         }
 
-        if (leaf.GetEntryReference(lastLeft) != firstRight.EntryReference)
+        if (lastLeft.EntryReference != firstRight.EntryReference)
         {
-            return BTreeSearchKey.AtReference(rightKey, firstRight.EntryReference);
+            return Separator.FromSearchKey(BTreeSearchKey.AtReference(rightKey, firstRight.EntryReference));
         }
 
-        return firstRight;
+        return Separator.FromSearchKey(firstRight);
     }
 
     /// <summary>

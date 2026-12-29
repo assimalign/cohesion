@@ -387,7 +387,8 @@ work even for small pages.
 
 Builds charge owner and key discovery, candidate visits, an analysis high-water
 mark, 192 KiB for build workspace, 64 bytes per length marker and 192 bytes plus
-encoded key and payload per posting. The build keeps the references of the elements in
+encoded key and payload per posting. One page of the build workspace covers source cursors
+until they close and the bulk writer starts. The build keeps the references of the elements in
 4 KiB steps, about 16 bytes for each record page, while the statement's memory has them
 left. A refusal of these makes the build slower and does not fail it.
 Maintenance charges each analyzed value,
@@ -491,7 +492,7 @@ that has the fewest left:
   time it has read four times as many postings. A complete count is at most four times what was
   read, so at most one more round follows it.
 - The cursor of the chosen trigram replaces the current one, so a seek holds one cursor batch at
-  a time and its reservation stays 8,192 bytes.
+  a time and reserves 8 KiB, rising to 16 KiB on the second result.
 
 What a seek has read pays for its counting: an entry counts in about 15 ns and a posting read
 with its node takes about 2 microseconds, so the 16 counts of a round cost less than the reads
@@ -3167,7 +3168,9 @@ in `C:/Source/repos/neo4j/neo4j`); no reference code is copied.
 
 Deterministic tests compare the existing reachability traversal's retained wide entity payloads
 with distance search over the same reachable set, and prove unchanged peak state for one versus
-128 parallel relationship types, using the minimum of three rounds. External benchmark digests
+128 parallel relationship types, using the minimum of three rounds. One shared 16 KiB
+adjacency cursor grant covers every successive range of a shortest-path search.
+External benchmark digests
 and SF10 measurements remain integration gates. GQL selectors, all-shortest output and richer
 predicate/path-history searches belong to GQ-SP2/SP3, with separately budgeted retained state;
 neither Graph.Language nor query planning changes here. No wire or disk format changes.
@@ -4867,10 +4870,12 @@ O(b log E + r) for b bounded cursor batches; only snapshot-visible references ar
 cause no record decodes. The instance-local IncidentRecordsDecoded counter proves this with
 leaf splits and minimum-of-three-round comparisons. The unfiltered list overload and engine
 materialization sort by relationship identity; the streaming overload specifies no cross-range
-ordering. Shared B+Tree cursors open without a page read and copy at most 64 visible entries per
-batch, examining at most 256 retained entries under each read-latch hold (#1542). Invisible runs
-and undo-empty leaves yield between batches too; cancellation is observed during latch acquisition and at page/entry
-reads. The executor merges single-type/direction streams by identity, preserving its deterministic
+ordering. Shared B+Tree cursors open without a page read. They probe one result, take up to 64,
+then finish the leaf that brings a batch to 64 results or 32 KiB (#1542). A 16 KiB reservation
+covers up to 63 adjacency keys plus a full final leaf, descriptors and merge state. Invisible
+runs yield at the 256-entry work threshold or the end of that leaf. Empty leaves also yield.
+Cancellation is checked during latch acquisition and on page and entry reads.
+The executor merges single-type/direction streams by identity, preserving its deterministic
 order while decoding and charging candidates incrementally. Only one decoded head per selected
 range is prefetched; stopping at the expansion budget closes all streams instead of loading the
 whole range. List-returning storage APIs still materialize the result their contract requires.
@@ -5143,7 +5148,9 @@ latches. Writers follow transaction mutation gate -> database writer lock -> coo
 gate -> B+Tree latch -> page latches. Directory publication never holds _sync across an await.
 The merge disposes all cursors on exhaustion, cancellation or failure. BTreeCursor operations
 complete synchronously. OpenCursor is lazy and each move copies a bounded batch with cancellation
-(#1542). Each range reserves 8,192 bytes. Both scans check cancellation between postings. No tree
+(#1542). Each range reserves 8 KiB for its probe and up to 64 more entries. The second result
+raises this to 16 KiB before a move can fetch whole leaves. Exact-property ranges also reserve
+space for the composite keys. Both scans check cancellation between postings. No tree
 latch crosses graph record decoding or the priority queue merge. Anchor tests bound selected
 posting visits so background maintenance cannot disturb their measurements. A nonparallel,
 iteration-bounded stress test holds a posting cursor across replacement, commit/rollback and

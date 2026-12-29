@@ -60,7 +60,7 @@ internal sealed class BTreeBulkWriter
             if (leaf.CompareToEntry(position, count - 1) <= 0) { return false; }
             if (leaf.FreeSpace - BTreeNode.LeafEntrySize(key.Length, payload.Length) < _reservedBytes)
             {
-                var separator = Separator.FromSearchKey(BTreeEntryOrder.GetLeafSeparator(leaf, count - 1, position));
+                var separator = BTreeEntryOrder.BuildSeparator(leaf.GetLeafEntry(count - 1).Position, position);
                 _full.Add((_leaf, _leafLowerBound));
                 _leaf = _spare.TryPop(out byte[]? spare) ? spare : new byte[_leaf.Length];
                 _leafLowerBound = separator;

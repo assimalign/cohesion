@@ -244,8 +244,8 @@ internal sealed partial class GraphStore
         private readonly Action<long>? _reserve;
         private readonly CancellationToken _cancellationToken;
         private readonly List<BTreeCursor> _cursors;
-        private readonly PriorityQueue<(BTreeCursor Cursor, Guid Token), ulong> _heads;
-        private (BTreeCursor Cursor, Guid Token) _current;
+        private readonly PriorityQueue<(BTreeCursor Cursor, Guid Token, byte Results), ulong> _heads;
+        private (BTreeCursor Cursor, Guid Token, byte Results) _current;
 
         internal PostingUnion(GraphStore store, ulong indexId, Guid[] tokens, TransactionSnapshot snapshot,
             Action? visit, Action<long>? reserve, CancellationToken cancellationToken)
@@ -285,19 +285,19 @@ internal sealed partial class GraphStore
             foreach (Guid token in _tokens)
             {
                 _cancellationToken.ThrowIfCancellationRequested();
-                // 64 owned 24-byte keys plus cursor, heap heads and entry-array overhead.
-                _reserve?.Invoke(8192);
+                _reserve?.Invoke(OpeningBytes());
                 var cursor = index.OpenCursor(_snapshot, PostingRange(token), cancellationToken: _cancellationToken);
                 _cursors.Add(cursor);
-                Advance((cursor, token));
+                Advance((cursor, token, 0));
             }
         }
 
-        private void Advance((BTreeCursor Cursor, Guid Token) head)
+        private void Advance((BTreeCursor Cursor, Guid Token, byte Results) head)
         {
             // BTreeCursor moves complete synchronously and copy bounded batches. No page or latch
             // survives a move. Disposal releases the owned keys on every exit.
             if (!head.Cursor.MoveNextAsync(_cancellationToken).GetAwaiter().GetResult()) { return; }
+            ReserveScan(_reserve, ref head.Results);
             // The cursor stages the posting, possibly from its owned batch. Admit it before reading it.
             _visit?.Invoke();
             var key = head.Cursor.CurrentKey.Encoded.Span;

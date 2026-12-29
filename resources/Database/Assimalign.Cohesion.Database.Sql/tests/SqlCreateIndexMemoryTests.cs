@@ -22,7 +22,9 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(SqlTimingCollection.Name)]
 public sealed class SqlCreateIndexMemoryTests : IDisposable
 {
-    private const int rows = 9_000;
+    // Eight entries fit on a packed leaf. The completed leaves alone
+    // must cover at least ten 128-page pools.
+    private const int rows = 10_400;
     private const int keyLength = 900;
     private const long poolBytes = 1024 * 1024; // the smallest pool an engine accepts (Storage.MinimumBufferPoolBytes)
 

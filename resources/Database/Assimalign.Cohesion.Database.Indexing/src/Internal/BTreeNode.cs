@@ -83,6 +83,14 @@ internal readonly ref struct BTreeNode
     /// The bytes one directory slot occupies.
     /// </summary>
     internal const int DirectorySlotSize = 2;
+    internal const int PayloadOffset = 3 * sizeof(ulong) + sizeof(ushort);
+    internal const int LeafCapacity = Storage.Units.Page.Size - Storage.Units.Page.HeaderSize - directoryOffset;
+
+    // The admission budget leaves another header's worth of margin per page and
+    // reserves four bytes per entry. Neither reservation changes the format.
+    internal static int MaxPayloadLength(int keyLength)
+        => (LeafCapacity - directoryOffset) / 2 - DirectorySlotSize - LeafEntrySize(keyLength)
+            - sizeof(uint) - sizeof(ushort);
 
     internal BTreeNode(Span<byte> body)
     {
@@ -196,7 +204,7 @@ internal readonly ref struct BTreeNode
             int referenced = 0;
             for (int index = 0; index < EntryCount; index++)
             {
-                referenced += LeafEntrySize(GetKey(index).Length, GetPayload(index).Length);
+                referenced += LeafEntryFootprint(index) - DirectorySlotSize;
             }
 
             return _body.Length - DataStart - referenced;
@@ -259,7 +267,7 @@ internal readonly ref struct BTreeNode
         {
             ulong deleter = GetDeleter(index);
             if (deleter == 0 || deleter >= bound) { continue; }
-            bytes += LeafEntrySize(GetKey(index).Length, GetPayload(index).Length) + DirectorySlotSize;
+            bytes += LeafEntryFootprint(index);
         }
 
         return bytes;
@@ -304,12 +312,54 @@ internal readonly ref struct BTreeNode
     internal Span<byte> GetPayload(int index)
     {
         System.Diagnostics.Debug.Assert(IsLeaf);
+        int offset = GetLeafOffsets(index, out int keyLength, out int payloadLength);
+        return payloadLength == 0 ? default : _body.Slice(offset + keyLength + PayloadOffset, payloadLength);
+    }
+
+    // Decode once per directory read. Offsets into the body are valid only while pinned.
+    internal int GetLeafOffsets(int index, out int keyLength, out int payloadLength)
+    {
         int offset = GetEntryOffset(index);
         int field = GetLengthField(offset);
-        if ((field & payloadFlag) == 0) { return default; }
-        int lengthOffset = offset + 2 + (field & keyLengthMask) + 24;
-        int length = BinaryPrimitives.ReadUInt16LittleEndian(_body[lengthOffset..]);
-        return _body.Slice(lengthOffset + 2, length);
+        keyLength = field & keyLengthMask;
+        payloadLength = (field & payloadFlag) == 0 ? 0
+            : BinaryPrimitives.ReadUInt16LittleEndian(_body[(offset + 2 + keyLength + 24)..]);
+        return offset + 2;
+    }
+
+    internal LeafEntry GetLeafEntry(int index)
+    {
+        int offset = GetLeafOffsets(index, out int keyLength, out int payloadLength);
+        int value = offset + keyLength;
+        var position = BTreeSearchKey.AtEntry(_body.Slice(offset, keyLength),
+            BinaryPrimitives.ReadUInt64LittleEndian(_body[value..]),
+            BinaryPrimitives.ReadUInt64LittleEndian(_body[(value + 8)..]));
+        return new LeafEntry(position, BinaryPrimitives.ReadUInt64LittleEndian(_body[(value + 16)..]),
+            payloadLength == 0 ? default : _body.Slice(value + PayloadOffset, payloadLength));
+    }
+
+    internal readonly ref struct LeafEntry
+    {
+        internal LeafEntry(BTreeSearchKey position, ulong deleter, ReadOnlySpan<byte> payload)
+        {
+            Position = position;
+            Deleter = deleter;
+            Payload = payload;
+        }
+
+        internal BTreeSearchKey Position { get; }
+        internal ulong Deleter { get; }
+        internal ReadOnlySpan<byte> Payload { get; }
+        internal int Footprint => DirectorySlotSize + LeafEntrySize(Position.Key.Length, Payload.Length);
+
+        internal void AppendTo(BTreeNode node)
+            => node.InsertLeafEntry(node.EntryCount, Position.Key, Position.EntryReference, Position.Writer, Deleter, Payload);
+    }
+
+    internal int LeafEntryFootprint(int index)
+    {
+        GetLeafOffsets(index, out int keyLength, out int payloadLength);
+        return DirectorySlotSize + LeafEntrySize(keyLength, payloadLength);
     }
 
     internal void SetDeleter(int index, ulong deleter)

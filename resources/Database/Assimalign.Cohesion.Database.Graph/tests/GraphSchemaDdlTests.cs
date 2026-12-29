@@ -40,12 +40,14 @@ public sealed class GraphSchemaDdlTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Schema DDL: scans and backfill exhaust budgets and roll back all discoveries")]
-    [InlineData(false, false, false, false)]
-    [InlineData(true, false, false, false)]
-    [InlineData(true, true, false, false)]
-    [InlineData(false, false, true, false)]
-    [InlineData(false, false, false, true)]
-    public async Task Execute_ExhaustedBudget_ShouldRollbackRuleAndAllowRetryAsync(bool constraint, bool relationship, bool backfillMemory, bool backfillWork)
+    [InlineData(false, false, 0, false)]
+    [InlineData(true, false, 0, false)]
+    [InlineData(true, true, 0, false)]
+    [InlineData(false, false, 8_800, false)]
+    [InlineData(false, false, 16_992, false)]
+    [InlineData(false, false, 0, true)]
+    public async Task Execute_ExhaustedBudget_ShouldRollbackRuleAndAllowRetryAsync(bool constraint,
+        bool relationship, int memoryBytes, bool backfillWork)
     {
         // Arrange
         await using var engine = GraphDatabaseEngine.Create("ddl-budget", new());
@@ -59,11 +61,12 @@ public sealed class GraphSchemaDdlTests
         var types = await GraphStatements.RowsAsync(session, "SHOW RELATIONSHIP TYPES", CancellationToken.None);
         var ownership = await GraphStatements.RowsAsync(session, "SHOW OBJECT OWNERSHIP");
         var properties = await GraphStatements.RowsAsync(session, "SHOW PROPERTY KEYS");
+        bool backfillMemory = memoryBytes != 0;
         bool populatedIndex = backfillMemory || backfillWork;
         string text = constraint ? "CREATE CONSTRAINT rule FOR " + (relationship ? "()-[n:N]-()" : "(n:N)") + " REQUIRE n.fresh IS :: INTEGER"
             : "CREATE INDEX rule FOR (n:N) ON (n." + (populatedIndex ? "p" : "fresh") + ")";
         var request = GraphQueryRequest.FromGql(text, null, backfillMemory
-            ? new GraphQueryLimits { MemoryBytes = 8800 } : new GraphQueryLimits { WorkUnits = backfillWork ? 11 : 1 });
+            ? new GraphQueryLimits { MemoryBytes = memoryBytes } : new GraphQueryLimits { WorkUnits = backfillWork ? 11 : 1 });
         long postings = relationship ? database.Store.RelationshipTypeEntriesVisited : database.Store.LabelEntriesVisited;
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(request, CancellationToken.None));
@@ -77,8 +80,19 @@ public sealed class GraphSchemaDdlTests
         else { visited.ShouldBeLessThan(10); }
         if (backfillMemory)
         {
-            session.LastStatementMetrics!.Physical.ShouldBeGreaterThan(1);
-            session.LastStatementMetrics.Memory.PeakRetainedBytes.ShouldBeGreaterThan(8192);
+            // A range reserves its second 8 KiB before the second posting is charged.
+            // Both budgets leave 608 bytes for the backfill beside the range.
+            session.LastStatementMetrics!.Physical.ShouldBe(visited);
+            if (memoryBytes == 8_800)
+            {
+                visited.ShouldBe(1);
+                session.LastStatementMetrics.Memory.PeakRetainedBytes.ShouldBeGreaterThan(8_192);
+            }
+            else
+            {
+                session.LastStatementMetrics.Physical.ShouldBeGreaterThan(1);
+                session.LastStatementMetrics.Memory.PeakRetainedBytes.ShouldBeGreaterThan(16_384);
+            }
         }
         session.LastStatementMetrics!.Memory.ActiveLeases.ShouldBe(0);
         session.LastStatementMetrics.Memory.RetainedBytes.ShouldBe(0);

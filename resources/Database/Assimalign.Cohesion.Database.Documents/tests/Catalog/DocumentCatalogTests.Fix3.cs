@@ -117,23 +117,33 @@ public sealed partial class DocumentCatalogTests
         error.Code.ShouldBe("CD05018");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents] - The UNIQUE cursor reserves its 64 longest keys (#1808)")]
-    public async Task CreateIndexAsync_Fix3LongUniqueBatch_ShouldRefuseRemainingGrant()
+    [Theory(DisplayName = "Cohesion Test [Documents] - UNIQUE validation reserves the owned leaves and previous key (#1808)")]
+    [InlineData(54, false)]
+    [InlineData(64, true)]
+    public async Task CreateIndexAsync_Fix3LongUniqueBatch_ShouldChargeRetainedLeaves(int budgetKiB, bool fits)
     {
-        // Arrange: extraction and two runs fit; the final cursor's owned 64-key batch does not.
+        // Both budgets fit extraction and insertion. Only the larger one
+        // also fits the cursor and the previous key's backing leaf.
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         await using var fixture = await Fixture.Create();
         for (int i = 0; i < 128; i++) { await fixture.Write(i.ToString("D3"), i % 2 == 0 ? "{\"v\":\"" + new string('x', 320) + i.ToString("D3") + "\"}" : "{\"v\":null}"); }
         int chunks = 0;
         fixture.Catalog.AfterIndexRetirementMutation = stage => { if (stage == "build-chunk") { chunks++; } };
-        fixture.Catalog.IndexBuildMemoryBudget = 64 * 1024;
+        fixture.Catalog.IndexBuildMemoryBudget = budgetKiB * 1024;
         var context = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot, guard.Token);
         try
         {
             // Act / Assert.
-            var error = await Should.ThrowAsync<DocumentCatalogException>(async () =>
-                await fixture.Catalog.CreateIndexAsync(fixture.Collection.Id, "ix", ["v"], true, context, guard.Token));
-            error.Code.ShouldBe("CD05018");
+            if (fits)
+            {
+                await fixture.Catalog.CreateIndexAsync(fixture.Collection.Id, "ix", ["v"], true, context, guard.Token);
+            }
+            else
+            {
+                var error = await Should.ThrowAsync<DocumentCatalogException>(async () =>
+                    await fixture.Catalog.CreateIndexAsync(fixture.Collection.Id, "ix", ["v"], true, context, guard.Token));
+                error.Code.ShouldBe("CD05018");
+            }
             chunks.ShouldBe(3);
         }
         finally { await fixture.Coordinator.RollbackAsync(context, guard.Token); }

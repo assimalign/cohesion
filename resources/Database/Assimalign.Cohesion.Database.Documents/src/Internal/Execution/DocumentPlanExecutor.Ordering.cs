@@ -34,10 +34,10 @@ internal static partial class DocumentPlanExecutor
                 await AddBucketAsync().ConfigureAwait(false)) { return true; }
             if (bucket.Count == 0)
             {
-                prefix = DocumentIndexKeys.OrderPrefix(current.Key, consumed.Ordering.OrderPrefixKeys);
-
-                // Retaining a prefix retains the cursor's complete key array.
-                listed.Charge(64L + current.Key.Encoded.Length);
+                // Keep the charged prefix across moves without retaining its leaf.
+                var borrowed = DocumentIndexKeys.OrderPrefix(current.Key, consumed.Ordering.OrderPrefixKeys);
+                listed.Charge(64L + borrowed.Length);
+                prefix = borrowed.ToArray();
 
                 // The rows of the page need memory as well.
                 limit = listed.Bytes + memory.Remaining / 2;

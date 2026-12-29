@@ -153,7 +153,8 @@ internal static partial class DocumentPlanExecutor
             bool hasOther = await AdvanceAsync(other).ConfigureAwait(false);
             // The 96 KiB search workspace is idle during this merge and
             // covers both initial probes and one full cursor. Only two
-            // nonempty ranges can retain a second set of 64 owned keys.
+            // nonempty ranges can retain a second batch. Its 64 KiB grant
+            // covers 40 KiB of keys, descriptors, array headers and bounds.
             using var buffers = evaluator.Memory.Reserve();
             if (hasMissing && hasOther) { buffers.Charge(64L * (32 + BTreeIndex.MaxKeyLength)); }
             ReadOnlyMemory<byte> boundary = default;

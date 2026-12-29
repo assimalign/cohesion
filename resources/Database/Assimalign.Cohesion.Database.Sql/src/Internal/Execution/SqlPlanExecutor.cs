@@ -1615,10 +1615,11 @@ internal sealed partial class SqlPlanExecutor
             int ordinal = FindColumnOrdinal(table, index.IncludedColumns[i]);
             SqlRowCodec.AppendValue(writer, table.Columns[ordinal].Type.Type, values[ordinal]);
         }
-        if (writer.Length > BTreeIndex.MaxPayloadLength)
+        const int maxIncludedBytes = 1024;
+        if (writer.Length > maxIncludedBytes)
         {
             throw SqlEvaluationException.IndexPayloadTooLarge($"{table.Schema}.{table.Name}", index.Name,
-                writer.Length, BTreeIndex.MaxPayloadLength);
+                writer.Length, maxIncludedBytes);
         }
         return writer.ToArray();
     }

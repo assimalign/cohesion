@@ -70,12 +70,60 @@ public sealed class BTreeCursorAllocationTests
                 (await cursor.MoveNextAsync(CancellationToken.None)).ShouldBeTrue();
                 cursor.CurrentEntryReference.ShouldBe(reverse ? 999_999UL - (ulong)i : (ulong)i);
             }
-            cursor.PagesVisited.ShouldBe(8); // Height 3 + leaf reopened, for the 1-entry probe and 64-entry batch.
+            // Two height-three descents. The short last leaf sends the reverse batch to its neighbor.
+            cursor.PagesVisited.ShouldBe(reverse ? 7 : 6);
             cursor.EntriesExamined.ShouldBe(BTreeCursor.BatchSize + 1);
             _output.WriteLine($"{(reverse ? "reverse" : "forward")}: {cursor.PagesVisited} page visits, {cursor.EntriesExamined} examined entries.");
         }
         await harness.Manager.CommitAsync(reader);
     }
+
+#if !DEBUG
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Cursor: whole rows have exact probe, ten-key and scan allocations")]
+    [InlineData(98, 544, 1864, 160328)]
+    [InlineData(1008, 1448, 11264, 1443096)]
+    public async Task OpenCursor_WholeRows_ShouldAllocateOnlyOwnedSlices(int size, long one, long ten, long all)
+    {
+        // Warm the tree and the measuring method. Keep every page resident.
+        const int rows = 1400;
+        await using var harness = new IndexTestHarness();
+        harness.Storage.BufferPoolCapacity = 512;
+        var setup = await harness.BeginAsync();
+        var tree = await harness.IndexManager.CreateIndexAsync(setup, 1, new IndexDefinition("rows"));
+        var payload = new byte[size];
+        for (int i = 0; i < rows; i++)
+        {
+            await tree.InsertAsync(setup, IndexKey.FromInt64(i), (ulong)i, payload);
+        }
+        await harness.CommitAsync(setup);
+        var snapshot = BTreePayloadTests.Snapshot();
+        var measured = new long[3];
+        int position = 0;
+        foreach (int width in new[] { 1, 10, rows })
+        {
+            var range = width == rows ? IndexKeyRange.All
+                : new IndexKeyRange(IndexKey.FromInt64(0), IndexKey.FromInt64(width - 1), true, true);
+            long best = long.MaxValue;
+            for (int round = 0; round <= 3; round++)
+            {
+                long sum = 0;
+                long start = GC.GetAllocatedBytesForCurrentThread();
+                var cursor = tree.OpenCursor(snapshot, range);
+                while (await cursor.MoveNextAsync())
+                {
+                    sum += cursor.CurrentKey.Length + cursor.CurrentPayload.Length + (long)cursor.CurrentEntryReference;
+                }
+                await cursor.DisposeAsync();
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+                sum.ShouldBe(width * (8 + size) + width * (width - 1L) / 2);
+                if (round > 0) { best = Math.Min(best, allocated); }
+            }
+            measured[position++] = best;
+        }
+        _output.WriteLine($"Payload {size}, allocated {string.Join(", ", measured)} bytes");
+        measured.ShouldBe([one, ten, all]);
+    }
+#endif
 
     private static long Measure(BTreeIndex index, TransactionSnapshot snapshot, IndexKeyRange range)
     {

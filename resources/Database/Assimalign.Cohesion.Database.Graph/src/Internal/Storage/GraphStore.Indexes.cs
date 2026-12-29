@@ -241,12 +241,13 @@ internal sealed partial class GraphStore
         var definition = Definition(label, propertyKey, snapshot)
             ?? throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GraphStoreDropIndexAsyncFailure, label, propertyKey));
         var key = GraphRecordCodec.Key(value);
-        // Exact-key postings contain the scalar key and one identity suffix. Bound a full 64-entry cursor batch.
-        reserve?.Invoke(4096L + 64L * (key.Length + 72));
+        reserve?.Invoke(OpeningBytes(key.Length + sizeof(ulong)));
+        byte results = 0;
         await using var cursor = ResolveIndex(definition.Id).OpenCursor(snapshot,
             new IndexKeyRange(Composite(key, 0), Composite(key, ulong.MaxValue), true, true), cancellationToken: cancellationToken);
         while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
         {
+            ReserveScan(reserve, ref results, key.Length + sizeof(ulong));
             visit?.Invoke();
             if (ReadAt(cursor.CurrentEntryReference, snapshot)?.Record.Node is { } node
                 && node.Labels.Contains(label, StringComparer.Ordinal) && node.Properties.TryGetValue(propertyKey, out var actual)

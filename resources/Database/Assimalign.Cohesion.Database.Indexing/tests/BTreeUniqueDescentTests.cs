@@ -110,10 +110,10 @@ public sealed class BTreeUniqueDescentTests
         // Act and assert
         foreach (bool reverse in new[] { false, true })
         {
-            // The tree is one page. A descent visits it, and the read of its entries opens it again.
+            // The descent reads the entries under its single root pin.
             var (count, pages) = await ReadAsync(index, reader.Snapshot, range, reverse);
             count.ShouldBe(expected, $"reverse: {reverse}");
-            pages.ShouldBe(2 * descents, $"reverse: {reverse}");
+            pages.ShouldBe(descents, $"reverse: {reverse}");
         }
     }
 

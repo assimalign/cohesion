@@ -25,10 +25,12 @@ internal sealed partial class DocumentCatalog
     {
         ExceptionDispatchInfo? invalidKey = null;
         int applied = 0;
-        // Keep only the largest possible cursor batch, including repeated keys.
-        // A single long key must not charge every slot as though it were long.
+        // At most 63 results precede the final leaf. Count the longest keys
+        // for that prefix, including repeats, and cap the tail by a page.
         PriorityQueue<int, int>? cursorKeyLengths = null;
         long cursorKeyBytes = 0;
+        long totalKeyBytes = 0;
+        int keyCount = 0;
         int longestKey = 0;
         if (metadata.IsUnique)
         {
@@ -65,9 +67,14 @@ internal sealed partial class DocumentCatalog
             await InsertRunAsync(run).ConfigureAwait(false);
         }
 
-        // Cursor entries, owned batch keys, continuation, and the previous key
-        // all coexist while the next batch is read.
-        return (invalidKey, 320L + 64L * 24L + cursorKeyBytes + 32L * (cursorKeyLengths?.Count ?? 0) + 2L * (32L + longestKey));
+        // One extra leaf can back the previous key across a batch boundary.
+        // A leaf holds at most 288 entries (28 bytes even with an empty key).
+        // Charge one array header per contributing leaf, at most 64 per batch.
+        long retainedKeyBytes = Math.Min(totalKeyBytes, Math.Min(40 * 1024, cursorKeyBytes + 8192) + 8192);
+        // When another leaf extends the batch the descriptor array can double from 63.
+        long descriptors = Math.Max(keyCount, Math.Min(126, 2 * keyCount)) * 24L;
+        long arrays = Math.Min(keyCount, 65) * 32L;
+        return (invalidKey, 320L + descriptors + retainedKeyBytes + arrays + 2L * (32L + longestKey));
 
         (HashSet<IndexKey> Keys, IndexBuildBudget.Reservation Extraction) Extract(DocumentCatalogEntry document)
         {
@@ -124,6 +131,8 @@ internal sealed partial class DocumentCatalog
         {
             if (cursorKeyLengths is null) { return; }
             longestKey = Math.Max(longestKey, length);
+            totalKeyBytes += length;
+            keyCount = Math.Min(63 + 288, keyCount + 1);
             if (cursorKeyLengths.Count < 64)
             {
                 cursorKeyLengths.Enqueue(length, length);

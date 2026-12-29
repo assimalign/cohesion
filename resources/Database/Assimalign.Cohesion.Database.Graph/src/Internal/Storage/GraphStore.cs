@@ -19,6 +19,23 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Internal.GraphStore.DebugView))]
 internal sealed partial class GraphStore
 {
+    // Directory, posting and adjacency keys are 8 to 33 bytes. Even 63 keys plus
+    // a final full leaf fit here with their 24-byte descriptors and merge state.
+    internal const int CursorBytes = 16 * 1024;
+
+    // A probe and the next 64 entries fit in the opening reservation. Charge
+    // the rest on the second result, before a move can request a whole leaf.
+    // Exact-property scans also reserve the variable-width composite key.
+    internal static long OpeningBytes(int keyBytes = 0) => 8192 + 64L * keyBytes;
+
+    internal static void ReserveScan(Action<long>? reserve, ref byte results, int keyBytes = 0)
+    {
+        if (results >= 2 || ++results != 2 || reserve is null) { return; }
+        long full = CursorBytes + Math.Min(40 * 1024, 63L * keyBytes);
+        long opening = OpeningBytes(keyBytes);
+        if (full > opening) { reserve(full - opening); }
+    }
+
     private static readonly string _errorGraphStoreEnsureUnchangedFailure = ErrorMessages.GraphStoreEnsureUnchangedFailure;
 
     private static readonly string _errorGraphStoreLockAsyncFailure2 = ErrorMessages.GraphStoreLockAsyncFailure2;

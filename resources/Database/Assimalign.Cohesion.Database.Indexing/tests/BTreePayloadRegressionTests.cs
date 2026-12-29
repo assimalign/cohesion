@@ -213,7 +213,7 @@ public sealed class BTreePayloadRegressionTests
             change.Commit();
         }
 
-        // Assert: 2 leaves and 1 root, with 1 separator; no shape pin is moved.
+        // Assert: 2 leaves and 1 root, with 1 separator at the nearest byte midpoint.
         var shape = BTreeShape.Read(harness.Storage, index.RootPageId);
         using (var page = harness.Storage.PageManager.GetPage(index.RootPageId))
         {
@@ -221,7 +221,7 @@ public sealed class BTreePayloadRegressionTests
                 $"{shape.LeafCounts.Count + 1} pages; {new BTreeNode(page.Page.AsBodySpan()).EntryCount} separators.");
         }
         shape.Height.ShouldBe(2);
-        shape.LeafCounts.ShouldBe(replacement ? new[] { 3, 18 } : new[] { 3, 42 });
+        shape.LeafCounts.ShouldBe(replacement ? new[] { 2, 19 } : new[] { 2, 43 });
         using var root = harness.Storage.PageManager.GetPage(index.RootPageId);
         new BTreeNode(root.Page.AsBodySpan()).EntryCount.ShouldBe((ushort)1);
         await using var cursor = index.OpenCursor(BTreePayloadTests.Snapshot(), IndexKeyRange.All);
@@ -360,15 +360,13 @@ public sealed class BTreePayloadRegressionTests
         else { await BTreeSplitScenario.ConcurrentAsync(_output, iterations: 18, seed: 1835); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Payload: a midpoint insertion follows the truncated separator when testing byte fit (#1809)")]
-    [InlineData(15, 3, 6)]
-    [InlineData(257, 4, 5)]
-    public async Task SplitLeaf_IncomingAtMidpoint_ShouldTestActualSeparatorSide(int value, int left, int right)
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Payload: the byte midpoint is independent of separator truncation (#1809)")]
+    [InlineData(15, 2, 7)]
+    [InlineData(257, 2, 7)]
+    public async Task SplitLeaf_SameFootprintAtMidpoint_ShouldKeepSameCut(int value, int left, int right)
     {
-        // Arrange: 3 large entries then 5 small ones. The midpoint's left half
-        // cannot admit a maximum entry; its right half can. Both incoming keys
-        // sort at slot 4, but the separator (truncated before 300's final byte)
-        // routes 15 left and 257 right.
+        // Both incoming keys sort at slot four on opposite sides of the
+        // truncated prefix of 300. Both put the byte midpoint after entry two.
         await using var harness = new IndexTestHarness();
         var index = await CreateAsync(harness);
         using var change = harness.Storage.BeginTransaction();
