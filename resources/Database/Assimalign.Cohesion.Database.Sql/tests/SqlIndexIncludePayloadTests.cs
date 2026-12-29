@@ -233,7 +233,7 @@ public sealed class SqlIndexIncludePayloadTests
     {
         database.Catalog.TryGetTable("dbo", "t", out var table).ShouldBeTrue();
         database.IndexManager.TryGetIndex(table.ObjectId, indexName, out var index).ShouldBeTrue();
-        var expected = new Dictionary<ulong, object?[]>();
+        var expected = new Dictionary<SqlRowId, object?[]>();
         using (var rows = database.DataStorage.GetUnitIterator(table.ObjectId))
         {
             while (rows.Next(out var row))
@@ -241,14 +241,14 @@ public sealed class SqlIndexIncludePayloadTests
                 var values = SqlRowCodec.Decode(row.Data.Span, table, out var writer, out var deleter, out _);
                 if (snapshot.IsVisible(writer) && (deleter == TransactionSequence.None || !snapshot.IsVisible(deleter)) &&
                     (belongs is null || belongs(values)))
-                { expected.Add(SqlRecordLocation.Pack(row.PageId, row.SlotIndex), values); }
+                { expected.Add(SqlRowId.Stored(row.PageId, row.SlotIndex), values); }
             }
         }
         var ordered = new List<ulong>();
         await using var cursor = index.OpenCursor(snapshot, IndexKeyRange.All);
         while (await cursor.MoveNextAsync())
         {
-            expected.Remove(cursor.CurrentEntryReference, out var row).ShouldBeTrue();
+            expected.Remove(new SqlRowId(cursor.CurrentEntryReference), out var row).ShouldBeTrue();
             CheckProjection(cursor.CurrentPayload.Span, table, projection, row!);
             ordered.Add(cursor.CurrentEntryReference);
         }
@@ -277,8 +277,8 @@ public sealed class SqlIndexIncludePayloadTests
                 int header = BinaryPrimitives.ReadUInt16LittleEndian(body[offset..]);
                 (header >> 14).ShouldBe(2); // SQL stores the payload and uses step zero.
                 offset += 2 + (header & 0x3fff);
-                var (rowPage, slot) = SqlRecordLocation.Unpack(BinaryPrimitives.ReadUInt64LittleEndian(body[offset..]));
-                database.DataStorage.TryReadRecord(rowPage, slot, table.ObjectId, out var record).ShouldBeTrue();
+                var rowId = new SqlRowId(BinaryPrimitives.ReadUInt64LittleEndian(body[offset..]));
+                SqlRowVersions.TryRead(database.DataStorage, table, rowId, out var record).ShouldBeTrue();
                 var values = SqlRowCodec.Decode(record.Span, table, out var writer, out var deleter, out _);
                 BinaryPrimitives.ReadUInt64LittleEndian(body[(offset + 8)..]).ShouldBe(writer.Value);
                 BinaryPrimitives.ReadUInt64LittleEndian(body[(offset + 16)..]).ShouldBe(deleter.Value);

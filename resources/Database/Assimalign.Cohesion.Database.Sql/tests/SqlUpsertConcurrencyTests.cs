@@ -283,10 +283,10 @@ public sealed class SqlUpsertConcurrencyTests
         using var iterator = database.DataStorage.GetUnitIterator(child.ObjectId);
         iterator.MoveNext().ShouldBeTrue();
         var unit = iterator.Current;
-        ulong location = SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex);
+        var location = SqlRowId.Stored(unit.PageId, unit.SlotIndex);
         await using var deletion = await deleter.BeginTransactionAsync(timeout.Token);
         await database.Coordinator.LockManager.AcquireAsync(deletion.Context.Sequence,
-            LockResource.Entry(child.ObjectId, location), LockMode.Exclusive, timeout.Token);
+            SqlRowVersions.Lock(child, location), LockMode.Exclusive, timeout.Token);
         await using var upsert = await upserter.BeginTransactionAsync(IsolationLevel.ReadCommitted, timeout.Token);
 
         // Act: upsert releases the arbiter key before waiting for the child row. The SET action can take it.
@@ -425,7 +425,7 @@ public sealed class SqlUpsertConcurrencyTests
         var unit = iterator.Current;
         var gate = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, timeout.Token);
         await database.Coordinator.LockManager.AcquireAsync(gate.Sequence,
-            LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex)), LockMode.Exclusive, timeout.Token);
+            SqlRowVersions.Lock(table, SqlRowId.Stored(unit.PageId, unit.SlotIndex)), LockMode.Exclusive, timeout.Token);
         await using var one = await first.BeginTransactionAsync(IsolationLevel.ReadCommitted, timeout.Token);
         await using var two = await second.BeginTransactionAsync(IsolationLevel.ReadCommitted, timeout.Token);
         using var waits = new LockWaitListener(database.Name);
@@ -497,7 +497,7 @@ public sealed class SqlUpsertConcurrencyTests
         var unit = iterator.Current;
         await using var update = await updater.BeginTransactionAsync(timeout.Token);
         await database.Coordinator.LockManager.AcquireAsync(update.Context.Sequence,
-            LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex)), LockMode.Exclusive, timeout.Token);
+            SqlRowVersions.Lock(table, SqlRowId.Stored(unit.PageId, unit.SlotIndex)), LockMode.Exclusive, timeout.Token);
         await using var upsert = await upserter.BeginTransactionAsync(IsolationLevel.ReadCommitted, timeout.Token);
         using var waits = new LockWaitListener(database.Name);
 

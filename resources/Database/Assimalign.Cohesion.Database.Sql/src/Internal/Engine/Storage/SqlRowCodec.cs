@@ -263,7 +263,7 @@ internal static class SqlRowCodec
         => RecordVersionStamp.WithoutDeleter(record);
 
     /// <summary>Attaches the physical location to a confirmed row that fails to decode.</summary>
-    internal static object?[] DecodeStored(ReadOnlySpan<byte> record, PageId pageId, int slotIndex,
+    internal static object?[] DecodeStored(ReadOnlySpan<byte> record, SqlRowId row,
         SqlCatalogTable table, out TransactionSequence writer, out TransactionSequence deleter, out int storedColumnCount,
         SqlPlanExecutor? executor = null, bool target = false, SqlReadColumns? reads = null)
     {
@@ -273,7 +273,7 @@ internal static class SqlRowCodec
         }
         catch (DatabaseTypeException defect)
         {
-            throw new StorageCorruptionException(pageId, slotIndex, string.Format(System.Globalization.CultureInfo.CurrentCulture,
+            throw SqlRowVersions.Corrupt(table, row, string.Format(System.Globalization.CultureInfo.CurrentCulture,
                 ErrorMessages.StoredRowDecodeFailed, table.Schema, table.Name, table.ObjectId, defect.Message), defect);
         }
     }
@@ -340,7 +340,7 @@ internal static class SqlRowCodec
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlRowCodecDecodeDatabaseType2, objectId, table.ObjectId));
             }
 
-            var values = new object?[table.Columns.Count + (target ? SqlRecordLocation.FrameCells : 0)];
+            var values = new object?[table.Columns.Count + (target ? SqlRowId.FrameCells : 0)];
             var dropped = table.DroppedColumnOrdinals;
             int end = reads is null || reads.Count == table.Columns.Count ? table.PhysicalColumnCount
                 : reads.End == 0 ? 0 : table.GetPhysicalOrdinal(reads.End - 1) + 1;

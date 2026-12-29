@@ -12,11 +12,6 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
-    // SQL slots use fewer than eleven bits (even the slot directory alone
-    // costs four bytes per slot in an 8 KiB page). Keep the page id intact.
-    private const int postingColumnShift = 11;
-    private const ulong postingColumnMask = 31UL << postingColumnShift;
-
     private static TextVector AnalyzeColumn(TextAnalyzer analyzer, object? value)
     {
         try
@@ -39,7 +34,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private static async ValueTask ChangePostingsAsync(SqlCatalogTable table, SqlStatementContext statement, SqlLiveIndex live,
-        PostingIndex posting, object?[] values, ulong reference, bool insert, CancellationToken token)
+        PostingIndex posting, object?[] values, SqlRowId row, bool insert, CancellationToken token)
     {
         // Row locks already established which physical version can be written.
         // A writer may have started before DDL or refreshed an upsert probe.
@@ -51,8 +46,8 @@ internal sealed partial class SqlPlanExecutor
             int ordinal = live.KeyOrdinals[0];
             var keys = SqlSpatialIndex.Terms(SqlSpatialIndex.Grid(spatial, table.Columns[ordinal]), SqlLargeValue.Read(values[ordinal]), token);
             var change = insert
-                ? await posting.InsertAsync(bracket, snapshot, reference, 0, keys, token).ConfigureAwait(false)
-                : await posting.DeleteAsync(bracket, snapshot, reference, keys, token).ConfigureAwait(false);
+                ? await posting.InsertAsync(bracket, snapshot, row.Number, 0, keys, token).ConfigureAwait(false)
+                : await posting.DeleteAsync(bracket, snapshot, row.Number, keys, token).ConfigureAwait(false);
             change.Record(statement.Coordinator.VersionStore);
             return;
         }
@@ -62,7 +57,7 @@ internal sealed partial class SqlPlanExecutor
             var vector = AnalyzeColumn(analyzer, values[live.KeyOrdinals[column]]);
             var terms = new PostingTerm[vector.Lexemes.Count];
             for (int i = 0; i < terms.Length; i++) { terms[i] = PostingTerm.Encode(vector.Lexemes[i]); }
-            ulong document = reference | ((ulong)column << postingColumnShift);
+            ulong document = row.Document(column);
             var undo = insert
                 ? await posting.InsertAsync(bracket, snapshot, document, PostingTerm.GetDocumentLength(vector), terms, token).ConfigureAwait(false)
                 : await posting.DeleteAsync(bracket, snapshot, document, terms, token).ConfigureAwait(false);
@@ -88,9 +83,9 @@ internal sealed partial class SqlPlanExecutor
             var snapshot = builder.Snapshot;
             foreach (var version in ScanVersions(table, token, snapshot: snapshot))
             {
-                ulong reference = SqlRecordLocation.Pack(version.Location.PageId, version.Location.SlotIndex);
                 if (grid is not null)
                 {
+                    ulong reference = version.Row.Number;
                     input.AddDocument(reference, 0);
                     foreach (var key in SqlSpatialIndex.Terms(grid, SqlLargeValue.Read(version.Values[ordinals[0]]), token)) { input.AddPosting(key, reference); }
                     continue;
@@ -98,7 +93,7 @@ internal sealed partial class SqlPlanExecutor
                 for (int column = 0; column < ordinals.Length; column++)
                 {
                     var vector = AnalyzeColumn(analyzer!, version.Values[ordinals[column]]);
-                    ulong document = reference | ((ulong)column << postingColumnShift);
+                    ulong document = version.Row.Document(column);
                     input.AddDocument(document, PostingTerm.GetDocumentLength(vector));
                     foreach (var lexeme in vector.Lexemes) { input.AddPosting(PostingTerm.Encode(lexeme), document); }
                 }

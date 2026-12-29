@@ -6,7 +6,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -165,27 +164,26 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    private sealed record DmlAssociation(PageId PageId, int SlotIndex, TransactionSequence Writer,
+    private sealed record DmlAssociation(SqlRowId Row, TransactionSequence Writer,
         object?[] TargetValues, object?[] Values);
 
     private DmlAssociation RetainTarget(SqlRelationBinding binding, object?[] row, SqlStatementContext statement)
     {
-        var (location, writer) = SqlRecordLocation.Read(row, binding.HiddenOrdinal);
-        var (page, slot) = SqlRecordLocation.Unpack(location);
+        var (rowId, writer) = SqlRowId.Read(row, binding.HiddenOrdinal);
         // The write helpers accept a table-width old image. Only selected targets need one.
         var values = row[binding.Offset..binding.HiddenOrdinal];
         var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
         memory.Reserve(24L + 8L * values.Length + 192); // old image, association, location map and apply references
-        return new(page, slot, writer, values, row);
+        return new(rowId, writer, values, row);
     }
 
-    private async Task<Dictionary<ulong, DmlAssociation>> CollectDmlAssociationsAsync(SqlDmlSource source,
+    private async Task<Dictionary<SqlRowId, DmlAssociation>> CollectDmlAssociationsAsync(SqlDmlSource source,
         SqlStatementContext statement, CancellationToken cancellationToken, bool rejectMultiple)
     {
-        var result = new Dictionary<ulong, DmlAssociation>();
+        var result = new Dictionary<SqlRowId, DmlAssociation>();
         await foreach (var row in DmlRowsAsync(source.Associations, statement, cancellationToken).ConfigureAwait(false))
         {
-            var (key, _) = SqlRecordLocation.Read(row, source.Target.HiddenOrdinal);
+            var (key, _) = SqlRowId.Read(row, source.Target.HiddenOrdinal);
             if (result.ContainsKey(key))
             {
                 if (rejectMultiple)
@@ -249,14 +247,14 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    private void RecheckDmlTargets(SqlCatalogTable table, Dictionary<ulong, DmlAssociation> associations,
+    private void RecheckDmlTargets(SqlCatalogTable table, Dictionary<SqlRowId, DmlAssociation> associations,
         SqlStatementContext statement, CancellationToken cancellationToken)
     {
         foreach (var row in associations.Values)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            EnsureLatestVersion(table, row.PageId, row.SlotIndex, statement.Transaction.Sequence);
-            if (ReadVersionStamps(table, row.PageId, row.SlotIndex).Writer != row.Writer)
+            EnsureLatestVersion(table, row.Row, statement.Transaction.Sequence);
+            if (ReadVersionStamps(table, row.Row).Writer != row.Writer)
             {
                 throw new SqlWriteConflictException(string.Format(CultureInfo.CurrentCulture,
                     ErrorMessages.DmlTargetVersionChanged, table.Schema, table.Name));
@@ -271,11 +269,11 @@ internal sealed partial class SqlPlanExecutor
         return row;
     }
 
-    private List<((PageId PageId, int SlotIndex) Location, object?[] Values)> CollectConstraintMatches(
-        IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> rows, SqlStatementContext statement)
+    private List<(SqlRowId Row, object?[] Values)> CollectConstraintMatches(
+        IEnumerable<(SqlRowId Row, object?[] Values)> rows, SqlStatementContext statement)
     {
         if (statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget) is not { } memory) { return [.. rows]; }
-        var matches = new List<((PageId PageId, int SlotIndex) Location, object?[] Values)>();
+        var matches = new List<(SqlRowId Row, object?[] Values)>();
         foreach (var row in rows)
         {
             memory.Retain(row.Values);

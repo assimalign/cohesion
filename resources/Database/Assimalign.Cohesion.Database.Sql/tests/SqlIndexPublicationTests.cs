@@ -191,7 +191,7 @@ public sealed class SqlIndexPublicationTests
                 var row = rows.Current;
                 var stamps = SqlRowCodec.ReadStamps(row.Data.Span);
                 await tree.InsertVersionAsync(bracket, IndexKey.From(new DatabaseKeyWriter().AppendInt32(20)),
-                    SqlRecordLocation.Pack(row.PageId, row.SlotIndex), stamps.Writer, stamps.Deleter, timeout.Token);
+                    SqlRowId.Stored(row.PageId, row.SlotIndex).Number, stamps.Writer, stamps.Deleter, timeout.Token);
                 rows.MoveNext().ShouldBeFalse();
                 return true;
             }, durable: true, timeout.Token);

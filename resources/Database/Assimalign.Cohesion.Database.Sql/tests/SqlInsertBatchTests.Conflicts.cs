@@ -516,7 +516,7 @@ public sealed partial class SqlInsertBatchTests
         {
             while (rows.MoveNext())
             {
-                var row = LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(rows.Current.PageId, rows.Current.SlotIndex));
+                var row = SqlRowVersions.Lock(table, SqlRowId.Stored(rows.Current.PageId, rows.Current.SlotIndex));
                 locked.Add(!locks.TryAcquire(probe, row, LockMode.Exclusive));
             }
         }

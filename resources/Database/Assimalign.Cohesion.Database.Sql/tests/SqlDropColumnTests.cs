@@ -340,7 +340,8 @@ public sealed class SqlDropColumnTests : IDisposable
         void WriteVersion(ReadOnlySpan<byte> bytes)
         {
             using var bracket = instance.DataStorage.BeginTransaction();
-            instance.DataStorage.UpdateRow(bracket, location.PageId, location.SlotIndex, bytes);
+            var (page, slot) = location.Unpack();
+            instance.DataStorage.UpdateRow(bracket, page, slot, bytes);
             bracket.Commit();
         }
         WriteVersion(malformed);
@@ -875,16 +876,16 @@ public sealed class SqlDropColumnTests : IDisposable
     };
 
     /// <summary>Every version stored in a table's record chain, by location.</summary>
-    private static Dictionary<(PageId PageId, int SlotIndex), StoredVersion> StoredVersions(SqlDatabase instance, ulong objectId)
+    private static Dictionary<SqlRowId, StoredVersion> StoredVersions(SqlDatabase instance, ulong objectId)
     {
-        var versions = new Dictionary<(PageId PageId, int SlotIndex), StoredVersion>();
+        var versions = new Dictionary<SqlRowId, StoredVersion>();
         using var iterator = instance.DataStorage.GetUnitIterator(objectId);
         while (iterator.MoveNext())
         {
             var unit = iterator.Current;
             byte[] bytes = unit.Data.ToArray();
             var (writer, deleter) = RecordVersionStamp.ReadStamps(bytes);
-            versions.Add((unit.PageId, unit.SlotIndex), new StoredVersion(bytes, writer, deleter));
+            versions.Add(SqlRowId.Stored(unit.PageId, unit.SlotIndex), new StoredVersion(bytes, writer, deleter));
         }
 
         return versions;
@@ -892,8 +893,8 @@ public sealed class SqlDropColumnTests : IDisposable
 
     /// <summary>Every version is where it was, byte for byte.</summary>
     private static void AssertUnchanged(
-        Dictionary<(PageId PageId, int SlotIndex), StoredVersion> before,
-        Dictionary<(PageId PageId, int SlotIndex), StoredVersion> after)
+        Dictionary<SqlRowId, StoredVersion> before,
+        Dictionary<SqlRowId, StoredVersion> after)
     {
         after.Keys.Order().ShouldBe(before.Keys.Order());
         foreach (var (location, version) in after)

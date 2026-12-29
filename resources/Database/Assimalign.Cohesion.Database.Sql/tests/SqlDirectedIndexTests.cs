@@ -161,8 +161,7 @@ public sealed class SqlDirectedIndexTests
         {
             while (await cursor.MoveNextAsync(CancellationToken.None))
             {
-                var (page, slot) = SqlRecordLocation.Unpack(cursor.CurrentEntryReference);
-                database.DataStorage.TryReadRecord(page, slot, plan.Table.ObjectId, out var record).ShouldBeTrue();
+                SqlRowVersions.TryRead(database.DataStorage, plan.Table, new SqlRowId(cursor.CurrentEntryReference), out var record).ShouldBeTrue();
                 var row = SqlRowCodec.Decode(record.Span, plan.Table, out _, out _, out _);
                 if (evaluator.Matches(plan.Where, row)) { probed.Add(row[0]); }
             }
@@ -186,8 +185,7 @@ public sealed class SqlDirectedIndexTests
         {
             while (await cursor.MoveNextAsync(CancellationToken.None))
             {
-                var (page, slot) = SqlRecordLocation.Unpack(cursor.CurrentEntryReference);
-                database.DataStorage.TryReadRecord(page, slot, table.ObjectId, out var record).ShouldBeTrue();
+                SqlRowVersions.TryRead(database.DataStorage, table, new SqlRowId(cursor.CurrentEntryReference), out var record).ShouldBeTrue();
                 actual.Add(SqlRowCodec.Decode(record.Span, table, out _, out _, out _)[0]);
             }
         }
@@ -208,8 +206,7 @@ public sealed class SqlDirectedIndexTests
             await using var cursor = index.OpenCursor(transaction.Context, IndexKeyRange.All, reverse);
             while (await cursor.MoveNextAsync(CancellationToken.None))
             {
-                var (page, slot) = SqlRecordLocation.Unpack(cursor.CurrentEntryReference);
-                database.DataStorage.TryReadRecord(page, slot, table.ObjectId, out var record).ShouldBeTrue();
+                SqlRowVersions.TryRead(database.DataStorage, table, new SqlRowId(cursor.CurrentEntryReference), out var record).ShouldBeTrue();
                 actual.Add((int)SqlRowCodec.Decode(record.Span, table, out _, out _, out _)[0]!);
             }
             actual.ShouldBe(reverse ? expected.Reverse() : expected);

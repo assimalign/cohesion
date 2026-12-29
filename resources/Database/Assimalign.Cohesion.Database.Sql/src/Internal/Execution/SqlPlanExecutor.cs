@@ -826,7 +826,7 @@ internal sealed partial class SqlPlanExecutor
         return shared;
     }
 
-    private static IEnumerable<object?[]> RowValues(IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> rows)
+    private static IEnumerable<object?[]> RowValues(IEnumerable<(SqlRowId Row, object?[] Values)> rows)
     {
         foreach (var row in rows) { yield return row.Values; }
     }
@@ -910,7 +910,7 @@ internal sealed partial class SqlPlanExecutor
     //   Phase 1 (no physical bracket): seek or scan through the statement snapshot,
     //   collect targets, and acquire locks through the lock manager — an
     //   IntentExclusive lock on the table, then an Exclusive lock per target
-    //   row (keyed by the version's packed location, the same identity the
+    //   row (keyed by the version's row name, the same identity the
     //   version-store ledger uses). Lock waits are asynchronous, honor the
     //   session's cancellation token, and are where deadlocks are detected
     //   (the requester whose wait would close a cycle aborts).
@@ -966,10 +966,6 @@ internal sealed partial class SqlPlanExecutor
             : plan.Source is null ? ExecutePlainUpdateAsync(plan, statement, cancellationToken)
                 : ExecuteJoinedUpdateAsync(plan, statement, cancellationToken);
 
-    private Task<DatabaseResult> ExecuteDeleteAsync(SqlDeletePlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
-        => plan.Source is null ? ExecutePlainDeleteAsync(plan, statement, cancellationToken)
-            : ExecuteJoinedDeleteAsync(plan, statement, cancellationToken);
-
     private async Task<DatabaseResult> ExecutePlainUpdateAsync(SqlUpdatePlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
     {
         await AcquireReferenceIntentLocksAsync(plan.Table, statement, cancellationToken, assignments: plan.Assignments).ConfigureAwait(false);
@@ -1008,7 +1004,7 @@ internal sealed partial class SqlPlanExecutor
         var returned = plan.Returning is null ? null
             : batches is null ? new List<object?[]>(targets.Count) : batches.Returned ??= [];
         var replacements = batches?.TakeComputed()
-            ?? new List<((PageId PageId, int SlotIndex) Location, object?[] OldValues, object?[] NewValues, byte[] NewVersion)>(targets.Count);
+            ?? new List<(SqlRowId Row, object?[] OldValues, object?[] NewValues, byte[] NewVersion)>(targets.Count);
         var bound = _definitions.Get(plan.Table, cancellationToken);
         long largeBytes = 0;
         foreach (var replacement in replacements) { largeBytes += LargeImageBytes(replacement.NewVersion); }
@@ -1034,7 +1030,7 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
 
-            var (location, values) = targets[i];
+            var (rowId, values) = targets[i];
             using var rowScope = SqlSequenceExecution.Current?.BeginRow();
             cancellationToken.ThrowIfCancellationRequested();
             var updated = (object?[])values.Clone();
@@ -1062,7 +1058,7 @@ internal sealed partial class SqlPlanExecutor
 
             byte[] image = ReserveStagedRow(statement, SqlRowCodec.Encode(plan.Table, updated, statement.Transaction.Sequence));
             largeBytes += LargeImageBytes(image);
-            replacements.Add((location, values, updated, image));
+            replacements.Add((rowId, values, updated, image));
         }
 
         // Row locks come before the constraint reads, not after them: the
@@ -1073,13 +1069,13 @@ internal sealed partial class SqlPlanExecutor
         // Batches locked every row of the statement before the first one was written.
         if (batches is null)
         {
-            await AcquireRowWriteLocksAsync(statement, plan.Table.ObjectId, targets, cancellationToken).ConfigureAwait(false);
+            await AcquireRowWriteLocksAsync(statement, plan.Table, targets, cancellationToken).ConfigureAwait(false);
         }
 
         var references = new List<SqlParentReference>();
         var pendingUpdates = batches is null && NeedsEveryNewRow(plan, statement, cancellationToken)
             ? BuildConstraintUpdates(plan.Table, replacements,
-                static row => (SqlRecordLocation.Pack(row.Location.PageId, row.Location.SlotIndex), row.OldValues, row.NewValues), plan.Assignments)
+                static row => (row.Row, row.OldValues, row.NewValues), plan.Assignments)
             : null;
         foreach (var replacement in replacements)
         {
@@ -1123,35 +1119,12 @@ internal sealed partial class SqlPlanExecutor
         {
             var result = await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
             {
+                await RemoveUpdatesAsync(statement, bracket, plan.Table, indexes, replacements, cancellationToken).ConfigureAwait(false);
                 int applied = 0;
-                foreach (var ((pageId, slotIndex), oldValues, newValues, newVersion) in replacements)
+                foreach (var (rowId, oldValues, newValues, newVersion) in replacements)
                 {
-                    if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
-                    EnsureLatestVersion(plan.Table, pageId, slotIndex, statement.Transaction.Sequence);
-
-                    // MVCC update = version chain in the record space: tombstone the
-                    // old version in place (same-length write — never relocates) and
-                    // insert the new version, both stamped with this transaction's
-                    // sequence. The index entries mirror the row versions exactly:
-                    // the old location's entries get the same deleter, the new
-                    // location gets fresh entries with the same writer.
-                    TombstoneVersion(statement, bracket, plan.Table, pageId, slotIndex, newVersion);
-                    await TombstoneIndexEntriesAsync(
-                        statement, indexes, plan.Table, oldValues, SqlRecordLocation.Pack(pageId, slotIndex), cancellationToken, newValues).ConfigureAwait(false);
-
-                }
-                // Release every replaced unique mapping before inserting replacements,
-                // so statement-consistent key swaps do not fail on an old live entry.
-                applied = 0;
-                foreach (var ((pageId, slotIndex), _, newValues, newVersion) in replacements)
-                {
-                    statement.Metrics.Spill?.Kept?.Forget();
-                    if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
-                    var location = _storage.InsertVersion(bracket, plan.Table.ObjectId, newVersion, statement.Coordinator.VersionStore);
-                    ulong place = SqlRecordLocation.Pack(location.PageId, location.SlotIndex);
-                    _storage.RowVersionLinks.Add(SqlRecordLocation.Pack(pageId, slotIndex), place, statement.Transaction.Sequence);
-                    await InsertIndexEntriesAsync(
-                        statement, bracket, batches?.Indexes ?? indexes, plan.Table, newValues, place, cancellationToken).ConfigureAwait(false);
+                    var place = await AddVersionAsync(statement, bracket, plan.Table, newVersion, newValues, cancellationToken,
+                        (rowId, oldValues), batches?.Indexes ?? indexes, checkCancellation: (applied++ & 63) == 0).ConfigureAwait(false);
                     batches?.NewPlaces?.Add(place, cancellationToken);
                     if (returned is not null && !HasSequenceProjection(plan.Returning)) { returned.Add(ProjectReturning(newValues, plan.Returning!, evaluator, cancellationToken)); }
                 }
@@ -1174,10 +1147,28 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    private async Task<DatabaseResult> ExecutePlainDeleteAsync(SqlDeletePlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
+    // Release every replaced unique mapping before inserting replacements so two rows
+    // can trade keys. A joined update has already checked the writers in its associations.
+    private async ValueTask RemoveUpdatesAsync(SqlStatementContext statement, StorageTransaction bracket, SqlCatalogTable table,
+        List<SqlLiveIndex> indexes, List<(SqlRowId Row, object?[] OldValues, object?[] NewValues, byte[] NewVersion)> replacements,
+        CancellationToken cancellationToken)
+    {
+        int applied = 0;
+        foreach (var (row, oldValues, newValues, newVersion) in replacements)
+        {
+            if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
+            EnsureLatestVersion(table, row, statement.Transaction.Sequence);
+            await RemoveVersionAsync(statement, bracket, table, row, oldValues, cancellationToken,
+                (newVersion, newValues), indexes).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<DatabaseResult> ExecuteDeleteAsync(SqlDeletePlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
     {
         var locks = statement.Coordinator.LockManager;
-        var statementMark = locks.MarkStatement(statement.Transaction.Sequence);
+        var statementMark = plan.Source is not null && statement.Metrics.JoinedDmlStatement is { } scope
+            ? scope.Mark : locks.MarkStatement(statement.Transaction.Sequence);
+        Dictionary<SqlRowId, DmlAssociation>? associations = null;
         var retryMark = statementMark;
         const int retainedWaitThreshold = 3;
         int refusals = 0;
@@ -1188,23 +1179,39 @@ internal sealed partial class SqlPlanExecutor
             {
                 try
                 {
+                    // Back-off can release the source grants. Take them again but retain
+                    // the original joined rows, including any volatile expressions.
+                    if (plan.Source is not null)
+                    {
+                        await AcquireDmlSourceIntentLocksAsync(statement.Metrics.JoinedDmlStatement?.Plan ?? plan.Source.Associations,
+                            statement, cancellationToken, cascade: true).ConfigureAwait(false);
+                    }
                     await AcquireReferenceIntentLocksAsync(plan.Table, statement, cancellationToken, outgoing: false, cascade: true).ConfigureAwait(false);
-                    var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
+                    var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken,
+                        plan.Source is null ? null : AllShared(plan.Source.Associations.Columns.Count));
 
-                    // Only an action, or a table that refers to itself, takes the walk below. The closure
-                    // of any other DELETE is its own rows, and those need not be in memory together.
-                    bool walks = _catalog.HasDeleteActions(plan.Table) || RefersToItself(plan.Table);
-                    targets.Restart(isWhole: walks);
-                    foreach (var row in EnumerateRows(new(plan.Table), plan.Access, statement, cancellationToken))
+                    if (plan.Source is not null)
                     {
-                        await PrepareSubqueriesAsync(plan.Where, row.Values, statement, cancellationToken).ConfigureAwait(false);
-                        if (evaluator.Matches(plan.Where, row.Values)) { AddTarget(targets, row, plan, statement, cancellationToken); }
+                        targets.Restart(isWhole: true);
+                        associations ??= await CollectDmlAssociationsAsync(plan.Source, statement, cancellationToken, rejectMultiple: false).ConfigureAwait(false);
+                        foreach (var match in associations.Values) { targets.Add((match.Row, match.TargetValues)); }
                     }
-                    if (targets.Batches is not null)
+                    else
                     {
-                        return await WriteBatchesAsync(plan, plan.Table, targets, evaluator, statement, cancellationToken).ConfigureAwait(false);
+                        // Only an action or a self-reference extends the walk beyond the targets.
+                        bool walks = _catalog.HasDeleteActions(plan.Table) || RefersToItself(plan.Table);
+                        targets.Restart(isWhole: walks);
+                        foreach (var row in EnumerateRows(new(plan.Table), plan.Access, statement, cancellationToken))
+                        {
+                            await PrepareSubqueriesAsync(plan.Where, row.Values, statement, cancellationToken).ConfigureAwait(false);
+                            if (evaluator.Matches(plan.Where, row.Values)) { AddTarget(targets, row, plan, statement, cancellationToken); }
+                        }
+                        if (targets.Batches is not null)
+                        {
+                            return await WriteBatchesAsync(plan, plan.Table, targets, evaluator, statement, cancellationToken).ConfigureAwait(false);
+                        }
+                        if (!walks) { return await DeleteRowsAsync(plan, targets, evaluator, statement, cancellationToken).ConfigureAwait(false); }
                     }
-                    if (!walks) { return await DeleteRowsAsync(plan, targets, evaluator, statement, cancellationToken).ConfigureAwait(false); }
 
                     // Lock the directly targeted rows as one sorted batch before the cascade
                     // walk reads any child table: a parent row must be exclusively locked
@@ -1212,22 +1219,22 @@ internal sealed partial class SqlPlanExecutor
                     // each row it discovers the same way, in discovery order — a transitive
                     // closure cannot be pre-sorted, so referential waits rely on the lock
                     // manager's deadlock detection rather than on a global ordering.
-                    await AcquireRowWriteLocksAsync(statement, plan.Table.ObjectId, targets, cancellationToken, cascade: true).ConfigureAwait(false);
+                    await AcquireRowWriteLocksAsync(statement, plan.Table, targets, cancellationToken, cascade: true).ConfigureAwait(false);
 
                     using var attempt = _catalog.HasDeleteActions(plan.Table)
                         ? statement.Metrics.BeginReferentialAttempt(_definitions.StatementMemoryBudget) : null;
                     var returned = plan.Returning is null ? null : new List<object?[]>(targets.Count);
-                    var returningTargets = plan.Returning is null ? null : new HashSet<ulong>(targets.Count);
+                    var returningTargets = plan.Returning is null ? null : new HashSet<SqlRowId>(targets.Count);
                     if (returningTargets is not null)
                     {
-                        foreach (var target in targets) { returningTargets.Add(SqlRecordLocation.Pack(target.Location.PageId, target.Location.SlotIndex)); }
+                        foreach (var target in targets) { returningTargets.Add(target.Row); }
                     }
-                    var deletions = new Dictionary<(ulong ObjectId, ulong Location), SqlConstraintDelete>();
+                    var deletions = new Dictionary<(ulong ObjectId, SqlRowId Row), SqlConstraintDelete>();
                     var scannedTables = new HashSet<ulong>();
                     var released = new List<SqlParentReference>();
                     foreach (var target in targets)
                     {
-                        await CollectCascadeDeletesAsync(plan.Table, target.Location, target.Values, deletions, scannedTables, released,
+                        await CollectCascadeDeletesAsync(plan.Table, target.Row, target.Values, deletions, scannedTables, released,
                             statement, cancellationToken).ConfigureAwait(false);
                     }
 
@@ -1243,8 +1250,8 @@ internal sealed partial class SqlPlanExecutor
                     {
                         foreach (var deletion in deletions.Values)
                         {
-                            if (deletion.Table.ObjectId == plan.Table.ObjectId && returningTargets!.Contains(SqlRecordLocation.Pack(deletion.Location.PageId, deletion.Location.SlotIndex)))
-                            { returned!.Add(ProjectReturning(deletion.Values, plan.Returning!, evaluator, cancellationToken)); }
+                            if (deletion.Table.ObjectId == plan.Table.ObjectId && returningTargets!.Contains(deletion.Row))
+                            { returned!.Add(ProjectReturning(associations is null ? deletion.Values : associations[deletion.Row].Values, plan.Returning!, evaluator, cancellationToken)); }
                         }
                     }
                     return await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
@@ -1252,49 +1259,26 @@ internal sealed partial class SqlPlanExecutor
                         targets.HasWritten = true;
                         // Revalidate every target before applying anything. The bracket makes all
                         // tombstones, versions and index changes one rollback unit.
+                        if (associations is not null) { RecheckDmlTargets(plan.Table, associations, statement, cancellationToken); }
                         foreach (var update in updates.Values)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            EnsureLatestVersion(update.Table, update.Location.PageId, update.Location.SlotIndex, statement.Transaction.Sequence);
+                            EnsureLatestVersion(update.Table, update.Row, statement.Transaction.Sequence);
                         }
                         int applied = 0;
                         foreach (var deletion in deletions.Values)
                         {
                             if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
-                            EnsureLatestVersion(deletion.Table, deletion.Location.PageId, deletion.Location.SlotIndex, statement.Transaction.Sequence);
-                            TombstoneVersion(statement, bracket, deletion.Table, deletion.Location.PageId, deletion.Location.SlotIndex, replacement: null);
-                            await TombstoneIndexEntriesAsync(statement, GetLiveIndexes(deletion.Table, statement), deletion.Table, deletion.Values,
-                                SqlRecordLocation.Pack(deletion.Location.PageId, deletion.Location.SlotIndex), cancellationToken).ConfigureAwait(false);
+                            EnsureLatestVersion(deletion.Table, deletion.Row, statement.Transaction.Sequence);
+                            await RemoveVersionAsync(statement, bracket, deletion.Table, deletion.Row, deletion.Values,
+                                cancellationToken).ConfigureAwait(false);
                             if (returned is not null && !HasSequenceProjection(plan.Returning) && deletion.Table.ObjectId == plan.Table.ObjectId &&
-                                returningTargets!.Contains(SqlRecordLocation.Pack(deletion.Location.PageId, deletion.Location.SlotIndex)))
+                                returningTargets!.Contains(deletion.Row))
                             {
-                                returned.Add(ProjectReturning(deletion.Values, plan.Returning!, evaluator, cancellationToken));
+                                returned.Add(ProjectReturning(associations is null ? deletion.Values : associations[deletion.Row].Values, plan.Returning!, evaluator, cancellationToken));
                             }
                         }
-                        foreach (var update in updates.Values)
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            TombstoneVersion(statement, bracket, update.Table, update.Location.PageId, update.Location.SlotIndex, update.NewVersion);
-                            await TombstoneIndexEntriesAsync(statement, GetLiveIndexes(update.Table, statement), update.Table, update.OldValues,
-                                SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex), cancellationToken, update.NewValues).ConfigureAwait(false);
-                        }
-                        foreach (var update in updates.Values)
-                        {
-                            statement.Metrics.Spill?.Kept?.Forget();
-                            cancellationToken.ThrowIfCancellationRequested();
-                            var location = _storage.InsertVersion(bracket, update.Table.ObjectId, update.NewVersion, statement.Coordinator.VersionStore);
-                            _storage.RowVersionLinks.Add(SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex),
-                                SqlRecordLocation.Pack(location.PageId, location.SlotIndex), statement.Transaction.Sequence);
-                            try
-                            {
-                                await InsertIndexEntriesAsync(statement, bracket, GetLiveIndexes(update.Table, statement), update.Table, update.NewValues,
-                                    SqlRecordLocation.Pack(location.PageId, location.SlotIndex), cancellationToken).ConfigureAwait(false);
-                            }
-                            catch (IndexUniqueViolationException exception)
-                            {
-                                throw TranslateUniqueViolation(update.Table, exception);
-                            }
-                        }
+                        await ReplaceConstraintVersionsAsync(updates, statement, bracket, cancellationToken).ConfigureAwait(false);
                         return await statement.PrepareResultAsync(returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, targets.Count)
                             : MaterializeProjected(plan.Returning!, returned, targets.Count), cancellationToken).ConfigureAwait(false);
                     }, durable: false, cancellationToken).ConfigureAwait(false);
@@ -1340,7 +1324,7 @@ internal sealed partial class SqlPlanExecutor
         // The rows are locked before their incoming references are read in latest state.
         if (batches is null)
         {
-            await AcquireRowWriteLocksAsync(statement, table.ObjectId, targets, cancellationToken, cascade).ConfigureAwait(false);
+            await AcquireRowWriteLocksAsync(statement, table, targets, cancellationToken, cascade).ConfigureAwait(false);
         }
         if (targets.Count != 0)
         {
@@ -1374,12 +1358,11 @@ internal sealed partial class SqlPlanExecutor
             targets.HasWritten = true;
             var indexes = GetLiveIndexes(table, statement);
             int applied = 0;
-            foreach (var ((pageId, slotIndex), values) in targets)
+            foreach (var (rowId, values) in targets)
             {
                 if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
-                EnsureLatestVersion(table, pageId, slotIndex, statement.Transaction.Sequence);
-                TombstoneVersion(statement, bracket, table, pageId, slotIndex, replacement: null);
-                await TombstoneIndexEntriesAsync(statement, indexes, table, values, SqlRecordLocation.Pack(pageId, slotIndex), cancellationToken).ConfigureAwait(false);
+                EnsureLatestVersion(table, rowId, statement.Transaction.Sequence);
+                await RemoveVersionAsync(statement, bracket, table, rowId, values, cancellationToken, indexes: indexes).ConfigureAwait(false);
                 if (returned is not null && !HasSequenceProjection(plan.Returning)) { returned.Add(ProjectReturning(values, plan.Returning!, evaluator, cancellationToken)); }
             }
             if (batches is not null) { return new SqlQueryResult(DatabaseResultStatus.Success, count); }
@@ -1399,7 +1382,7 @@ internal sealed partial class SqlPlanExecutor
     {
         var incoming = IncomingReferences(table, statement, cancellationToken);
         if (incoming.Count == 0) { return; }
-        foreach (var ((pageId, slotIndex), values) in targets)
+        foreach (var (rowId, values) in targets)
         {
             for (int i = 0; i < incoming.Count; i++)
             {
@@ -1410,7 +1393,7 @@ internal sealed partial class SqlPlanExecutor
                     IncomingSnapshot(incoming[i], statement), HeldSnapshot(incoming[i], statement))))
                 {
                     // The children of a row that another transaction replaced can belong to the new version.
-                    EnsureLatestVersion(table, pageId, slotIndex, statement.Transaction.Sequence);
+                    EnsureLatestVersion(table, rowId, statement.Transaction.Sequence);
                     throw Violation(child, constraint, keys);
                 }
             }
@@ -1418,41 +1401,40 @@ internal sealed partial class SqlPlanExecutor
     }
 
     // One row needs no order, and most statements write one.
-    private static async ValueTask AcquireRowWriteLocksAsync(SqlStatementContext statement, ulong objectId, SqlDmlTargets targets,
+    private static async ValueTask AcquireRowWriteLocksAsync(SqlStatementContext statement, SqlCatalogTable table, SqlDmlTargets targets,
         CancellationToken cancellationToken, bool cascade = false)
     {
         if (targets.Count != 1)
         {
-            await AcquireRowWriteLocksAsync(statement, objectId, targets.ConvertAll(static row => row.Location), cancellationToken, cascade).ConfigureAwait(false);
+            await AcquireRowWriteLocksAsync(statement, table, targets.ConvertAll(static target => target.Row), cancellationToken, cascade).ConfigureAwait(false);
             return;
         }
-        var (pageId, slotIndex) = targets[0].Location;
-        await AcquirePreparationLockAsync(statement, LockResource.Object(objectId), LockMode.IntentExclusive, cascade, cancellationToken).ConfigureAwait(false);
-        await AcquirePreparationLockAsync(statement, LockResource.Entry(objectId, SqlRecordLocation.Pack(pageId, slotIndex)), LockMode.Exclusive, cascade,
+        var row = targets[0].Row;
+        await AcquirePreparationLockAsync(statement, LockResource.Object(table.ObjectId), LockMode.IntentExclusive, cascade, cancellationToken).ConfigureAwait(false);
+        await AcquirePreparationLockAsync(statement, SqlRowVersions.Lock(table, row), LockMode.Exclusive, cascade,
             cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Phase-one lock acquisition for a write statement: IntentExclusive on the
-    /// table, then Exclusive per target row in deterministic (location) order.
+    /// table, then Exclusive per target row in unsigned row name order.
     /// Locks belong to the transaction and release as a set at commit/rollback
     /// (two-phase locking); deadlocks surface here as the lock manager's
     /// requester-closes-cycle abort.
     /// </summary>
     private static async ValueTask AcquireRowWriteLocksAsync(
         SqlStatementContext statement,
-        ulong objectId,
-        List<(PageId PageId, int SlotIndex)> targets,
+        SqlCatalogTable table,
+        List<SqlRowId> targets,
         CancellationToken cancellationToken, bool cascade = false)
     {
-        await AcquirePreparationLockAsync(statement, LockResource.Object(objectId), LockMode.IntentExclusive, cascade, cancellationToken).ConfigureAwait(false);
+        await AcquirePreparationLockAsync(statement, LockResource.Object(table.ObjectId), LockMode.IntentExclusive, cascade, cancellationToken).ConfigureAwait(false);
 
-        var keys = targets.ConvertAll(target => SqlRecordLocation.Pack(target.PageId, target.SlotIndex));
-        keys.Sort();
-
-        foreach (ulong key in keys)
+        // Callers pass a separate list so sorting the locks leaves the write order alone.
+        targets.Sort();
+        foreach (var row in targets)
         {
-            await AcquirePreparationLockAsync(statement, LockResource.Entry(objectId, key), LockMode.Exclusive, cascade, cancellationToken).ConfigureAwait(false);
+            await AcquirePreparationLockAsync(statement, SqlRowVersions.Lock(table, row), LockMode.Exclusive, cascade, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -1463,7 +1445,7 @@ internal sealed partial class SqlPlanExecutor
     // one and in deterministic order,
     //
     //   1. the table's IntentExclusive object lock,
-    //   2. its target rows' Exclusive locks, sorted by packed location,
+    //   2. its target rows' Exclusive locks, sorted by row name,
     //   3. its unique-index key locks, sorted by key hash (deduplicated).
     //
     // ON CONFLICT is the second deliberate exception (beside the cascade walk):
@@ -1480,7 +1462,7 @@ internal sealed partial class SqlPlanExecutor
     // while the apply gate is held (a wait there would be invisible to the lock
     // manager's deadlock detection). Non-unique indexes take no key locks at
     // all. Key locks and row locks share the Entry resource space (a hash could
-    // collide with a packed location); a collision only over-locks, and the
+    // collide with a row name); a collision only over-locks, and the
     // class ordering above keeps acquisition order globally consistent.
 
     /// <summary>
@@ -1702,41 +1684,53 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    /// <summary>
-    /// Inserts one row version's entries into every index, stamped with the
-    /// writing transaction's sequence, and records them in the version-store
-    /// ledger so a logical rollback erases them again.
-    /// </summary>
-    private ValueTask InsertIndexEntriesAsync(
-        SqlStatementContext statement,
-        StorageTransaction bracket,
-        List<SqlLiveIndex> indexes,
-        SqlCatalogTable table,
-        object?[] values,
-        ulong entryReference,
-        CancellationToken cancellationToken)
+    // The record and index entries end together. The replacement determines which large
+    // values survive and which parent keys a deferred check needs to revisit.
+    private ValueTask RemoveVersionAsync(SqlStatementContext statement, StorageTransaction bracket, SqlCatalogTable table,
+        SqlRowId row, object?[] values, CancellationToken cancellationToken,
+        (byte[] Record, object?[] Values)? replacement = null, List<SqlLiveIndex>? indexes = null)
     {
-        if (table.HasDeferrableForeignKeys)
-        {
-            RecordDeferredReferences(statement, table, values, entryReference, cancellationToken);
-        }
-        return InsertEntriesAsync(statement, bracket, indexes, table, values, entryReference, cancellationToken);
+        statement.Metrics.RecordRowRead();
+        SqlRowVersions.End(_storage, table, row, bracket, statement.Transaction.Sequence,
+            statement.Coordinator.VersionStore, replacement?.Record);
+        statement.Metrics.Spill?.Kept?.Forget();
+        return TombstoneIndexEntriesAsync(statement, indexes ?? GetLiveIndexes(table, statement), table, values,
+            row, cancellationToken, replacement?.Values);
     }
 
-    private async ValueTask InsertEntriesAsync(
+    // Keep both sides of a replacement together. An upsert must remember the new row
+    // before its first index entry, even when a later entry fails.
+    private ValueTask<SqlRowId> AddVersionAsync(SqlStatementContext statement, StorageTransaction bracket, SqlCatalogTable table,
+        byte[] record, object?[] values, CancellationToken cancellationToken,
+        (SqlRowId Row, object?[] Values)? previous = null, List<SqlLiveIndex>? indexes = null,
+        SqlInsertBatch? writtenRows = null, bool checkCancellation = true)
+    {
+        statement.Metrics.Spill?.Kept?.Forget();
+        if (checkCancellation) { cancellationToken.ThrowIfCancellationRequested(); }
+        var row = SqlRowVersions.Insert(_storage, table, bracket, record, statement.Coordinator.VersionStore, previous?.Row);
+        writtenRows?.AddWrittenRow(row);
+        indexes ??= GetLiveIndexes(table, statement);
+        if (table.HasDeferrableForeignKeys)
+        {
+            RecordDeferredReferences(statement, table, values, row, cancellationToken);
+        }
+        return InsertEntriesAsync(statement, bracket, indexes, table, values, row, cancellationToken);
+    }
+
+    private async ValueTask<SqlRowId> InsertEntriesAsync(
         SqlStatementContext statement,
         StorageTransaction bracket,
         List<SqlLiveIndex> indexes,
         SqlCatalogTable table,
         object?[] values,
-        ulong entryReference,
+        SqlRowId row,
         CancellationToken cancellationToken)
     {
         foreach (var liveIndex in indexes)
         {
             if (liveIndex.Handle is PostingIndex posting)
             {
-                await ChangePostingsAsync(table, statement, liveIndex, posting, values, entryReference, insert: true, cancellationToken).ConfigureAwait(false);
+                await ChangePostingsAsync(table, statement, liveIndex, posting, values, row, insert: true, cancellationToken).ConfigureAwait(false);
                 continue;
             }
             if (!MatchesIndex(table, liveIndex.Metadata, values, prepared: true)) { continue; }
@@ -1748,12 +1742,12 @@ internal sealed partial class SqlPlanExecutor
                 // equality rejection; the same logical undo ledger still owns the entry.
                 if (PartialNullKey(liveIndex.Metadata, liveIndex.KeyOrdinals, values))
                 {
-                    await liveIndex.Index.InsertVersionAsync(bracket, key, entryReference, statement.Transaction.Sequence,
+                    await liveIndex.Index.InsertVersionAsync(bracket, key, row.Number, statement.Transaction.Sequence,
                         TransactionSequence.None, BuildIndexPayload(table, liveIndex.Metadata, values, key.Length), cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
-                    await liveIndex.Index.InsertAsync(statement.Transaction, key, entryReference,
+                    await liveIndex.Index.InsertAsync(statement.Transaction, key, row.Number,
                         BuildIndexPayload(table, liveIndex.Metadata, values, key.Length), statement.HeldSnapshot, cancellationToken).ConfigureAwait(false);
                 }
             }
@@ -1769,8 +1763,9 @@ internal sealed partial class SqlPlanExecutor
                 throw new SqlConstraintViolationException(liveIndex.Metadata.Name, $"{table.Schema}.{table.Name}", "UNIQUE",
                     SafeValue(liveIndex.KeyOrdinals.MapToArray(ordinal => values[ordinal])));
             }
-            statement.Coordinator.VersionStore.RecordIndexEntryCreated(statement.Transaction.Sequence, liveIndex.Versions, key.Encoded, entryReference);
+            statement.Coordinator.VersionStore.RecordIndexEntryCreated(statement.Transaction.Sequence, liveIndex.Versions, key.Encoded, row.Number);
         }
+        return row;
     }
 
     /// <summary>
@@ -1783,19 +1778,19 @@ internal sealed partial class SqlPlanExecutor
         List<SqlLiveIndex> indexes,
         SqlCatalogTable table,
         object?[] values,
-        ulong entryReference,
+        SqlRowId row,
         CancellationToken cancellationToken,
         object?[]? replacement = null)
     {
         if (_catalog.HasIncomingDeferrableReferences(table))
         {
-            RecordDeferredParentRemoval(statement, table, values, replacement, entryReference, cancellationToken);
+            RecordDeferredParentRemoval(statement, table, values, replacement, row, cancellationToken);
         }
         foreach (var liveIndex in indexes)
         {
             if (liveIndex.Handle is PostingIndex posting)
             {
-                await ChangePostingsAsync(table, statement, liveIndex, posting, values, entryReference, insert: false, cancellationToken).ConfigureAwait(false);
+                await ChangePostingsAsync(table, statement, liveIndex, posting, values, row, insert: false, cancellationToken).ConfigureAwait(false);
                 continue;
             }
             if (!MatchesIndex(table, liveIndex.Metadata, values, prepared: true)) { continue; }
@@ -1807,10 +1802,10 @@ internal sealed partial class SqlPlanExecutor
                 // DeleteAsync still stamps the exact existing version atomically: no
                 // erase/reinsert gap is visible to an older cursor or snapshot.
                 var index = NullKeyDeleteIndex(liveIndex.Index, statement.Coordinator, table.ObjectId, liveIndex.Metadata.Name);
-                await index.DeleteAsync(statement.Transaction, key, entryReference, cancellationToken).ConfigureAwait(false);
+                await index.DeleteAsync(statement.Transaction, key, row.Number, cancellationToken).ConfigureAwait(false);
             }
-            else { await liveIndex.Index.DeleteAsync(statement.Transaction, key, entryReference, cancellationToken).ConfigureAwait(false); }
-            statement.Coordinator.VersionStore.RecordIndexEntryTombstoned(statement.Transaction.Sequence, liveIndex.Versions, key.Encoded, entryReference);
+            else { await liveIndex.Index.DeleteAsync(statement.Transaction, key, row.Number, cancellationToken).ConfigureAwait(false); }
+            statement.Coordinator.VersionStore.RecordIndexEntryTombstoned(statement.Transaction.Sequence, liveIndex.Versions, key.Encoded, row.Number);
         }
     }
 
@@ -1854,20 +1849,18 @@ internal sealed partial class SqlPlanExecutor
     /// </summary>
     /// <exception cref="TransactionAbortedException">The row was modified by a concurrently committed transaction.</exception>
     /// <exception cref="StorageCorruptionException">
-    /// The row's slot holds a record too short for its version stamps. <c>ReadRow</c> fails on a
-    /// deleted slot, so a short record is a live slot's, and it is damaged, not a reclaimed version
-    /// to retry against (#1362).
+    /// The stored record is too short for its stamps (#1362).
     /// </exception>
-    private void EnsureLatestVersion(SqlCatalogTable table, PageId pageId, int slotIndex, TransactionSequence self, bool codeSerialization = false,
+    private void EnsureLatestVersion(SqlCatalogTable table, SqlRowId rowId, TransactionSequence self, bool codeSerialization = false,
         LockMode mode = LockMode.Exclusive)
     {
-        var (_, deleter) = ReadVersionStamps(table, pageId, slotIndex);
+        var (_, deleter) = ReadVersionStamps(table, rowId);
 
         if (deleter != TransactionSequence.None && deleter != self)
         {
             var conflict = new SqlWriteConflictException(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorExecutorEnsureLatestVersionFailure, table.Schema, table.Name, deleter),
-                LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(pageId, slotIndex)), mode);
+                (table, rowId), mode);
             throw codeSerialization ? SqlExecutionException.SerializationFailure(conflict) : conflict;
         }
     }
@@ -1876,50 +1869,12 @@ internal sealed partial class SqlPlanExecutor
     /// Reads the writer and deleter stamps of a retained row version under its row lock.
     /// </summary>
     /// <exception cref="StorageCorruptionException">
-    /// The slot holds a record too short for its version stamps: damage, not a version to retry
-    /// against (#1362).
+    /// The stored record is too short for its stamps (#1362).
     /// </exception>
-    private (TransactionSequence Writer, TransactionSequence Deleter) ReadVersionStamps(SqlCatalogTable table, PageId pageId, int slotIndex)
+    private (TransactionSequence Writer, TransactionSequence Deleter) ReadVersionStamps(SqlCatalogTable table, SqlRowId row)
     {
         _metrics?.RecordRowRead();
-        Span<byte> stamps = stackalloc byte[SqlRowCodec.StampHeaderSize];
-        if (_storage.TryReadRecordPrefix(pageId, slotIndex, table.ObjectId, stamps, out int length) && length == stamps.Length)
-        {
-            return SqlRowCodec.ReadStamps(stamps);
-        }
-
-        // The read of the whole record reports what is wrong with it.
-        var record = _storage.ReadRow(pageId, slotIndex);
-        if (record.Length < SqlRowCodec.StampHeaderSize)
-        {
-            throw new StorageCorruptionException(
-                pageId,
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EnsureSnapshotSeesCascadeRowFailure2, slotIndex, (long)pageId, table.Schema, table.Name, record.Length, SqlRowCodec.StampHeaderSize));
-        }
-
-        return SqlRowCodec.ReadStamps(record.Span);
-    }
-
-    /// <summary>
-    /// Stamps the record's deleter with the statement's transaction sequence —
-    /// the same-length in-place tombstone write — and records it in the
-    /// version-store ledger for logical undo and pruning. The values stored outside the
-    /// row get the same stamp, except those the <paramref name="replacement"/> still points to.
-    /// </summary>
-    private void TombstoneVersion(SqlStatementContext statement, StorageTransaction bracket, SqlCatalogTable table, PageId pageId, int slotIndex,
-        byte[]? replacement)
-    {
-        statement.Metrics.RecordRowRead();
-        var current = _storage.ReadRow(pageId, slotIndex);
-        byte[] tombstoned = SqlRowCodec.WithDeleter(current.Span, statement.Transaction.Sequence);
-        _storage.UpdateRow(bracket, pageId, slotIndex, tombstoned);
-        // A failed UPDATE followed by DELETE in the same transaction must not reuse
-        // the failed replacement link (the transaction stamp alone cannot distinguish it).
-        _storage.RowVersionLinks.Forget(SqlRecordLocation.Pack(pageId, slotIndex), statement.Transaction.Sequence);
-        statement.Coordinator.VersionStore.RecordTombstoned(statement.Transaction.Sequence, pageId, slotIndex);
-        _storage.TombstoneLargeValues(bracket, table.ObjectId, current.Span, replacement, statement.Transaction.Sequence,
-            statement.Coordinator.VersionStore);
-        statement.Metrics.Spill?.Kept?.Forget();
+        return SqlRowVersions.ReadStamps(_storage, table, row);
     }
 
     // ── DDL ────────────────────────────────────────────────────────────
@@ -2378,7 +2333,7 @@ internal sealed partial class SqlPlanExecutor
     /// defense) falls back to the scan — the residual predicate makes the
     /// fallback invisible except in cost.
     /// </summary>
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> EnumerateRows(
+    private IEnumerable<(SqlRowId Row, object?[] Values)> EnumerateRows(
         SqlRelationSource source,
         SqlAccessPath access,
         SqlStatementContext statement,
@@ -2386,7 +2341,7 @@ internal sealed partial class SqlPlanExecutor
         => EnumerateRows(source, access, _subqueryValues, statement, cancellationToken);
 
     // A recursive input passes the frame it reads for, which is not the current one there.
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> EnumerateRows(
+    private IEnumerable<(SqlRowId Row, object?[] Values)> EnumerateRows(
         SqlRelationSource source,
         SqlAccessPath access,
         SqlSubqueryValues? frame,
@@ -2454,7 +2409,7 @@ internal sealed partial class SqlPlanExecutor
     /// discipline, so a divergence is a bug this filter contains rather than
     /// surfaces).
     /// </summary>
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> SeekRows(
+    private IEnumerable<(SqlRowId Row, object?[] Values)> SeekRows(
         SqlRelationSource source,
         SqlIndexSeekPath seek,
         BTreeIndex index,
@@ -2469,7 +2424,7 @@ internal sealed partial class SqlPlanExecutor
         return SeekRowsCore<DataRow>(source, seek, index, statement, cancellationToken, snapshotOverride, indexOrdinals);
     }
 
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> SeekRowsCore<TShape>(
+    private IEnumerable<(SqlRowId Row, object?[] Values)> SeekRowsCore<TShape>(
         SqlRelationSource source,
         SqlIndexSeekPath seek,
         BTreeIndex index,
@@ -2477,19 +2432,20 @@ internal sealed partial class SqlPlanExecutor
         CancellationToken cancellationToken,
         TransactionSnapshot? snapshotOverride, int[]? indexOrdinals)
     {
+        var table = source.Table!;
         source.Reads?.Close();
-        indexOrdinals ??= _definitions.Get(source.Table!, cancellationToken).GetKey(seek.Index.ColumnNames).Ordinals;
+        indexOrdinals ??= _definitions.Get(table, cancellationToken).GetKey(seek.Index.ColumnNames).Ordinals;
         snapshotOverride ??= statement.Snapshot;
-        var defaults = _definitions.Get(source.Table!, cancellationToken).MissingValues;
+        var defaults = _definitions.Get(table, cancellationToken).MissingValues;
         for (int i = 0; i < seek.Keys.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             int position = seek is SqlOrderedIndexPath { Reverse: true } ? seek.Keys.Count - 1 - i : i;
             if (seek.Keys.UniquePoint(seek.Index, position))
             {
-                var key = seek.Keys.Ranges is { } points ? points[position].Start.Bytes! : EncodeUniqueKey(source.Table!, seek, indexOrdinals);
+                var key = seek.Keys.Ranges is { } points ? points[position].Start.Bytes! : EncodeUniqueKey(table, seek, indexOrdinals);
                 if (!index.TryFindVisible(snapshotOverride, key, out ulong entry, out bool hasOthers)) { continue; }
-                if (!hasOthers && TryReadSeekRow(source.Table!, source.Reads, entry, snapshotOverride, statement, defaults, typeof(TShape) == typeof(TargetRow), out var found))
+                if (!hasOthers && TryReadSeekRow(table, source.Reads, new SqlRowId(entry), snapshotOverride, statement, defaults, typeof(TShape) == typeof(TargetRow), out var found))
                 {
                     yield return found;
                     continue;
@@ -2497,7 +2453,7 @@ internal sealed partial class SqlPlanExecutor
                 // An older snapshot can see several entries. The cursor also handles a row
                 // that no longer agrees with the entry.
             }
-            var range = BuildSeekRange(source.Table!, seek, indexOrdinals, position);
+            var range = BuildSeekRange(table, seek, indexOrdinals, position);
             var cursor = index.OpenCursor(snapshotOverride, range, seek is SqlOrderedIndexPath { Reverse: true },
                 cancellationToken: cancellationToken);
             try
@@ -2505,7 +2461,7 @@ internal sealed partial class SqlPlanExecutor
                 // No tree latch spans residual evaluation or a row lock wait.
                 while (cursor.MoveNextAsync(cancellationToken).GetAwaiter().GetResult())
                 {
-                    if (TryReadSeekRow(source.Table!, source.Reads, cursor.CurrentEntryReference, snapshotOverride, statement, defaults, typeof(TShape) == typeof(TargetRow), out var row))
+                    if (TryReadSeekRow(table, source.Reads, new SqlRowId(cursor.CurrentEntryReference), snapshotOverride, statement, defaults, typeof(TShape) == typeof(TargetRow), out var row))
                     { yield return row; }
                 }
             }
@@ -2519,20 +2475,19 @@ internal sealed partial class SqlPlanExecutor
 
     // Only a row reclaimed beneath the entry is skipped; a page that fails its checksum or cannot
     // be read (#1342), or a row that does not decode (#1362), fails the statement.
-    private bool TryReadSeekRow(SqlCatalogTable table, SqlReadColumns? reads, ulong entry, TransactionSnapshot snapshot, SqlStatementContext statement,
-        IReadOnlyList<SqlBoundExpression?> defaults, bool target, out ((PageId PageId, int SlotIndex) Location, object?[] Values) row)
+    private bool TryReadSeekRow(SqlCatalogTable table, SqlReadColumns? reads, SqlRowId rowId, TransactionSnapshot snapshot, SqlStatementContext statement,
+        IReadOnlyList<SqlBoundExpression?> defaults, bool target, out (SqlRowId Row, object?[] Values) row)
     {
         statement.Metrics.RecordsExamined++;
         statement.Metrics.RecordIndexEntry(reads);
-        var location = SqlRecordLocation.Unpack(entry);
         statement.Metrics.RecordBaseFetch(reads);
-        if (!_storage.TryReadRecord(location.PageId, location.SlotIndex, table.ObjectId, out var record) || !MustDecode(record.Span, table, snapshot))
+        if (!SqlRowVersions.TryRead(_storage, table, rowId, out var record) || !MustDecode(record.Span, table, snapshot))
         {
             row = default;
             return false;
         }
 
-        row = (location, DecodeRow(record, location.PageId, location.SlotIndex, table, defaults, out _, out _, target, reads));
+        row = (rowId, DecodeRow(record, rowId, table, defaults, out _, out _, target, reads));
         return true;
     }
 
@@ -2545,11 +2500,11 @@ internal sealed partial class SqlPlanExecutor
     /// stamped) is not — a visible tombstone reads as absence. Exactly one
     /// version of a logical row is visible per snapshot by construction: an
     /// update stamps the old version's deleter with the same sequence that wrote
-    /// the new version. A scan runs once per outer row under a nested loop, so it reads
-    /// storage itself rather than through <see cref="ScanVersions"/>, which would add an
+    /// the new version. A scan runs once per outer row under a nested loop, so it opens
+    /// the cursor directly. Going through <see cref="ScanVersions"/> would add an
     /// iterator to each.
     /// </summary>
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> Scan(
+    private IEnumerable<(SqlRowId Row, object?[] Values)> Scan(
         SqlRelationSource source,
         SqlStatementContext statement,
         CancellationToken cancellationToken,
@@ -2561,16 +2516,17 @@ internal sealed partial class SqlPlanExecutor
         return ScanCore<DataRow>(source, statement, cancellationToken, snapshotOverride);
     }
 
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ScanCore<TShape>(
+    private IEnumerable<(SqlRowId Row, object?[] Values)> ScanCore<TShape>(
         SqlRelationSource source,
         SqlStatementContext statement,
         CancellationToken cancellationToken,
         TransactionSnapshot? snapshotOverride)
     {
+        var table = source.Table!;
         source.Reads?.Close();
-        var defaults = _definitions.Get(source.Table!, cancellationToken).MissingValues;
+        var defaults = _definitions.Get(table, cancellationToken).MissingValues;
         var snapshot = snapshotOverride ?? statement.Snapshot;
-        using var iterator = OpenVisibleVersions(source.Table!, snapshot, statement.Metrics, cancellationToken);
+        using var iterator = OpenVisibleVersions(table, snapshot, statement.Metrics, cancellationToken);
 
         while (iterator.MoveNext())
         {
@@ -2578,10 +2534,10 @@ internal sealed partial class SqlPlanExecutor
 
             var unit = iterator.Current;
             statement.Metrics.RecordBaseFetch(source.Reads);
-            var values = DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, source.Table!, defaults, out _, out _, typeof(TShape) == typeof(TargetRow), source.Reads);
+            var values = DecodeRow(unit.Data, unit.Row, table, defaults, out _, out _, typeof(TShape) == typeof(TargetRow), source.Reads);
             statement.Metrics.RecordsExamined++;
 
-            yield return ((unit.PageId, unit.SlotIndex), values);
+            yield return (unit.Row, values);
         }
     }
 
@@ -2597,7 +2553,7 @@ internal sealed partial class SqlPlanExecutor
     /// version the snapshot hides is told by that prefix and its stamps, and its values are
     /// not decoded (<see cref="OpenVisibleVersions"/>).
     /// </summary>
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values, TransactionSequence Writer, TransactionSequence Deleter)> ScanVersions(
+    private IEnumerable<(SqlRowId Row, object?[] Values, TransactionSequence Writer, TransactionSequence Deleter)> ScanVersions(
         SqlCatalogTable table,
         CancellationToken cancellationToken,
         SqlStatementMetrics? metrics = null,
@@ -2605,7 +2561,7 @@ internal sealed partial class SqlPlanExecutor
     {
         var defaults = _definitions.Get(table, cancellationToken).MissingValues;
         using var iterator = snapshot is null
-            ? _storage.GetUnitIterator(table.ObjectId)
+            ? SqlRowVersions.Scan(_storage, table)
             : OpenVisibleVersions(table, snapshot, metrics, cancellationToken);
 
         while (iterator.MoveNext())
@@ -2614,14 +2570,14 @@ internal sealed partial class SqlPlanExecutor
 
             var unit = iterator.Current;
             metrics?.RecordBaseFetch();
-            var values = DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, table, defaults, out var writer, out var deleter);
+            var values = DecodeRow(unit.Data, unit.Row, table, defaults, out var writer, out var deleter);
 
             if (metrics is not null)
             {
                 metrics.RecordsExamined++;
             }
 
-            yield return ((unit.PageId, unit.SlotIndex), values, writer, deleter);
+            yield return (unit.Row, values, writer, deleter);
         }
     }
 

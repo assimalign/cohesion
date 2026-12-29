@@ -127,8 +127,8 @@ internal sealed partial class SqlPlanExecutor
         long visited = 0;
         long admitted = 0;
         double distance = 0;
-        var seen = new HashSet<ulong>();
-        var unmeasured = new List<ulong>();
+        var seen = new HashSet<SqlRowId>();
+        var unmeasured = new List<SqlRowId>();
         IReadOnlyList<SpatialNearestMatch> matches = [];
 
         try
@@ -143,7 +143,7 @@ internal sealed partial class SqlPlanExecutor
             else if (path.Grid.IsGeography)
             {
                 // The sort fails on an invalid geography. Its cover has the root of each face.
-                foreach (ulong reference in Postings(IndexKey.FromUInt64(path.Grid.CellAt(path.Origin, 0).Id))) { Admits(reference, measure: true); }
+                foreach (SqlRowId reference in Postings(IndexKey.FromUInt64(path.Grid.CellAt(path.Origin, 0).Id))) { Admits(reference, measure: true); }
             }
             if (Exhausted() || !nullsFirst && !ReadUnmeasured(count - matches.Count)) { return GiveUp(); }
             for (int i = 1; !path.KeepsTies && i < matches.Count; i++)
@@ -153,8 +153,8 @@ internal sealed partial class SqlPlanExecutor
         // example outside an index range of WHERE. It decides.
         catch (DatabaseException failure) when (failure is not SqlDefinitionChangedException) { return GiveUp(); }
 
-        var measured = matches.Select(match => match.EntryReference);
-        ulong[] references = [.. nullsFirst ? unmeasured.Concat(measured) : measured.Concat(unmeasured)];
+        var measured = matches.Select(match => new SqlRowId(match.EntryReference));
+        SqlRowId[] references = [.. nullsFirst ? unmeasured.Concat(measured) : measured.Concat(unmeasured)];
         return FetchPostings(plan.Source, references, statement, token).Select(row => row.Values);
 
         // The rows with a NULL or empty shape tie. The sort keeps them in the order of the scan.
@@ -165,7 +165,7 @@ internal sealed partial class SqlPlanExecutor
             foreach (var term in SqlPredicateImplication.RejectsNull(plan.Where, column.Ordinal) ? [SqlSpatialIndex.Empty] : new[] { SqlSpatialIndex.Null, SqlSpatialIndex.Empty })
             {
                 int before = unmeasured.Count;
-                foreach (ulong reference in Postings(term))
+                foreach (SqlRowId reference in Postings(term))
                 {
                     if (Admits(reference, measure: false)) { unmeasured.Add(reference); }
                     if (Exhausted() || !path.KeepsTies && unmeasured.Count > 1) { return false; }
@@ -186,9 +186,9 @@ internal sealed partial class SqlPlanExecutor
             foreach (var term in overflowRead ? terms : terms.Prepend(SqlSpatialIndex.Overflow))
             {
                 spent += nearestTermCost;
-                foreach (ulong reference in Postings(term))
+                foreach (SqlRowId reference in Postings(term))
                 {
-                    if (Admits(reference, measure: true)) { yield return reference; }
+                    if (Admits(reference, measure: true)) { yield return reference.Number; }
                 }
                 // A search that gave up reads no more terms. Its remaining rings are empty.
                 if (Exhausted()) { yield break; }
@@ -196,18 +196,18 @@ internal sealed partial class SqlPlanExecutor
             overflowRead = true;
         }
 
-        IEnumerable<ulong> Postings(IndexKey term)
+        IEnumerable<SqlRowId> Postings(IndexKey term)
         {
             var cursor = path.Posting.OpenCursor(statement.Snapshot, term);
             try
             {
-                while (!Exhausted() && cursor.MoveNextAsync(token).GetAwaiter().GetResult()) { yield return cursor.CurrentEntryReference; }
+                while (!Exhausted() && cursor.MoveNextAsync(token).GetAwaiter().GetResult()) { yield return new SqlRowId(cursor.CurrentEntryReference); }
             }
             finally { cursor.DisposeAsync().GetAwaiter().GetResult(); }
         }
 
         // A shape in several cells is read once.
-        bool Admits(ulong reference, bool measure)
+        bool Admits(SqlRowId reference, bool measure)
         {
             token.ThrowIfCancellationRequested();
             if (work is not null) { work.Candidates++; }

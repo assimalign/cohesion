@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
-using Assimalign.Cohesion.Database.Storage;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 // What an UPDATE or DELETE of more rows than one bracket writes keeps from batch to batch.
@@ -39,17 +37,17 @@ internal sealed class SqlDmlBatches : IDisposable
     internal long Written { get; set; }
 
     // The first batch, when its new rows were computed before the statement went on in batches.
-    internal List<((PageId PageId, int SlotIndex) Location, object?[] OldValues, object?[] NewValues, byte[] NewVersion)>? Computed { get; set; }
+    internal List<(SqlRowId Row, object?[] OldValues, object?[] NewValues, byte[] NewVersion)>? Computed { get; set; }
 
     // Whether every row of the statement was read into the list of targets.
     internal bool HasReadRows { get; set; }
 
     // A row that was read and did not fit its batch.
-    internal ((PageId PageId, int SlotIndex) Location, object?[] Values)? Pending { get; set; }
+    internal (SqlRowId Row, object?[] Values)? Pending { get; set; }
 
     internal SqlRowPlaces.Reader Reader => _reader ??= Places.Read();
 
-    internal List<((PageId PageId, int SlotIndex) Location, object?[] OldValues, object?[] NewValues, byte[] NewVersion)>? TakeComputed()
+    internal List<(SqlRowId Row, object?[] OldValues, object?[] NewValues, byte[] NewVersion)>? TakeComputed()
     {
         var computed = Computed;
         Computed = null;

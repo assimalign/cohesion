@@ -295,8 +295,7 @@ public sealed class SqlAdhocIndexDeploymentTests
         {
             while (await cursor.MoveNextAsync(cancellationToken))
             {
-                var (page, slot) = SqlRecordLocation.Unpack(cursor.CurrentEntryReference);
-                database.DataStorage.TryReadRecord(page, slot, table.ObjectId, out var record).ShouldBeTrue();
+                SqlRowVersions.TryRead(database.DataStorage, table, new SqlRowId(cursor.CurrentEntryReference), out var record).ShouldBeTrue();
                 var row = SqlRowCodec.Decode(record.Span, table, out _, out _, out _);
                 var key = new object?[table.Columns.Count];
                 SqlIndexKeyEncoding.DecodeCoveredKey(cursor.CurrentKey.Encoded.Span, table, keyOrdinals,

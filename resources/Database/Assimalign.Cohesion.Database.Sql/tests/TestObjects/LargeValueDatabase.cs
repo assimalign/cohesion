@@ -167,7 +167,7 @@ internal sealed class LargeValueDatabase : IAsyncDisposable
     /// </summary>
     internal void RemoveChunk(ulong location)
     {
-        var (page, slot) = SqlRecordLocation.Unpack(location);
+        var (page, slot) = SqlStorage.UnpackLocation(location);
         using var bracket = Database.DataStorage.BeginTransaction();
         Database.DataStorage.DeleteRow(bracket, page, slot);
         bracket.Commit();
@@ -180,7 +180,7 @@ internal sealed class LargeValueDatabase : IAsyncDisposable
     {
         while (true)
         {
-            var (page, slot) = SqlRecordLocation.Unpack(location);
+            var (page, slot) = SqlStorage.UnpackLocation(location);
             byte[] chunk = Database.DataStorage.ReadRow(page, slot).ToArray();
             location = BinaryPrimitives.ReadUInt64LittleEndian(chunk.AsSpan(24));
             if (location != 0) { continue; }

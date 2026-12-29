@@ -223,7 +223,7 @@ internal sealed partial class SqlPlanExecutor
             // Tuple slots and conversion-array references are retained together. Charge
             // before growing the chunk, then charge each decoded row before retaining it.
             memory.Reserve(80L + 64L * 48);
-            var batch = new List<((PageId PageId, int SlotIndex) Location, object?[] Values,
+            var batch = new List<(SqlRowId Row, object?[] Values,
                 TransactionSequence Writer, TransactionSequence Deleter)>(64);
             // Rows that point to large values end a chunk early: a conversion keeps what it reads.
             long largeBytes = 0;
@@ -256,13 +256,13 @@ internal sealed partial class SqlPlanExecutor
                     memory.Reserve(recordBytes);
                     try
                     {
-                        var location = _storage.InsertVersion(bracket, replacement.ObjectId, record, versions: null);
+                        var rowId = SqlRowVersions.Insert(_storage, replacement, bracket, record);
                         foreach (var index in indexes)
                         {
                             if (!MatchesIndex(replacement, index.Metadata, values, prepared: true)) { continue; }
                             var key = BuildIndexKey(replacement, index.Ordinals, values, index.Metadata.KeyOrders);
                             await index.Index.InsertVersionAsync(bracket, key,
-                                SqlRecordLocation.Pack(location.PageId, location.SlotIndex), version.Writer,
+                                rowId.Number, version.Writer,
                                 TransactionSequence.None, BuildIndexPayload(replacement, index.Metadata, values, key.Length), cancellationToken).ConfigureAwait(false);
                         }
                     }

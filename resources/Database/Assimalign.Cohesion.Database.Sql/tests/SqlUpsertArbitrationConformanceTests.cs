@@ -139,8 +139,7 @@ public sealed class SqlUpsertArbitrationConformanceTests
                 iterator.MoveNext().ShouldBeTrue();
                 iterator.MoveNext().ShouldBeTrue();
                 var unit = iterator.Current;
-                await locks.AcquireAsync(holderTwo.Sequence, LockResource.Entry(table.ObjectId,
-                    SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex)), LockMode.Exclusive, timeout.Token);
+                await locks.AcquireAsync(holderTwo.Sequence, SqlRowVersions.Lock(table, SqlRowId.Stored(unit.PageId, unit.SlotIndex)), LockMode.Exclusive, timeout.Token);
             }
             await using var one = await first.BeginTransactionAsync(IsolationLevel.ReadCommitted, timeout.Token);
             await using var two = await second.BeginTransactionAsync(IsolationLevel.ReadCommitted, timeout.Token);
@@ -327,7 +326,7 @@ public sealed class SqlUpsertArbitrationConformanceTests
                 using var iterator = database.DataStorage.GetUnitIterator(table.ObjectId);
                 iterator.MoveNext().ShouldBeTrue();
                 var unit = iterator.Current;
-                var row = LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex));
+                var row = SqlRowVersions.Lock(table, SqlRowId.Stored(unit.PageId, unit.SlotIndex));
                 database.Coordinator.LockManager.TryAcquire(probe.Sequence, row, LockMode.Shared).ShouldBeFalse();
                 (await QueryAsync(session, "SELECT v FROM t")).ShouldHaveSingleItem()[0].ShouldBe(10);
                 await upsert.CommitAsync(timeout.Token);
@@ -600,7 +599,7 @@ public sealed class SqlUpsertArbitrationConformanceTests
         using (var iterator = database.DataStorage.GetUnitIterator(table.ObjectId))
         {
             iterator.MoveNext().ShouldBeTrue();
-            row = LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(iterator.Current.PageId, iterator.Current.SlotIndex));
+            row = SqlRowVersions.Lock(table, SqlRowId.Stored(iterator.Current.PageId, iterator.Current.SlotIndex));
         }
         await using var upsert = await session.BeginTransactionAsync(IsolationLevel.ReadCommitted, timeout.Token);
 
@@ -794,7 +793,7 @@ public sealed class SqlUpsertArbitrationConformanceTests
         using var iterator = database.DataStorage.GetUnitIterator(objectId);
         iterator.MoveNext().ShouldBeTrue();
         var unit = iterator.Current;
-        var row = LockResource.Entry(objectId, SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex));
+        var row = LockResource.Entry(objectId, SqlRowId.Stored(unit.PageId, unit.SlotIndex).Number);
         await database.Coordinator.LockManager.AcquireAsync(owner, row, LockMode.Exclusive, cancellationToken);
         return row;
     }

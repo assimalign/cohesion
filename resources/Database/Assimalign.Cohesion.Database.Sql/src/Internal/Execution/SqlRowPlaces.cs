@@ -49,10 +49,10 @@ internal sealed class SqlRowPlaces : IDisposable
 
     internal bool IsSpilled => _run is not null;
 
-    internal void Add(ulong place, CancellationToken cancellationToken)
+    internal void Add(SqlRowId place, CancellationToken cancellationToken)
     {
         if (_blockBytes - _length < maximumPlaceBytes) { CompleteBlock(cancellationToken); }
-        long distance = unchecked((long)(place - _last));
+        long distance = unchecked((long)(place.Number - _last));
         ulong code = unchecked((ulong)((distance << 1) ^ (distance >> 63)));
         while (code >= 0x80)
         {
@@ -60,7 +60,7 @@ internal sealed class SqlRowPlaces : IDisposable
             code >>= 7;
         }
         _block[_length++] = (byte)code;
-        _last = place;
+        _last = place.Number;
         Count++;
     }
 
@@ -137,11 +137,11 @@ internal sealed class SqlRowPlaces : IDisposable
             _places = places;
         }
 
-        internal bool TryRead(out ulong place, CancellationToken cancellationToken)
+        internal bool TryRead(out SqlRowId place, CancellationToken cancellationToken)
         {
             if (_position == _length && !TryReadBlock(cancellationToken))
             {
-                place = 0;
+                place = default;
                 return false;
             }
             ulong code = 0;
@@ -151,7 +151,8 @@ internal sealed class SqlRowPlaces : IDisposable
                 code |= (ulong)(part & 0x7F) << shift;
                 if (part < 0x80) { break; }
             }
-            _last = place = unchecked(_last + (ulong)((long)(code >> 1) ^ -(long)(code & 1)));
+            _last = unchecked(_last + (ulong)((long)(code >> 1) ^ -(long)(code & 1)));
+            place = new SqlRowId(_last);
             return true;
         }
 

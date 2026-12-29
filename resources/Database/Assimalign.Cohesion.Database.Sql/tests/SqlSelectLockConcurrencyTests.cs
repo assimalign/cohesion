@@ -719,7 +719,7 @@ public sealed class SqlSelectLockConcurrencyTests
         {
             var unit = units.Current;
             var id = (int)SqlRowCodec.Decode(unit.Data.Span, table, out _, out _, out _)[0]!;
-            var key = LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex));
+            var key = SqlRowVersions.Lock(table, SqlRowId.Stored(unit.PageId, unit.SlotIndex));
             // An update writes the new version behind the old one.
             if (updated) { rows[id] = key; } else { rows.Add(id, key); }
         }

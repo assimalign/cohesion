@@ -3,7 +3,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -19,15 +18,15 @@ internal sealed partial class SqlPlanExecutor
         {
             using var attempt = statement.Metrics.BeginReferentialAttempt(_definitions.StatementMemoryBudget);
             await AcquireReferenceIntentLocksAsync(table, statement, cancellationToken, cascade: true).ConfigureAwait(false);
-            var rows = new Dictionary<(ulong ObjectId, ulong Location), SqlConstraintUpdate>();
+            var rows = new Dictionary<(ulong ObjectId, SqlRowId Row), SqlConstraintUpdate>();
             var direct = new List<SqlConstraintUpdate>(writes.Count);
             int insertion = 0;
             foreach (var write in writes)
             {
-                var location = write.OldLocation is { } old ? SqlRecordLocation.Unpack(old) : (new PageId(-1L - insertion++), 0);
-                var row = new SqlConstraintUpdate(table, location, write.OldValues ?? [], (object?[])write.Values.Clone(),
-                    write.OldLocation.HasValue ? AssignedOrdinals(plan.Assignments) : []);
-                rows.Add((table.ObjectId, SqlRecordLocation.Pack(location.Item1, location.Item2)), row);
+                var rowId = write.OldRow ?? SqlRowId.Planned(insertion++);
+                var row = new SqlConstraintUpdate(table, rowId, write.OldValues ?? [], (object?[])write.Values.Clone(),
+                    write.OldRow.HasValue ? AssignedOrdinals(plan.Assignments) : []);
+                rows.Add((table.ObjectId, rowId), row);
                 var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
                 if (write.OldValues is not null) { memory.Retain(write.OldValues); }
                 memory.Retain(write.Values);

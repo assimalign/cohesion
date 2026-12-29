@@ -1,13 +1,11 @@
 using System.Collections.Generic;
 using System.Threading;
 
-using Assimalign.Cohesion.Database.Storage;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ReadOuterSeek(SqlRelationSource source,
+    private IEnumerable<(SqlRowId Row, object?[] Values)> ReadOuterSeek(SqlRelationSource source,
         SqlOuterSeekPath path, SqlSubqueryValues? frame, SqlStatementContext statement, CancellationToken token, bool target = false)
         => ResolveOuterSeek(source.Table!, path, frame, token) switch
         {

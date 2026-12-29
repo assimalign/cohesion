@@ -172,12 +172,12 @@ public sealed partial class SqlDatabaseSession
                 return;
             }
             var next = conflict.Row;
-            while (next is { } row)
+            while (next is (var table, var row))
             {
                 // Not both versions at once. A waiter that kept the old one would hold back everybody behind it, while a
                 // new statement goes to the latest version at once, and so passes them all.
                 locks.ReleaseSince(_tryMark);
-                await locks.AcquireAsync(context.Sequence, row, conflict.Mode, cancellationToken).ConfigureAwait(false);
+                await locks.AcquireAsync(context.Sequence, SqlRowVersions.Lock(table, row), conflict.Mode, cancellationToken).ConfigureAwait(false);
                 _holdsRow = true;
                 if (context.State != TransactionState.Active)
                 {
@@ -186,11 +186,10 @@ public sealed partial class SqlDatabaseSession
                     return;
                 }
                 cancellationToken.ThrowIfCancellationRequested();
-                var (page, slot) = SqlRecordLocation.Unpack(row.EntryId);
                 // Under the lock the deleter is final. Without a link the row is gone.
-                next = storage.TryReadRecord(page, slot, row.ObjectId, out var record)
-                    && SqlRowCodec.TryReadStamps(record.Span, row.ObjectId, out _, out var deleter) && deleter != TransactionSequence.None
-                    && storage.RowVersionLinks.TryGet(row.EntryId, deleter, out ulong successor) ? LockResource.Entry(row.ObjectId, successor) : null;
+                next = SqlRowVersions.TryRead(storage, table, row, out var record)
+                    && SqlRowCodec.TryReadStamps(record.Span, table.ObjectId, out _, out var deleter) && deleter != TransactionSequence.None
+                    && SqlRowVersions.TryGetSuccessor(storage, table, row, deleter, out var successor) ? (table, successor) : null;
             }
             _tryMark = locks.MarkStatement(context.Sequence);
         }

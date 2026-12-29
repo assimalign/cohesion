@@ -40,7 +40,7 @@ internal static class SqlScriptDataReceipt
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var unit = iterator.Current;
-                var values = SqlRowCodec.DecodeStored(unit.Data.Span, unit.PageId, unit.SlotIndex,
+                var values = SqlRowCodec.DecodeStored(unit.Data.Span, SqlRowId.Stored(unit.PageId, unit.SlotIndex),
                     _table, out var writer, out _, out _);
                 if (snapshot.IsVisible(writer))
                 {

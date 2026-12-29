@@ -93,7 +93,7 @@ internal sealed partial class SqlPlanExecutor
             if ((metadata?.Predicate is null || MatchesBuiltIndex(table, metadata, version.Values, version.Deleter, statement.Coordinator, cancellationToken))
                 && TryBuildIndexEntry(table, ordinals, metadata, version.Values, version.Deleter, statement.Coordinator, out var key, out var payload))
             {
-                ulong reference = SqlRecordLocation.Pack(version.Location.PageId, version.Location.SlotIndex);
+                ulong reference = version.Row.Number;
                 if (!run.TryAdd(key, reference, version.Writer, version.Deleter, payload))
                 {
                     await InsertRunAsync(index, run, statement, inserted, read, total, cancellationToken).ConfigureAwait(false);
@@ -142,7 +142,7 @@ internal sealed partial class SqlPlanExecutor
     private long CountVersions(SqlCatalogTable table, CancellationToken cancellationToken)
     {
         long count = 0;
-        using var iterator = _storage.GetUnitIterator(table.ObjectId);
+        using var iterator = SqlRowVersions.Scan(_storage, table);
         while (iterator.MoveNext())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -204,10 +204,10 @@ internal sealed partial class SqlPlanExecutor
                 {
                     // Preserve CREATE INDEX's safe scalar diagnostic without retaining
                     // the build's rows or decoding any row on the successful path.
-                    var (pageId, slotIndex) = SqlRecordLocation.Unpack(cursor.CurrentEntryReference);
-                    if (_storage.TryReadRecord(pageId, slotIndex, table.ObjectId, out var record))
+                    var rowId = new SqlRowId(cursor.CurrentEntryReference);
+                    if (SqlRowVersions.TryRead(_storage, table, rowId, out var record))
                     {
-                        var values = DecodeRow(record, pageId, slotIndex, table,
+                        var values = DecodeRow(record, rowId, table,
                             _definitions.Get(table, cancellationToken).MissingValues, out _, out _);
                         if (nullsDistinct && valueOrdinals.Exists(ordinal => values[ordinal] is null)) { continue; }
                         value = SafeValue(valueOrdinals.MapToArray(ordinal => values[ordinal]));

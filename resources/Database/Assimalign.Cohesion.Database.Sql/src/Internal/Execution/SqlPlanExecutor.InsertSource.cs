@@ -4,8 +4,6 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Storage;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
@@ -151,7 +149,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private bool TryOpenInsertScan(SqlSelectPlan plan, bool correlated, SqlStatementContext statement,
-        CancellationToken cancellationToken, out IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> rows)
+        CancellationToken cancellationToken, out IEnumerable<(SqlRowId Row, object?[] Values)> rows)
     {
         rows = [];
         if (!correlated && (plan.Access is SqlCoveredIndexPath covered ? covered.Seek : plan.Access) is SqlOrderedIndexPath ordered)

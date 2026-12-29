@@ -24,11 +24,12 @@ internal static class SqlStorageExtensions
         /// The ledger that undoes the write, or null for a builder whose owner is not published yet and
         /// is freed whole when the build is abandoned.
         /// </param>
-        /// <returns>The row's location.</returns>
-        internal (PageId PageId, int SlotIndex) InsertVersion(StorageTransaction transaction, ulong tableObjectId, byte[] image,
-            RecordSpaceVersionStore? versions)
+        /// <param name="writer">The writer stamped on the row and its large values.</param>
+        /// <returns>The stored row's name.</returns>
+        internal SqlRowId InsertVersion(StorageTransaction transaction, ulong tableObjectId, byte[] image,
+            RecordSpaceVersionStore? versions, out TransactionSequence writer)
         {
-            var writer = RecordVersionStamp.ReadStamps(image).Writer;
+            writer = RecordVersionStamp.ReadStamps(image).Writer;
             ReadOnlySpan<byte> record = image;
             if (image.Length > SlottedPage.MaxRecordSize)
             {
@@ -41,7 +42,7 @@ internal static class SqlStorageExtensions
             }
             var location = storage.InsertRow(transaction, tableObjectId, record);
             versions?.RecordCreated(writer, location.PageId, location.SlotIndex);
-            return location;
+            return SqlRowId.Stored(location.PageId, location.SlotIndex);
         }
 
         /// <summary>

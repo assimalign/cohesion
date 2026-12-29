@@ -344,11 +344,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 foreach (var (record, values) in rows)
                 {
-                    statement.Metrics.Spill?.Kept?.Forget();
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var (pageId, slotIndex) = _storage.InsertVersion(bracket, table.ObjectId, record, statement.Coordinator.VersionStore);
-                    await InsertIndexEntriesAsync(statement, bracket, indexes, table, values,
-                        SqlRecordLocation.Pack(pageId, slotIndex), cancellationToken).ConfigureAwait(false);
+                    await AddVersionAsync(statement, bracket, table, record, values, cancellationToken, indexes: indexes).ConfigureAwait(false);
                     if (returned is not null && !HasSequenceProjection(returning))
                     {
                         AddReturned(batch, returned,

@@ -420,7 +420,7 @@ public sealed partial class SqlLargeValueTests
         ulong table = database.Table("t").ObjectId;
         using var records = database.Database.DataStorage.GetUnitIterator(table);
         records.MoveNext().ShouldBeTrue();
-        var row = LockResource.Entry(table, SqlRecordLocation.Pack(records.Current.PageId, records.Current.SlotIndex));
+        var row = LockResource.Entry(table, SqlRowId.Stored(records.Current.PageId, records.Current.SlotIndex).Number);
         await database.Database.Coordinator.LockManager.AcquireAsync(owner, row, LockMode.Exclusive, cancellationToken);
     }
 }

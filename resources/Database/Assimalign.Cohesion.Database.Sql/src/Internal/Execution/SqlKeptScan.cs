@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -20,7 +19,7 @@ internal sealed class SqlKeptScan : IDisposable
 {
     private readonly SqlKeptRows _owner;
     private readonly object?[]? _joined;
-    private IEnumerator<((PageId PageId, int SlotIndex) Location, object?[] Values)>? _source;
+    private IEnumerator<(SqlRowId Row, object?[] Values)>? _source;
     private bool _hasRun;
     private bool _isRefused;
 
@@ -30,7 +29,7 @@ internal sealed class SqlKeptScan : IDisposable
         Path = path;
         Source = source;
         IsTarget = target;
-        _joined = path.Offset == 0 ? null : new object?[path.Offset + source.Columns.Count + (target ? SqlRecordLocation.FrameCells : 0)];
+        _joined = path.Offset == 0 ? null : new object?[path.Offset + source.Columns.Count + (target ? SqlRowId.FrameCells : 0)];
     }
 
     internal SqlKeyedRowsPath Path { get; }
@@ -90,7 +89,7 @@ internal sealed class SqlKeptScan : IDisposable
     /// </summary>
     /// <param name="table">A scan of the table, which is read only when none was opened before.</param>
     /// <returns>The rows.</returns>
-    internal SqlKeyedRows Open(IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> table)
+    internal SqlKeyedRows Open(IEnumerable<(SqlRowId Row, object?[] Values)> table)
     {
         if (Rows is null)
         {

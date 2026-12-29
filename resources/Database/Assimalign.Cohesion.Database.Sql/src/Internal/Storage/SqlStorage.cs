@@ -17,6 +17,15 @@ internal sealed partial class SqlStorage : Assimalign.Cohesion.Database.Storage.
 {
     internal const ulong CatalogOwner = 0;
 
+    // Row versions and large-value chunks share the record space and its undo format.
+    private const int slotBits = 16;
+
+    internal static ulong PackLocation(PageId page, int slot)
+        => ((ulong)(long)page << slotBits) | (ushort)slot;
+
+    internal static (PageId PageId, int SlotIndex) UnpackLocation(ulong number)
+        => ((PageId)(long)(number >> slotBits), (ushort)number);
+
     internal SqlRowVersionLinks RowVersionLinks { get; } = new();
 
     // The catalog that the check of the open has read, for the database to continue with. The storage

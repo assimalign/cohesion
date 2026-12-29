@@ -5,7 +5,6 @@ using System.Threading;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Types.Spatial;
 
@@ -302,7 +301,7 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> SpatialRows(
+    private IEnumerable<(SqlRowId Row, object?[] Values)> SpatialRows(
         SqlRelationSource source, SqlSpatialPath path, SqlStatementContext statement, CancellationToken token, bool target = false)
     {
         var table = source.Table!;
@@ -312,7 +311,7 @@ internal sealed partial class SqlPlanExecutor
         if (metrics.RemainingHashMemory(budget, 320) >= 320)
         {
             using var memory = new SqlDmlMemory(metrics, budget);
-            var seen = new SortedSet<ulong>();
+            var seen = new SortedSet<SqlRowId>();
             if (Collect(seen, memory))
             {
                 metrics.AccessPath = "spatial:" + path.Index.Name;
@@ -325,7 +324,7 @@ internal sealed partial class SqlPlanExecutor
         if (work is not null) { work.SpatialFallbacks++; }
         foreach (var row in Scan(source, statement, token, target: target)) { yield return row; }
 
-        bool Collect(SortedSet<ulong> seen, SqlDmlMemory memory)
+        bool Collect(SortedSet<SqlRowId> seen, SqlDmlMemory memory)
         {
             foreach (var key in SpatialTerms(path, token))
             {
@@ -334,7 +333,7 @@ internal sealed partial class SqlPlanExecutor
             return true;
         }
 
-        bool Read(IndexKey key, bool overflow, SortedSet<ulong> seen, SqlDmlMemory memory)
+        bool Read(IndexKey key, bool overflow, SortedSet<SqlRowId> seen, SqlDmlMemory memory)
         {
             var cursor = path.Posting.OpenCursor(statement.Snapshot, key);
             try
@@ -342,7 +341,7 @@ internal sealed partial class SqlPlanExecutor
                 while (cursor.MoveNextAsync(token).GetAwaiter().GetResult())
                 {
                     if (overflow && work is not null) { work.Candidates++; }
-                    ulong reference = cursor.CurrentEntryReference;
+                    var reference = new SqlRowId(cursor.CurrentEntryReference);
                     if (seen.Contains(reference)) { continue; }
                     if (metrics.RemainingHashMemory(budget, 64) < 64) { return false; }
                     memory.Reserve(64);

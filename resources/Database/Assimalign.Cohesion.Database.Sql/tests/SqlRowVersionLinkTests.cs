@@ -22,19 +22,19 @@ public sealed class SqlRowVersionLinkTests
     {
         // Arrange
         var links = new SqlRowVersionLinks();
-        for (ulong id = 1; id <= 16384; id++) { links.Add(overwritten ? 1 : id, id + 1, new(1)); }
-        for (ulong id = 20000; id < 20008; id++) { links.Add(id, id + 1, new(2)); }
+        for (ulong id = 1; id <= 16384; id++) { links.Add(new(overwritten ? 1 : id), new(id + 1), new(1)); }
+        for (ulong id = 20000; id < 20008; id++) { links.Add(new(id), new(id + 1), new(2)); }
 
         // Act: a subsequent refill must allocate again after the spare arrays were released.
         links.Prune(new(2));
         long before = GC.GetAllocatedBytesForCurrentThread();
-        for (ulong id = 1; id <= 4096; id++) { links.Add(overwritten ? 1 : id, id + 1, new(3)); }
+        for (ulong id = 1; id <= 4096; id++) { links.Add(new(overwritten ? 1 : id), new(id + 1), new(3)); }
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         // Assert
         links.Count.ShouldBe(overwritten ? 9 : 4104);
-        links.TryGet(20000, new(2), out var successor).ShouldBeTrue();
-        successor.ShouldBe(20001UL);
+        links.TryGet(new(20000), new(2), out var successor).ShouldBeTrue();
+        successor.Number.ShouldBe(20001UL);
         allocated.ShouldBeGreaterThan(100_000);
     }
 
@@ -47,7 +47,7 @@ public sealed class SqlRowVersionLinkTests
         await using var engine = SqlDatabaseEngine.Create("links", new() { MaintenanceInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("d");
         var links = database.DataStorage.RowVersionLinks;
-        for (ulong id = 1; id <= 8; id++) { links.Add(id, 100 + id, new(1)); }
+        for (ulong id = 1; id <= 8; id++) { links.Add(new(id), new(100 + id), new(1)); }
         await using var session = await database.CreateSessionAsync();
         await using var transaction = await session.BeginTransactionAsync();
         var context = transaction.Context;
@@ -83,8 +83,8 @@ public sealed class SqlRowVersionLinkTests
             for (int i = 0; i < 40; i++)
             {
                 ulong id = (ulong)random.Next(1, 20);
-                if (random.Next(3) == 0) { links.Forget(id, context.Sequence); }
-                else { links.Add(id, (ulong)random.Next(200, 300), context.Sequence); }
+                if (random.Next(3) == 0) { links.Forget(new(id), context.Sequence); }
+                else { links.Add(new(id), new((ulong)random.Next(200, 300)), context.Sequence); }
             }
             return fail ? throw new InvalidOperationException() : 0;
         });
@@ -93,9 +93,9 @@ public sealed class SqlRowVersionLinkTests
         {
             var all = (IDictionary)typeof(SqlRowVersionLinks).GetField("_links", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(links)!;
             return links.RetainedCount + ": " + string.Join(", ", Enumerable.Range(1, 20).Select(id => (ulong)id)
-                .Select(id => $"{id} {all[id]}"));
+                .Select(id => $"{id} {all[new SqlRowId(id)]}"));
         }
 
-        ulong[] Tracked() => [.. Enumerable.Range(1, 20).Select(id => (ulong)id).Where(links.HasUndoLink)];
+        ulong[] Tracked() => [.. Enumerable.Range(1, 20).Select(id => (ulong)id).Where(id => links.HasUndoLink(new(id)))];
     }
 }

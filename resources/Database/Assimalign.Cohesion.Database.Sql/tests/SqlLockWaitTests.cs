@@ -136,7 +136,7 @@ public sealed class SqlLockWaitTests
             iterator.MoveNext().ShouldBeTrue();
             var unit = iterator.Current;
             await database.Coordinator.LockManager.AcquireAsync(first.Context.Sequence,
-                LockResource.Entry(child.ObjectId, SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex)),
+                SqlRowVersions.Lock(child, SqlRowId.Stored(unit.PageId, unit.SlotIndex)),
                 LockMode.Exclusive, TestTimeout.Token());
         }
 

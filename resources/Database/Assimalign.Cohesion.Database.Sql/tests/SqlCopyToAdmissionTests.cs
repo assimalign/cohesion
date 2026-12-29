@@ -111,7 +111,7 @@ public sealed class SqlCopyToAdmissionTests
             {
                 // Reclaim during the export in both implementations: the old scan has
                 // copied the retired row; the scoped scan has copied its live target.
-                if (pages.Contains(unit.PageId)) { retiredReads++; }
+                if (pages.Contains(unit.Unpack().PageId)) { retiredReads++; }
                 release.Set();
                 reclaimed.Wait(timeout.Token);
             };

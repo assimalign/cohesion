@@ -262,7 +262,7 @@ public sealed class SqlSelectLockTests
         {
             var unit = units.Current;
             int id = (int)SqlRowCodec.Decode(unit.Data.Span, table, out _, out _, out _)[0]!;
-            var resource = LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex));
+            var resource = SqlRowVersions.Lock(table, SqlRowId.Stored(unit.PageId, unit.SlotIndex));
             Probe(database, resource, LockMode.Exclusive).ShouldBe(id != locked, $"{name} row {id}");
         }
     }

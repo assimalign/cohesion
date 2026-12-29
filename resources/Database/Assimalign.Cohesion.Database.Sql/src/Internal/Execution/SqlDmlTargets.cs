@@ -2,15 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
-using Assimalign.Cohesion.Database.Storage;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 // The rows one statement bracket of an UPDATE or DELETE writes. A statement whose rows fit one
 // bracket keeps them here and nothing else.
 [DebuggerDisplay("DML targets: {Count}")]
 [DebuggerTypeProxy(typeof(SqlDmlTargets.DebugView))]
-internal sealed class SqlDmlTargets : List<((PageId PageId, int SlotIndex) Location, object?[] Values)>, IDisposable
+internal sealed class SqlDmlTargets : List<(SqlRowId Row, object?[] Values)>, IDisposable
 {
     internal const int MaximumRows = 1024;
     private const int minimumBatchBytes = 1024;
@@ -28,7 +26,7 @@ internal sealed class SqlDmlTargets : List<((PageId PageId, int SlotIndex) Locat
     internal bool HasWritten { get; set; }
 
     // False when the row starts the next bracket. A bracket takes its first row whatever its size.
-    internal bool TryAdd(((PageId PageId, int SlotIndex) Location, object?[] Values) row, long budget)
+    internal bool TryAdd((SqlRowId Row, object?[] Values) row, long budget)
     {
         if (Count != 0 && !IsWhole)
         {
@@ -54,7 +52,7 @@ internal sealed class SqlDmlTargets : List<((PageId PageId, int SlotIndex) Locat
     }
 
     // Takes this row and all later ones, however many there are.
-    internal void AddWhole(((PageId PageId, int SlotIndex) Location, object?[] Values) row)
+    internal void AddWhole((SqlRowId Row, object?[] Values) row)
     {
         IsWhole = true;
         Add(row);
