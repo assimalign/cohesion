@@ -1145,15 +1145,17 @@ object ids, so a table scan stops decoding the whole database.
 
   **Exact allocation measurement.** The node-reuse guard remains Release-only and
   requires zero bytes over 100,000 update pairs after warming all measured paths.
-  Storage.Tests disables background GC and verifies the actual `ConcurrentGC` flag,
-  because [dotnet/runtime#134724](https://github.com/dotnet/runtime/issues/134724)
-  can charge unused allocation-context bytes during an allocation-free interval.
+  Every test host of the Database area disables background GC, because
+  [dotnet/runtime#134724](https://github.com/dotnet/runtime/issues/134724) can charge unused
+  allocation-context bytes during an allocation-free interval. Storage.Tests verifies the
+  actual `ConcurrentGC` flag.
   A full-suite guard failure reported 7,288 bytes despite passing in isolation.
   Controlled empty intervals and the unchanged statement-mark loop reproduce the
   artifact, while real-allocation controls remain visible; Transactions DESIGN records
   the standalone measurements and proposed upstream fix. This changes only the test
   host configuration, keeps runner parallelism uncapped and keeps the zero-byte bound.
-  Model-engine suites exercise the storage under their own GC configuration.
+  `resources/Database/Directory.Build.props` holds the setting. The projects under `samples/`
+  and `fixtures/` keep the runtime's default.
 - **Owner tags belong to the allocating bracket.** First touch captures a cleared
   `Reclaimed` page with its id. Storage then sets the type, owner and any slot header,
   registers the page in the appropriate directory and publishes the reservation.

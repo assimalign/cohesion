@@ -1107,7 +1107,8 @@ loop produced seven nonzero intervals out of 2,048 with background GC, and none
 without it. The zero-byte assertion and operation count therefore remain unchanged;
 this test host disables concurrent GC and checks the actual `ConcurrentGC` runtime
 configuration. A real-allocation positive control remains observable. Runner parallelism
-is uncapped; model-engine suites retain their own GC configuration.
+is uncapped. `resources/Database/Directory.Build.props` gives every test host of the area
+the same setting, because the engines' tests pin allocated bytes too.
 
 This matches the upstream accounting defect [dotnet/runtime#134724](https://github.com/dotnet/runtime/issues/134724)
 and its proposed [fix #134855](https://github.com/dotnet/runtime/pull/134855).
