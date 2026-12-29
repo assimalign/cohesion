@@ -24,6 +24,9 @@ public sealed class SqlSharedRelationTests
     [InlineData("UPDATE p SET x = 100 FROM k WHERE k.id = p.id AND k.n IN (SELECT n FROM k WHERE n > 2) RETURNING p.id")]
     [InlineData("DELETE FROM p USING k WHERE k.id = p.id AND k.n IN (SELECT n FROM k WHERE n > 2) RETURNING p.id")]
     [InlineData("INSERT INTO w SELECT p.id FROM k JOIN p ON p.id = k.id WHERE k.n IN (SELECT n FROM k WHERE n > 2) RETURNING id")]
+    [InlineData("MERGE INTO p USING k ON k.id = p.id AND k.n IN (SELECT n FROM k WHERE n > 2) WHEN MATCHED THEN UPDATE SET x = 100 RETURNING p.id")]
+    [InlineData("MERGE INTO p USING k ON k.id = p.id AND k.n IN (SELECT n FROM k WHERE n > 2) " +
+        "WHEN MATCHED THEN UPDATE SET x = (SELECT h.m FROM (SELECT MAX(n) AS m FROM k) AS h) RETURNING p.id")]
     public async Task ExecuteAsync_RelationReadBySubqueries_ShouldComputeItOnce(string query)
     {
         // Arrange

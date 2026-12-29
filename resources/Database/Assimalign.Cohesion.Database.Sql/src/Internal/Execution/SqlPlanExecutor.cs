@@ -192,7 +192,9 @@ internal sealed partial class SqlPlanExecutor
                 case SqlWithPlan with:
                     foreach (var relation in RecursiveState is null ? with.Relations : Array.Empty<SqlDerivedRelation>())
                     {
-                        await MaterializeRelationAsync(relation, statement, cancellationToken).ConfigureAwait(false);
+                        await (statement.Metrics.JoinedDmlStatement is null
+                            ? MaterializeRelationAsync(relation, statement, cancellationToken)
+                            : MaterializeDmlSourceAsync(relation, statement, cancellationToken)).ConfigureAwait(false);
                     }
                     return await ExecuteAsync(with.Input, statement, cancellationToken).ConfigureAwait(false);
                 case SqlDefinitionPlan definition:
@@ -2374,7 +2376,7 @@ internal sealed partial class SqlPlanExecutor
         SqlAccessPath access,
         SqlSubqueryValues? frame,
         SqlStatementContext statement,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool target = false)
     {
         if (access is SqlEmptyPath)
         {
@@ -2391,9 +2393,10 @@ internal sealed partial class SqlPlanExecutor
             access = resolved;
         }
         if (access is SqlSpatialPath spatial)
-        { return SpatialRows(table, spatial, statement, cancellationToken); }
+        { return SpatialRows(table, spatial, statement, cancellationToken, target); }
         if (access is SqlFullTextPath text)
-        { return SearchRows(table, text, statement, cancellationToken); }
+        { return SearchRows(table, text, statement, cancellationToken, target); }
+        if (target && access is SqlCoveredIndexPath leaf) { access = leaf.Seek; }
         if (access is SqlCoveredIndexPath covered)
         {
             statement.Metrics.AccessPath = $"seek:{covered.Seek.Index.Name}";
@@ -2406,12 +2409,12 @@ internal sealed partial class SqlPlanExecutor
             // the tree. A reused name must never apply old bounds to a replacement's keys.
             // The manager and catalog directory locks are taken and released separately.
             statement.Metrics.AccessPath = $"seek:{seek.Index.Name}";
-            return SeekRows(table, seek, index, statement, cancellationToken);
+            return SeekRows(table, seek, index, statement, cancellationToken, target: target);
         }
 
-        if (access is SqlKeyedRowsPath keyed) { return ReadKeyedRows(table, keyed, false, frame, statement, cancellationToken); }
+        if (access is SqlKeyedRowsPath keyed) { return ReadKeyedRows(table, keyed, false, frame, statement, cancellationToken, target); }
         statement.Metrics.AccessPath = "scan";
-        return Scan(table, statement, cancellationToken);
+        return Scan(table, statement, cancellationToken, target: target);
     }
 
     /// <summary>Never applies a planned key shape to a detached or same-name replacement tree.</summary>
@@ -2419,6 +2422,11 @@ internal sealed partial class SqlPlanExecutor
         => (_indexManager.TryGetIndex(table.ObjectId, planned.Name, out index!) &&
             _catalog.TryGetIndex(table.ObjectId, planned.Name, out var current) && ReferenceEquals(current, planned)) ||
             _catalog.TryGetTruncatedIndex(table, planned, out index!);
+
+    // Specialize the readers without adding a captured flag to either iterator.
+    // The JIT folds the shape test for each of these two value types.
+    private readonly struct DataRow;
+    private readonly struct TargetRow;
 
     /// <summary>
     /// Drives an index seek: incrementally reads visible entries in the seek's key
@@ -2436,7 +2444,17 @@ internal sealed partial class SqlPlanExecutor
         BTreeIndex index,
         SqlStatementContext statement,
         CancellationToken cancellationToken,
-        TransactionSnapshot? snapshotOverride = null, int[]? indexOrdinals = null)
+        TransactionSnapshot? snapshotOverride = null, int[]? indexOrdinals = null, bool target = false)
+        => target ? SeekRowsCore<TargetRow>(table, seek, index, statement, cancellationToken, snapshotOverride, indexOrdinals)
+            : SeekRowsCore<DataRow>(table, seek, index, statement, cancellationToken, snapshotOverride, indexOrdinals);
+
+    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> SeekRowsCore<TShape>(
+        SqlCatalogTable table,
+        SqlIndexSeekPath seek,
+        BTreeIndex index,
+        SqlStatementContext statement,
+        CancellationToken cancellationToken,
+        TransactionSnapshot? snapshotOverride, int[]? indexOrdinals)
     {
         indexOrdinals ??= _definitions.Get(table, cancellationToken).GetKey(seek.Index.ColumnNames).Ordinals;
         snapshotOverride ??= statement.Snapshot;
@@ -2449,7 +2467,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 var key = seek.Keys.Ranges is { } points ? points[position].Start.Bytes! : EncodeUniqueKey(table, seek, indexOrdinals);
                 if (!index.TryFindVisible(snapshotOverride, key, out ulong entry, out bool hasOthers)) { continue; }
-                if (!hasOthers && TryReadSeekRow(table, entry, snapshotOverride, statement, defaults, out var found))
+                if (!hasOthers && TryReadSeekRow(table, entry, snapshotOverride, statement, defaults, typeof(TShape) == typeof(TargetRow), out var found))
                 {
                     yield return found;
                     continue;
@@ -2465,7 +2483,7 @@ internal sealed partial class SqlPlanExecutor
                 // No tree latch spans residual evaluation or a row lock wait.
                 while (cursor.MoveNextAsync(cancellationToken).GetAwaiter().GetResult())
                 {
-                    if (TryReadSeekRow(table, cursor.CurrentEntryReference, snapshotOverride, statement, defaults, out var row))
+                    if (TryReadSeekRow(table, cursor.CurrentEntryReference, snapshotOverride, statement, defaults, typeof(TShape) == typeof(TargetRow), out var row))
                     { yield return row; }
                 }
             }
@@ -2480,7 +2498,7 @@ internal sealed partial class SqlPlanExecutor
     // Only a row reclaimed beneath the entry is skipped; a page that fails its checksum or cannot
     // be read (#1342), or a row that does not decode (#1362), fails the statement.
     private bool TryReadSeekRow(SqlCatalogTable table, ulong entry, TransactionSnapshot snapshot, SqlStatementContext statement,
-        IReadOnlyList<SqlBoundExpression?> defaults, out ((PageId PageId, int SlotIndex) Location, object?[] Values) row)
+        IReadOnlyList<SqlBoundExpression?> defaults, bool target, out ((PageId PageId, int SlotIndex) Location, object?[] Values) row)
     {
         statement.Metrics.RecordsExamined++;
         statement.Metrics.RecordIndexEntry();
@@ -2492,7 +2510,7 @@ internal sealed partial class SqlPlanExecutor
             return false;
         }
 
-        row = (location, DecodeRow(record, location.PageId, location.SlotIndex, table, defaults, out _, out _));
+        row = (location, DecodeRow(record, location.PageId, location.SlotIndex, table, defaults, out _, out _, target));
         return true;
     }
 
@@ -2513,7 +2531,15 @@ internal sealed partial class SqlPlanExecutor
         SqlCatalogTable table,
         SqlStatementContext statement,
         CancellationToken cancellationToken,
-        TransactionSnapshot? snapshotOverride = null)
+        TransactionSnapshot? snapshotOverride = null, bool target = false)
+        => target ? ScanCore<TargetRow>(table, statement, cancellationToken, snapshotOverride)
+            : ScanCore<DataRow>(table, statement, cancellationToken, snapshotOverride);
+
+    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ScanCore<TShape>(
+        SqlCatalogTable table,
+        SqlStatementContext statement,
+        CancellationToken cancellationToken,
+        TransactionSnapshot? snapshotOverride)
     {
         var defaults = _definitions.Get(table, cancellationToken).MissingValues;
         var snapshot = snapshotOverride ?? statement.Snapshot;
@@ -2525,7 +2551,7 @@ internal sealed partial class SqlPlanExecutor
 
             var unit = iterator.Current;
             statement.Metrics.RecordBaseFetch();
-            var values = DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, table, defaults, out _, out _);
+            var values = DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, table, defaults, out _, out _, typeof(TShape) == typeof(TargetRow));
             statement.Metrics.RecordsExamined++;
 
             yield return ((unit.PageId, unit.SlotIndex), values);

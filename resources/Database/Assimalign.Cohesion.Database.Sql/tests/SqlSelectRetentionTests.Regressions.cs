@@ -63,7 +63,7 @@ public sealed partial class SqlSelectRetentionTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - SELECT retention: wide grouped write sources keep the DML path and exact effects (#1776)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - SELECT retention: wide grouped write sources stream their input and keep exact effects (#1776)")]
     [InlineData("UPDATE t SET total=g.s FROM (SELECT doc,SUM(v) AS s FROM u GROUP BY doc) g WHERE t.doc=g.doc", 5)]
     [InlineData("DELETE FROM t USING (SELECT doc,SUM(v) AS s FROM u GROUP BY doc) g WHERE t.doc=g.doc", -1)]
     [InlineData("MERGE INTO t USING (SELECT doc,SUM(v) AS s FROM u GROUP BY doc) g ON t.doc=g.doc WHEN MATCHED THEN UPDATE SET total=g.s", 5)]
@@ -84,10 +84,10 @@ public sealed partial class SqlSelectRetentionTests
         // Act
         var result = await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None);
 
-        // Assert
+        // Assert: the source is a query of its own, so its groups read one row at a time.
         result.AffectedCount.ShouldBe(1);
-        paths.ShouldContain(("group-input", false));
-        paths.ShouldNotContain(item => item.Pipeline);
+        paths.ShouldContain(("group-input", true));
+        paths.ShouldNotContain(("group-input", false));
         var rows = await Rows(session, "SELECT doc,total FROM t ORDER BY total");
         if (expected < 0) { rows.ShouldBe([["other", 7L]]); }
         else { rows.ShouldBe([[key, (long)expected], ["other", 7L]]); }

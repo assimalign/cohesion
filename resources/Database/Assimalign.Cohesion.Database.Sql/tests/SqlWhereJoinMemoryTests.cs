@@ -372,9 +372,11 @@ public sealed class SqlWhereJoinMemoryTests
     [InlineData(200000, "CREATE TABLE made AS SELECT note.id AS n, mark.id AS m FROM note, mark WHERE note.k = mark.k",
         "SELECT COUNT(*), SUM(n), SUM(m) FROM made", "164,5837,11649", 164)]
     [InlineData(200000, "UPDATE kind SET v = 50 + mark.id FROM mark, note WHERE note.k = mark.k AND note.id = kind.id AND mark.id <= 50",
-        "SELECT COUNT(*), SUM(v) FROM kind WHERE v > 50", "16,1198", 2000)]
+        "SELECT COUNT(*), SUM(v) FROM kind WHERE v > 50", "16,1198", 36)]
     [InlineData(200000, "DELETE FROM kind USING note, mark WHERE note.k = mark.k AND kind.id = mark.v AND note.id < 20",
-        "SELECT COUNT(*), SUM(id) FROM kind", "1,20", 416)]
+        "SELECT COUNT(*), SUM(id) FROM kind", "1,20", 80)]
+    [InlineData(150000, "DELETE FROM kind USING note, mark WHERE note.k = mark.k AND kind.id = mark.v AND note.id < 20",
+        "SELECT COUNT(*), SUM(id) FROM kind", "1,20", 80)]
     [InlineData(400000, "MERGE INTO kind USING (SELECT mark.v AS v FROM note, mark WHERE note.k = mark.k GROUP BY mark.v) s ON s.v = kind.id " +
         "WHEN MATCHED THEN UPDATE SET v = 77 WHEN NOT MATCHED THEN INSERT (id, v) VALUES (s.v, 78)",
         "SELECT v, COUNT(*), SUM(id) FROM kind GROUP BY v ORDER BY 1", "77,20,210;78,5,90", 184)]
@@ -401,8 +403,8 @@ public sealed class SqlWhereJoinMemoryTests
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join memory: a refused writing statement writes nothing")]
     [InlineData(80000, "UPDATE kind SET v = 50 + mark.id FROM mark, note WHERE note.k = mark.k AND note.id = kind.id AND mark.id <= 50")]
-    [InlineData(150000, "DELETE FROM kind USING note, mark WHERE note.k = mark.k AND kind.id = mark.v AND note.id < 20")]
-    [InlineData(120000, "MERGE INTO kind USING (SELECT mark.v AS v FROM note, mark WHERE note.k = mark.k GROUP BY mark.v) s ON s.v = kind.id " +
+    [InlineData(20000, "DELETE FROM kind USING note, mark WHERE note.k = mark.k AND kind.id = mark.v AND note.id < 20")]
+    [InlineData(60000, "MERGE INTO kind USING (SELECT mark.v AS v FROM note, mark WHERE note.k = mark.k GROUP BY mark.v) s ON s.v = kind.id " +
         "WHEN MATCHED THEN UPDATE SET v = 77 WHEN NOT MATCHED THEN INSERT (id, v) VALUES (s.v, 78)")]
     public async Task Execute_WritingStatementThatDoesNotFit_ShouldWriteNothing(int memory, string sql)
     {

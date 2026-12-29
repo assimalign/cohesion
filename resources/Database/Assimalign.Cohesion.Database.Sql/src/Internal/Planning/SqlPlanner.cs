@@ -826,7 +826,7 @@ internal sealed partial class SqlPlanner
         var input = new SqlUpdatePlan(table, assignments, where,
             source is null ? SelectAccessPath(table, where) : SqlScanPath.Instance)
         {
-            Source = source is null ? null : source with { Associations = PlanDmlAssociations(source.Associations, where) },
+            Source = source is null ? null : source with { Associations = PushJoinPredicates(source.Associations with { Where = where }) },
             Returning = BindWriteReturning(update.Returning, table, source, update.Table, ref readsTarget),
             // A statement that reads a recursive query reads no WITH relation before the first row needs it.
             WriteReadsTarget = readsTarget || (usage & SqlStatementUsage.CommonTable) != 0 && RecursiveReads != 0,
@@ -905,7 +905,7 @@ internal sealed partial class SqlPlanner
         var input = new SqlDeletePlan(table, where,
             source is null ? SelectAccessPath(table, where) : SqlScanPath.Instance)
         {
-            Source = source is null ? null : source with { Associations = PlanDmlAssociations(source.Associations, where) },
+            Source = source is null ? null : source with { Associations = PushJoinPredicates(source.Associations with { Where = where }) },
             Returning = BindWriteReturning(delete.Returning, table, source, delete.Table, ref readsTarget),
             WriteReadsTarget = readsTarget,
         };

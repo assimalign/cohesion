@@ -16,20 +16,12 @@ internal sealed partial class SqlPlanExecutor
 {
     private const int maximumLockedRows = 10_000;
 
-    // The mark is independent of user values. Equal rows and aliases of the
-    // same table must retain the identity of the exact version that qualified.
-    private readonly record struct RowMark(ulong Location, TransactionSequence Writer);
-
-    private IEnumerable<object?[]> ReadMarkedRows(SqlCatalogTable table, SqlAccessPath access,
-        SqlStatementContext statement, CancellationToken cancellationToken)
+    private static (ulong Location, TransactionSequence Writer) LockTarget(SqlLockRowsPlan plan, int index, object?[] row)
     {
-        foreach (var (location, values, writer) in EnumerateDmlTargetRows(table, access, statement, cancellationToken))
-        {
-            var marked = new object?[values.Length + 1];
-            values.CopyTo(marked, 0);
-            marked[^1] = new RowMark(SqlRecordLocation.Pack(location.PageId, location.SlotIndex), writer);
-            yield return marked;
-        }
+        var target = plan.Targets[index];
+        int ordinal = plan.Input is SqlJoinPlan join
+            ? join.Bindings[target.Binding].HiddenOrdinal : target.Table.Columns.Count;
+        return SqlRecordLocation.Read(row, ordinal);
     }
 
     private async Task<DatabaseResult> ExecuteLockRowsAsync(SqlLockRowsPlan plan, SqlStatementContext statement,
@@ -38,7 +30,7 @@ internal sealed partial class SqlPlanExecutor
         var input = (SqlRelationPlan)InitializeWindow(plan.Input, cancellationToken);
         var (where, ordering, limit, offset) = input is SqlSelectPlan scan
             ? (scan.Where, scan.OrderBy, scan.Limit, scan.Offset)
-            : JoinClauses((SqlLockJoinPlan)input);
+            : JoinClauses((SqlJoinPlan)input);
         var locks = statement.Coordinator.LockManager;
         var owner = statement.Transaction.Sequence;
         var intent = plan.Clause.IsUpdate ? LockMode.IntentExclusive : LockMode.IntentShared;
@@ -59,14 +51,23 @@ internal sealed partial class SqlPlanExecutor
         if (input is SqlSelectPlan { Access: SqlOrderedIndexPath ordered } indexed &&
             TryResolveSeekTree(indexed.Table, ordered.Index, out _))
         { ordering = []; }
-        // SKIP needs the ordered suffix beyond the usual top-N heap. Finish
-        // closes every input and releases its cursor before the first row wait.
         bool skip = plan.Clause.WaitPolicy == SqlLockWaitPolicy.SkipLocked;
         var projections = plan.OutputProjections;
         if (limit?.Count == 0) { return MaterializeProjected(projections, []); }
         var shared = input is SqlJoinPlan ? new bool[plan.OutputColumns.Count] : null;
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken, shared);
         int width = plan.OutputColumns.Count;
+        if (input is SqlSelectPlan)
+        {
+            // A single table binds its ordering aliases after the SQL columns.
+            // The lock reader puts them after the two physical cells instead.
+            width += SqlRecordLocation.FrameCells;
+            if (ordering.Exists(static order => order.Key is SqlBoundSlot))
+            {
+                ordering = ordering.MapToArray(static order => order.Key is SqlBoundSlot slot
+                    ? order with { Key = new SqlBoundSlot(slot.Ordinal + SqlRecordLocation.FrameCells) } : order);
+            }
+        }
         var orderedOutputs = ordering.Count == 0 ? null : OutputSlots(input is SqlSelectPlan single
             ? single.OrderByProjections : ((SqlJoinPlan)input).OrderByProjections);
         if (orderedOutputs is not null && OrderingUsesSequence(projections, orderedOutputs))
@@ -80,41 +81,14 @@ internal sealed partial class SqlPlanExecutor
             }
             orderedOutputs = slots;
         }
-        using var collector = new SqlRowCollector(ordering, _subqueryValues, skip ? null : limit, offset,
-            cancellationToken, statement.Metrics, SelectBufferBudget);
-        await foreach (var source in LockInputsAsync(input, shared, statement, cancellationToken).ConfigureAwait(false))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (statement.Metrics.Analysis(plan.Input) is { } work) { work.Candidates++; }
-            await PrepareSubqueriesAsync(where, source, statement, cancellationToken).ConfigureAwait(false);
-            if (!evaluator.Matches(where, source)) { continue; }
-            // A sequence independent of sorting must never advance for a skipped row.
-            var candidate = source;
-            if (orderedOutputs is { Count: > 0 })
-            {
-                foreach (int i in orderedOutputs)
-                { await PrepareSubqueriesAsync(projections[i].Value, source, statement, cancellationToken).ConfigureAwait(false); }
-                using var rowScope = SqlSequenceExecution.Current?.BeginRow();
-                candidate = OrderingRow(source[..width], projections, orderedOutputs, evaluator, cancellationToken);
-                Array.Resize(ref candidate, candidate.Length + plan.Targets.Count);
-                Array.Copy(source, width, candidate, width + projections.Count, plan.Targets.Count);
-            }
-            var keys = new object?[ordering.Count];
-            for (int i = 0; i < keys.Length; i++)
-            {
-                await PrepareSubqueriesAsync(ordering[i].Key, candidate, statement, cancellationToken).ConfigureAwait(false);
-                keys[i] = evaluator.Evaluate(ordering[i].Key, candidate);
-            }
-            collector.Add(candidate, keys);
-            if (collector.IsComplete) { break; }
-        }
-        var candidates = collector.Finish(resolveEmptyCollations: false);
-        long bytes = AdmitSelectRows(candidates, cancellationToken);
+        long bytes = 0;
+        bool buffered = false;
+        SqlSelectMemory retained = default;
         try
         {
-            var acquired = new Dictionary<LockResource, (SqlCatalogTable Table, RowMark Row)>();
+            var acquired = new Dictionary<LockResource, (SqlCatalogTable Table, ulong Location, TransactionSequence Writer)>();
             var keysToReturn = new List<object?[]>();
-            foreach (var candidate in candidates)
+            await foreach (var candidate in CandidatesAsync().ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (statement.Metrics.Analysis(plan) is { } work) { work.Candidates++; }
@@ -124,24 +98,47 @@ internal sealed partial class SqlPlanExecutor
                 if (nearLimit && !skip)
                 { CheckLockCount(plan, candidate, acquired); }
                 if (!await LockCandidateAsync(plan, candidate, acquired, statement, cancellationToken).ConfigureAwait(false))
-                { continue; }
+                {
+                    if (buffered) { ReleaseFrame(candidate); }
+                    continue;
+                }
                 if (nearLimit && skip)
                 { CheckLockCount(plan, candidate, acquired); }
                 for (int i = 0; i < plan.Targets.Count; i++)
                 {
                     var target = plan.Targets[i].Table;
-                    var mark = (RowMark)candidate[candidate.Length - plan.Targets.Count + i]!;
+                    var mark = LockTarget(plan, i, candidate);
                     var key = LockResource.Entry(target.ObjectId, mark.Location);
-                    if (acquired.TryAdd(key, (target, mark)))
+                    if (acquired.TryAdd(key, (target, mark.Location, mark.Writer)))
                     {
+                        if (skip)
+                        {
+                            // No input holds a latch across a yield. The snapshot protects the
+                            // slot and the successful nonwaiting grant protects this version.
+                            using var gate = TransactionCheckpointInterlock.ForStorage(_storage).Enter("LockRows",
+                                unchecked((long)owner.Value), cancellationToken);
+                            RevalidateLockedRow(plan.Clause, owner, key, target, mark.Location, mark.Writer);
+                        }
                         if (RecursiveState is { } state) { state.Memory.Reserve(160); }
                         else { ReserveSelectMemory(ref bytes, 160); }
                     }
                 }
+                if (!buffered) { RetainSelectRow(ref retained, candidate); }
                 keysToReturn.Add(candidate);
                 if (keysToReturn.Count == limit?.Count) { break; }
             }
-            RevalidateLockedRows(plan.Clause, acquired, owner, cancellationToken);
+            if (!skip)
+            {
+                // The snapshot protects the old slots. This is the gate of a write, but the read is
+                // not enrolled as a durable writer. Never await while it is held.
+                using var gate = TransactionCheckpointInterlock.ForStorage(_storage).Enter("LockRows",
+                    unchecked((long)owner.Value), cancellationToken);
+                foreach (var (key, (table, location, writer)) in acquired)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    RevalidateLockedRow(plan.Clause, owner, key, table, location, writer);
+                }
+            }
             for (int i = 0; i < keysToReturn.Count; i++)
             {
                 var row = keysToReturn[i];
@@ -154,10 +151,92 @@ internal sealed partial class SqlPlanExecutor
                 if (RecursiveState is { } state) { state.Memory.Retain(output); }
                 else { ReserveSelectMemory(ref bytes, SqlSelectMemory.VectorBytes(output)); }
                 keysToReturn[i] = output;
+                ReleaseFrame(row);
             }
             return MaterializeProjected(projections, keysToReturn);
         }
-        finally { ReleaseSelectMemory(ref bytes); }
+        finally { ReleaseSelectMemory(ref retained); ReleaseSelectMemory(ref bytes); }
+
+        // A consumed frame no longer owns its cells. Keep the list and wide-cell
+        // map capacity charged until the end, including any shared cells still live.
+        void ReleaseFrame(object?[] row)
+        {
+            if (retained.Bytes == 0) { return; }
+            long released = retained.RemoveConsumedPayload(row);
+            statement.Metrics.ReleasePlainSelectMemory(released);
+            retained.Bytes -= released;
+        }
+
+        async IAsyncEnumerable<object?[]> CandidatesAsync()
+        {
+            bool stream = skip && ordering.Count == 0;
+            long remaining = offset?.Count ?? 0;
+            using var collector = new SqlRowCollector(ordering, _subqueryValues, skip ? null : limit, offset,
+                cancellationToken, statement.Metrics, SelectBufferBudget);
+            await foreach (var source in LockInputsAsync(input, shared, statement, cancellationToken).ConfigureAwait(false))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (statement.Metrics.Analysis(plan.Input) is { } work) { work.Candidates++; }
+                await PrepareSubqueriesAsync(where, source, statement, cancellationToken).ConfigureAwait(false);
+                if (!evaluator.Matches(where, source)) { continue; }
+                if (stream)
+                {
+                    if (remaining > 0) { remaining--; continue; }
+                    yield return source;
+                    continue;
+                }
+                // A sequence independent of sorting must never advance for a skipped row.
+                var candidate = source;
+                if (orderedOutputs is { Count: > 0 })
+                {
+                    foreach (int i in orderedOutputs)
+                    { await PrepareSubqueriesAsync(projections[i].Value, source, statement, cancellationToken).ConfigureAwait(false); }
+                    using var rowScope = SqlSequenceExecution.Current?.BeginRow();
+                    candidate = OrderingRow(source, projections, orderedOutputs, evaluator, cancellationToken);
+                }
+                var keys = new object?[ordering.Count];
+                for (int i = 0; i < keys.Length; i++)
+                {
+                    await PrepareSubqueriesAsync(ordering[i].Key, candidate, statement, cancellationToken).ConfigureAwait(false);
+                    keys[i] = evaluator.Evaluate(ordering[i].Key, candidate);
+                }
+                collector.Add(candidate, keys, ordering.Count == 0 ? null : statement.ExecutionSession);
+                if (collector.IsComplete) { break; }
+            }
+            if (stream) { yield break; }
+            // Finish the sort and close all storage inputs before a possible row wait.
+            if (collector.HasSpilled)
+            {
+                await using var sorted = collector.TakeSpilled([], remaining, skip ? -1 : limit?.Count ?? -1);
+                foreach (var candidate in sorted.ReadValues(statement.Metrics, _definitions.StatementMemoryBudget,
+                    cancellationToken, rawValues: true))
+                { yield return candidate; }
+                yield break;
+            }
+            var candidates = collector.Finish(resolveEmptyCollations: false);
+            foreach (var candidate in candidates)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                RetainSelectRow(ref retained, candidate);
+            }
+            buffered = true;
+            int next = 0;
+            try
+            {
+                while (next < candidates.Count)
+                {
+                    var candidate = candidates[next];
+                    candidates[next++] = [];
+                    yield return candidate;
+                }
+            }
+            finally
+            {
+                // A sorted SKIP LOCKED page can end with an unconsumed suffix.
+                for (; next < candidates.Count; next++) { ReleaseFrame(candidates[next]); }
+                candidates.Clear();
+            }
+        }
 
         static (SqlBoundExpression?, IReadOnlyList<SqlBoundOrdering>, SqlRowCount?, SqlRowCount?) JoinClauses(SqlJoinPlan join)
             => (join.Where, join.OrderBy, join.Limit, join.Offset);
@@ -168,28 +247,29 @@ internal sealed partial class SqlPlanExecutor
     {
         if (input is SqlSelectPlan scan)
         {
-            foreach (var row in ReadMarkedRows(scan.Table, scan.Access, statement, cancellationToken))
+            foreach (var (_, row) in EnumerateRows(scan.Table, scan.Access, _subqueryValues, statement, cancellationToken, target: true))
             { yield return row; }
             yield break;
         }
-        var join = (SqlLockJoinPlan)input;
-        var (derived, bytes) = await PrepareJoinInputsAsync(join, statement, cancellationToken).ConfigureAwait(false);
+        var join = (SqlJoinPlan)input;
+        var (derived, bytes) = await PrepareJoinInputsAsync(join, statement, cancellationToken, locking: true).ConfigureAwait(false);
         try
         {
+            if (statement.ExecutionSession is { } owner) { statement = statement.WithSession(owner); }
             await foreach (var row in EnumerateJoinRowsAsync(join, statement, shared!, cancellationToken, derived,
-                streamRoot: true).ConfigureAwait(false))
+                streamRoot: true, spillOwner: statement.Session).ConfigureAwait(false))
             { yield return row; }
         }
         finally { ReleaseSelectMemory(ref bytes); }
     }
 
     private static void CheckLockCount(SqlLockRowsPlan plan, object?[] row,
-        Dictionary<LockResource, (SqlCatalogTable Table, RowMark Row)> acquired)
+        Dictionary<LockResource, (SqlCatalogTable Table, ulong Location, TransactionSequence Writer)> acquired)
     {
         var additional = new HashSet<LockResource>();
         for (int i = 0; i < plan.Targets.Count; i++)
         {
-            var mark = (RowMark)row[row.Length - plan.Targets.Count + i]!;
+            var mark = LockTarget(plan, i, row);
             var key = LockResource.Entry(plan.Targets[i].Table.ObjectId, mark.Location);
             if (!acquired.ContainsKey(key) && additional.Add(key) && acquired.Count + additional.Count > maximumLockedRows)
             { throw new SqlExecutionException("CS04078", string.Format(CultureInfo.CurrentCulture, ErrorMessages.LockRowsLimit, maximumLockedRows)); }
@@ -211,7 +291,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private static async ValueTask<bool> LockCandidateAsync(SqlLockRowsPlan plan, object?[] candidate,
-        Dictionary<LockResource, (SqlCatalogTable Table, RowMark Row)> acquired, SqlStatementContext statement,
+        Dictionary<LockResource, (SqlCatalogTable Table, ulong Location, TransactionSequence Writer)> acquired, SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
         var context = statement.Transaction;
@@ -226,7 +306,7 @@ internal sealed partial class SqlPlanExecutor
         {
             cancellationToken.ThrowIfCancellationRequested();
             var table = plan.Targets[i].Table;
-            var row = (RowMark)candidate[candidate.Length - plan.Targets.Count + i]!;
+            var row = LockTarget(plan, i, candidate);
             var resource = LockResource.Entry(table.ObjectId, row.Location);
             if (acquired.ContainsKey(resource)) { continue; }
             if (plan.Clause.WaitPolicy == SqlLockWaitPolicy.Wait)
@@ -249,25 +329,17 @@ internal sealed partial class SqlPlanExecutor
     private static SqlExecutionException Unavailable(SqlCatalogTable table)
         => new("CS04077", string.Format(CultureInfo.CurrentCulture, ErrorMessages.LockRowsUnavailable, table.Schema, table.Name));
 
-    private void RevalidateLockedRows(SqlLockingClause clause, Dictionary<LockResource, (SqlCatalogTable Table, RowMark Row)> acquired,
-        TransactionSequence owner, CancellationToken cancellationToken)
+    private void RevalidateLockedRow(SqlLockingClause clause, TransactionSequence owner, LockResource key,
+        SqlCatalogTable table, ulong location, TransactionSequence expected)
     {
-        // The snapshot pin protects the old slot. Take the same gate as apply
-        // without enrolling this read as a durable writer. Never await here.
-        using var gate = TransactionCheckpointInterlock.ForStorage(_storage).Enter("LockRows",
-            unchecked((long)owner.Value), cancellationToken);
-        foreach (var (key, (table, row)) in acquired)
+        var (page, slot) = SqlRecordLocation.Unpack(location);
+        var (writer, deleter) = ReadVersionStamps(table, page, slot);
+        if (writer != expected || deleter != TransactionSequence.None && deleter != owner)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var (page, slot) = SqlRecordLocation.Unpack(row.Location);
-            var (writer, deleter) = ReadVersionStamps(table, page, slot);
-            if (writer != row.Writer || deleter != TransactionSequence.None && deleter != owner)
-            {
-                // NOWAIT and SKIP LOCKED never wait, so the statement begins again without the row.
-                throw SqlExecutionException.SerializationFailure(new SqlWriteConflictException(
-                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.DmlTargetVersionChanged, table.Schema, table.Name),
-                    clause.WaitPolicy == SqlLockWaitPolicy.Wait ? key : null, clause.IsUpdate ? LockMode.Exclusive : LockMode.Shared));
-            }
+            // NOWAIT and SKIP LOCKED never wait, so the statement begins again without the row.
+            throw SqlExecutionException.SerializationFailure(new SqlWriteConflictException(
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.DmlTargetVersionChanged, table.Schema, table.Name),
+                clause.WaitPolicy == SqlLockWaitPolicy.Wait ? key : null, clause.IsUpdate ? LockMode.Exclusive : LockMode.Shared));
         }
     }
 }

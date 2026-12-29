@@ -16,13 +16,17 @@ internal sealed partial class SqlPlanExecutor
 
     private bool EligibleHashJoin(SqlJoinPlan plan)
     {
-        if (!CanPipelineSelectRetention() || plan.IsDistinct) { return false; }
+        if (!CanSpillJoinInput(plan) || plan.IsDistinct) { return false; }
         for (int i = 0; i < plan.Bindings.Count; i++)
         { if (plan.Bindings[i].Source.Derived is { IsCorrelated: true }) { return false; } }
         for (int i = 0; i < plan.Steps.Count; i++)
         { if (plan.Steps[i].Hash is null) { return false; } }
         return true;
     }
+
+    private bool CanSpillJoinInput(SqlJoinPlan plan)
+        => CanPipelineSelectRetention() || _isDml && RecursiveState is null &&
+            _subqueryValues is not { HasCorrelatedQueries: true } && plan.Bindings.Exists(static binding => binding.IsTarget);
 
     private SqlDatabaseSession? ProbeSpillOwner(SqlJoinPlan plan, SqlDatabaseSession? owner)
         => CanSpillMixedJoinBuild(plan, owner) ? owner : null;

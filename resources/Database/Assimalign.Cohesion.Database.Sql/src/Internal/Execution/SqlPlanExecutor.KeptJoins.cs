@@ -62,7 +62,7 @@ internal sealed partial class SqlPlanExecutor
     private SqlKeyedRows? ReadKeptTable(SqlJoinPlan plan, int binding, SqlKeyedRowsPath path, SqlStatementContext statement, CancellationToken token)
     {
         var table = plan.Bindings[binding].Source.Table!;
-        if (statement.Metrics.Spill!.Kept!.Begin(path, table) is not { } scan) { return null; }
+        if (statement.Metrics.Spill!.Kept!.Begin(path, table, plan.Bindings[binding].IsTarget) is not { } scan) { return null; }
         scan.Open(KeyedSource(scan, statement, token));
         ReadToKey(scan, ExecutionEvaluator(null, token), null, token);
         return scan.Rows;
@@ -73,7 +73,7 @@ internal sealed partial class SqlPlanExecutor
     /// </summary>
     private SqlKeptJoin? FindKeptJoin(SqlJoinPlan plan, int level, SqlStatementContext statement)
     {
-        if (plan is SqlLockJoinPlan || !HasOuterKey(plan)) { return null; }
+        if (!HasOuterKey(plan)) { return null; }
         var kept = statement.Metrics.BeginSpill().Kept ??= new SqlKeptRows(statement.Metrics, _definitions.StatementMemoryBudget);
         var step = plan.Steps[level];
         int inner = InnerBinding(plan, level);

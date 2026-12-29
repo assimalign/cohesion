@@ -172,10 +172,10 @@ public sealed class SqlJoinSearchCostingTests
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Join search: normalized MERGE skips candidates and compares the written tree (#1629)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Join search: MERGE searches inner joins and preserves an outer boundary (#1629)")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Cost_NormalizedMerge_ShouldKeepWrittenOrderWithoutSearch(bool insert)
+    public async Task Cost_Merge_ShouldRespectThePreservedSide(bool insert)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("search-merge-bound", new());
@@ -192,15 +192,26 @@ public sealed class SqlJoinSearchCostingTests
             // Act
             var selected = new SqlPlanExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions)
                 .Cost(written, new(transaction, database.Coordinator), CancellationToken.None).ShouldBeOfType<SqlMergePlan>();
-            var evidence = selected.Source.Associations.ShouldBeOfType<SqlHeuristicJoinPlan>();
+            var join = selected.Source.Associations;
 
             // Assert
-            evidence.Accepted.ShouldBeFalse();
-            evidence.Reordered.ShouldBeFalse();
-            evidence.States.ShouldBe(0);
-            evidence.ComponentPairs.ShouldBe(0);
-            evidence.CostEvaluations.ShouldBe(0);
-            _output.WriteLine($"order={evidence.ChosenOrder}; states={evidence.States}; pairs={evidence.ComponentPairs}; evaluations={evidence.CostEvaluations}");
+            join.Tree.ShouldBeNull();
+            join.Bindings.Count.ShouldBe(10);
+            if (insert)
+            {
+                join.ShouldBeOfType<SqlJoinPlan>();
+                join.Steps[^1].Kind.ShouldBe(SqlJoinType.LeftOuter);
+                join.Steps[^1].Binding.ShouldBe(selected.Source.TargetBinding);
+            }
+            else
+            {
+                var evidence = join.ShouldBeOfType<SqlHeuristicJoinPlan>();
+                evidence.Accepted.ShouldBeTrue();
+                evidence.States.ShouldBe(19);
+                evidence.ComponentPairs.ShouldBe(126);
+                evidence.CostEvaluations.ShouldBe(144);
+                _output.WriteLine($"order={evidence.ChosenOrder}; states={evidence.States}; pairs={evidence.ComponentPairs}; evaluations={evidence.CostEvaluations}");
+            }
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }

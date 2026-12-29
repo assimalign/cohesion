@@ -17,7 +17,7 @@ internal sealed partial class SqlPlanExecutor
     /// <summary>Executes normalized joins, including FULL's independently tracked build rows.</summary>
     private async IAsyncEnumerable<object?[]> EnumerateNormalizedJoinRowsAsync(SqlJoinPlan plan,
         SqlStatementContext statement, Func<int, IEnumerable<object?[]>> readInput,
-        [EnumeratorCancellation] CancellationToken cancellationToken, int? dmlTarget = null, SqlJoinRowMode mode = SqlJoinRowMode.None)
+        [EnumeratorCancellation] CancellationToken cancellationToken, SqlJoinRowMode mode = SqlJoinRowMode.None)
     {
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
         var indexes = new Dictionary<SqlJoinStep, BTreeIndex>(ReferenceEqualityComparer.Instance);
@@ -25,7 +25,7 @@ internal sealed partial class SqlPlanExecutor
         for (int i = 0; i < plan.Steps.Count; i++)
         {
             var step = plan.Steps[i];
-            if (step.Access is { } access && access.InnerBinding != dmlTarget && TryResolveSeekTree(plan.Bindings[access.InnerBinding].Source.Table!, access.Index, out var tree))
+            if (step.Access is { } access && TryResolveSeekTree(plan.Bindings[access.InnerBinding].Source.Table!, access.Index, out var tree))
             {
                 indexes.Add(step, tree);
             }
@@ -49,16 +49,14 @@ internal sealed partial class SqlPlanExecutor
                 {
                     var binding = plan.Bindings[node.Binding];
                     var rows = new SelectJoinBuffer();
-                    results.Add(node, (rows, binding.Offset, binding.Offset + binding.Source.Columns.Count));
+                    results.Add(node, (rows, binding.Offset, binding.Offset + binding.FrameWidth));
                     foreach (var input in readInput(node.Binding))
                     {
                         if (ReferenceEquals(node, plan.Tree) && statement.Metrics.Analysis(plan) is { } work) { work.Candidates++; }
-                        var frame = new object?[(plan as SqlLockJoinPlan)?.Width ?? (plan.Columns.Count + (dmlTarget is null ? 0 : 2))];
-                        if (plan is SqlLockJoinPlan locking) { locking.CopyInput(input, node.Binding, frame); }
-                        else { input.CopyTo(frame, binding.Offset); }
-                        if (node.Binding == dmlTarget) { frame[^2] = input; }
+                        var frame = new object?[plan.Columns.Count];
+                        input.CopyTo(frame, binding.Offset);
                         if ((mode & SqlJoinRowMode.StreamRoot) != 0 && ReferenceEquals(node, plan.Tree)) { yield return frame; }
-                        else { Retain(node, frame, rows, dmlTarget); }
+                        else { Retain(node, frame, rows); }
                     }
                     (rows.Memory.Spool as SqlJoinInnerSpool)?.Seal(cancellationToken);
                     continue;
@@ -80,7 +78,7 @@ internal sealed partial class SqlPlanExecutor
                         var (lowest, highest) = node.LeafBounds();
                         var last = plan.Bindings[highest];
                         results.Remove(node.Left!);
-                        results.Add(node, ([], plan.Bindings[lowest].Offset, last.Offset + last.Source.Columns.Count));
+                        results.Add(node, ([], plan.Bindings[lowest].Offset, last.Offset + last.FrameWidth));
                         continue;
                     }
                     if (step.Hash is { } keys)
@@ -100,7 +98,7 @@ internal sealed partial class SqlPlanExecutor
                     }
                 }
                 (SelectJoinBuffer Rows, int Start, int End) inner = seek ? (new SelectJoinBuffer(), plan.Bindings[node.Right!.Binding].Offset,
-                    plan.Bindings[node.Right.Binding].Offset + plan.Bindings[node.Right.Binding].Source.Columns.Count) : results[node.Right!];
+                    plan.Bindings[node.Right.Binding].Offset + plan.Bindings[node.Right.Binding].FrameWidth) : results[node.Right!];
                 var output = new SelectJoinBuffer();
                 results.Add(node, (output, Math.Min(outer.Start, inner.Start), Math.Max(outer.End, inner.End)));
                 SqlHashJoinTable? hash = null;
@@ -127,21 +125,17 @@ internal sealed partial class SqlPlanExecutor
                                 foreach (int leaf in node.Right!.Leaves())
                                 {
                                     var binding = plan.Bindings[leaf];
-                                    right.AsSpan(binding.Offset, binding.Source.Columns.Count).CopyTo(joined.AsSpan(binding.Offset));
+                                    right.AsSpan(binding.Offset, binding.FrameWidth).CopyTo(joined.AsSpan(binding.Offset));
                                 }
                             }
-                            else { right.AsSpan(seek ? 0 : inner.Start, inner.End - inner.Start).CopyTo(joined.AsSpan(inner.Start)); }
-                            (plan as SqlLockJoinPlan)?.MergeMarks(joined, right);
+                            else if (seek) { right.CopyTo(joined, inner.Start); }
+                            else { right.AsSpan(inner.Start, inner.End - inner.Start).CopyTo(joined.AsSpan(inner.Start)); }
                             // A seek bypasses ReadInput. Apply its local restriction once in
                             // the full ordinal frame, just as the flat seek reader does.
                             if (seek && plan is SqlSearchedJoinPlan &&
                                 !evaluator.Matches(plan.Inputs[step.Access!.InnerBinding].Filter, joined)) { continue; }
-                            if (dmlTarget is not null && !seek)
-                            {
-                                joined[^2] ??= right[^2];
-                                joined[^1] ??= right[^1];
-                            }
-                            if (dmlTarget is not null && seek && ReferenceEquals(node, plan.Tree)) { joined[^1] = true; }
+                            if (ReferenceEquals(node, plan.Tree) && plan.Bindings[^1].TracksPresence)
+                            { joined[^1] = 1L; }
                             await PrepareSubqueriesAsync(step.Residual, joined, statement, cancellationToken).ConfigureAwait(false);
                             if (!evaluator.Matches(step.Residual, joined)) { continue; }
                             matched = true;
@@ -151,14 +145,14 @@ internal sealed partial class SqlPlanExecutor
                                 FullJoinProgress?.Invoke("match", statement.Metrics, cancellationToken);
                             }
                             if ((mode & SqlJoinRowMode.StreamRoot) != 0 && ReferenceEquals(node, plan.Tree)) { yield return joined; }
-                            else { Retain(node, joined, output, dmlTarget); }
+                            else { Retain(node, joined, output); }
                         }
                         if (!matched && step.Kind is SqlJoinType.LeftOuter or SqlJoinType.RightOuter or SqlJoinType.FullOuter)
                         {
                             if ((mode & SqlJoinRowMode.StreamRoot) != 0 && ReferenceEquals(node, plan.Tree)) { yield return left; }
                             // An in-memory child still owns this unmatched row.
                             // A parent build must not overwrite its charged cells.
-                            else { Retain(node, left, output, dmlTarget, borrowed: outer.Rows.Count != 0); }
+                            else { Retain(node, left, output, borrowed: outer.Rows.Count != 0); }
                         }
                     }
                     if (step.Kind == SqlJoinType.FullOuter)
@@ -175,7 +169,7 @@ internal sealed partial class SqlPlanExecutor
                             FullJoinProgress?.Invoke("unmatched", statement.Metrics, cancellationToken);
                             cancellationToken.ThrowIfCancellationRequested();
                             if ((mode & SqlJoinRowMode.StreamRoot) != 0 && ReferenceEquals(node, plan.Tree)) { yield return row; }
-                            else { Retain(node, row, output, dmlTarget); }
+                            else { Retain(node, row, output); }
                         }
                     }
 
@@ -193,8 +187,9 @@ internal sealed partial class SqlPlanExecutor
                         {
                             var access = step.Access!;
                             var values = JoinProbeValues(access, left);
-                            candidates = values is null ? [] : RowValues(SeekRows(plan.Bindings[access.InnerBinding].Source.Table!,
-                                new SqlIndexSeekPath(access.Index, values), index!, statement, cancellationToken));
+                            var binding = plan.Bindings[access.InnerBinding];
+                            candidates = values is null ? [] : RowValues(SeekRows(binding.Source.Table!,
+                                new SqlIndexSeekPath(access.Index, values), index!, statement, cancellationToken, target: binding.IsTarget));
                         }
                         foreach (var row in candidates) { yield return (row, -1); }
                     }
@@ -243,12 +238,8 @@ internal sealed partial class SqlPlanExecutor
             source.Seal(cancellationToken); return new(source.Read(cancellationToken).GetEnumerator());
         }
 
-        void Retain(SqlJoinTree node, object?[] row, SelectJoinBuffer buffer, int? target, bool borrowed = false)
+        void Retain(SqlJoinTree node, object?[] row, SelectJoinBuffer buffer, bool borrowed = false)
         {
-            // Presence is independent of user NULLs, including an all-NULL derived source.
-            // The target's original array survives both FULL build output and join clones.
-            if (target is not null && ReferenceEquals(node,
-                plan.Tree!.Left!.Binding == target ? plan.Tree.Right : plan.Tree.Left)) { row[^1] = true; }
             if (sinks.TryGetValue(node, out var sink))
             {
                 // A reservation may fail after evaluation. Hand the very same frame
@@ -265,13 +256,6 @@ internal sealed partial class SqlPlanExecutor
             }
             else
             {
-                if (statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget) is { } memory)
-                {
-                    memory.Retain(row);
-                    memory.Reserve(32); // list storage, including growth
-                    buffer.Add(row);
-                    return;
-                }
                 if (buffer.Memory.Spool is SqlJoinInnerSpool spool) { spool.Append(row, cancellationToken); return; }
                 if (buffer.Memory.Spool is SqlStagedSortSource source) { source.Append(row, cancellationToken); return; }
                 try { RetainSelectRow(ref buffer.Memory, row); buffer.Add(row); }

@@ -15,7 +15,14 @@ internal sealed partial class SqlPlanner
 
     private SqlPlan PlanMerge(SqlMergeExpression merge)
     {
-        var (table, evaluator, source, queries) = BindDmlSources(merge.Table, [merge.Source], merge.Condition, merge, merge: true);
+        // Only writing actions require preservation (PostgreSQL prepjointree.c:232-246).
+        bool byTarget = merge.Actions.Exists(action => action.MatchKind == SqlMergeMatchKind.NotMatchedByTarget && action.Action != SqlMergeAction.DoNothing);
+        bool bySource = merge.Actions.Exists(action => action.MatchKind == SqlMergeMatchKind.NotMatchedBySource && action.Action != SqlMergeAction.DoNothing);
+        // A LEFT step adds one binding. Preserve the whole source subtree when it
+        // has several leaves, or when FULL must also emit unmatched build rows.
+        bool sourceFirst = !bySource;
+        var (table, evaluator, source, queries) = BindDmlSources(merge.Table, [merge.Source], merge.Condition, merge,
+            merge: true, sourceFirst: sourceFirst, forceTree: bySource && (byTarget || merge.Source.Joins.Count != 0));
         var associations = source!.Associations;
         if (merge.Actions.Count == 0) { throw Invalid(); }
         var terminal = new HashSet<SqlMergeMatchKind>();
@@ -34,8 +41,8 @@ internal sealed partial class SqlPlanner
             // PostgreSQL parse_merge.c:52-99: unmatched actions cannot name the absent side.
             var scope = clause.MatchKind switch
             {
-                SqlMergeMatchKind.NotMatchedByTarget => evaluator.ForRelations(BindingRange(associations.Bindings, 1, associations.Bindings.Count - 1)),
-                SqlMergeMatchKind.NotMatchedBySource => evaluator.ForRelations([associations.Bindings[0]]),
+                SqlMergeMatchKind.NotMatchedByTarget => evaluator.ForRelations(BindingRange(associations.Bindings, sourceFirst ? 0 : 1, associations.Bindings.Count - 1)),
+                SqlMergeMatchKind.NotMatchedBySource => evaluator.ForRelations([source.Target]),
                 _ => evaluator,
             };
             SqlBoundExpression? condition = null;
@@ -107,13 +114,15 @@ internal sealed partial class SqlPlanner
         }
         ValidateMergeValue(merge.Condition, evaluator, "MERGE ON");
         var on = evaluator.BindPredicate(merge.Condition);
-        // PostgreSQL prepjointree.c:232-246 ignores DO NOTHING when choosing preserved sides.
-        bool byTarget = actions.Exists(action => action.MatchKind == SqlMergeMatchKind.NotMatchedByTarget && action.Action != SqlMergeAction.DoNothing);
-        bool bySource = actions.Exists(action => action.MatchKind == SqlMergeMatchKind.NotMatchedBySource && action.Action != SqlMergeAction.DoNothing);
-        var kind = bySource ? byTarget ? SqlJoinType.FullOuter : SqlJoinType.LeftOuter
-            : byTarget ? SqlJoinType.RightOuter : SqlJoinType.Inner;
-        var root = associations.Tree!;
-        var step = root.Step! with { Kind = kind, Condition = on };
+        var kind = bySource && byTarget ? SqlJoinType.FullOuter
+            : bySource || byTarget ? SqlJoinType.LeftOuter : SqlJoinType.Inner;
+        var root = associations.Tree;
+        var boundary = root?.Step ?? (sourceFirst ? associations.Steps[^1] : associations.Steps[0]);
+        var access = root?.Right?.Step is null && kind != SqlJoinType.FullOuter
+            ? SelectJoinAccessPath(associations.Bindings, associations.Columns, ColumnEqualities(on),
+                boundary.Binding, maySwap: associations.Bindings.Count == 2 && kind == SqlJoinType.Inner)
+            : null;
+        var step = boundary with { Kind = kind, Condition = on, Access = access };
         if (kind == SqlJoinType.FullOuter)
         {
             // Match #1525's FULL JOIN eligibility, including the complete ON safety proof.
@@ -126,26 +135,35 @@ internal sealed partial class SqlPlanner
             }
             step = step with { Hash = keys };
         }
-        var columns = associations.Columns.MapToArray((column, ordinal) =>
-            (ordinal < table.Columns.Count ? byTarget : bySource) ? NullableColumn(column) : column);
-        // USING outputs carry metadata separately from physical slots. An absent source
-        // nullifies those merged outputs too, even if both original key inputs were NOT NULL.
-        var bindings = associations.Bindings.MapToArray((binding, index) => bySource && index > 0 &&
-            binding.UsingColumns is { Count: > 0 } merged ? binding with
-            {
-                UsingColumns = NullableMerged(merged),
-            } : binding);
+        var columns = new List<SqlCatalogColumn>(associations.Columns);
+        var bindings = associations.Bindings.CopyToArray();
+        for (int i = 0; i < bindings.Length; i++)
+        {
+            var binding = bindings[i];
+            if (!(binding.IsTarget ? byTarget : bySource)) { continue; }
+            for (int j = binding.Offset; j < binding.Offset + binding.FrameWidth; j++)
+            { columns[j] = NullableColumn(columns[j]); }
+            if (binding.UsingColumns is { Count: > 0 } merged)
+            { bindings[i] = binding with { UsingColumns = NullableMerged(merged) }; }
+        }
+        if (bySource)
+        {
+            // One bit of evidence for the entire right subtree, even an all-NULL row.
+            bindings[^1] = bindings[^1] with { TracksPresence = true };
+            columns.Add(_hiddenBigInt);
+        }
         associations = associations with
         {
             Bindings = bindings,
             Columns = columns,
-            Projections = associations.Projections.MapToArray((projection, ordinal) =>
-                projection with { IsNullable = columns[ordinal].IsNullable }),
-            Steps = associations.Steps.MapToArray(existing => ReferenceEquals(existing, root.Step) ? step : existing),
-            Tree = kind == SqlJoinType.RightOuter ? new(-1, root.Right, root.Left, step) : root with { Step = step },
+            Projections = associations.Projections.MapToArray((projection, i) =>
+                projection with { IsNullable = columns[i < source.Target.HiddenOrdinal ? i : i + SqlRecordLocation.FrameCells].IsNullable }),
+            Steps = associations.Steps.MapToArray(existing => ReferenceEquals(existing, boundary) ? step : existing),
+            Tree = root is null ? null : root with { Step = step },
         };
         var input = source with { Associations = PushJoinPredicates(associations) };
-        return WrapSubqueries(new SqlMergePlan(table, input, actions, on, BindMergeReturning(merge, input), columns.Length), queries);
+        return WrapSubqueries(new SqlMergePlan(table, input, actions, on, BindMergeReturning(merge, input), columns.Count)
+        { JoinKind = sourceFirst && byTarget ? SqlJoinType.RightOuter : kind }, queries);
 
         void ValidateIdentity(int ordinal, SqlExpression expression, bool update)
         {
@@ -228,7 +246,7 @@ internal sealed partial class SqlPlanner
         // Only the association frame before action selection can lack the target.
         var columns = associations.Columns.CopyToArray();
         var targetColumns = associations.Bindings[source.TargetBinding].Source.Columns;
-        for (int i = 0; i < targetColumns.Count; i++) { columns[i] = targetColumns[i]; }
+        for (int i = 0; i < targetColumns.Count; i++) { columns[source.Target.Offset + i] = targetColumns[i]; }
         var scope = DmlEvaluator(columns, associations.Bindings, merge.Table, foldConstants: false)
             .ForOrdering([new SqlProjection("merge_action", null, null, DatabaseType.String)], actionSlots, associations.Columns.Count);
         return BindProjections(merge.Returning, columns, scope, source.VisibleOrdinals);

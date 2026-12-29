@@ -17,6 +17,41 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection("SQL upsert concurrency")]
 public sealed class SqlMergeReferentialActionTests
 {
+    [Fact(DisplayName = "Cohesion Test [Sql] - MERGE keeps selected sequence values while retrying a parent lock")]
+    public async Task ExecuteAsync_ParentLockRetry_ShouldReuseSelectedValues()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        await using var engine = SqlDatabaseEngine.Create("merge-parent-retry", new());
+        var database = await engine.CreateDatabaseAsync("db", token);
+        await using var owner = await database.CreateSessionAsync(token);
+        await using var worker = await database.CreateSessionAsync(token);
+        foreach (string sql in new[]
+        {
+            "CREATE TABLE p(id INT PRIMARY KEY)", "CREATE TABLE c(id INT PRIMARY KEY, pid INT REFERENCES p(id), v INT)",
+            "CREATE SEQUENCE number", "INSERT INTO p VALUES(1),(2)", "INSERT INTO c VALUES(3,1,0)"
+        }) { await owner.ExecuteAsync(sql, cancellationToken: token); }
+        await using var held = await owner.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
+        (await RowsAsync(owner, "SELECT id FROM p WHERE id=2 FOR UPDATE", token)).ShouldBe(["2"]);
+        await using var transaction = await worker.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
+        using var listener = new LockWaitListener(database.Name);
+        var waiting = listener.WaitForWaitAsync(transaction.Context.Sequence, token);
+
+        // Act. The foreign key check tries to share p(2) after selecting the update.
+        var pending = worker.ExecuteAsync("MERGE INTO c USING (SELECT 3 AS id) s ON s.id=c.id " +
+            "WHEN MATCHED THEN UPDATE SET pid=2, v=NEXT VALUE FOR number", cancellationToken: token).AsTask();
+        (await Task.WhenAny(waiting, pending)).ShouldBeSameAs(waiting);
+        await waiting;
+        await held.RollbackAsync(token);
+
+        // Assert
+        (await pending).AffectedCount.ShouldBe(1);
+        (await RowsAsync(worker, "SELECT pid,v FROM c", token)).ShouldBe(["2,1"]);
+        (await RowsAsync(worker, "SELECT NEXT VALUE FOR number", token)).ShouldBe(["2"]);
+        await transaction.RollbackAsync(token);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - MERGE: cascaded rekeys still validate old parent keys (#1715)")]
     [InlineData("self")]
     [InlineData("NO ACTION")]

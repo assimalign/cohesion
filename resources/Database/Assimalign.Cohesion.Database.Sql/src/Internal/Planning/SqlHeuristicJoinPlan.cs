@@ -5,8 +5,8 @@ internal sealed record SqlHeuristicJoinPlan : SqlSearchedJoinPlan
 {
     internal SqlHeuristicJoinPlan(SqlJoinPlan selected, int states, long pairs, long evaluations,
         double boundCost, double candidateCost, double boundMemory, double candidateMemory,
-        string order, bool reordered, bool sourceOnly, bool accepted)
-        : base(selected, states, 0, accepted ? candidateCost : boundCost, order, reordered, sourceOnly)
+        string order, bool reordered, bool accepted)
+        : base(selected, states, 0, accepted ? candidateCost : boundCost, order, reordered)
     {
         ComponentPairs = pairs;
         CostEvaluations = evaluations;

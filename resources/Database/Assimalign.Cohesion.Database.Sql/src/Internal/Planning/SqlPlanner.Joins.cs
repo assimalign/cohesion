@@ -16,6 +16,9 @@ internal sealed partial class SqlPlanner
         out IReadOnlyList<int> outputOrdinals, out SqlJoinTree? tree, bool metadataOnly = false)
         => BindJoinSources(select.From, select, first, out columns, out steps, out outputOrdinals, out tree, metadataOnly, select);
 
+    // Ordinal metadata only. Name lookup and star expansion visit Source.Columns.
+    private static readonly SqlCatalogColumn _hiddenBigInt = new("location", new DatabaseTypeInfo(DatabaseType.Int64), true);
+
     // A cached flat FROM already has source identities, offsets and nullable
     // column images. No USING or nested relation can hide or reorder outputs.
     // Rebuild ON in each comma item's original visibility prefix, before
@@ -65,25 +68,20 @@ internal sealed partial class SqlPlanner
     private IReadOnlyList<SqlRelationBinding> BindJoinSources(IReadOnlyList<SqlFromItem> from, SqlQueryExpression statement,
         SqlRelationSource first, out IReadOnlyList<SqlCatalogColumn> columns, out IReadOnlyList<SqlJoinStep> steps,
         out IReadOnlyList<int> outputOrdinals, out SqlJoinTree? tree, bool metadataOnly = false, SqlSelectExpression? queryOwner = null,
-        SqlTableReference? target = null, bool forceTree = false,
+        SqlTableReference? target = null, bool forceTree = false, bool sourceFirst = false,
         Dictionary<SqlExpression, SqlExpressionEvaluator>? dmlScopes = null)
     {
         var bindings = new List<SqlRelationBinding>();
         var allColumns = new List<SqlCatalogColumn>();
         var allSteps = new List<SqlJoinStep>();
         var output = new List<int>();
-        if (target is not null)
-        {
-            bindings.Add(new SqlRelationBinding(first, target, 0));
-            allColumns.AddRange(first.Columns);
-            output.AddRange(SqlListExtensions.Ordinals(0, first.Columns.Count));
-        }
-        bool treeNeeded = forceTree || queryOwner?.Locking is not null;
+        if (target is not null && !sourceFirst) { AddTarget(target); }
+        bool treeNeeded = forceTree;
         for (int i = 0; !treeNeeded && i < from.Count; i++)
         {
             treeNeeded = NeedsJoinTree(from[i]);
         }
-        SqlJoinTree? whole = treeNeeded && target is not null ? new(0) : null;
+        SqlJoinTree? whole = treeNeeded && target is not null && !sourceFirst ? new(0) : null;
         foreach (var item in from)
         {
             int start = bindings.Count;
@@ -98,6 +96,14 @@ internal sealed partial class SqlPlanner
             else { whole = part.Tree; }
             output.AddRange(part.Visible);
         }
+        if (sourceFirst)
+        {
+            int index = bindings.Count;
+            AddTarget(target!);
+            var step = new SqlJoinStep(index, SqlJoinType.Cross, null, null);
+            allSteps.Add(step);
+            if (treeNeeded) { whole = new(-1, whole, new(index), step); }
+        }
         columns = allColumns;
         steps = allSteps;
         outputOrdinals = output;
@@ -108,6 +114,14 @@ internal sealed partial class SqlPlanner
             tree = MarkLateralSteps(tree ?? LateralJoinTree(from, allSteps), bindings, allSteps);
         }
         return bindings;
+
+        void AddTarget(SqlTableReference reference)
+        {
+            // MERGE can start with the source. RETURNING * still starts with the target.
+            int offset = allColumns.Count;
+            Add(reference, false, null, isTarget: true);
+            output.InsertRange(0, SqlListExtensions.Ordinals(offset, first.Columns.Count));
+        }
 
         (List<int> Visible, SqlJoinTree? Tree) BindItem(SqlFromItem item, HashSet<int>? inaccessible)
         {
@@ -136,7 +150,7 @@ internal sealed partial class SqlPlanner
                 {
                     var local = BindingRange(bindings, start, bindings.Count - start).MapToArray(binding =>
                     {
-                        var copy = new SqlRelationBinding(binding.Source, binding.Reference, binding.Offset);
+                        var copy = new SqlRelationBinding(binding.Source, binding.Reference, binding.Offset) { IsTarget = binding.IsTarget };
                         copy.HiddenColumns.UnionWith(binding.HiddenColumns);
                         if (binding.UsingColumns is { } merged) { copy.UsingColumns = new(merged); }
                         return copy;
@@ -396,6 +410,7 @@ internal sealed partial class SqlPlanner
             for (int i = start; i < end; i++)
             {
                 var binding = bindings[i];
+                binding.IsNullExtended = true;
                 for (int ordinal = binding.Offset; ordinal < binding.Offset + binding.Source.Columns.Count; ordinal++)
                 {
                     allColumns[ordinal] = Nullable(allColumns[ordinal]);
@@ -427,9 +442,9 @@ internal sealed partial class SqlPlanner
             : new SqlCatalogColumn(column.Name, column.Type, true, column.DefaultLiteral,
                 column.Collation, column.DomainName, column.DefaultFunctionCalls) { HasSynthesizedName = column.HasSynthesizedName, Generation = column.Generation, Spatial = column.Spatial };
 
-        void Add(SqlRelationReference reference, bool nullable, HashSet<int>? inaccessible)
+        void Add(SqlRelationReference reference, bool nullable, HashSet<int>? inaccessible, bool isTarget = false)
         {
-            var source = bindings.Count == 0 ? first
+            var source = isTarget || target is null && bindings.Count == 0 ? first
                 : IsLateralInput(reference) && queryOwner is not null
                     ? ResolveLateralRelation(reference, queryOwner, bindings, allColumns, inaccessible)
                     : ResolveRelation(reference, queryOwner);
@@ -443,11 +458,19 @@ internal sealed partial class SqlPlanner
             {
                 throw new SqlPlanningException("CS01019", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlPlannerBindJoinSqlPlanning5, name), statement.Location);
             }
-            bindings.Add(new SqlRelationBinding(source, reference, allColumns.Count));
+            isTarget |= queryOwner?.Locking is { } clause &&
+                (clause.Tables.Count == 0 || clause.Tables.ContainsName(name));
+            bindings.Add(new SqlRelationBinding(source, reference, allColumns.Count)
+            { IsTarget = isTarget, IsNullExtended = nullable });
             allColumns.AddRange(!nullable ? source.Columns : source.Columns.MapToArray(column => !column.IsNullable
                 ? new SqlCatalogColumn(column.Name, column.Type, true, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls)
                     { HasSynthesizedName = column.HasSynthesizedName, Generation = column.Generation, Spatial = column.Spatial }
                 : column));
+            if (isTarget)
+            {
+                allColumns.Add(_hiddenBigInt);
+                allColumns.Add(_hiddenBigInt);
+            }
         }
     }
 

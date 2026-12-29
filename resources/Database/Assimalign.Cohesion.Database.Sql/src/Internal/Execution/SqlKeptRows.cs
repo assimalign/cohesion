@@ -47,13 +47,14 @@ internal sealed class SqlKeptRows : IDisposable
     /// </summary>
     /// <param name="path">The path.</param>
     /// <param name="table">The table it reads.</param>
+    /// <param name="target">Keep the location and writer with its values.</param>
     /// <returns>The kept rows of the path, or null when the run reads the table itself.</returns>
-    internal SqlKeptScan? Begin(SqlKeyedRowsPath path, SqlCatalogTable table)
+    internal SqlKeptScan? Begin(SqlKeyedRowsPath path, SqlCatalogTable table, bool target = false)
     {
         if (_isClosed) { return null; }
         if (!_scans.TryGetValue(path, out var scan))
         {
-            scan = new SqlKeptScan(this, path, table);
+            scan = new SqlKeptScan(this, path, table, target);
             _scans.Add(path, scan);
         }
         return scan.Begin() ? scan : null;

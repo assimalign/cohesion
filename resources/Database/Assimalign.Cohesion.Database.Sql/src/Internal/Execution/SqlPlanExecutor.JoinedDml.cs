@@ -17,13 +17,18 @@ internal sealed partial class SqlPlanExecutor
         await PrepareJoinedUpdateIntentsAsync(plan, statement, cancellationToken).ConfigureAwait(false);
         if (HasUpdateActions(plan.Table, plan.Assignments))
         { return await ExecuteReferentialUpdateAsync(plan, statement, cancellationToken).ConfigureAwait(false); }
+        var associations = await CollectDmlAssociationsAsync(
+            plan.Source!, statement, cancellationToken, rejectMultiple: true).ConfigureAwait(false);
+        if (associations.Count == 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return await statement.PrepareResultAsync(plan.Returning is null ? new SqlQueryResult(DatabaseResultStatus.Success, 0)
+                : MaterializeProjected(plan.Returning, [], 0), cancellationToken).ConfigureAwait(false);
+        }
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken,
             AllShared(plan.Source!.Associations.Columns.Count));
         var indexes = GetLiveIndexes(plan.Table, statement);
-        var targets = new List<(PageId PageId, int SlotIndex, object?[] Values)>();
-
-        var associations = await CollectDmlAssociationsAsync(
-            plan.Source, statement, cancellationToken, rejectMultiple: true).ConfigureAwait(false);
+        var targets = new List<(PageId PageId, int SlotIndex, object?[] Values)>(associations.Count);
         // Fully drain and dispose the candidate cursor before row-lock waits or writes.
         // This materialization also prevents Halloween revisits when SET moves an index key.
         foreach (var row in associations.Values) { targets.Add((row.PageId, row.SlotIndex, row.TargetValues)); }

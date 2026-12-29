@@ -5,8 +5,7 @@ using Assimalign.Cohesion.Database.Sql.Language;
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
-/// MERGE's target/source association tree and ordered actions. Physical columns remain
-/// target then source even when RIGHT normalizes to a source-driven LEFT join.
+/// MERGE's join and ordered actions. The preserved side leads a flat left join.
 /// A FULL association always has a proven safe mandatory hash key, as for SELECT FULL JOIN.
 /// The executor supplies the action name in ReturningActionOrdinal after selecting an action.
 /// </summary>
@@ -16,6 +15,9 @@ internal sealed record SqlMergePlan(SqlCatalogTable Table, SqlDmlSource Source,
     IReadOnlyList<SqlMergeActionPlan> Actions, SqlBoundExpression Condition, IReadOnlyList<SqlProjection>? Returning,
     int ReturningActionOrdinal) : SqlPlan
 {
+    // EXPLAIN describes the logical target/source order above the physical join.
+    internal SqlJoinType JoinKind { get; init; }
+
     private sealed class DebugView
     {
         private readonly SqlMergePlan _plan;

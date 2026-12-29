@@ -12,13 +12,13 @@ internal sealed partial class SqlPlanExecutor
 {
     // Called only after SearchJoinOrder's common legality proof. Component membership
     // uses arrays indexed by binding ordinal; no exact-search masks escape into here.
-    private SqlJoinPlan SearchLargeJoinOrder(SqlJoinPlan plan, bool sourceOnly,
-        List<(int[] Bindings, SqlBoundExpression Expression)> terms, List<SqlBoundExpression> targetTerms,
+    private SqlJoinPlan SearchLargeJoinOrder(SqlJoinPlan plan,
+        List<(int[] Bindings, SqlBoundExpression Expression)> terms,
         Func<SqlCatalogTable, SqlAccessPath, SqlAccessPath> choose,
         Func<SqlCatalogTable, SqlIndexSeekPath?, BTreeRangeCount?> probe,
-        Func<SqlJoinInput[], BTreeRangeCount?[], SqlJoinPlan> costBound, bool retainedFrames, CancellationToken cancellationToken)
+        Func<SqlJoinInput[], BTreeRangeCount?[], SqlJoinPlan> costBound, CancellationToken cancellationToken)
     {
-        int start = sourceOnly ? 1 : 0, count = plan.Bindings.Count - start;
+        int count = plan.Bindings.Count;
         var inputs = plan.Inputs.MapToArray((input, i) => input with { Access = choose(plan.Bindings[i].Source.Table!, input.Access) });
         var estimates = new BTreeRangeCount?[plan.Bindings.Count];
         var baseRows = new double[count];
@@ -27,8 +27,7 @@ internal sealed partial class SqlPlanExecutor
         for (int binding = 0; binding < plan.Bindings.Count; binding++)
         {
             var relation = plan.Bindings[binding];
-            for (int column = 0; column < relation.Source.Columns.Count; column++) { columnBindings[relation.Offset + column] = binding - start; }
-            if (binding < start) { continue; }
+            for (int column = 0; column < relation.Source.Columns.Count; column++) { columnBindings[relation.Offset + column] = binding; }
             estimates[binding] = inputs[binding].Access switch
             {
                 SqlIndexSeekPath { Cost.Estimate: { } observed } => observed,
@@ -37,8 +36,8 @@ internal sealed partial class SqlPlanExecutor
                 SqlIndexSeekPath seek when seek.IsUniqueEquality => null,
                 _ => probe(relation.Source.Table!, inputs[binding].Access as SqlIndexSeekPath),
             };
-            baseRows[binding - start] = AccessRows(inputs[binding].Access, estimates[binding]);
-            logRows[binding - start] = Math.Log(baseRows[binding - start]);
+            baseRows[binding] = AccessRows(inputs[binding].Access, estimates[binding]);
+            logRows[binding] = Math.Log(baseRows[binding]);
         }
         var baseline = costBound(inputs, estimates);
         // Normalized candidates fail the certificate unconditionally. Preserve the
@@ -46,19 +45,18 @@ internal sealed partial class SqlPlanExecutor
         if (baseline.Tree is not null)
         {
             return new SqlHeuristicJoinPlan(baseline, 0, 0, 0, 0, 0, 0, 0,
-                Order(baseline), Order(baseline, true) != Order(plan, true), sourceOnly, false);
+                Order(baseline), Order(baseline, true) != Order(plan, true), false);
         }
         var oldSteps = new SqlJoinStep?[count];
         var boundOrder = new int[count];
         int position = 0;
-        if (baseline.FirstBinding >= start) { boundOrder[position++] = baseline.FirstBinding - start; }
+        boundOrder[position++] = baseline.FirstBinding;
         for (int i = 0; i < baseline.Steps.Count; i++)
         {
             var step = baseline.Steps[i];
             int binding = i == 0 && baseline.FirstBinding == 1 ? 0 : step.Binding;
-            if (binding < start) { continue; }
-            oldSteps[binding - start] = step;
-            boundOrder[position++] = binding - start;
+            oldSteps[binding] = step;
+            boundOrder[position++] = binding;
         }
         // An ON conjunct takes effect after its written step. WHERE takes effect
         // only after the full product, even when all its references appeared earlier.
@@ -94,7 +92,7 @@ internal sealed partial class SqlPlanExecutor
         // The certificate pins these flat orders. Pushdown can still improve them;
         // no other order can be admitted, so do not search it on every execution.
         (int[] Order, long Pairs, int States, double Cost, double Memory) result =
-            sourceOnly || retainedFrames || oldSteps.Exists(step => step?.Hash is not null)
+            oldSteps.Exists(step => step?.Hash is not null)
             ? (boundOrder, 0, 2 * count - 1, identity.Cost, identity.Memory)
             : SqlGreedyJoinSearch.Find(baseRows, Evaluate, cancellationToken);
         int comparison = SqlJoinSearch.CompareCost(result.Cost, chosenCost);
@@ -111,11 +109,11 @@ internal sealed partial class SqlPlanExecutor
         bool reordered = selected.FirstBinding != 0 || selected.Steps.Count != selected.Bindings.Count - 1;
         for (int i = 0; i < selected.Steps.Count && !reordered; i++) { reordered = selected.Steps[i].Binding != i + 1; }
         return new SqlHeuristicJoinPlan(selected, result.States, result.Pairs, result.Pairs + 2L * (count - 1),
-            bound.Cost, chosenCost, bound.Memory, chosenMemory, Order(selected), reordered, sourceOnly, accepted);
+            bound.Cost, chosenCost, bound.Memory, chosenMemory, Order(selected), reordered, accepted);
 
         bool Safe(SqlJoinPlan proposed, double cost, double memory)
             => SqlJoinSearch.CompareCost(cost, bound.Cost) <= 0 && memory <= bound.Memory &&
-                PreservesRetention(baseline, proposed, sourceOnly || retainedFrames);
+                PreservesRetention(baseline, proposed);
 
         static bool Earlier(int[] left, int[] right)
         {
@@ -128,7 +126,7 @@ internal sealed partial class SqlPlanExecutor
             Array.Clear(included);
             included[order[0]] = true;
             double cost = baseRows[order[0]];
-            double memory = sourceOnly ? Retained(order[0], oldSteps[order[0]]?.Access, oldSteps[order[0]]?.Hash) : 0;
+            double memory = 0;
             for (int i = 1; i < count; i++)
             {
                 int inner = order[i];
@@ -159,27 +157,22 @@ internal sealed partial class SqlPlanExecutor
                 SqlHashJoinPath? hash;
                 if (identityOrder) { access = oldSteps[inner]?.Access; hash = oldSteps[inner]?.Hash; }
                 else { Paths(included, inner, out access, out hash); }
-                steps[i - 1] = new(inner + start, condition is null ? SqlJoinType.Cross : SqlJoinType.Inner, condition, access) { Hash = hash };
+                steps[i - 1] = new(inner, condition is null ? SqlJoinType.Cross : SqlJoinType.Inner, condition, access) { Hash = hash };
                 included[inner] = true;
             }
             var filtered = inputs.CopyToArray();
             for (int i = 0; i < count; i++)
             {
                 HashSet<SqlBoundExpression>? known = null;
-                var local = DistinctConjuncts(inputs[i + start].Filter, ref known);
+                var local = DistinctConjuncts(inputs[i].Filter, ref known);
                 foreach (var term in terms)
                 {
                     if (term.Bindings.Length == 1 && term.Bindings[0] == i) { AddDistinct(local, ref known, term.Expression); }
                 }
-                if (local.Count != 0) { filtered[i + start] = filtered[i + start] with { Filter = Combine(local) }; }
+                if (local.Count != 0) { filtered[i] = filtered[i] with { Filter = Combine(local) }; }
             }
             var proposed = plan with { Inputs = filtered, InputEstimates = estimates, Tree = null, Steps = steps,
-                FirstBinding = order[0] + start, Where = null };
-            if (sourceOnly)
-            {
-                proposed = proposed with { FirstBinding = 0, Where = Combine(targetTerms), Steps =
-                    [new SqlJoinStep(order[0] + start, SqlJoinType.Cross, null, null), .. steps] };
-            }
+                FirstBinding = order[0], Where = null };
             return proposed;
         }
 
@@ -231,7 +224,7 @@ internal sealed partial class SqlPlanExecutor
 
         double Retained(int inner, SqlJoinIndexPath? access, SqlHashJoinPath? hash)
         {
-            int width = 24 + 40 * plan.Bindings[inner + start].Source.Columns.Count;
+            int width = 24 + 40 * plan.Bindings[inner].FrameWidth;
             return hash is not null ? JoinBuildBytes(baseRows[inner], width) :
                 access is null ? JoinBufferBytes(baseRows[inner], width) : 0;
         }

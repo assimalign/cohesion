@@ -302,10 +302,12 @@ public sealed partial class SqlSelectMemoryTests
         await foreach (var row in next.GetRowsAsync(CancellationToken.None)) { row.GetValue(0).ShouldBe(1L); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - SELECT memory: wide grouped DML preserves its original ledger (#1776)")]
-    [InlineData("UPDATE a SET note=g.note FROM (SELECT note,COUNT(*) n FROM a GROUP BY note) g WHERE a.note=g.note", 6480)]
-    [InlineData("DELETE FROM a USING (SELECT note,COUNT(*) n FROM a GROUP BY note) g WHERE a.note=g.note", 4912)]
-    [InlineData("MERGE INTO a USING (SELECT note,COUNT(*) n FROM a GROUP BY note) g ON a.note=g.note WHEN MATCHED THEN UPDATE SET note=g.note", 7904)]
+    // The grouped relation is a query of its own, so its reservations come first and belong to no
+    // joined write. The join and the apply phase share the ledger of the write.
+    [Theory(DisplayName = "Cohesion Test [Sql] - SELECT memory: wide grouped DML shares one ledger through apply (#1776)")]
+    [InlineData("UPDATE a SET note=g.note FROM (SELECT note,COUNT(*) n FROM a GROUP BY note) g WHERE a.note=g.note", 7016)]
+    [InlineData("DELETE FROM a USING (SELECT note,COUNT(*) n FROM a GROUP BY note) g WHERE a.note=g.note", 5848)]
+    [InlineData("MERGE INTO a USING (SELECT note,COUNT(*) n FROM a GROUP BY note) g ON a.note=g.note WHEN MATCHED THEN UPDATE SET note=g.note", 8056)]
     public async Task ExecuteAsync_WideGroupedDml_ShouldKeepWorkOwner(string sql, long expectedPeak)
     {
         // Arrange
@@ -314,19 +316,24 @@ public sealed partial class SqlSelectMemoryTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await Setup(session);
         await session.ExecuteAsync("UPDATE a SET note='" + new string('x', 200) + "'", cancellationToken: CancellationToken.None);
-        int reservations = 0;
+        int source = 0, write = 0;
         try
         {
             SqlStatementMetrics.AfterMemoryReservation = (metrics, _) =>
             {
-                metrics.JoinedDmlStatement.ShouldNotBeNull();
-                reservations++;
+                if (metrics.JoinedDmlStatement is null)
+                {
+                    write.ShouldBe(0);
+                    source++;
+                }
+                else { write++; }
             };
             // Act
             var result = await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None);
             // Assert
             result.AffectedCount.ShouldBe(2);
-            reservations.ShouldBeGreaterThan(0);
+            source.ShouldBeGreaterThan(0);
+            write.ShouldBeGreaterThan(0);
             session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
             session.LastStatementMetrics.PeakHashMemoryBytes.ShouldBe(expectedPeak);
             _output.WriteLine($"DML_GROUP|{sql}|{session.LastStatementMetrics.PeakHashMemoryBytes}");

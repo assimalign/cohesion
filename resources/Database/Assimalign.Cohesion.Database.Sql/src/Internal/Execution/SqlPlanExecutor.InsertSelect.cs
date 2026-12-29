@@ -15,9 +15,10 @@ internal sealed partial class SqlPlanExecutor
     // Test seam outside the apply bracket, with the source still open.
     internal static Func<Task>? BetweenInsertBatches { get; set; }
 
-    // The source of an INSERT may use every SELECT operator. The other writes keep their own.
-    private const byte insertSource = 64;
-    private bool CanPipelineSource => !_isDml || (_expressionFlags & insertSource) != 0;
+    // The source of an INSERT and a relation that a joined write reads may use every SELECT operator.
+    // The other writes keep their own.
+    private const byte writeSource = 64;
+    private bool CanPipelineSource => !_isDml || (_expressionFlags & writeSource) != 0;
 
     private async Task<DatabaseResult> ExecuteInsertSelectAsync(SqlInsertSelectPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken)
@@ -54,7 +55,7 @@ internal sealed partial class SqlPlanExecutor
         var metrics = statement.Metrics;
         var statementValues = _subqueryValues;
         metrics.BeginInternalResult();
-        _expressionFlags |= insertSource;
+        _expressionFlags |= writeSource;
         var source = ReadInsertSourceAsync(plan, batch, statement, cancellationToken).GetAsyncEnumerator(cancellationToken);
         try
         {
@@ -93,7 +94,7 @@ internal sealed partial class SqlPlanExecutor
         }
         finally
         {
-            _expressionFlags = (byte)(_expressionFlags & ~insertSource);
+            _expressionFlags = (byte)(_expressionFlags & ~writeSource);
             metrics.EndInternalResult();
         }
         CloseJoinTemp(metrics, null, null);

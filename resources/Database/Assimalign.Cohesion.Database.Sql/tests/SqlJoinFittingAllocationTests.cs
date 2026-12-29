@@ -69,7 +69,8 @@ public sealed class SqlJoinFittingAllocationTests
             // FULL JOIN asks nothing about derived text any more, which saves 120 bytes per statement.
             // A flat join uses the bound filters directly. It saves the array and one
             // dictionary per input, 200 bytes for two inputs and 288 for three.
-            long[] originalBytes=[14752000,14768000,17064000,16944000,23112000,26784000,18608000,19736000,19576000,16024000,15024000,15024000,20264000,17536000,18688000];
+            // Flat and normalized iterators have no separate DML target state.
+            long[] originalBytes=[14680000,14696000,16976000,16856000,23024000,26680000,18520000,19648000,19488000,15952000,14952000,14952000,20192000,17464000,18616000];
             long[] originalPeaks=[1464,1536,2160,2360,3232,4056,2856,2088,2216,1888,1192,1568,1808,4352,2048];
             for(int index=0;index<sql.Length;index++)
             {

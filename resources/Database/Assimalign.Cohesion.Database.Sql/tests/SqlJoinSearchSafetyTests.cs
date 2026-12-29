@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -150,6 +149,14 @@ public sealed class SqlJoinSearchSafetyTests
             }
             // Assert
             if (round == 0) { oldPeak = context.Metrics.PeakHashMemoryBytes; }
+            else if (update)
+            {
+                // Joining a and b first enumerates the 20,000 targets for the
+                // first pair before the second pair repeats the first target.
+                context.Metrics.PeakDmlTargetRows.ShouldBe(20_000);
+                context.Metrics.RecordsExamined.ShouldBe(20_022);
+                context.Metrics.PeakHashMemoryBytes.ShouldBe(29_293_176);
+            }
             else { context.Metrics.PeakHashMemoryBytes.ShouldBeLessThanOrEqualTo(oldPeak); }
             context.Metrics.HashMemoryBytes.ShouldBe(0);
         }
@@ -162,7 +169,7 @@ public sealed class SqlJoinSearchSafetyTests
     [InlineData(0, 8)]
     [InlineData(1, 8)]
     [InlineData(2, 8)]
-    public async Task Cost_InvalidMergeAssociation_ShouldAssertInvariants(int variant, int extraInputs)
+    public async Task Plan_InvalidMergeAssociation_ShouldRejectAtTheNamespaceBoundary(int variant, int extraInputs)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("search-merge-invariant", new());
@@ -170,28 +177,18 @@ public sealed class SqlJoinSearchSafetyTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string table in new[] { "t", "a", "b" })
         { await session.ExecuteAsync($"CREATE TABLE {table}(id INT PRIMARY KEY,k INT)", cancellationToken: CancellationToken.None); }
-        var merge = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql(
-            "MERGE INTO t USING a JOIN b ON a.k=b.k" + string.Concat(Enumerable.Range(0, extraInputs).Select(i => $" CROSS JOIN b e{i}")) +
-            " ON t.id=a.id WHEN MATCHED THEN DELETE").Statement.SqlExpression).ShouldBeOfType<SqlMergePlan>();
-        var join = merge.Source.Associations;
-        var predicate = new SqlBoundIsNull(new SqlBoundColumn(variant == 1 ? join.Bindings[1].Offset : 0), false);
-        if (variant < 2) { join = join with { Where = predicate }; }
-        else
-        {
-            var root = join.Tree!;
-            var child = root.Right!;
-            var step = child.Step! with { Condition = predicate };
-            join = join with { Tree = root with { Right = child with { Step = step } }, Steps = [step, root.Step!] };
-        }
-        var invalid = merge with { Source = merge.Source with { Associations = join } };
-        var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
-        try
-        {
-            // Act / Assert
-            Should.Throw<UnreachableException>(() => new SqlPlanExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions)
-                .Cost(invalid, new(transaction, database.Coordinator), CancellationToken.None));
-        }
-        finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
+        string condition = variant == 2 ? "t.id IS NULL" : "a.k=b.k";
+        string where = variant switch { 0 => " WHERE a.id IS NULL", 1 => " WHERE t.id IS NULL", _ => "" };
+        string sql = $"MERGE INTO t USING a JOIN b ON {condition}" +
+            string.Concat(Enumerable.Range(0, extraInputs).Select(i => $" CROSS JOIN b e{i}")) +
+            $" ON t.id=a.id{where} WHEN MATCHED THEN DELETE";
+
+        // Act and assert. The optimizer sees a flat join whose target predicates
+        // are legal. The source namespace and MERGE grammar enforce these limits.
+        var failure = await Should.ThrowAsync<DatabaseException>(async () =>
+            await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None));
+        failure.Diagnostics.Count.ShouldBe(variant == 2 ? 1 : 2);
+        failure.Diagnostics.First().Code.ShouldBe(variant == 2 ? "CS01015" : "CS00003");
     }
 
     private void Evidence(SqlStatementMetrics metrics, int rows)
