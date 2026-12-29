@@ -86,7 +86,7 @@ internal sealed partial class SqlPlanExecutor
             long start = statement.Metrics.RecordsExamined;
             try
             {
-                foreach (var (_, source) in SeekRows(scan.Table, path, tree, statement, token))
+                foreach (var (_, source) in SeekRows(scan.Source, path, tree, statement, token))
                 {
                     if (!evaluator.Matches(scan.Where, source)) { continue; }
                     var output = ProjectRow(source, scan.Projections, evaluator, token);

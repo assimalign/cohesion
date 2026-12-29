@@ -102,7 +102,7 @@ public sealed class SqlExplainTests
     [InlineData("SELECT id FROM t", "TableScan", false)]
     [InlineData("SELECT id FROM t WHERE age >= 20 AND age < 40", "IndexSeek", true)]
     [InlineData("SELECT t.id FROM t JOIN u ON t.id = u.id", "HashJoin", false)]
-    [InlineData("SELECT t.id FROM t JOIN u ON t.id = u.id", "IndexSeek", true)]
+    [InlineData("SELECT t.id FROM t JOIN u ON t.id = u.id", "IndexOnlyScan", true)]
     [InlineData("SELECT age, COUNT(*) FROM t GROUP BY age", "Group", false)]
     [InlineData("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES", "SystemView", false)]
     [InlineData("SELECT s.TABLE_NAME FROM INFORMATION_SCHEMA.TABLES s JOIN INFORMATION_SCHEMA.COLUMNS c ON s.TABLE_NAME = c.TABLE_NAME", "SystemView", false)]
@@ -148,7 +148,7 @@ public sealed class SqlExplainTests
         }
         if (indexes && statement.Contains("JOIN", StringComparison.Ordinal))
         {
-            var seek = rows.Single(row => Equals(row[2], "IndexSeek"));
+            var seek = rows.Single(row => Equals(row[2], "IndexOnlyScan"));
             seek[4].ShouldBe("by_id");
             seek[5].ShouldBe("id = t.id");
         }

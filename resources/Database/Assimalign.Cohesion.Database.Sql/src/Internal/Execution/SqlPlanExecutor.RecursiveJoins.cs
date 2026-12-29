@@ -130,13 +130,13 @@ internal sealed partial class SqlPlanExecutor
                 else if (access is not null && outer is not null && TryResolveSeekTree(table, access.Index, out var index))
                 {
                     var values = JoinProbeValues(access, outer);
-                    rows = values is null ? [] : RowValues(SeekRows(table, new SqlIndexSeekPath(access.Index, values),
+                    rows = values is null ? [] : RowValues(SeekRows(source, new SqlIndexSeekPath(access.Index, values),
                         index, statement, cancellationToken));
                 }
                 else
                 {
-                    rows = plan.Inputs.Count == 0 ? RowValues(Scan(table, statement, cancellationToken))
-                        : RowValues(EnumerateRows(table, plan.Inputs[binding].Access, frame, statement, cancellationToken));
+                    rows = plan.Inputs.Count == 0 ? RowValues(Scan(source, statement, cancellationToken))
+                        : RowValues(EnumerateRows(source, plan.Inputs[binding].Access, frame, statement, cancellationToken));
                 }
                 foreach (var row in rows) { cancellationToken.ThrowIfCancellationRequested(); yield return row; }
             }

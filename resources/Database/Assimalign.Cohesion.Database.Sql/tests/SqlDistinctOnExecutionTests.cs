@@ -38,7 +38,7 @@ public sealed class SqlDistinctOnExecutionTests : IDisposable
         rows.Select(row => row[0]).ShouldBe([7, 11]);
         metrics.PeakOrderedRows.ShouldBe(0);
         metrics.RecordsExamined.ShouldBe(9);
-        var access = explain.Single(row => Equals(row[2], "OrderedIndexScan"));
+        var access = explain.Single(row => Equals(row[2], "IndexOnlyScan"));
         ((string)access[5]!).ShouldContain("sort_removed=true");
         access[7].ShouldBe(9L);
         var filter = explain.Single(row => Equals(row[2], "DistinctOn"));

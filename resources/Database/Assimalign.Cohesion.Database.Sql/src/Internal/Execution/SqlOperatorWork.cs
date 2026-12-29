@@ -5,6 +5,8 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlOperatorWork.DebugView))]
 internal sealed class SqlOperatorWork
 {
+    internal long IndexEntriesRead { get => WindowTransitions; set => WindowTransitions = value; }
+    internal long BaseRowsFetched { get => WindowInverseTransitions; set => WindowInverseTransitions = value; }
     internal long Candidates;
     internal long WindowTransitions;
     internal long WindowInverseTransitions;

@@ -170,7 +170,7 @@ internal sealed partial class SqlPlanExecutor
         try
         {
             key = BuildIndexKey(table, ordinals, values, index?.KeyOrders);
-            payload = BuildIndexPayload(table, index, values);
+            payload = BuildIndexPayload(table, index, values, key.Length);
             return true;
         }
         catch (StorageCorruptionException) when (IsPurgeable(deleter, coordinator))

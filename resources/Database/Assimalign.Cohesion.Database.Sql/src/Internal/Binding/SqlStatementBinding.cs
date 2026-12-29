@@ -47,6 +47,10 @@ internal readonly struct SqlStatementBinding : IDisposable
     private readonly long? _previousBudget;
     internal static long StatementMemoryBudget => _budget ?? 64L << 20;
 
+    // Binding an ignored EXISTS output can reach any enclosing evaluator.
+    [ThreadStatic] internal static bool IgnoresOutput;
+    private readonly bool _previousIgnored;
+
     [ThreadStatic] private static SqlStatementUsage _usage;
     [ThreadStatic] private static SqlFunctionEnvironment? _environment;
     // Only INSERT SELECT and reusable bodies need table identities. A nested
@@ -60,6 +64,8 @@ internal readonly struct SqlStatementBinding : IDisposable
 
     internal SqlStatementBinding(SqlFunctionEnvironment? functions, bool collectTables = false, long? budget = null)
     {
+        _previousIgnored = IgnoresOutput;
+        IgnoresOutput = false;
         _previousBudget = _budget;
         _budget = budget ?? _budget;
         _previousTables = _tables;
@@ -108,6 +114,7 @@ internal readonly struct SqlStatementBinding : IDisposable
 
     public void Dispose()
     {
+        IgnoresOutput = _previousIgnored;
         _budget = _previousBudget;
         _tables = _previousTables;
         _collectTables = _previousCollectTables;

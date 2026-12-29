@@ -40,7 +40,7 @@ public abstract class SqlAggregateAccumulator
 
     internal SqlAggregateFunction Function => _function!;
     internal long RowCount => _countAndFinished & long.MaxValue;
-    internal void CountRow() => _countAndFinished = checked(_countAndFinished + 1);
+    internal void CountRow(long count = 1) => _countAndFinished = checked(_countAndFinished + count);
 
     /// <summary>Initializes an accumulator; its function attaches when the engine receives it.</summary>
     protected SqlAggregateAccumulator()

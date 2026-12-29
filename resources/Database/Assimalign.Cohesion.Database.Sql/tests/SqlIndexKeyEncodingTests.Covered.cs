@@ -28,7 +28,7 @@ public sealed partial class SqlIndexKeyEncodingTests
             ("NUMERIC(12,2)", true), ("NUMERIC(12)", true), ("NUMERIC", false), ("BYTEA", true), ("UUID", true), ("DATE", true), ("TIME", true),
             ("INTERVAL", true), ("JSONB", false), ("JSON", true), ("VARCHAR(10) COLLATE binary", true),
             ("TEXT COLLATE case_insensitive", false), ("TEXT COLLATE case_accent_insensitive", false),
-            ("CHAR(4) COLLATE binary", false), ("REAL", false), ("DOUBLE PRECISION", false),
+            ("CHAR(4) COLLATE binary", true), ("REAL", false), ("DOUBLE PRECISION", false),
             ("TIMESTAMP", false), ("TIMESTAMPTZ", false),
         ];
         string columns = string.Join(", ", types.Select((item, i) => $"k{i} {item.Sql}"));

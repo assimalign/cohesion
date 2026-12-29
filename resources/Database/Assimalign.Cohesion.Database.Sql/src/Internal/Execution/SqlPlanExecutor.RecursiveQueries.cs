@@ -407,9 +407,9 @@ internal sealed partial class SqlPlanExecutor
     {
         ordering = [];
         if (plan.Access is SqlOrderedIndexPath ordered && TryResolveOrderedTree(plan, ordered, statement, out var tree))
-        { return Read(RowValues(SeekRows(plan.Table, ordered, tree, statement, cancellationToken))); }
+        { return Read(RowValues(SeekRows(plan.Source, ordered, tree, statement, cancellationToken))); }
         if (plan.Access is SqlFullTextPath { TopK: true } text && plan.Limit is { Expression: null, Count: <= int.MaxValue } limit &&
-            TryTopPostings(plan.Table, text, (int)limit.Count, ExecutionEvaluator(frame, cancellationToken), statement, cancellationToken) is { } best)
+            TryTopPostings(plan.Source, text, (int)limit.Count, ExecutionEvaluator(frame, cancellationToken), statement, cancellationToken) is { } best)
         {
             statement.Metrics.AccessPath = "fulltext-top:" + text.Index.Name;
             return Read(best);
@@ -421,7 +421,7 @@ internal sealed partial class SqlPlanExecutor
             return Read(closest);
         }
         ordering = plan.OrderBy;
-        return Read(RowValues(EnumerateRows(plan.Table, plan.Access, frame, statement, cancellationToken)));
+        return Read(RowValues(EnumerateRows(plan.Source, plan.Access, frame, statement, cancellationToken)));
 
         async IAsyncEnumerable<object?[]> Read(IEnumerable<object?[]> rows)
         {

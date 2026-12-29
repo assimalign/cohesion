@@ -760,7 +760,7 @@ Canonical SQL omits ASC, ASC's NULLS FIRST and DESC's NULLS LAST. PRIMARY KEY an
 constraint column lists reject these options with CS00003. Index expressions remain excluded. The profile adds CREATE INDEX KEY ORDER (+1 declared clause).
 
 Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current
-catalog/record-space format 54 stores each key’s effective order in B-tree index extension 4.
+catalog/record-space format 55 stores each key's effective order in B-tree index extension 4.
 Compiled schema v14 carries `KeyOrders` for B-tree indexes. The language, catalog
 and compiled enums use zero for ASC NULLS FIRST. An omitted or zero-filled
 B-tree vector has that default. PRIMARY KEY and UNIQUE constraints use it too.
@@ -812,7 +812,7 @@ the same results and plans.
 stores the values of `a` and `b` in declaration order on each qualifying leaf entry.
 Key comparison, ordering and uniqueness use only the declared keys. Partial predicates
 determine which rows have entries.
-SQL record-space format 41 introduced persisted names for included columns.
+SQL record-space format 55 persists the names of included columns.
 Compiled-schema v14 records key and included columns in separate ordered lists.
 
 | Condition | Result |
@@ -824,7 +824,7 @@ Compiled-schema v14 records key and included columns in separate ordered lists.
 | IF NOT EXISTS names an existing index | The engine validates the INCLUDE list before skipping creation. The existing definition persists. |
 | INCLUDE supplies an empty list, an expression, a collation, an operator class, an ordering option or a NULL placement | CS00003. |
 | A PRIMARY KEY or UNIQUE constraint uses INCLUDE | CS00003. Use CREATE UNIQUE INDEX to declare included columns. |
-| The encoded values of a qualifying row exceed the 1,024-byte payload limit | The write or index build fails with CS05042. |
+| The named INCLUDE values of a qualifying row exceed 1,024 encoded bytes | The write or index build fails with CS05042. |
 
 `COHESION_SCHEMA.INDEXES` lists the keys first.
 Included rows follow with consecutive `ORDINAL_POSITION`, `DIRECTION = 'INCLUDE'` and
@@ -836,28 +836,25 @@ and [indexcmds.c, lines 639–664](https://github.com/postgres/postgres/blob/3d6
 
 ### Reading a covered index
 
-A top-level SELECT can read one index without fetching the table when all these conditions hold.
+Each reference to a current stored table may read one index alone when it supplies every
+column that the statement needs. This applies to joins, groups, windows, functions, casts,
+subqueries, WITH, set operations and the sources of writes. A locking read or write target
+fetches the physical record. A partial index requires proof that the query filter implies
+its predicate. The full condition still applies. The physical tree must match the bound
+definition. A key, payload or predicate input with a stored missing-value literal disqualifies
+the index.
 
-- The FROM source is one current stored table. The SELECT uses ordinary projection, optionally
-  with WHERE, ORDER BY, plain DISTINCT, LIMIT or OFFSET. This access does not apply to joins,
-  aggregates (including COUNT), windows, subqueries, wrappers such as WITH, or DML.
-- Every needed column is included or has an exactly reversible key. This includes columns in
-  filters and ordering, even if the result does not project them. Expressions can use constants,
-  parameters, unary and binary operators, logical terms, IN lists, BETWEEN, LIKE, IS NULL,
-  Boolean tests and distinctness comparisons. Calls and casts keep their ordinary access.
-- The index covers every candidate row. A partial index requires the planner's existing proof
-  that the query filter implies its predicate. The entire query filter is still evaluated.
-- The physical tree matches the bound table and index. Its key, included-column and predicate
-  inputs must be independent of a non-NULL missing-value literal for historical rows.
+Reversible keys include BOOLEAN, signed integers, NUMERIC with a declared scale, binary
+strings, enums, DATE, TIME, INTERVAL and UUID. TEXT/VARCHAR, CHAR and JSON qualify with binary
+collation. A fixed-width CHAR value regains its trailing spaces up to the declared length.
+A timestamp, timestamp with time zone, floating-point number or unscaled NUMERIC can also
+supply a comparison, ordering, grouping, partition or COUNT operand. The key preserves
+the comparison result even when it loses the original representation.
 
-Reversible keys include BOOLEAN, signed integers of all four widths, DECIMAL/NUMERIC with
-a declared scale, binary strings, DATE, TIME, INTERVAL and UUID. TEXT/VARCHAR and JSON also
-qualify with binary collation. Folded text, CHAR, floating-point values and both timestamp types need an
-included value to return their full representation. The key of a JSONB value and of a DECIMAL
-without a declared scale omits [trailing zeros](#digits-after-the-decimal-point). Returning
-such a key column requires its heap value. An index on a different
-column can carry the full JSONB value in INCLUDE. INCLUDE cannot repeat a key of the same
-index. All supported stored types can be supplied by an included column.
+An index with INCLUDE stores the original values of lossy keys after the named columns.
+These include folded strings, structural JSONB keys and arrays. CS03086 prohibits naming
+a key again. The 1,024-byte limit applies to the named columns. If the additional originals
+cannot fit in the leaf, an entry that needs them obtains them from its record.
 
 For example, `CREATE INDEX ix ON orders (order_id) INCLUDE (status)` can supply
 `SELECT status FROM orders WHERE order_id = 17` when `order_id` is INTEGER.
@@ -951,7 +948,7 @@ NULL-containing partial keys neither conflict nor take uniqueness locks, includi
 `COHESION_SCHEMA.INDEXES` exposes the canonical predicate in the nullable PREDICATE column.
 Views over this relation retain that text. Partial unique indexes are excluded from
 TABLE_CONSTRAINTS because their uniqueness is conditional.
-Current SQL record-space format is 54 and compiled-schema format is v14; earlier files and
+Current SQL record-space format is 55 and compiled-schema format is v14; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
 
@@ -1029,7 +1026,7 @@ ON DELETE and ON UPDATE can appear in either order, once each; omitted actions i
 mean NO ACTION. Canonical constraint SQL renders ON DELETE before ON UPDATE. Duplicate actions
 and incomplete actions report CS00003. Action column lists remain CK00001.
 
-Catalog format 54 and compiled-schema v14 retain both actions.
+Catalog format 55 and compiled-schema v14 retain both actions.
 INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS reports DELETE_RULE and UPDATE_RULE.
 The schema builder methods `OnDelete` and `OnUpdate` support all five actions
 and default to NO ACTION.
@@ -3058,7 +3055,7 @@ A single ALTER COLUMN TYPE publishes its replacement atomically. A script with s
 such statements can stop between them. The schema add-on uses the same statement
 boundaries. It can drop and re-add a foreign key around a change to both sides.
 
-Current format 54 stores multi-record script receipts in kind 12 and one
+Current format 55 stores multi-record script receipts in kind 12 and one
 registration per index in kind 3. Table extension 10
 carries constraint timing and stored generation metadata. Posting indexes record the analyzer
 descriptor. A different version reports CS06041 before any write. Compiled schemas use v14.
@@ -3865,7 +3862,7 @@ optimizer/path/joinrels.c:1165-1179 in the local reference clone.
 ## Catalog size limits
 
 A single catalog payload can hold **8,076 encoded bytes**. The following limits
-apply in SQL storage format 54. Name lengths, quoting, expressions and other
+apply in SQL storage format 55. Name lengths, quoting, expressions and other
 metadata affect encoded sizes.
 
 | Metadata | How the catalog stores it | Limit from a single record |
@@ -3997,7 +3994,7 @@ database is refused too. Format 6 (#1241) keeps format 5's rows and index trees
 but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
-open a database on any format except 54 with an error that names
+open a database on any format except 55 with an error that names
 the database, the format it found and the format it supports. The engine checks
 the catalog marker and index roots in Storage's recovered view before it writes
 to the database. A format refusal leaves all three files byte-identical. B-tree
@@ -4006,7 +4003,7 @@ An established database
 requires its format marker. Only a declaration can finish an interrupted creation.
 Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE
 default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use
-format 54, storing canonical JSONB values, structural index keys, foreign-key timing and per-index
+format 55, storing canonical JSONB values, structural index keys, foreign-key timing and per-index
 owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling;
 earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse
 its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C#
@@ -5756,7 +5753,7 @@ and `parse_expr.c:2541-2560,3085-3105`.
 
 These forms are storable in CHECK, parenthesized DEFAULT, domain definitions,
 SQL function bodies and views. Canonical CHECK text is exposed by
-INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 54 refuses older files;
+INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 55 refuses older files;
 there is no upgrade reader. No named clause is added; the profile count does not change.
 ESCAPE and UNKNOWN stay contextual. ISNULL and NOTNULL are recognized in
 postfix position and refused with one CK00001; explicit AS aliases and ordinary
@@ -5980,7 +5977,7 @@ seeks use this structural order. GROUP BY and DISTINCT can return a stored spell
 their input equivalence class. They keep the first representative encountered by the
 execution plan. PostgreSQL also permits an input representative, with its choice depending
 on its plan. WHERE equality and range bounds can use a JSONB index regardless of the scale
-in the search value. The structural key cannot reconstruct display scale. SQL format 54
+in the search value. The structural key cannot reconstruct display scale. SQL format 55
 stores the normalized text and the new index key bytes. Older files, including format 41,
 are refused with CS06041. InMemory and TCP deliver JSONB as canonical UTF-8 in the existing
 binary cell. JSON keeps its raw text and its engine-defined text comparison with the
@@ -8153,7 +8150,7 @@ and carry an empty call list. Call vectors were introduced in format 10. Table, 
 and column identities use the existing dependency list in the function record.
 Set-returning definitions keep the canonical TABLE or SETOF declaration in the
 function's existing return type field and the SELECT in the body field.
-The current record-space format is 54, with no compatibility reader.
+The current record-space format is 55, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
 occupied relation name; the diagnostic names the existing kind. Table-on-table collisions retain
@@ -8348,7 +8345,7 @@ SQL does not infer it from a CLR exception type. This follows PostgreSQL datetim
 REAL and DOUBLE text retain CS02022 / 22P02 for malformed input and CS02002 / 22003
 for overflow/underflow. Floating assignment rejects 1,000 and overflowing 1e400, as CAST does.
 
-Catalog format 54 and compiled-schema v14 refuse earlier definitions rather than reinterpret
+Catalog format 55 and compiled-schema v14 refuse earlier definitions rather than reinterpret
 retained default text. Format-25 INTERVAL defaults such as '12' (formerly days) and
 '2.03:04:05.1234567' are never rebound by this engine. A catalog refusal carries CS06041;
 a schema refusal uses InvalidDocument at schema.format. Export with the writing engine,

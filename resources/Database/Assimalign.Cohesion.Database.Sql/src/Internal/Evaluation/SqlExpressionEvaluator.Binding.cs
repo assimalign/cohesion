@@ -71,6 +71,23 @@ internal sealed partial class SqlExpressionEvaluator
         return bound;
     }
 
+    // Comparison permission applies to a direct column only. A cast, function or
+    // other scalar binds its own operands in the ordinary value context.
+    internal SqlBoundExpression BindKey(SqlExpression expression, out SqlBoundCollation collation)
+    {
+        var bound = Bind(expression, out SqlCollationCandidate candidate, comparison: true);
+        collation = SqlBoundCollation.Of(candidate, default, _defaultCollation);
+        return bound;
+    }
+
+    // Resolving a column for metadata or key discovery must not promote an
+    // earlier comparison to a value read. Its scalar binding decides that.
+    internal SqlBoundExpression BindComparisonColumn(SqlColumnReferenceExpression column)
+        => Bind(column, out SqlCollationCandidate _, comparison: true);
+
+    private bool SameComparisonType(SqlExpression operand, SqlExpression other)
+        => operand is SqlColumnReferenceExpression && StaticTypeOf(operand) == StaticTypeOf(other);
+
     /// <summary>Retains collation provenance for projected expressions without resolving deferred terms early.</summary>
     internal SqlBoundExpression Bind(SqlExpression expression, out SqlBoundCollation collation, out SqlCollationCandidate candidate)
     {
@@ -109,7 +126,7 @@ internal sealed partial class SqlExpressionEvaluator
     /// </remarks>
     // Statistical arguments retain their overload-specific normalization throughout this
     // walk; ordinary alternatives use the shared per-node common-type conversions.
-    private SqlBoundExpression Bind(SqlExpression expression, out SqlCollationCandidate collation, bool requireBoolean = false, bool statisticsInput = false)
+    private SqlBoundExpression Bind(SqlExpression expression, out SqlCollationCandidate collation, bool requireBoolean = false, bool statisticsInput = false, bool comparison = false)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
 
@@ -124,6 +141,18 @@ internal sealed partial class SqlExpressionEvaluator
         if (_valueOrdinals is not null && _valueOrdinals.TryGetValue(expression, out int ordinal))
         {
             collation = FindCollation(expression, bound: true);
+            if (!comparison && expression is SqlColumnReferenceExpression grouped &&
+                _typing?.SlotScope is { } input && _projectionSources?.ContainsKey(expression) != true)
+            {
+                // A key given out through its group slot needs its original value.
+                int source = input.ResolveColumn(grouped);
+                if (source >= 0)
+                {
+                    if (grouped.TableAlias is null && grouped.SchemaName is null &&
+                        input.MergedColumn(source)?.Value is SqlBoundColumn raw) { source = raw.Ordinal; }
+                    input.MarkColumn(source);
+                }
+            }
             return BindValueSlot(expression, ordinal);
         }
 
@@ -171,13 +200,13 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlCollateExpression collate:
                 return BindCollate(collate, out collation, statisticsInput);
             default:
-                return BindLeaf(expression, out collation);
+                return BindLeaf(expression, out collation, comparison);
         }
     }
 
     /// <summary>Binds a node without operands to bind, or one the executor does not evaluate.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private SqlBoundExpression BindLeaf(SqlExpression expression, out SqlCollationCandidate collation)
+    private SqlBoundExpression BindLeaf(SqlExpression expression, out SqlCollationCandidate collation, bool comparison)
     {
         switch (expression)
         {
@@ -194,7 +223,7 @@ internal sealed partial class SqlExpressionEvaluator
                 return BindLiteral(literal);
             case SqlColumnReferenceExpression column:
                 collation = CollationOf(expression, []);
-                return BindColumn(column);
+                return BindColumn(column, comparison);
             case SqlParameterExpression parameter:
                 collation = CollationOf(expression, []);
                 return BindParameter(parameter);
@@ -243,8 +272,12 @@ internal sealed partial class SqlExpressionEvaluator
             collation = default;
             return new SqlBoundBitwise(binary.Operator, first, second, SqlBitwise.ResultType(binary.Operator, leftType, rightType), binary.Location);
         }
-        var left = Bind(binary.Left, out SqlCollationCandidate leftCollation, statisticsInput: statisticsInput);
-        var right = Bind(binary.Right, out SqlCollationCandidate rightCollation, statisticsInput: statisticsInput);
+        bool compare = binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan
+            or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual;
+        var left = Bind(binary.Left, out SqlCollationCandidate leftCollation, statisticsInput: statisticsInput,
+            comparison: compare && SameComparisonType(binary.Left, binary.Right));
+        var right = Bind(binary.Right, out SqlCollationCandidate rightCollation, statisticsInput: statisticsInput,
+            comparison: compare && SameComparisonType(binary.Right, binary.Left));
         if (binary.Operator is SqlBinaryOperator.QueryPhrase or SqlBinaryOperator.DoubleAmpersand)
         {
             var first = StaticTypeOf(binary.Left);
@@ -303,8 +336,7 @@ internal sealed partial class SqlExpressionEvaluator
             collation = default;
             return new SqlBoundBinary(binary.Operator, left, right, new SqlBoundCollation(Collation.Binary), binary.Location);
         }
-        if (binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan
-            or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual)
+        if (compare)
         {
             left = BindCharacterComparand(binary.Left, left, binary.Right);
             right = BindCharacterComparand(binary.Right, right, binary.Left);
@@ -416,8 +448,10 @@ internal sealed partial class SqlExpressionEvaluator
     [MethodImpl(MethodImplOptions.NoInlining)]
     private SqlBoundExpression BindDistinct(SqlDistinctExpression distinct, out SqlCollationCandidate collation, bool statisticsInput)
     {
-        var left = Bind(distinct.Left, out SqlCollationCandidate leftCollation, statisticsInput: statisticsInput);
-        var right = Bind(distinct.Right, out SqlCollationCandidate rightCollation, statisticsInput: statisticsInput);
+        var left = Bind(distinct.Left, out SqlCollationCandidate leftCollation, statisticsInput: statisticsInput,
+            comparison: SameComparisonType(distinct.Left, distinct.Right));
+        var right = Bind(distinct.Right, out SqlCollationCandidate rightCollation, statisticsInput: statisticsInput,
+            comparison: SameComparisonType(distinct.Right, distinct.Left));
         left = BindCharacterComparand(distinct.Left, left, distinct.Right);
         right = BindCharacterComparand(distinct.Right, right, distinct.Left);
         collation = default;
@@ -441,7 +475,7 @@ internal sealed partial class SqlExpressionEvaluator
 
     private SqlBoundExpression BindIsNull(SqlIsNullExpression isNull, out SqlCollationCandidate collation, bool statisticsInput)
     {
-        var operand = Bind(isNull.Operand, out SqlCollationCandidate _, statisticsInput: statisticsInput);
+        var operand = Bind(isNull.Operand, out SqlCollationCandidate _, statisticsInput: statisticsInput, comparison: true);
         collation = default;
         return new SqlBoundIsNull(operand, isNull.IsNegated);
     }
@@ -449,9 +483,12 @@ internal sealed partial class SqlExpressionEvaluator
     [MethodImpl(MethodImplOptions.NoInlining)]
     private SqlBoundExpression BindBetween(SqlBetweenExpression between, out SqlCollationCandidate collation, bool statisticsInput)
     {
-        var operand = Bind(between.Operand, out SqlCollationCandidate operandCollation, statisticsInput: statisticsInput);
-        var low = Bind(between.Low, out SqlCollationCandidate lowCollation, statisticsInput: statisticsInput);
-        var high = Bind(between.High, out SqlCollationCandidate highCollation, statisticsInput: statisticsInput);
+        var operand = Bind(between.Operand, out SqlCollationCandidate operandCollation, statisticsInput: statisticsInput,
+            comparison: SameComparisonType(between.Operand, between.Low) && SameComparisonType(between.Operand, between.High));
+        var low = Bind(between.Low, out SqlCollationCandidate lowCollation, statisticsInput: statisticsInput,
+            comparison: SameComparisonType(between.Low, between.Operand));
+        var high = Bind(between.High, out SqlCollationCandidate highCollation, statisticsInput: statisticsInput,
+            comparison: SameComparisonType(between.High, between.Operand));
         // PostgreSQL parse_expr.c:1325-1333 binds the two comparisons separately.
         // Neither bound may change the value used to compare against the other.
         var lowOperand = BindCharacterComparand(between.Operand, operand, between.Low);
@@ -680,14 +717,18 @@ internal sealed partial class SqlExpressionEvaluator
         }
     }
 
-    private SqlBoundExpression BindColumn(SqlColumnReferenceExpression column)
+    private SqlBoundExpression BindColumn(SqlColumnReferenceExpression column, bool comparison)
     {
         try
         {
-            int ordinal = ResolveColumn(column);
+            int ordinal = ResolveColumn(column, comparison);
             if (ordinal < 0) { return new SqlBoundOuterColumn(OuterReference(ordinal)); }
-            return column.TableAlias is null && column.SchemaName is null && MergedColumn(ordinal) is { } merged
-                ? merged.Value : BindSourceColumn(ordinal);
+            if (column.TableAlias is null && column.SchemaName is null && MergedColumn(ordinal) is { } merged)
+            {
+                if (!comparison && merged.Value is SqlBoundColumn raw) { MarkColumn(raw.Ordinal); }
+                return merged.Value;
+            }
+            return BindSourceColumn(ordinal, comparison);
         }
         catch (Exception exception) when (IsDeferrable(exception))
         {
@@ -696,8 +737,29 @@ internal sealed partial class SqlExpressionEvaluator
         }
     }
 
-    internal SqlBoundExpression BindSourceColumn(int ordinal)
+    internal void MarkColumn(int ordinal, bool comparison = false)
     {
+        if (SqlStatementBinding.IgnoresOutput) { return; }
+        ColumnReads(ordinal, out int local)?.Mark(local, comparison);
+    }
+
+    private SqlReadColumns? ColumnReads(int ordinal, out int local)
+    {
+        local = ordinal;
+        if (RelationBindings is not { } bindings) { return Reads; }
+        // An ON namespace may contain only a slice of the join. Offsets are absolute.
+        for (int i = 0; i < bindings.Count; i++)
+        {
+            var binding = bindings[i];
+            local = ordinal - binding.Offset;
+            if ((uint)local < (uint)binding.Source.Columns.Count) { return binding.Source.Reads; }
+        }
+        return null;
+    }
+
+    internal SqlBoundExpression BindSourceColumn(int ordinal, bool comparison = false)
+    {
+        MarkColumn(ordinal, comparison);
         if (_columns[ordinal].Generation is not { IsVirtual: true } generation)
         {
             var input = new SqlBoundColumn(ordinal + GenerationOffset);
@@ -709,6 +771,9 @@ internal sealed partial class SqlExpressionEvaluator
         // scalar expression, never a physical key or a pass-through ordinal.
         var bound = SqlPlanExecutor.BindGeneration(generation.Source!, generation.Ordinal, _defaultCollation,
             _functions, _cancellationToken, out _, offset: ordinal - generation.Ordinal, deferBindingFailure: true);
+        // The virtual cell is the presence bit for null extension. The generation
+        // program's inputs are local to the table, even in a joined frame.
+        foreach (int input in bound.Inputs) { MarkColumn(ordinal - generation.Ordinal + input); }
         SqlStatementBinding.Include(bound.StatementUsage);
         return new SqlBoundVirtualColumn(ordinal, _columns[ordinal], bound.Value);
     }
@@ -819,8 +884,18 @@ internal sealed partial class SqlExpressionEvaluator
     [MethodImpl(MethodImplOptions.NoInlining)]
     private SqlBoundExpression BindIn(SqlInExpression membership, out SqlCollationCandidate collation, bool statisticsInput)
     {
-        var operand = Bind(membership.Operand, out SqlCollationCandidate operandCollation, statisticsInput: statisticsInput);
         var values = membership.Values;
+        bool comparison = membership.Operand is SqlColumnReferenceExpression && values is not null;
+        if (comparison)
+        {
+            for (int i = 0; i < values!.Count; i++)
+            { if (!SameComparisonType(membership.Operand, values[i])) { comparison = false; break; } }
+        }
+        else if (membership.Operand is SqlColumnReferenceExpression && membership.Subquery is not null &&
+            _subquerySlots is not null && _subquerySlots.TryGetValue(membership, out var compared))
+        { comparison = StaticTypeOf(membership.Operand) == compared.Type; }
+        var operand = Bind(membership.Operand, out SqlCollationCandidate operandCollation, statisticsInput: statisticsInput,
+            comparison: comparison);
         collation = default;
         if (membership.Subquery is not null)
         {
@@ -847,7 +922,8 @@ internal sealed partial class SqlExpressionEvaluator
         DatabaseType comparisonType = InComparisonType(membership.Operand);
         for (int index = 0; index < candidates.Length; index++)
         {
-            candidates[index] = Bind(values[index], out SqlCollationCandidate candidate, statisticsInput: statisticsInput);
+            candidates[index] = Bind(values[index], out SqlCollationCandidate candidate, statisticsInput: statisticsInput,
+                comparison: SameComparisonType(values[index], membership.Operand));
             comparisons[index] = SqlBoundCollation.Of(operandCollation.Comparand, candidate.Comparand, _defaultCollation);
             referencesColumn[index] = ReferencesTableColumn(values[index]);
             if (!referencesColumn[index])
@@ -1145,7 +1221,7 @@ internal sealed partial class SqlExpressionEvaluator
         else
         {
             arguments = BindArguments(call.Arguments, out collation, statisticsInput: function is SqlStatisticsFunction,
-                requiresCollation: function is SqlExtremumFunction || !SqlStandardLibrary.Contains(function));
+                requiresCollation: function is SqlExtremumFunction || !SqlStandardLibrary.Contains(function), comparison: function is SqlCountFunction);
         }
         if (function.Name is "MIN" or "MAX" || call.Quantifier == SqlSetQuantifier.Distinct)
         {

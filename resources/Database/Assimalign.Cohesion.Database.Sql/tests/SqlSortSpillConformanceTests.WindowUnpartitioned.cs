@@ -62,7 +62,7 @@ public sealed partial class SqlSortSpillConformanceTests
         var noSpace = await ProbeWindowPartitionAsync(0, partitionGrant, 0, sql);
         noSpace.Code.ShouldBe(refusal);
         noSpace.Message.ShouldBe(message);
-        noSpace.Examined.ShouldBe(shape == 7 ? 122 : 121);
+        noSpace.Examined.ShouldBe(shape switch { 6 => 121, 7 => 122, 8 or 9 => 130, _ => 129 });
         noSpace.Rows.ShouldBe(0);
         noSpace.Calls.ShouldBe(0);
         noSpace.Sequence.ShouldBe(0);
@@ -115,7 +115,7 @@ public sealed partial class SqlSortSpillConformanceTests
             // Assert
             actual.Code.ShouldBe("CS05079");
             actual.Message.ShouldBe("Window state exceeds the statement memory budget of 262144 bytes.");
-            actual.Examined.ShouldBe(121);
+            actual.Examined.ShouldBe(129);
             actual.Rows.ShouldBe(0);
             actual.Spill.ShouldBe(0);
             actual.HasSpillFailure.ShouldBeFalse();

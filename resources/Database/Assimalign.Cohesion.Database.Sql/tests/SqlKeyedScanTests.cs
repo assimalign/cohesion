@@ -260,7 +260,7 @@ public sealed class SqlKeyedScanTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("keyed-scan", new() { StatementMemoryBudget = budget });
-        await using var session = await SeedManyAsync(engine);
+        await using var session = await SeedManyAsync(engine, fullWidth: true);
 
         // Act
         string rows = await RowsAsync(session, sql);
@@ -350,7 +350,7 @@ public sealed class SqlKeyedScanTests
 
         // Assert
         rows.ShouldBe("1,1830;2,9150");
-        session.LastStatementMetrics.ShouldNotBeNull().JoinCandidatePairs.ShouldBe(188);
+        session.LastStatementMetrics.ShouldNotBeNull().JoinCandidatePairs.ShouldBe(185);
     }
 
     /// <summary>
@@ -604,9 +604,10 @@ public sealed class SqlKeyedScanTests
     }
 
     // 100 outer rows and 500 inner ones, five of them with each key, which come in five rounds of 100.
-    private static async Task<SqlDatabaseSession> SeedManyAsync(SqlDatabaseEngine engine)
+    private static async Task<SqlDatabaseSession> SeedManyAsync(SqlDatabaseEngine engine, bool fullWidth = false)
     {
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        database.Catalog.ReadAllColumnsForTest = fullWidth;
         var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE o (id INT PRIMARY KEY, k INT, one INT)");
         await session.ExecuteAsync("INSERT INTO o SELECT g, g, 1 FROM generate_series(1, 100) AS g");

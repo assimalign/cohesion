@@ -158,12 +158,12 @@ internal sealed partial class SqlPlanExecutor
         {
             if (!TryResolveOrderedTree(plan, ordered, statement, out var tree)) { return false; }
             rows = plan.Access is SqlCoveredIndexPath leaf
-                ? ReadCoveredAccess(plan.Table, leaf, statement, cancellationToken)
-                : SeekRows(plan.Table, ordered, tree, statement, cancellationToken);
+                ? ReadCoveredAccess(plan.Source, leaf, statement, cancellationToken)
+                : SeekRows(plan.Source, ordered, tree, statement, cancellationToken);
             return true;
         }
         if (plan.OrderBy.Count != 0 || plan.Access is SqlFullTextPath { TopK: true }) { return false; }
-        rows = EnumerateRows(plan.Table, plan.Access, statement, cancellationToken);
+        rows = EnumerateRows(plan.Source, plan.Access, statement, cancellationToken);
         return true;
     }
 

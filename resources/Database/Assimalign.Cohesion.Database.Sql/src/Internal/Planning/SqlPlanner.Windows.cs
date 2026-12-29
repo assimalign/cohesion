@@ -194,7 +194,7 @@ internal sealed partial class SqlPlanner
             {
                 var partition = keys.Partition.MapToArray(key =>
                 {
-                    var value = scope.Bind(key, out SqlBoundCollation collation);
+                    var value = scope.BindKey(key, out SqlBoundCollation collation);
                     scope.RequireComparable(key, value);
                     return new SqlBoundOrdering(value, false, true, collation);
                 });
@@ -459,7 +459,7 @@ internal sealed partial class SqlPlanner
         var outputScope = new SqlExpressionEvaluator(columns, _parameters, bindings, slots, _catalog.DefaultCollation,
             subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
             outerScope: OuterScope, outerDependencies: OuterDependencies, slotScope: scope,
-            relation: select.From.Count == 0 ? null : select.From[0].Table);
+            relation: select.From.Count == 0 ? null : select.From[0].Table, reads: scope.Reads);
         var projections = BindProjections(select.Columns, columns, outputScope, outputOrdinals);
         var orderSlots = BindOrderByProjections(select, projections, outputOrdinals?.Count ?? columns.Count, outputScope);
         for (int i = 0; i < select.DistinctOn.Count; i++) { ValidateExpression(select.DistinctOn[i], outputScope, _subqueryTypes, orderSlots); }
@@ -471,7 +471,7 @@ internal sealed partial class SqlPlanner
         var source = columns.MapToArray((column, i) => PassThrough(column.Name, i, columns, scope, keepsLargeValue: true));
         SqlPlan input = bindings is not null ? PushJoinPredicates(new SqlJoinPlan(bindings, columns, steps, source, where, [], null, null, false) { Tree = tree })
             : view is not null ? new SqlSystemViewPlan(view, source, where, [], null, null, false)
-            : table is not null ? new SqlSelectPlan(table, source, where, [], null, null, false, SelectQueryAccess(table, where))
+            : table is not null ? new SqlSelectPlan(new(table, scope.Reads), source, where, [], null, null, false, SelectQueryAccess(table, where))
             : new SqlConstantPlan(source, where, [], null, null, false, null);
         return new SqlWindowAggregatePlan(input, columns, bindings, columns.Count, groups, projections, ordering,
             BindCount(select.Limit, LimitClause(select)), BindCount(select.Offset, "OFFSET"), select.IsDistinct, orderSlots);

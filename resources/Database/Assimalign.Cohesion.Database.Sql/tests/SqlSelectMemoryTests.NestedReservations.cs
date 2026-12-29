@@ -58,7 +58,7 @@ public sealed partial class SqlSelectMemoryTests
         // Arrange: no pair qualifies, so the projected window ledger never sees the wide cells.
         string[] setup = ["CREATE TABLE a(id INT)", "INSERT INTO a VALUES(0)", "CREATE TABLE b(v INT,note TEXT)",
             "INSERT INTO b VALUES" + string.Join(',', Enumerable.Range(1, 8).Select(i => $"({i},'{new string('x', 2000)}')"))];
-        const string sql = "SELECT a.id,COUNT(*) OVER() FROM a JOIN b ON a.id>b.v";
+        const string sql = "SELECT a.id,COUNT(*) OVER() FROM a JOIN b ON a.id>b.v WHERE b.note IS NOT NULL";
 
         // Act
         var success = await Probe(setup, sql, 1_048_576);

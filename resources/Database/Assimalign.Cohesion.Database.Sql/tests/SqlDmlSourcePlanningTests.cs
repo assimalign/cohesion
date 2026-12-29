@@ -218,12 +218,13 @@ public sealed class SqlDmlSourcePlanningTests
         var metrics = session.LastStatementMetrics.ShouldNotBeNull();
         _output.WriteLine($"records={metrics.RecordsExamined}; pairs={metrics.JoinCandidatePairs}");
 
-        // Assert: one target fetch and one source fetch, no target scan.
+        // Assert: One target fetch. DELETE reads only the source key.
         metrics.RecordsExamined.ShouldBe(2);
         metrics.DmlAssociationRowReads.ShouldBe(2);
         metrics.PeakDmlTargetRows.ShouldBe(1);
         metrics.JoinCandidatePairs.ShouldBe(1);
-        explain.Count(row => row.Contains("IndexSeek")).ShouldBe(2);
+        explain.Count(row => row.Contains("IndexSeek")).ShouldBe(delete ? 1 : 2);
+        explain.Count(row => row.Contains("IndexOnlyScan")).ShouldBe(delete ? 1 : 0);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Joined DML: costed CTE identity materializes a volatile source once (#1714)")]

@@ -11,9 +11,11 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// compares the environment by identity. Only a publication needs to compare
 /// overload sets and follow the signatures pinned in stored definitions.
 /// </summary>
-internal sealed record SqlWindowTemplate(SqlCatalogTable Table, IReadOnlyList<SqlCatalogIndex> Indexes,
+internal sealed record SqlWindowTemplate(SqlRelationSource Source, IReadOnlyList<SqlCatalogIndex> Indexes,
     HashSet<string> Names, HashSet<string> Domains)
 {
+    private SqlCatalogTable Table => Source.Table!;
+
     // Keep the definition binder's existing lookup tables with their unclocked
     // environment. A clock, a session and the hot cache key need no extra fields.
     private sealed record Definitions(Dictionary<string, SqlCatalogFunction> Functions, Dictionary<string, SqlCatalogDomain> Domains);
@@ -24,8 +26,9 @@ internal sealed record SqlWindowTemplate(SqlCatalogTable Table, IReadOnlyList<Sq
         => _definitions.Add(functions, new(bodies, domains));
 
     internal static SqlWindowTemplate? Create(SqlSelectExpression select,
-        SqlCatalogTable table, SqlCatalog catalog, SqlFunctionEnvironment functions, out bool specialize, out long size)
+        SqlRelationSource source, SqlCatalog catalog, SqlFunctionEnvironment functions, out bool specialize, out long size)
     {
+        var table = source.Table!;
         specialize = false;
         size = 0;
         var indexes = catalog.GetPlanningIndexes(table.ObjectId);
@@ -40,7 +43,7 @@ internal sealed record SqlWindowTemplate(SqlCatalogTable Table, IReadOnlyList<Sq
         if (!Accept(select.Where) || !Accept(select.Limit) || !Accept(select.Offset)) { return null; }
         specialize = rebind;
         size = weight;
-        return new(table, indexes, names, domains);
+        return new(source, indexes, names, domains);
 
         bool Accept(SqlExpression? expression)
         {

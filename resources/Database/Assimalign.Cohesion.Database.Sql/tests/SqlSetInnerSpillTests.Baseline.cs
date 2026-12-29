@@ -42,7 +42,14 @@ public sealed partial class SqlSetInnerSpillTests
             actual.SpillBytes.ShouldBe(0); actual.Runs.ShouldBe(0);
         }
         string baseCode = archived.Item1.Split(',')[Array.IndexOf(grants, grant) + (quota == 0 ? grants.Length : 0)];
-        if (baseCode == "ok") { actual.Code.ShouldBe("ok", actual.Detail); actual.Semantics.ShouldBe(archived.Item2); }
+        // A projected inner now fits at these five grants. Output is the
+        // first buffer to spill, and the zero physical quota refuses it.
+        if (quota == 0 && (shape is 9 or 10 or 11 or 14 && grant == 131072 || shape == 19 && grant == 4194304))
+        {
+            baseCode.ShouldBe("CS05067");
+            actual.Code.ShouldBe("CK05002", actual.Detail);
+        }
+        else if (baseCode == "ok") { actual.Code.ShouldBe("ok", actual.Detail); actual.Semantics.ShouldBe(archived.Item2); }
         else if (actual.Code != "ok") { actual.Code.ShouldBe(baseCode, actual.Detail); }
     }
 }

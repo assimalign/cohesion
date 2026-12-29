@@ -29,7 +29,7 @@ internal class SqlCorrelationScope
     internal IReadOnlyList<SqlExpression>? GroupBy => _groupBy is GroupingState grouping ? grouping.Keys : _groupBy as IReadOnlyList<SqlExpression>;
     internal List<SqlBoundGrouping>? GroupingCalls => (_groupBy as GroupingState)?.Calls;
 
-    internal SqlOuterReference Resolve(SqlColumnReferenceExpression column)
+    internal SqlOuterReference Resolve(SqlColumnReferenceExpression column, bool comparison)
     {
         if (this is SqlLateralScope group)
         {
@@ -41,9 +41,9 @@ internal class SqlCorrelationScope
         catch (SqlPlanningException exception) when (exception.UnresolvedColumn is not null &&
             !exception.HasLocalQualifier && Parent is not null)
         {
-            return Parent.Resolve(column);
+            return Parent.Resolve(column, comparison);
         }
-        var value = Local.Bind(column);
+        var value = comparison ? Local.BindComparisonColumn(column) : Local.Bind(column);
         if (this is SqlLateralScope lateral) { lateral.Record(ordinal, column, value); }
         if (GroupBy is not null)
         {
@@ -52,7 +52,7 @@ internal class SqlCorrelationScope
             {
                 if (GroupBy[i] is not SqlColumnReferenceExpression reference) { continue; }
                 SqlBoundExpression grouped;
-                try { Local.ResolveLocalColumn(reference); grouped = Local.Bind(reference); }
+                try { Local.ResolveLocalColumn(reference); grouped = Local.BindComparisonColumn(reference); }
                 catch (SqlPlanningException exception) when (exception.UnresolvedColumn is not null)
                 {
                     // A key belonging to an ancestor scope cannot group this scope's local column.

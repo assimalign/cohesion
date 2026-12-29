@@ -67,7 +67,8 @@ public sealed partial class SqlSortSpillConformanceTests
             ("intersect-all", "set-selected", $"{duplicates} INTERSECT ALL {right}"),
             ("except", "set-selected", $"{duplicates} EXCEPT {right}"),
             ("except-all", "set-selected", $"{duplicates} EXCEPT ALL {right}"),
-            ("window", "window-partition-sealed", $"SELECT v,ROW_NUMBER() OVER(ORDER BY id DESC) FROM w"),
+            ("window", "window-partition-sealed", $"SELECT v,ROW_NUMBER() OVER(ORDER BY id DESC) FROM {side} w"),
+            ("computed", "output-spool", "SELECT v,ROW_NUMBER() OVER(ORDER BY id DESC) FROM w"),
             ("frame", "window-frame", $"SELECT id,STRING_AGG(CAST(id AS TEXT),',' ORDER BY v) OVER() FROM w"),
             ("recursive", "recursive-sealed", $"WITH RECURSIVE r(n,v) AS (SELECT 0,'abc' UNION SELECT n+1,{Payload("n")} FROM r WHERE n<31) SELECT LENGTH(v) FROM r"),
             ("membership", "hash-index-probe", $"SELECT 'abc' IN ({left})"),
@@ -95,7 +96,7 @@ public sealed partial class SqlSortSpillConformanceTests
                     .ShouldBe(expected.Columns.Select(c => (c.Name, c.Type, c.IsNullable, c.MaxLength)), name);
                 events.ShouldContain(phase, name);
                 if (name == "probe") { events.ShouldContain("join-partitioned"); }
-                if (name is "window" or "frame") { events.ShouldContain("window-input"); }
+                if (name is "window" or "computed" or "frame") { events.ShouldContain("window-input"); }
                 _output.WriteLine($"CHAIN|{size}|{name}|{phase}|rows={rows.Length}");
             }
             finally

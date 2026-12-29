@@ -47,7 +47,7 @@ internal sealed class SqlPlanCache
 
     // A binding stops before value substitution, access paths and join search.
     // Do not retain the producing plan, planner or its parameter dictionary.
-    internal sealed record Binding(SqlCatalogTable? First, IReadOnlyList<SqlCatalogColumn> Columns,
+    internal sealed record Binding(SqlRelationSource First, IReadOnlyList<SqlCatalogColumn> Columns,
         IReadOnlyList<SqlRelationBinding>? Relations, IReadOnlyList<SqlProjection>? Projections, SqlBoundExpression? Comparisons)
     {
         internal SqlStatementUsage StatementUsage { get; init; }
@@ -129,6 +129,18 @@ internal sealed class SqlPlanCache
     {
         if (bound is not SqlRelationPlan relation ||
             !Admit(select, relation, catalog, key, out var source, out int weight, out var window)) { return; }
+
+        var input = relation switch
+        {
+            SqlGroupPlan group => group.Input,
+            SqlWindowAggregatePlan aggregate => aggregate.Input,
+            _ => relation
+        };
+        if (input is SqlSelectPlan single) { single.Source.Reads?.Close(); }
+        if (input is SqlJoinPlan joined)
+        {
+            for (int i = 0; i < joined.Bindings.Count; i++) { joined.Bindings[i].Source.Reads?.Close(); }
+        }
 
         // Only scan-input searches consume exactly one full-range observation per
         // binding. A seek can have losing alternatives whose counts the winner
@@ -249,12 +261,12 @@ internal sealed class SqlPlanCache
             if (key.Parameters.Length != 0 || select.From.Count != 1 || select.From[0].Table is not SqlTableReference ||
                 select.From[0].Joins.Count != 0 || windowScan.Table.HasVirtualColumns || plan.ContainsLike || plan.ContainsJsonPath ||
                 catalog.ContainsPartialIndex(windowScan.Table.ObjectId)) { return false; }
-            window = SqlWindowTemplate.Create(select, windowScan.Table, catalog, key.Functions, out bool specialize, out long size);
+            window = SqlWindowTemplate.Create(select, windowScan.Source, catalog, key.Functions, out bool specialize, out long size);
             if (window is null || size > bucketWeight) { return false; }
             weight = (int)size;
             if (specialize)
             {
-                source = new(windowScan.Table, windowScan.Table.Columns, null, null, null) { StatementUsage = plan.StatementUsage };
+                source = new(windowScan.Source, windowScan.Table.Columns, null, null, null) { StatementUsage = plan.StatementUsage };
             }
             return true;
         }
@@ -299,11 +311,11 @@ internal sealed class SqlPlanCache
             }
         }
 
-        SqlCatalogTable? first = null;
+        SqlRelationSource first = default;
         if (input is SqlSelectPlan single)
         {
-            first = single.Table;
-            if (!shape.Table(first, catalog)) { return false; }
+            first = single.Source;
+            if (!shape.Table(single.Table, catalog)) { return false; }
         }
         else if (input is SqlJoinPlan join)
         {
@@ -312,7 +324,7 @@ internal sealed class SqlPlanCache
             {
                 if (join.Bindings[i].Source.Table is not { } table || !shape.Table(table, catalog)) { return false; }
             }
-            first = join.Bindings[0].Source.Table;
+            first = join.Bindings[0].Source;
             if (join is SqlRoutedJoinPlan routed)
             {
                 for (int i = 0; i < routed.Routes.Count; i++) { shape.Size += 256L * (routed.Routes[i].Steps.Count + 1); }

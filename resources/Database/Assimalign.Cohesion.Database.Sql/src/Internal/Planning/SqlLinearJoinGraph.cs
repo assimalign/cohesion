@@ -67,7 +67,8 @@ internal readonly record struct SqlLinearJoinInput(double ReadCost, double Kept,
 /// </summary>
 /// <param name="Givers">The tables that can give a value, for each leading column.</param>
 /// <param name="Fetched">The rows that a seek finds, by the number of its leading columns less one.</param>
-internal readonly record struct SqlLinearJoinIndex(ulong[] Givers, double[] Fetched)
+/// <param name="Covered">Whether a leaf supplies the input without fetching a row.</param>
+internal readonly record struct SqlLinearJoinIndex(ulong[] Givers, double[] Fetched, bool Covered = false)
 {
     /// <summary>
     /// Gets the cost of a seek with the values that the tables of a set give.
@@ -78,7 +79,8 @@ internal readonly record struct SqlLinearJoinIndex(ulong[] Givers, double[] Fetc
     {
         int columns = 0;
         while (columns < Givers.Length && (Givers[columns] & before) != 0) { columns++; }
-        return columns == 0 ? double.PositiveInfinity : SqlLinearJoinSearch.SeekCost + Fetched[columns - 1] * SqlLinearJoinSearch.FetchCost;
+        return columns == 0 ? double.PositiveInfinity : SqlLinearJoinSearch.SeekCost + Fetched[columns - 1] *
+            (Covered ? SqlLinearJoinSearch.ScanCost : SqlLinearJoinSearch.FetchCost);
     }
 }
 

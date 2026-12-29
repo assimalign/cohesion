@@ -155,7 +155,7 @@ internal sealed partial class SqlPlanExecutor
 
         var measured = matches.Select(match => match.EntryReference);
         ulong[] references = [.. nullsFirst ? unmeasured.Concat(measured) : measured.Concat(unmeasured)];
-        return FetchPostings(table, references, statement, token).Select(row => row.Values);
+        return FetchPostings(plan.Source, references, statement, token).Select(row => row.Values);
 
         // The rows with a NULL or empty shape tie. The sort keeps them in the order of the scan.
         bool ReadUnmeasured(int limit)
@@ -220,7 +220,7 @@ internal sealed partial class SqlPlanExecutor
             }
             visited++;
             spent += nearestFetchCost;
-            if (FetchPosting(table, reference, defaults, statement) is not { } values || !evaluator.Matches(plan.Where, values)) { return false; }
+            if (FetchPosting(plan.Source, reference, defaults, statement) is not { } values || !evaluator.Matches(plan.Where, values)) { return false; }
             admitted++;
             if (measure) { distance = (double)evaluator.Evaluate(key, values)!; }
             return true;

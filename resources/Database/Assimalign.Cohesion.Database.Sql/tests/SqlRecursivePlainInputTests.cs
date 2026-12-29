@@ -157,7 +157,7 @@ public sealed class SqlRecursivePlainInputTests
         // Assert
         beside.ShouldContain("HashJoin");
         inside.ShouldNotContain("HashJoin");
-        inside.ShouldContain("IndexSeek,dbo.b,b_by_k");
+        inside.ShouldContain("IndexOnlyScan,dbo.b,b_by_k");
         (await ReadAsync(session, read)).ShouldBe(["1,120", "2,120", "3,120"]);
     }
 

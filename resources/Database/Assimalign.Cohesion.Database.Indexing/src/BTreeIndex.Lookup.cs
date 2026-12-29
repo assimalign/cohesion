@@ -27,7 +27,7 @@ public sealed partial class BTreeIndex
     /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
     /// <exception cref="IndexCorruptionException">A tree page is damaged.</exception>
     public bool TryFindVisible(TransactionSnapshot snapshot, ReadOnlySpan<byte> key, out ulong entryReference)
-        => FindVisible(snapshot, key, others: false, out entryReference) != 0;
+        => FindVisible(snapshot, key, others: false, out entryReference, false, out _) != 0;
 
     /// <summary>
     /// Finds the entry of one key that a snapshot sees, and tells whether the snapshot sees another one.
@@ -48,7 +48,7 @@ public sealed partial class BTreeIndex
     /// <exception cref="IndexCorruptionException">A tree page is damaged.</exception>
     public bool TryFindVisible(TransactionSnapshot snapshot, ReadOnlySpan<byte> key, out ulong entryReference, out bool hasOthers)
     {
-        int found = FindVisible(snapshot, key, others: true, out entryReference);
+        int found = FindVisible(snapshot, key, others: true, out entryReference, false, out _);
         hasOthers = found > 1;
         return found != 0;
     }
@@ -65,6 +65,24 @@ public sealed partial class BTreeIndex
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         return TryReadEntry(snapshot, key, null, out entry);
+    }
+
+    /// <summary>
+    /// Copies the last visible entry of a key and checks for another visible entry
+    /// in the same descent. Historical versions may predate a uniqueness check.
+    /// </summary>
+    /// <param name="snapshot">The caller's pinned snapshot.</param>
+    /// <param name="key">The complete encoded key.</param>
+    /// <param name="entry">The visible entry and its payload, or the default value on a miss.</param>
+    /// <param name="hasOthers">Whether the snapshot sees another entry with this key.</param>
+    /// <returns>Whether a visible entry exists.</returns>
+    /// <exception cref="ArgumentNullException">The snapshot is null.</exception>
+    /// <exception cref="IndexCorruptionException">A tree page is damaged.</exception>
+    public bool TryReadVisible(TransactionSnapshot snapshot, ReadOnlySpan<byte> key, out BTreeEntry entry, out bool hasOthers)
+    {
+        int found = FindVisible(snapshot, key, others: true, out _, true, out entry);
+        hasOthers = found > 1;
+        return found != 0;
     }
 
     /// <summary>
@@ -130,8 +148,10 @@ public sealed partial class BTreeIndex
     }
 
     // The number of visible entries, at most two, and at most one when the caller does not ask for others.
-    private int FindVisible(TransactionSnapshot snapshot, ReadOnlySpan<byte> key, bool others, out ulong entryReference)
+    private int FindVisible(TransactionSnapshot snapshot, ReadOnlySpan<byte> key, bool others, out ulong entryReference,
+        bool copy, out BTreeEntry entry)
     {
+        entry = default;
         ArgumentNullException.ThrowIfNull(snapshot);
         var end = BTreeSearchKey.AfterKey(key);
         entryReference = 0;
@@ -153,6 +173,12 @@ public sealed partial class BTreeIndex
                     if (!IsEntryVisible(node, index, snapshot)) { continue; }
                     if (found != 0) { return 2; }
                     entryReference = node.GetEntryReference(index);
+                    if (copy)
+                    {
+                        var candidate = node.GetLeafEntry(index);
+                        var version = new BTreeEntryVersion(new(candidate.Position.Writer), candidate.Position.Step);
+                        entry = new BTreeEntry(entryReference, version, candidate.Payload.ToArray());
+                    }
                     if (!others || IsOnlyVisible(node, index, snapshot)) { return 1; }
                     found = 1;
                 }

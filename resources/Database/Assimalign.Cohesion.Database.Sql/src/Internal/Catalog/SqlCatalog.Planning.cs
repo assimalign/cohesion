@@ -9,6 +9,18 @@ internal sealed partial class SqlCatalog
     private readonly Dictionary<ulong, SqlCatalogIndex[]> _tableIndexes = new();
     private readonly Dictionary<ulong, SqlCatalogIndex[]> _planningIndexes = new();
 
+    // A concurrent rename may replace both records, keeping the object id and
+    // index name. Only build an ordinal map for a pair from one generation.
+    internal bool IsCurrent(SqlCatalogTable table, SqlCatalogIndex index)
+    {
+        lock (_sync)
+        {
+            ThrowIfOffline();
+            return _tables.TryGetValue((table.Schema, table.Name), out var owner) && ReferenceEquals(owner.Table, table) &&
+                _indexes.TryGetValue((table.ObjectId, index.Name), out var slot) && ReferenceEquals(slot.Index, index);
+        }
+    }
+
     internal IReadOnlyList<SqlCatalogIndex> GetPlanningIndexes(ulong tableObjectId)
     {
         lock (_sync)

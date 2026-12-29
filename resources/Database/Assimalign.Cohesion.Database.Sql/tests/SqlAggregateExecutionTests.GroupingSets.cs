@@ -293,7 +293,7 @@ public sealed partial class SqlAggregateExecutionTests
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await ExecuteAsync(session,
-            $"SELECT {aggregate} FROM t GROUP BY {grouping};"));
+            $"SELECT {aggregate} FROM t WHERE a IS NOT NULL AND v IS NOT NULL AND label IS NOT NULL GROUP BY {grouping};"));
         var metrics = session.LastStatementMetrics.ShouldNotBeNull();
 
         // Assert

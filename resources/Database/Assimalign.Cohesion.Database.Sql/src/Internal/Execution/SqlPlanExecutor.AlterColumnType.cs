@@ -174,7 +174,7 @@ internal sealed partial class SqlPlanExecutor
                 // complete. Seed the ordinary lookup cache so self/incoming validation
                 // uses those trees instead of rescanning the replacement for every key.
                 if (parent.ObjectId == replacement.ObjectId) { ConstraintLookup(reference.ParentKey, statement, indexes); }
-                foreach (var row in Scan(child, statement, cancellationToken, snapshot))
+                foreach (var row in Scan(new(child), statement, cancellationToken, snapshot))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var key = reference.ChildKey.Read(row.Values);

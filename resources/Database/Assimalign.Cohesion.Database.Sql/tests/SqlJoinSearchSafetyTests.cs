@@ -155,7 +155,7 @@ public sealed class SqlJoinSearchSafetyTests
                 // first pair before the second pair repeats the first target.
                 context.Metrics.PeakDmlTargetRows.ShouldBe(20_000);
                 context.Metrics.RecordsExamined.ShouldBe(20_022);
-                context.Metrics.PeakHashMemoryBytes.ShouldBe(29_293_176);
+                context.Metrics.PeakHashMemoryBytes.ShouldBe(29_289_144);
             }
             else { context.Metrics.PeakHashMemoryBytes.ShouldBeLessThanOrEqualTo(oldPeak); }
             context.Metrics.HashMemoryBytes.ShouldBe(0);
@@ -276,6 +276,8 @@ public sealed class SqlJoinSearchSafetyTests
         await session.ExecuteAsync("CREATE TABLE singleton(id INT PRIMARY KEY)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO singleton VALUES(1)", cancellationToken: CancellationToken.None);
 
+        // Exercise the exact complete-row refusal boundary at 5000 B.
+        database.Catalog.ReadAllColumnsForTest = refuses;
         // Act: the original 5000 B grant stops on the thirteenth row of the second
         // retained inner. Sufficient grants also preserve all sixteen output rows.
         string sql = "SELECT a.id,b.id,c.id,d.id FROM " + SqlGreedyJoinSearchTests.Join(
@@ -302,7 +304,7 @@ public sealed class SqlJoinSearchSafetyTests
         // Assert
         rows.ShouldBe(16);
         // The grants are what a loop at every step needs. They also hold the rows that the hashes keep.
-        session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(singletonInputs == 0 ? inWhere ? 11784 : 11864 : inWhere ? 12552 : 12672);
+        session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(singletonInputs == 0 ? inWhere ? 10760 : 10840 : inWhere ? 11272 : 11392);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Join search: an empty old prefix avoids activating later hash builds (#1629)")]

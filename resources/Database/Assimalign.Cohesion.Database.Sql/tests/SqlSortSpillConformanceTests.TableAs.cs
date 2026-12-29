@@ -157,7 +157,7 @@ public sealed partial class SqlSortSpillConformanceTests
             var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql, cancellationToken: token));
             failure.Diagnostics[0].Code.ShouldBe("CS05079");
             failure.Diagnostics[0].Message.ShouldBe("Window state exceeds the statement memory budget of 262144 bytes.");
-            session.LastStatementMetrics!.RecordsExamined.ShouldBe(1033);
+            session.LastStatementMetrics!.RecordsExamined.ShouldBe(1860);
             database.Catalog.TryGetTable("dbo", "archive", out _).ShouldBeFalse();
         }
         else

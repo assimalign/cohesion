@@ -746,7 +746,7 @@ tells a pointer from a text with the same characters. The codec of
 `Assimalign.Cohesion.Database.Types` needs no new tag, and every walker that skips components skips
 a pointer. The length in the row answers how much memory a read needs before any page is touched.
 
-A record space with this form has format 54. An earlier format is refused at open (CS06041).
+A record space with this form has format 55. An earlier format is refused at open (CS06041).
 
 ### Chunks
 
@@ -2333,7 +2333,7 @@ storage type. Non-NULL ascending values keep their previous bytes, except floati
 zero and NaN: SQL canonicalizes signed zeros and moves NaN below negative infinity to match
 SqlValueComparer. The shared Indexing/Types encodings and page layouts are unchanged, so their
 format versions do not change. Row storage retains the original values. SQL catalog/record-space
-format 36 introduced the default key order (#1787); current format 54 retains index
+format 36 introduced the default key order (#1787); current format 55 retains index
 extension 4 for B-tree indexes with a required included-column count. Compiled
 schema v14 carries the same effective orders. All three enums use AscendingNullsFirst = 0,
 AscendingNullsLast = 1, DescendingNullsFirst = 2 and DescendingNullsLast = 3; bit 0 means NULLS
@@ -2461,7 +2461,7 @@ order vectors, explicit NULL placements, equality prefixes, collation ties and p
 an unindexed forced-sort table. Work counters demonstrate 1,024 -> 10 heap visits and 10 -> 0
 retained sort rows for LIMIT 7 OFFSET 3. Counter-driven nonparallel readers overlap committing key
 changes and physical rollback in both directions under Snapshot and READ COMMITTED. InMemory and
-TCP carry the same descriptions and rows. SQL format 54 and compiled schema v14 agree on the
+TCP carry the same descriptions and rows. SQL format 55 and compiled schema v14 agree on the
 default key order.
 
 ## Anonymous savepoint adapters (#1726, XT-3)
@@ -2487,7 +2487,7 @@ and fresh READ COMMITTED transactions, with deterministic monitor-entry counters
 
 CREATE [UNIQUE] INDEX accepts WHERE with an immutable Boolean row predicate. The engine
 stores canonical text, column dependencies and exact function-call identities in index
-extension 4. SQL format 54 requires a count of included columns, including zero.
+extension 4. SQL format 55 requires a count of included columns, including zero.
 Compiled schema v14 records `CompiledSchemaIndex.Predicate`.
 No upgrade reader or wire change is introduced. Defaults remain unconditional indexes and
 no predicate. FALSE and UNKNOWN rows have no entry. A partial UNIQUE index permits repeated
@@ -5110,8 +5110,8 @@ SQL's combined operators, not a shared or independently executable algebra:
 | `TableScan`, `IndexSeek`, `OrderedIndexScan` | Heap scan or heap-fetching index access. Indexed accesses name the catalog index and applicable bounds. A bound that comes from an enclosing row prints as `outer.` and the column's name, or as `(expression)`. |
 | `KeyedTableScan` | Heap scan whose rows the statement keeps by a key of an enclosing row, from the second run of the subquery on. ANALYZE includes the number of kept rows. |
 | `KeyedIndexSeek` | The statement keeps the rows found in the constant ranges by a key of an enclosing row. |
-| `IndexOnlyScan` | Single-table access that supplies every required value from one resolved index. ANALYZE includes visible index entries read and base rows fetched. |
-| `IndexScanWithHeapFetch` | A covering candidate executed with base-row fetches. ANALYZE includes both read counters. |
+| `IndexOnlyScan` | One stored reference reads its key and payload from a resolved index, including a scan or probe inside a join, subquery, derived table or write source. ANALYZE counts its visible index entries and base fetches. |
+| `IndexScanWithHeapFetch` | The heap oracle follows the same ranges and fetches their rows. ANALYZE also uses this name for an entry that requires a stored original too large for its leaf. |
 | `NestedLoopJoin`, `HashJoin`, `JoinStep` | N-way join. Its JoinSteps stand in the order in which they run. Each one describes its kind and has its own scan or correlated index seek child |
 | `WrittenOrder` | ANALYZE only. The written order of a join that started again because the order that the search had found did not fit in memory. Its reads and JoinSteps are below it, and `runs=` counts the new starts. |
 | `KeyListSeek` | The rows that a join reads from its first table because a restricted table leads to them. There is one for each table on the way, and the `IndexSeek` of the restricted table is below the last. The first one shows the number of keys and how many rows have them. |
@@ -5164,8 +5164,8 @@ another cell, later row, function call, DEFAULT assignment or stored value.
 | Stored binary or JSONB component, by scan or seek | The decoder owns the heap bytes. A JSONB cell retains its private canonical bytes and detaches the public result payload. |
 | System/catalog views | Enumerators emit strings and immutable scalars, including rendered DEFAULT text; none exposes a catalog byte array. Binary expressions over these views use the same evaluator delivery. |
 
-Heap scans and heap-fetching seeks decode the stored row. A covered scan reads available key
-components and the version's INCLUDE tuple with the same binary cell ownership rules.
+Scans and seeks decode the cells read by their reference. A covered scan reads key components
+and the version's INCLUDE tuple with the same binary cell ownership rules.
 DatabaseKeyReader.ReadBinary delegates to KeyComponentEncoding.ReadEscaped, whose nonempty
 List.ToArray result is new on each read. Its empty result is Array.Empty<byte>(); SQL replaces
 only that shared empty value. No storage/index value cache retains decoded binary payloads.
@@ -7451,7 +7451,7 @@ project reference or InternalsVisibleTo change is required.
   `BTreeIndex.EstimateRange` supplies the size of wide ranges and the whole table.
   Each descent costs 11 and the first fetch 13. Subsequent visits cost 5/0.75 for a
   single range and 5/0.65 for separated runs. A scanned row costs 5, and so does an entry
-  of an index that supplies every value of a top-level SELECT. Each range beyond
+  of an index that supplies its reference at any level. Each range beyond
   sixteen adds 1/8 unit of residual work per row to both prices, up to 48 units. The
   comparison normalizes the prices to the same scan unit. On a completely counted
   small table with up to sixteen ranges, more than sixteen candidates covering at least
@@ -8240,7 +8240,7 @@ running platform.
 
 ## Per-index owners and bounded builds (#1808)
 
-SQL record-space format 54 and catalog registration kind 3 require a separate owner for every
+SQL record-space format 55 and catalog registration kind 3 require a separate owner for every
 physical index, including first Build and ordinary constraint trees. Each registration persists
 logical table id, name/kind/uniqueness, fixed root and physical owner id. Root headers must agree
 with that map. A tree owner cannot alias the catalog, a table, a sequence, a retired owner or
@@ -8348,22 +8348,69 @@ PagesReclaimed (22) reports nonempty committed owner-page batches of at most 32 
 every physical index-owner build, including CREATE INDEX, TRUNCATE and table rewrites.
 The events contain no indexed values.
 
+## Columns a statement reads
+
+Each reference to a stored table in a query has its own set of column ordinals. A copy of the
+source shares the set. A self-join has two sets. A reference to a derived table uses its output
+row. Stored references inside its definition have their own sets.
+
+The evaluator marks the source ordinal when binding a column. A real pass-through projection
+also marks its ordinal. The internal frames that carry the input of a group or window preserve
+the numbering without asking to read every cell. Binding a virtual column marks its presence
+cell and the inputs of the generation expression, adjusted for the relation's offset. In a row
+that a grouping, a window or a joined write reads, the cell of a virtual column holds only that
+presence mark. Each expression over the row computes the value from the cells beside it. An outer
+reference binds through its defining scope, including references inside LATERAL and nested
+subqueries. The discarded output of EXISTS undergoes binding checks without adding marks.
+
+One word records the required cells and one records which need their stored representation.
+Additional pairs of words cover tables wider than 64 columns. Readers close the set before
+reading. The plan cache closes it before publication and shares it with the cached bindings
+and window template. Repeating a mark makes no write. Adding one or upgrading a comparison
+to a stored value after closure raises an error.
+
+A source without a set reads every column. This includes write targets, locking reads, builds,
+rewrites and constraint checks. A set with no marks requires only the version header and
+object identity. A plain COUNT(*) can read both directly from a confirmed page prefix.
+The ordinary reader allocates a full-width row and leaves unread cells NULL.
+It skips dropped and unread components up to the last required one. Only requested missing
+tail values receive the frozen ADD COLUMN default. An unread large value requires no pointer
+or overflow pages. A complete read walks the physical row including dropped columns.
+
+The decoder checks the header, object identity and boundaries of every component it walks.
+It checks the values it decodes. A bad value in a skipped component or damage beyond the
+last required component can go undetected. SELECT * still checks every stored live value.
+Sorting, grouping, windows and hash joins keep their ordinary row shape. The join search
+charges eight bytes per slot and another 32 per read cell before accounting for hash storage.
+
 ## Included index columns (#1739)
 
-SQL data-storage format 54 stores the ordered names of included columns in catalog index
+SQL data-storage format 55 stores the ordered names of included columns in catalog index
 extension 4. After the key order vector, the record carries a nonnegative count and that
 many binary-collation names. A key-only index has a zero count and an empty leaf payload.
 The catalog marker gates open before writable data recovery. B-tree page format 4 stores
 optional leaf payloads. The tree orders entries by key, record location, writer and step.
 SQL uses step zero because each row version has its own location.
 
-SQL forms each payload by applying the row value codec to the named columns, in INCLUDE order.
-Every value carries its stored type tag, including a distinct tag for NULL. Strings, CHAR and
-binary data retain their original row representations. The catalog binds each component to its
-column. The SQL format marker versions this tuple, so it needs neither a separate header nor a
-copy of the key, reference or transaction stamps. SQL limits the complete encoded tuple to
-1,024 bytes independently of the B-tree key length. An encoded tuple of 1,025 bytes fails
-its statement with CS05042, including during a build on a populated table.
+SQL encodes the named columns in INCLUDE order using the row value codec, including the NULL
+tag. A named tuple of more than 1,024 bytes fails with CS05042, including during a build on a
+populated table. With an INCLUDE list, the tuple continues with the stored representation of
+each key that cannot be reconstructed exactly, in key order. A TIMESTAMP takes ten bytes.
+CS03086 prohibits naming a key column in INCLUDE. The implicit copies have no catalog names
+and do not count against the named tuple limit. A key-only index has no copies.
+
+A key may occupy 1,024 bytes. On an 8,192-byte page the B-tree reserves a 96-byte header,
+two 32-byte directory allowances and space for two entries. After a two-byte slot, 30 bytes
+for a versioned entry header and two for payload length, a key of K bytes leaves 3,982 − K
+bytes for the payload. At the maximum key length that leaves 2,958 bytes. The fixed-width
+temporal and floating copies have the same widths as their keys. A stored decimal takes
+15 bytes at most. Even 32 copies of 15 bytes fit alongside a 1,024-byte named tuple.
+Neither a compact numeric identity nor a folded or structural key gives
+a general upper bound on the size of all the originals. For example, a case-insensitive
+CHAR(5000) key drops its space padding. If the copies exceed the physical limit, the named
+tuple ends with byte 255 in place of the copies. No row type has this tag. A reader needing
+one of those originals fetches that entry's row and checks the version stamps. Other reads
+of the entry can use the named tuple alone.
 
 Writes insert the payload on the same leaf version as the base row's reference and writer. Updates
 tombstone the old entry and insert a new reference with the replacement payload, even when only an
@@ -8393,54 +8440,58 @@ shows the live INCLUDE definition.
 
 ### Covered SELECT access
 
-A top-level SELECT on one current stored table can use one B-tree for its entire access.
-The executor compares bounded candidates by cost. An index that supplies every value needs no
-row fetch, so one of its ranges never gives way to a scan. A complete unique lookup or a single
-ordered range without alternatives can check coverage directly. With no bound path, and where a
-scan costs less than the bounded candidates, the executor considers complete unconditional
-indexes in catalog order before it scans the table.
-A partial candidate requires proof that the query implies the index predicate.
-The planner checks every projected source column, WHERE operand and ORDER BY operand. Matching
-an ORDER BY to the index still requires the ordinary direction, collation, equality-prefix and
-NULL-placement checks. Other supported orders retain the sort. Plain DISTINCT, LIMIT and OFFSET
-use the same projection, duplicate elimination and pagination operators. Without a complete
-unique ordering SQL leaves ties, and consequently page membership within a tie, unspecified.
+Binding records two kinds of use. A bare operand of a same-type equality or ordered
+comparison, BETWEEN, IN, IS DISTINCT FROM or IS NULL needs only the comparison identity.
+The same holds for a bare ordering, grouping or partition key and the argument of COUNT.
+Giving out the column, including through a group slot, requires the stored value. Expressions
+such as a cast or a function bind their own operands. The stronger requirement always wins.
 
-Coverage requires an included value or an exactly reconstructible key for every referenced
-column. The bound expression check admits column references, literals, parameters, unary and
-binary operators, AND/OR, IN lists, BETWEEN, LIKE, IS NULL, Boolean tests and distinctness
-comparisons with supplied operands. Row expressions that still contain calls or casts after
-binding use their ordinary access. LIMIT and OFFSET evaluate their row-independent counts
-at executor startup. Subqueries, grouped or windowed input,
-joins, DISTINCT ON, other enclosing query plans, and all mutations retain their ordinary access.
-A column with a non-NULL stored missing-value literal disqualifies an index that uses it as a
-key, payload or predicate dependency. A pre-ADD row can obtain its value from the current column
-definition, and a subsequent type-width change can give that literal a different interpretation.
-A snapshot bound to a retired table definition also uses its existing access.
+The bound table caches each index's key, named and original ordinals and the two masks the
+leaf can supply. The coster, runtime readers and EXPLAIN use the same subset test. A virtual
+column also requires the inputs of its program. The result applies to every stored reference
+in SELECT, joins, set operands, WITH, recursion, views, derived and correlated queries,
+INSERT sources, CREATE TABLE AS and the source sides of UPDATE, DELETE and MERGE.
 
-The winning candidate must resolve to the same physical tree as the catalog definition before
-EXPLAIN or execution selects it. The statement retains that handle and its reclamation horizon.
-An unresolved candidate is declined. The covered reader visits only the chosen ranges in
-the requested direction and applies the complete residual to reconstructed values. A key-only
-unique point can use `TryFindVisible`. A cursor supplies the visible version's INCLUDE payload.
-A malformed tuple raises a storage-corruption error.
+A partial index needs a proof that the condition implies its predicate. A missing-value literal
+on a key, payload or predicate dependency disqualifies the index. A pre-ADD row can obtain its
+value from the current column definition, and a width change can give that literal a different
+interpretation. A retired definition or an unresolved physical tree cannot supply a leaf read.
+Posting indexes require a row recheck.
 
-| Stored key type | Value available for residuals, ordering and projection |
-| --- | --- |
-| BOOLEAN, signed 8/16/32/64-bit integers, BINARY, DATE, TIME, INTERVAL, UUID | Yes. Reversing the component direction and decoding the typed bytes recovers the heap codec's result. |
-| DECIMAL/NUMERIC with a declared scale | Yes. The key omits trailing zeros, and the decoder restores the declared scale, which every stored value of the column has. |
-| DECIMAL/NUMERIC without a declared scale | No. The key omits trailing zeros, and the column does not say how many a value had. |
-| JSONB | No. Structural key bytes omit numeric display scale. An included JSONB column carries its complete heap value. |
-| TEXT/VARCHAR and JSON | Yes under binary collation. Case- or accent-insensitive keys lose spelling. |
-| REAL and DOUBLE PRECISION | No. SQL canonicalizes signed zeros and NaNs for comparison. |
-| TIMESTAMP and TIMESTAMP WITH TIME ZONE | No. Instant ordering cannot recover the original kind or offset for all stored inputs. |
-| CHAR | No. Key encoding trims trailing ASCII spaces. |
+The planner compares bounded candidates without charging a fetch for a covered entry.
+A single covered range keeps its bounds. Ordered access requires the ordinary direction,
+collation, equality-prefix and NULL-placement checks. Only a complete unconditional index
+can stand in for a plain scan. The executor compares estimated entry and record widths and
+rejects an entry wider than the record. It ranks the remaining trees by allocated pages in
+the index owner's resident directory, then estimated width and catalog order. A table page
+list would require a copy of its entire directory. Width includes the slot, stamps, key or
+object identity, and payload. Variable cells use a bounded estimate. A change of physical
+order can change unordered results, aggregate input order and the order within SQL ties.
 
-The decoder consumes every component boundary, including an unavailable component preceding an
-available one. Direction and NULL placement affect the bytes, with a distinct marker for NULL in
-all four orders. The INCLUDE tuple uses the ordinary row codec for every supported stored type.
-CS03086 prohibits repeating a key in INCLUDE, so a lossy key cannot carry its original spelling
-or representation in its own payload. An index on a different key can include that column.
+The reader that opens the tree checks coverage. It follows the chosen ranges in the requested
+direction, rechecks the full condition and closes the cursor on every exit. An unfiltered
+COUNT(*) can count visible entries directly without decoding any values. A complete unique
+point uses TryFindVisible or TryReadVisible with a payload. If its snapshot sees multiple
+entries for the key, a cursor delivers all of them. A malformed component that the reader
+visits raises a storage-corruption error.
+
+| Stored key type | Key without INCLUDE | Representation or comparison rule |
+| --- | --- | --- |
+| BOOLEAN, signed integers, BINARY, DATE, TIME, INTERVAL, UUID | Exact | Undo direction and decode the typed value. |
+| Enum | Exact | The key identifies the label in its enum definition. |
+| DECIMAL/NUMERIC with declared scale | Exact | Conversion enforces the declared scale and the reader restores it. |
+| DECIMAL/NUMERIC without declared scale | Comparison | Removing trailing decimal zeros preserves numeric equality and order. |
+| TIMESTAMP | Comparison | Both values have the same ticks. SQL ignores DateTime kind. |
+| TIMESTAMP WITH TIME ZONE | Comparison | The key uses offset zero and preserves UTC ticks, which determine equality and order. |
+| REAL and DOUBLE PRECISION | Comparison | Both signs of zero compare equal. All NaNs compare equal and precede other numbers. Other finite values and infinities keep their order. |
+| TEXT/VARCHAR and JSON | Exact under binary collation | A folded spelling requires a stored copy. |
+| CHAR(n) | Exact under binary collation | Assignment checks the character count, permits only spaces beyond n and pads shorter values with spaces. Padding the trimmed key to n restores the stored value, including for multibyte characters. |
+| JSONB and arrays | Stored copy | A structural identity can omit representation details such as a numeric scale. |
+
+The distinct NULL marker in each direction and NULL placement decodes to NULL for every type.
+SQL null tests, three-valued comparisons, grouping and COUNT therefore see the same nulls.
+An INCLUDE payload supplies the stored value wherever the key alone loses information,
+subject to the physical entry bound above.
 
 ### Why the leaf proves visibility
 
@@ -8467,30 +8518,48 @@ at these levels takes no row or range lock, registers no serializable read set a
 row-security policy or SELECT trigger. Statement admission, protection of retained owners,
 cancellation, the full WHERE check and existing result accounting still apply. SERIALIZABLE
 is refused at transaction admission. Locking SELECTs fetch the heap identity and writer stamp.
-DML, including
-its target locks and write-conflict checks, never enters covered execution.
+Write targets, conflict checks, constraints and locking reads always use the stored row.
+Sources of writes may read visible leaves under the statement snapshot.
 
 PostgreSQL consults the visibility map to avoid a heap visibility check. Where a page lacks the
 proof it fetches the heap tuple, and on a successful skip it preserves predicate locking. SQL
-uses the proof on each versioned leaf entry. It needs no visibility map or mixed runtime
+uses the stamps of each versioned leaf entry as its proof.
+An oversized original needs a record
 fallback. [PostgreSQL heap visibility](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/backend/access/heap/heapam.c#L653-L669),
 [visibility map](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/backend/access/heap/visibilitymap.c),
 [index-only executor](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/backend/executor/nodeIndexonlyscan.c#L86-L124),
 [heap AM index fetch](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/backend/access/heap/heapam_indexscan.c#L350-L399).
 
-EXPLAIN names the resolved access **IndexOnlyScan**. EXPLAIN ANALYZE adds
-`index_entries_read` and `base_rows_fetched` in its detail. The first counts entries delivered
-by the cursor before the residual. The second counts actual base-row access attempts. A covered
-access always reports zero base rows fetched, including when LIMIT stops the scan early. The internal heap-oracle switch traverses
-the same cursor and fetches each referenced row. Its operator is IndexScanWithHeapFetch, with
-the same counters. ANALYZE also uses that label if a selected covering node records a base
-fetch. An ordinary heap-fetching seek keeps IndexSeek or OrderedIndexScan, including when it
-finds no candidates.
-The statement metrics expose IndexEntriesRead and BaseRowsFetched for a top-level single-table
-SELECT. Access selection is transient. Views store query text, and compiled-schema v14 has no
-physical scan field. SQL format 54, B-tree index extension 4, B-tree page format 4,
-ResultHeader starts with the column count. The eight EXPLAIN columns
-carry the new operator and counters in the existing Operator and Detail cells.
+EXPLAIN names a resolved leaf read **IndexOnlyScan**. EXPLAIN ANALYZE shows
+`index_entries_read` and `base_rows_fetched` for the measured reference. They count visible
+entries delivered before residual filtering and actual attempts to fetch a record. The
+statement metrics accumulate SELECT reads over all levels. The heap oracle traverses the
+same ranges and fetches every referenced row. Its operator is IndexScanWithHeapFetch.
+ANALYZE also uses that label if the leaf needs an oversized original. An ordinary seek
+keeps IndexSeek or OrderedIndexScan, including on an empty range. Access selection is
+transient. Views store query text and compiled-schema v14 has no physical scan field.
+The eight EXPLAIN columns carry the operator and counters in Operator and Detail.
+
+### Read costs
+
+The table gives processor nanoseconds per row in a Release build on .NET 11 x64. A scan
+reads 100,000 rows with 16 integer columns and a text padding column. The first integer
+is a permutation of the row positions. Its B-tree includes the other 15 integers. The
+two index paths visit the same range in key order. The measurement consumes the last
+requested value, checks the counts and a nonzero sum, and excludes planning and delivery.
+Each number is the minimum of five samples of three passes after warmup.
+
+| Read integer columns | Table scan | Index and row fetch | Index alone |
+| ---: | ---: | ---: | ---: |
+| 1 | 164.55 | 540.06 | 216.88 |
+| 4 | 215.81 | 719.41 | 257.28 |
+| 16 | 528.92 | 1,072.79 | 545.73 |
+
+On a 200,000-row orders table with 17 columns, COUNT(*) took 1.610 ms and SUM of an
+unindexed integer took 112.237 ms. A primary-key lookup took 0.005 ms for one amount
+and 0.007 ms for the whole row. These are minimum processor times across three groups
+of five executions on one core. The cost model uses relative weights independent of
+these measurements.
 
 ## Secondary indexes
 
@@ -11422,7 +11491,7 @@ the child even when the planner can see the whole SELECT.
 
 ### Function replacement and publication
 
-SQL catalog format 54 retains this layout. Record kind 10 already stores canonical body text,
+SQL catalog format 55 retains this layout. Record kind 10 already stores canonical body text,
 resolved calls and dependency keys. Its signature combines the normalized name with
 input storage types. A new signature adds an overload. An existing signature retains
 its identity and owner. Changing its return type, a named input or an input type within
@@ -11629,7 +11698,7 @@ and 1 MiB bounds include the notice. See [wire policy](WIRE-PROTOCOL.md#statemen
 
 ## JSONB storage and comparison
 
-SQL record-space format 54 stores canonical JSONB UTF-8 in the ordinary variable-length
+SQL record-space format 55 stores canonical JSONB UTF-8 in the ordinary variable-length
 heap component. The existing catalog gate returns CS06041 for earlier or newer formats
 before writable data recovery. Format 41 stored raw bytes in both rows and indexes.
 A database must be created with the current engine.
@@ -12631,7 +12700,8 @@ Cancellation after publication cannot undo it.
 CS02064 identifies a missing assignment cast for an old value, USING result or default (42804).
 Existing constraint, conversion, view, locking and storage codes retain their conditions.
 SQL format 27 introduced table extension 7's RecastDefault Boolean beside each missing-value literal
-(format 28 added sequence records; the current format is 54); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
+(the current format is 55). SQL files of other versions are refused at open.
+Compiled-schema v11, dense row encoding,
 replacement markers and reclamation intents are unchanged. The language assembly
 adds the public sealed SqlAlterColumnTypeAction leaf and SqlExpressionRenderer.Render(SqlAlterTableExpression)
 overload; canonical rendering quotes the AST's decoded domain name, including names whose actual
@@ -12802,7 +12872,7 @@ deleter to prune. The payload limit is 8,076 bytes
 `SqlStorage.CatalogPayload` checks and strips the prefix. A short or nonzero
 prefix reports `CS06059` with the page and slot.
 
-The current record-space format is 54. Kinds 3, 6 and 9 store index registrations,
+The current record-space format is 55. Kinds 3, 6 and 9 store index registrations,
 views and sequences. [Open](#sql-creation) checks the kind-8 format marker. An unknown
 kind or a malformed receipt chain in an established database with the admitted format
 reports `CS06059` with the page and slot of the offending record.
@@ -12841,7 +12911,7 @@ would tell every caller the value is changeable and then guard that promise at
 runtime.
 
 Table metadata extension version 2 introduced one collation identifier per column
-after the existing constraints. Current format 54 requires the complete table extension 10 record,
+after the existing constraints. Current format 55 requires the complete table extension 10 record,
 including resolved-call vectors, identity facets and frozen missing-value literals described below. Column additions,
 drops, and restart preserve explicit overrides. An index inherits its key
 columns' effective collations; the SQL engine verifies index eligibility and
@@ -12919,7 +12989,9 @@ codec, the key encoding and every comparison read, so they do not consult the do
   column (the primary key's implicit NOT NULL).
 - **Persistence: table extension version 4** (data-storage format 7). After the dropped
   ordinals, one optional string per live column, NULL for a column of a built-in type,
-  which this catalog always writes. Current format 54 also requires extension 10's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
+  which this catalog always writes. Format 55 requires extension 10's foreign-key timing byte
+  and extension 8's OnUpdate byte, alongside call vectors, identity facets, missing-value literals
+  and TYPE default-assignment flags in extension 7.
   the format gate refuses earlier databases rather than loading their definitions. A persisted blank
   name fails the load with `SqlCatalogException`, as does a blank `domainName` at the
   column's constructor (`ArgumentException`).
@@ -12994,7 +13066,7 @@ operations continue to accept namespace strings without requiring a namespace re
   first. Dropping an included column retires its index subject to foreign-key dependencies.
 
 - **Record-space format.** A single kind-8 record (`RecordSpaceFormatVersion`)
-  identifies SQL format 54. The engine stamps it during creation and checks it
+  identifies SQL format 55. The engine stamps it during creation and checks it
   before the first write, as described under [SQL creation](#sql-creation).
   A zero in memory indicates an unstamped catalog. Indexing also checks the
   page format of each tree.
@@ -13133,7 +13205,7 @@ metadata, alongside the catalog's table, column, and index mutations.
 B-tree index extension 4 carries `IsPrimaryKey`. This identifies the physical index enforcing
 primary-key metadata, distinguishing it from a separately
 declared unique index on the same columns. Extension 4 appends the included column count and
-names. SQL checks the format 54 marker before the first write.
+names. SQL checks the format 55 marker before the first write.
 
 #### Catalog: Persisted SQL expressions are canonical text
 
@@ -14077,8 +14149,9 @@ alone do not tell:
 **Memory**
 
 A join keeps the rows of every table that it finds by a hash or a loop. The first table and the
-tables behind an index are only read. The search adds up what is kept: for each row 24 bytes and 40
-for each column, and the arrays of the hash. It does not know how long a text is.
+tables behind an index are only read. The search charges 24 bytes per row, eight bytes for
+each cell, 32 more for each column read and the arrays of the hash. It does not know how long
+a text is.
 
 | The join | What the search asks for |
 | --- | --- |

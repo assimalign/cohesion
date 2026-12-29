@@ -179,6 +179,10 @@ public sealed class BTreeLookupTests
                     hasOthers.ShouldBe(references.Count > 1);
                     found.ShouldBe(references.Count == 0 ? 0 : references[^1]);
                     first.ShouldBe(found);
+                    index.TryReadVisible(reader.Snapshot, encoded.Encoded.Span, out var entry, out bool more)
+                        .ShouldBe(references.Count != 0);
+                    entry.EntryReference.ShouldBe(found);
+                    more.ShouldBe(hasOthers);
                     if (references.Count > 1) { several++; } else { single += references.Count; }
                 }
             }

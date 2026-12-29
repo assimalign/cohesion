@@ -519,8 +519,8 @@ public sealed class SqlIndexDuplicateKeyTests
 
         // Act / Assert: prefix and full-key seeks, uniqueness, FK insert, cascade.
         (await CountAsync(session, "SELECT COUNT(*) FROM cc WHERE a = 1")).ShouldBe(2_000);
-        // All 2,000 child rows have this key.
-        AccessPathOf(session).ShouldBe("scan");
+        // All 2,000 child rows have this key, and the index alone counts them.
+        AccessPathOf(session).ShouldBe("seek:ix_cc_a");
         (await BoundSeekAsync(session, "SELECT id FROM cc WHERE a = 1", "ix_cc_a"))
             .ShouldBe(Enumerable.Range(0, 2000).ToList());
         (await CountAsync(session, "SELECT COUNT(*) FROM pp WHERE a = 1")).ShouldBe(10);

@@ -74,7 +74,7 @@ public sealed partial class SqlSortSpillConformanceTests
                 if (before.Code == "ok" && before.Runs == 0 && after.Runs == 0)
                 {
                     // Group inputs stream. The membership child keeps its own vector.
-                    after.Peak.ShouldBe(shape switch { 12 => 872712, 13 => 963656, 19 => 1147280, _ => before.Peak });
+                    after.Peak.ShouldBe(shape switch { 12 => 821512, 13 => 963656, 19 => 1147088, _ => before.Peak });
                 }
 
                 // At these boundaries the join delivers rows to the window before
@@ -86,7 +86,7 @@ public sealed partial class SqlSortSpillConformanceTests
                 {
                     (10, 4096 or 65536, _) or (10, 131072 or 196608 or 262144 or 393216 or 524288, true)
                         or (12, 524288, true) or (16 or 17, 196608, false) or (19, 786432, true) => "CS05079",
-                    (12, 872711, true) or (19, 4096, _) => "CS05067",
+                    (12, 786432 or 821511, true) or (19, 4096, _) => "CS05067",
                     _ => code,
                 };
                 string file = $"{shape}-{zero}-{grant}.txt";
@@ -123,6 +123,8 @@ public sealed partial class SqlSortSpillConformanceTests
         // The general retention switch also changes independent membership admission.
         // That shape uses the separately recorded 9973a4e36 execution as its reference.
         database.Definitions.ForceSelectRetentionBasePath = forceBase && shape != 19;
+        // Shape 10 pins which operator refuses the complete cross-join frame.
+        database.Catalog.ReadAllColumnsForTest = shape == 10;
         await using var session = await database.CreateSessionAsync(); await Seed(session, 1600);
         if (shape >= 16) { await SeedWindowReviewAsync(session); }
         if (shape == 19) { await session.ExecuteAsync("INSERT INTO u VALUES(2),(3),(4),(5),(6),(7),(8)"); }

@@ -8,6 +8,7 @@ using Xunit;
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -21,6 +22,33 @@ using Assimalign.Cohesion.Database.Types;
 /// </summary>
 public sealed class SqlRowCodecTests
 {
+    [Fact(DisplayName = "Cohesion Test [Sql] - Projected decoding validates the walked prefix and leaves a damaged tail alone")]
+    public void Decode_UnreadComponents_ShouldStopAfterTheLastReadColumn()
+    {
+        // Arrange
+        var select = (SqlSelectExpression)SqlQueryRequest.FromSql("SELECT id FROM t").Statement.SqlExpression;
+        var reads = new SqlReadColumns(_created, select.From[0].Table);
+        byte[] record = SqlRowCodec.Encode(_created, [7, "text", 5m, _tokenValue], new TransactionSequence(1))[..^1];
+
+        // Act
+        var empty = SqlRowCodec.Decode(record, _created, out _, out _, out int none, reads: reads);
+        reads.Mark(0);
+        var projected = SqlRowCodec.Decode(record, _created, out _, out _, out int walked, reads: reads);
+
+        // Assert
+        empty.Length.ShouldBe(4);
+        none.ShouldBe(0);
+        walked.ShouldBe(1);
+        projected[0].ShouldBe(7);
+        Should.Throw<DatabaseTypeException>(() => SqlRowCodec.Decode(record, _created, out _, out _, out _));
+        reads.Mark(2);
+        record[SqlRowCodec.VersionPrefixSize + 5] = 255;
+        Should.Throw<DatabaseTypeException>(() => SqlRowCodec.Decode(record, _created, out _, out _, out _, reads: reads));
+        record[SqlRowCodec.VersionPrefixSize - 1] ^= 1;
+        Should.Throw<DatabaseTypeException>(() => SqlRowCodec.Decode(record, _created, out _, out _, out _,
+            reads: new SqlReadColumns(_created, reads.Reference)));
+    }
+
     private const ulong objectId = 42;
 
     private static readonly SqlCatalogColumn _id = new("id", new DatabaseTypeInfo(DatabaseType.Int32));

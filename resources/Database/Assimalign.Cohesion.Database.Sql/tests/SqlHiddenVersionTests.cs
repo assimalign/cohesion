@@ -67,7 +67,7 @@ public sealed class SqlHiddenVersionTests
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Hidden versions: Should decode only the versions a statement sees")]
     [InlineData("SELECT id, val, label FROM t")]
-    [InlineData("SELECT COUNT(*) FROM t")]
+    [InlineData("SELECT COUNT(*) FROM t", 3, 0)]
     [InlineData("SELECT a.id FROM t a JOIN one ON one.id = a.val")]
     [InlineData("UPDATE t SET val = val + 1 WHERE val < 0")]
     [InlineData("DELETE FROM t WHERE val < 0")]
@@ -76,7 +76,7 @@ public sealed class SqlHiddenVersionTests
     [InlineData("ALTER TABLE t ADD CONSTRAINT positive CHECK (id > 0)")]
     [InlineData("ALTER TABLE t ALTER COLUMN val TYPE BIGINT")]
     [InlineData("CREATE INDEX words ON t USING FULLTEXT(label)")]
-    public async Task ExecuteAsync_MostVersionsHidden_ShouldDecodeOnlyTheVisibleOnes(string sql, int width = 3)
+    public async Task ExecuteAsync_MostVersionsHidden_ShouldDecodeOnlyTheVisibleOnes(string sql, int width = 3, int expected = rows)
     {
         // Arrange
         await using var engine = CreateEngine();
@@ -90,9 +90,9 @@ public sealed class SqlHiddenVersionTests
         // Act: a row of the other table has one value. A target has two extra cells.
         int decoded = await CountDecodedAsync(width, () => session.ExecuteAsync(sql).AsTask());
 
-        // Assert
+        // Assert: a count of all rows reads the stamps alone.
         _output.WriteLine($"{sql}: {decoded} of {rows * (updates + 1)} versions decoded");
-        decoded.ShouldBe(rows);
+        decoded.ShouldBe(expected);
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Hidden versions: Should decode only the versions an old snapshot sees, between updates and purges of the others")]

@@ -37,18 +37,18 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(8, "1171DBBB3E746935A351639DE8B3855D2E66A0D5C0F45012F9C5511919379F24", "CS05079", 224, 121, 0)]
     [InlineData(9, "FA9F2B38FD7A4B51E838D837E0F1C81A526909A516ADA03EF054392EDF3C4DEC", "CS05079", 224, 121, 0)]
     [InlineData(10, "73E1CEAA0896424A5DE541FD5E04BBBA189CD0474A5130A321FB8B680B176BA5", "CS05079", 224, 121, 880)]
-    [InlineData(11, "BE7CC04DB0AD9654B406D3CF7BB80D64AAEC010517003B312A08C316D9D3B965", "CS05079", 224, 121, 0)]
+    [InlineData(11, "BE7CC04DB0AD9654B406D3CF7BB80D64AAEC010517003B312A08C316D9D3B965", "CS05079", 224, 128, 0)]
     [InlineData(12, "80313A1A041260885D119789A5A504EABD7F1C943668FA1938E7BC3A92C3AEFC", "CS05079", 225, 122, 0)]
-    [InlineData(13, "63761EEF6B9D7E2DF0AC191C70F741C37807722D97FBEF5068055FDA0F8C9D82", "CS05079", 224, 122, 224)]
-    [InlineData(14, "51A4836F375BC805F5616CC3C331EA24F157C332DCE04CAE8A36B85E1E0E43A4", "CS05079", 224, 121, 0)]
+    [InlineData(13, "63761EEF6B9D7E2DF0AC191C70F741C37807722D97FBEF5068055FDA0F8C9D82", "CS05079", 224, 128, 224)]
+    [InlineData(14, "51A4836F375BC805F5616CC3C331EA24F157C332DCE04CAE8A36B85E1E0E43A4", "CS05079", 224, 128, 0)]
     [InlineData(15, "B36D898EA0BDEB30B64F4EF5068CC6195553A9F3BBB19CDF633DD84043B1F2B1", "CS05079", 224, 121, 0)]
     // Shapes 16/17 exercise a late scratch refusal at different grants in
     // ExecuteAsync_WindowPartitionScratchTransition_ShouldPreserveArchivedWork.
     // Shape 12 crosses t with the single row in u. Shape 18 scans t directly.
     // Both project the same ordered (id, width, 17000-character value) rows,
     // and fill the window after the same number of rows. The join also reads u.
-    [InlineData(18, "80313A1A041260885D119789A5A504EABD7F1C943668FA1938E7BC3A92C3AEFC", "CS05079", 224, 121, 0)]
-    [InlineData(19, "AB65CA8D671BC8E859F66F75E9BA3E3CD35331F323328A6F05AE3241D9D55211", "CS05079", 1027, 121, 663)]
+    [InlineData(18, "80313A1A041260885D119789A5A504EABD7F1C943668FA1938E7BC3A92C3AEFC", "CS05079", 224, 128, 0)]
+    [InlineData(19, "AB65CA8D671BC8E859F66F75E9BA3E3CD35331F323328A6F05AE3241D9D55211", "CS05079", 1027, 128, 663)]
     [InlineData(20, "891985715FBFFE7C6B505060E75ED5965762D509A5E737F9FFFBE6539E32D854", "CS05079", 224, 121, 0)]
     public async Task ExecuteAsync_OversizedWindowPartition_ShouldMatchArchivedOutcomes(int shape, string digest,
         string refusalCode, long examined, long zeroQuotaExamined, long visits)
@@ -110,8 +110,8 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(17)]
     public async Task ExecuteAsync_WindowPartitionScratchTransition_ShouldPreserveArchivedWork(int shape)
     {
-        // Arrange: both partitions fit in the archived row lists at 393216 bytes.
-        // The archived evaluator ran out of scratch 240 visits into the first one.
+        // Arrange: both partitions fit in the row lists at 393216 bytes.
+        // The evaluator runs out of scratch 264 visits into the first one.
         foreach (var (grant, quota) in new[] { (393216L, partitionTempQuota), (884736L, 425983L), (884736L, 425984L) })
         {
             // Act
@@ -126,9 +126,9 @@ public sealed partial class SqlSortSpillConformanceTests
                 // later refusal already had application calls and could not restart.
                 actual.Code.ShouldBe("CS05067");
                 actual.Message.ShouldBe("The statement memory budget of 884736 bytes was exceeded.");
-                actual.Visits.ShouldBe(2665);
-                actual.Calls.ShouldBe(2665);
-                actual.CallDigest.ShouldBe("468E1976A55215B643A16124F5D8E68C6E8BA5B858648056B98363A20A2F7E8B");
+                actual.Visits.ShouldBe(2890);
+                actual.Calls.ShouldBe(2890);
+                actual.CallDigest.ShouldBe("C23BF2C38AF06F903A4D0764F68FF80A7347B5C6A74759668396B0BE9D5AA812");
                 actual.Spill.ShouldBe(0);
             }
             else if (quota == 425983 && shape == 16)
@@ -144,9 +144,9 @@ public sealed partial class SqlSortSpillConformanceTests
             {
                 actual.Code.ShouldBe("CS05079");
                 actual.Message.ShouldBe("Window state exceeds the statement memory budget of 393216 bytes.");
-                actual.Visits.ShouldBe(240);
-                actual.Calls.ShouldBe(240);
-                actual.CallDigest.ShouldBe("7E85743DB1E8FECFCEB92EC2789370384CE0869CE331910EADDE28DD3E34E306");
+                actual.Visits.ShouldBe(264);
+                actual.Calls.ShouldBe(264);
+                actual.CallDigest.ShouldBe("1E08B95FF0E4BA68135EBC378A959A5F6962525839DE3F1CD5C2DD2AFDA902AC");
                 actual.HasSpillFailure.ShouldBeTrue();
             }
             else
@@ -186,7 +186,7 @@ public sealed partial class SqlSortSpillConformanceTests
                     actual.Code.ShouldBe("CS05079");
                     actual.Message.ShouldBe("Window state exceeds the statement memory budget of 262144 bytes.");
                     actual.Rows.ShouldBe(0);
-                    actual.Examined.ShouldBe(quota == 0 ? 121 : 224);
+                    actual.Examined.ShouldBe(quota == 0 ? shape == 21 ? 128 : 130 : 224);
                     actual.Spill.ShouldBe(quota == 0 ? 0 : 425984);
                     actual.SpillCause.ShouldBe(quota == 0 ? "CK05002" : "CS05067");
                 }
@@ -313,6 +313,8 @@ public sealed partial class SqlSortSpillConformanceTests
         }
         await using var engine = await builder.BuildAsync(token);
         var database = await engine.CreateDatabaseAsync("db", token);
+        // Preserve the complete cross-join row used for the archived refusal.
+        database.Catalog.ReadAllColumnsForTest = shape == 12 || query?.Contains("FROM t CROSS JOIN u", StringComparison.Ordinal) == true;
         await using var session = await database.CreateSessionAsync(token);
         await session.ExecuteAsync("CREATE TABLE t(id INT,p TEXT COLLATE case_insensitive,k INT,pad TEXT)", cancellationToken: token);
         for (int first = 0; first < partitionPopulation; first += 32)

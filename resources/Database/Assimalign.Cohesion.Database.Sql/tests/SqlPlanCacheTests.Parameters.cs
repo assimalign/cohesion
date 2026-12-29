@@ -265,8 +265,8 @@ public sealed partial class SqlPlanCacheTests
         database.PlanCache.Planned = (plan, hit) =>
         {
             var choice = ((SqlJoinPlan)plan).Inputs[1].Access;
-            if (hit) { choice.ShouldBeOfType<SqlScanPath>(); }
-            else { choice.ShouldBeOfType<SqlIndexSeekPath>(); }
+            // Both parameter values are covered. The fan-out still changes the order.
+            choice.ShouldBeOfType<SqlIndexSeekPath>().Index.Name.ShouldBe("by_i");
             hits.Add(hit);
         };
         SqlPlanExecutor.JoinSearchCompleted = search => orders.Add(search.ChosenOrder);

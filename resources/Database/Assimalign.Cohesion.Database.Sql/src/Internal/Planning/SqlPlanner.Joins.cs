@@ -151,7 +151,7 @@ internal sealed partial class SqlPlanner
                     var local = BindingRange(bindings, start, bindings.Count - start).MapToArray(binding =>
                     {
                         var copy = new SqlRelationBinding(binding.Source, binding.Reference, binding.Offset) { IsTarget = binding.IsTarget };
-                        copy.HiddenColumns.UnionWith(binding.HiddenColumns);
+                        if (binding.HiddenColumns is { } hidden) { copy.HiddenColumns = new(hidden); }
                         if (binding.UsingColumns is { } merged) { copy.UsingColumns = new(merged); }
                         return copy;
                     });
@@ -283,8 +283,18 @@ internal sealed partial class SqlPlanner
                                 { throw SqlEnumOperations.Mismatch(); }
                                 domain = enumeration?.Name;
                             }
-                            var leftValue = previous?.Value ?? scope.BindSourceColumn(leftOrdinal);
-                            var rightValue = previousRight?.Value ?? scope.BindSourceColumn(rightOrdinal);
+                            // A plain USING equality only compares the operands. A merged
+                            // output promotes the chosen input when its name is bound. A
+                            // coercion or a FULL join builds a new value from both inputs.
+                            bool comparison = kind != SqlJoinType.FullOuter &&
+                                SameUsingType(leftColumn.Type, common) && SameUsingType(rightColumn.Type, common);
+                            var leftValue = previous?.Value ?? scope.BindSourceColumn(leftOrdinal, comparison);
+                            var rightValue = previousRight?.Value ?? scope.BindSourceColumn(rightOrdinal, comparison);
+                            if (!comparison)
+                            {
+                                if (previous?.Value is SqlBoundColumn a) { scope.MarkColumn(a.Ordinal); }
+                                if (previousRight?.Value is SqlBoundColumn b) { scope.MarkColumn(b.Ordinal); }
+                            }
                             // PostgreSQL parse_clause.c:1676-1709,1718-1733: choose a common type,
                             // coerce inputs, prefer an unchanged INNER input, and preserve the outer side.
                             // RIGHT reads the coerced right value (parse_clause.c:1735-1738).
@@ -332,7 +342,7 @@ internal sealed partial class SqlPlanner
                                 { HasSynthesizedName = leftColumn.HasSynthesizedName || rightColumn.HasSynthesizedName }, value);
                             merged.Add(leftOrdinal);
                             var hiddenOwner = OwnerOf(bindings, rightOrdinal);
-                            hiddenOwner.HiddenColumns.Add(rightOrdinal - hiddenOwner.Offset);
+                            (hiddenOwner.HiddenColumns ??= []).Add(rightOrdinal - hiddenOwner.Offset);
                         }
                         catch (SqlPlanningException failure)
                         {
@@ -357,7 +367,7 @@ internal sealed partial class SqlPlanner
                 foreach (int ordinal in rightPart.Visible)
                 {
                     var owner = OwnerOf(bindings, ordinal);
-                    if (!owner.HiddenColumns.Contains(ordinal - owner.Offset)) { visible.Add(ordinal); }
+                    if (owner.HiddenColumns?.Contains(ordinal - owner.Offset) != true) { visible.Add(ordinal); }
                 }
                 var access = kind != SqlJoinType.FullOuter && bindings.Count == rightIndex + 1
                     ? SelectJoinAccessPath(bindings, allColumns, equalities, rightIndex,
@@ -607,8 +617,7 @@ internal sealed partial class SqlPlanner
             if (!CanConvert(left.Type, common) || !CanConvert(right.Type, common)) { Refuse(); }
         }
         // PostgreSQL parse_coerce.c:1648-1678: a type or typmod mismatch clears the typmod.
-        return left.Type == right.Type && left.MaxLength == right.MaxLength
-            && left.Precision == right.Precision && left.Scale == right.Scale
+        return SameUsingType(left, right)
                 ? left : new DatabaseTypeInfo(common, elementType: left.ElementType is { } element ? new DatabaseTypeInfo(element.Type) : null);
 
         void Refuse() => throw new SqlPlanningException(setOperation ? "CS02003" : "CS01015",
@@ -616,11 +625,14 @@ internal sealed partial class SqlPlanner
                 : string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlPlannerUsingTypeSqlPlanning, name, left.Type, right.Type), statement.Location);
     }
 
+    private static bool SameUsingType(DatabaseTypeInfo source, DatabaseTypeInfo common)
+        => source.Type == common.Type && source.MaxLength == common.MaxLength &&
+            source.Precision == common.Precision && source.Scale == common.Scale;
+
     /// <summary>Coerces the merged value without changing the physical input or qualified references.</summary>
     private SqlBoundExpression CoerceUsing(SqlBoundExpression value, DatabaseTypeInfo source, DatabaseTypeInfo common)
     {
-        if (source.Type == common.Type && source.MaxLength == common.MaxLength &&
-            source.Precision == common.Precision && source.Scale == common.Scale) { return value; }
+        if (SameUsingType(source, common)) { return value; }
         var target = SqlType.ForStorage(common);
         return new SqlBoundCast(value, target.Name, target, _functions.Types.ResolveCasts(null, target),
             _functions.Database, _catalog.DefaultCollation, sourceType: source.Type);
@@ -710,7 +722,8 @@ internal sealed partial class SqlPlanner
             && UnwrapCollation(binary.Left) is SqlColumnReferenceExpression left
             && UnwrapCollation(binary.Right) is SqlColumnReferenceExpression right)
         {
-            if (evaluator.Bind(left) is SqlBoundColumn a && evaluator.Bind(right) is SqlBoundColumn b)
+            if (evaluator.BindComparisonColumn(left) is SqlBoundColumn a &&
+                evaluator.BindComparisonColumn(right) is SqlBoundColumn b)
             {
                 equalities.Add((a.Ordinal, b.Ordinal, evaluator.ResolveCollation(binary.Left, binary.Right)));
             }

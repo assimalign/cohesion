@@ -45,7 +45,7 @@ public sealed class SqlRightJoinExplainTests
         // Assert
         var step = plan.Single(row => Equals(row[2], "JoinStep"));
         var outer = plan.Single(row => Equals(row[2], "TableScan") && Equals(row[3], "dbo.b"));
-        var inner = plan.Single(row => Equals(row[2], "IndexSeek") && Equals(row[3], "dbo.a"));
+        var inner = plan.Single(row => Equals(row[2], "IndexOnlyScan") && Equals(row[3], "dbo.a"));
         inner[1].ShouldBe(step[0]);
         inner[4].ShouldBe("ix_a");
         Convert.ToInt32(outer[0]).ShouldBeLessThan(Convert.ToInt32(inner[0]));

@@ -339,6 +339,32 @@ internal sealed partial class SqlPlanExecutor
         finally { if (frame is not null) { metrics.EndAnalysisFrame(frame); } }
     }
 
+    // Stored input already has the grouping frame, including CHAR identity, virtual
+    // presence bits and owned binary values. Pass it directly to the accumulators.
+    private IEnumerable<object?[]> StoredGroupRows(SqlSelectPlan scan, SqlStatementContext statement, CancellationToken token)
+    {
+        var metrics = statement.Metrics;
+        var frame = metrics.IsAnalyzing ? metrics.BeginAnalysisFrame() : null;
+        try
+        {
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            ContainsLike |= scan.ContainsLike;
+            _metrics = metrics;
+            var evaluator = ExecutionEvaluator(_subqueryValues, token);
+            foreach (var (_, row) in EnumerateRows(scan.Source, scan.Access, statement, token))
+            {
+                if (scan.Where is null || evaluator.Matches(scan.Where, row)) { yield return row; }
+            }
+            if (frame is not null)
+            { metrics.Analysis(scan)!.Candidates += metrics.RecordsExamined - frame.StartRecords - frame.ChildRecords; }
+        }
+        finally
+        {
+            _definitions.ObserveSelectRetention?.Invoke("group-input", true, 0);
+            if (frame is not null) { metrics.EndAnalysisFrame(frame); }
+        }
+    }
+
     private async IAsyncEnumerable<object?[]> EnumerateGroupInputAsync(SqlGroupPlan plan,
         SqlStatementContext statement, [EnumeratorCancellation] CancellationToken cancellationToken, SqlDatabaseSession? spillOwner = null)
     {
@@ -362,12 +388,11 @@ internal sealed partial class SqlPlanExecutor
                 var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
                 var candidates = input switch
                 {
-                    SqlSelectPlan scan => RowValues(EnumerateRows(scan.Table, scan.Access, statement, cancellationToken)),
                     SqlSystemViewPlan view => ReadCorrelatedSystemRelation(view.View, statement, cancellationToken),
                     _ => new[] { Array.Empty<object?>() },
                 };
                 var where = input switch
-                { SqlSelectPlan scan => scan.Where, SqlSystemViewPlan view => view.Where, SqlConstantPlan constant => constant.Where, _ => null };
+                { SqlSystemViewPlan view => view.Where, SqlConstantPlan constant => constant.Where, _ => null };
                 foreach (var source in candidates)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -377,9 +402,7 @@ internal sealed partial class SqlPlanExecutor
             }
             if (frame is not null)
             {
-                if (input is SqlSelectPlan)
-                { statement.Metrics.Analysis(input)!.Candidates += statement.Metrics.RecordsExamined - frame.StartRecords - frame.ChildRecords; }
-                else if (input is SqlJoinPlan { Steps.Count: > 0 })
+                if (input is SqlJoinPlan { Steps.Count: > 0 })
                 { statement.Metrics.Analysis(input)!.Candidates += statement.Metrics.JoinCandidatePairs - frame.StartPairs - frame.ChildPairs; }
             }
         }

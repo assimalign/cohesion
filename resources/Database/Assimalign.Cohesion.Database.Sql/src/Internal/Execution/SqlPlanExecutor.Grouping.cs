@@ -361,7 +361,10 @@ internal sealed partial class SqlPlanExecutor
         bool drainInput = true;
         try
         {
-            await using var inputRows = EnumerateGroupInputAsync(plan, statement, cancellationToken, spillOwner).GetAsyncEnumerator(cancellationToken);
+            using var stored = plan.Input is SqlSelectPlan scan
+                ? StoredGroupRows(scan, statement, cancellationToken).GetEnumerator() : null;
+            await using var inputRows = stored is null
+                ? EnumerateGroupInputAsync(plan, statement, cancellationToken, spillOwner).GetAsyncEnumerator(cancellationToken) : null;
             try
             {
                 var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
@@ -381,22 +384,34 @@ internal sealed partial class SqlPlanExecutor
                     aggregateCollations[i] = aggregates[i].Collation.Resolve(_subqueryValues);
                 }
                 var groups = new Dictionary<object?[], GroupAggregateSlot[]>(new GroupKeyComparer(keyCollations));
+                GroupAggregateSlot[]? global = null;
                 if (keys.Count == 0)
                 {
                     // The implicit global group exists even on empty input.
-                    groups.Add([], CreateStates());
+                    global = CreateStates();
+                    groups.Add([], global);
                 }
-                while (await inputRows.MoveNextAsync().ConfigureAwait(false))
+                // A plain COUNT(*) can consume the confirmed version prefix in the
+                // storage filter. No value, expression or row escapes this reader.
+                if (global is [{ Buffer: null }] && aggregates is
+                    [{ Function: SqlCountFunction, Arguments.Length: 0, Filter: null }] &&
+                    plan.Input is SqlSelectPlan { Source.Reads.Count: 0, Where: null } count &&
+                    count.Access.GetType() == typeof(SqlScanPath) && !ForceHeapForCoveredReads)
                 {
-                    var row = inputRows.Current;
+                    drainInput = false;
+                    CountStoredRows(count, global[0].Accumulator, statement, cancellationToken);
+                }
+                while (drainInput && (stored?.MoveNext() ?? await inputRows!.MoveNextAsync().ConfigureAwait(false)))
+                {
+                    var row = stored?.Current ?? inputRows!.Current;
                     cancellationToken.ThrowIfCancellationRequested();
                     var key = keys.Count == 0 ? [] : new object?[keys.Count];
                     for (int i = 0; i < key.Length; i++)
                     {
-                        await PrepareSubqueriesAsync(keys[i].Value, row, statement, cancellationToken).ConfigureAwait(false);
                         key[i] = evaluator.Evaluate(keys[i].Value, row);
                     }
-                    if (!groups.TryGetValue(key, out var states))
+                    var states = global;
+                    if (states is null && !groups.TryGetValue(key, out states))
                     {
                         if (hashSpill is null)
                         {
@@ -427,29 +442,18 @@ internal sealed partial class SqlPlanExecutor
                     }
                     for (int i = 0; i < states.Length; i++)
                     {
-                        if (aggregates[i].Filter is not null)
-                        {
-                            // PostgreSQL execExpr.c:3719-3740: reject before arguments, subqueries,
-                            // DISTINCT tuples and ordering keys can execute or retain a value.
-                            await PrepareSubqueriesAsync(aggregates[i].Filter, row, statement, cancellationToken).ConfigureAwait(false);
-                            if (!evaluator.Matches(aggregates[i].Filter, row)) { continue; }
-                        }
-                        foreach (var argument in aggregates[i].Arguments)
-                        {
-                            await PrepareSubqueriesAsync(argument, row, statement, cancellationToken).ConfigureAwait(false);
-                        }
-                        foreach (var ordering in aggregates[i].OrderBy)
-                        {
-                            await PrepareSubqueriesAsync(ordering.Key, row, statement, cancellationToken).ConfigureAwait(false);
-                        }
+                        // CanPipelineSelectRetention excludes correlated queries. The
+                        // remaining subqueries have already supplied their slots.
+                        var aggregate = aggregates[i];
+                        if (aggregate.Filter is not null && !evaluator.Matches(aggregate.Filter, row)) { continue; }
                         if (states[i].Buffer is not { } state)
                         {
-                            AddPlainGroupRow(states[i].Accumulator, aggregates[i], aggregateCollations[i], evaluator, row, cancellationToken, statement.TransactionStart, ref retainedBytes, ref aggregateMemory, aggregates, i);
+                            AddPlainGroupRow(states[i].Accumulator, aggregate, aggregateCollations[i], evaluator, row, cancellationToken, statement.TransactionStart, ref retainedBytes, ref aggregateMemory, aggregates, i);
                         }
                         else
                         {
                             if (ChargesSelectBuffers) { aggregateMemory ??= new SqlSelectMemory[3 * aggregates.Count]; }
-                            AddAggregateInput(state, aggregates[i], aggregateCollations[i], evaluator, row, cancellationToken,
+                            AddAggregateInput(state, aggregate, aggregateCollations[i], evaluator, row, cancellationToken,
                             statement.TransactionStart, RecursiveScratch, RecursiveScratch is not null, ref retainedBytes, ChargesSelectBuffers ? _metrics : null, _definitions.StatementMemoryBudget, aggregateMemory, i);
                         }
                     }
@@ -562,7 +566,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 // Base completed this input before any key/transition could fail. Preserve its
                 // predicate calls and visits on consumer failure; cancellation still disposes it.
-                if (drainInput) { while (await inputRows.MoveNextAsync().ConfigureAwait(false)) { } }
+                if (drainInput) { while (stored?.MoveNext() ?? await inputRows!.MoveNextAsync().ConfigureAwait(false)) { } }
             }
         }
         catch (Exception failure) { hashFailure = failure; throw; }

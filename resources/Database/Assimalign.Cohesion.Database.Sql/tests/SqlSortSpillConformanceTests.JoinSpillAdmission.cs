@@ -233,6 +233,8 @@ public sealed partial class SqlSortSpillConformanceTests
 
     private static async Task SeedYieldJoin(SqlDatabaseSession session, bool nested = false)
     {
+        // The spill policy under test budgets for the padded columns.
+        session.Database.Catalog.ReadAllColumnsForTest = true;
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(session.Database.Engine);
         if (!nested)
         {

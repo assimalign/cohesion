@@ -107,12 +107,12 @@ internal sealed partial class SqlPlanner
         // resolve columns through the same relation references as the input scope.
         var sourceScope = new SqlExpressionEvaluator(columns, _parameters, bindings, defaultCollation: _catalog.DefaultCollation,
             subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
-            outerScope: OuterScope, outerDependencies: OuterDependencies, relation: select.From.Count == 0 ? null : select.From[0].Table);
+            outerScope: OuterScope, outerDependencies: OuterDependencies, relation: select.From.Count == 0 ? null : select.From[0].Table, reads: evaluator.Reads);
         // A call over a key or an aggregate result resolves by the slot's type over the input row,
         // as the same call does outside a grouping: describe(COUNT(*)) is describe(BIGINT).
         var groupScope = new SqlExpressionEvaluator(columns, _parameters, bindings, slots, _catalog.DefaultCollation,
             subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
-            outerScope: OuterScope, outerDependencies: OuterDependencies, slotScope: sourceScope, relation: select.From.Count == 0 ? null : select.From[0].Table);
+            outerScope: OuterScope, outerDependencies: OuterDependencies, slotScope: sourceScope, relation: select.From.Count == 0 ? null : select.From[0].Table, reads: evaluator.Reads);
 
         var source = columns.MapToArray((column, index) => PassThrough(column.Name, index, columns, sourceScope, keepsLargeValue: true));
         var where = select.Where is null ? null : evaluator.BindPredicate(select.Where);
@@ -122,12 +122,12 @@ internal sealed partial class SqlPlanner
                 ? new SqlSystemViewPlan(view, source, where, [], null, null, false)
                 : table is null
                     ? new SqlConstantPlan(source, where, [], null, null, false, null)
-                    : new SqlSelectPlan(table, source, where, [], null, null, false, SelectQueryAccess(table, where));
+                    : new SqlSelectPlan(new(table, evaluator.Reads), source, where, [], null, null, false, SelectQueryAccess(table, where));
 
         var keys = new SqlBoundKey[groupKeys.Count];
         for (int i = 0; i < keys.Length; i++)
         {
-            var value = sourceScope.Bind(groupKeys[i], out SqlBoundCollation collation);
+            var value = sourceScope.BindKey(groupKeys[i], out SqlBoundCollation collation);
             sourceScope.RequireComparable(groupKeys[i], value);
             keys[i] = new SqlBoundKey(value, collation);
         }

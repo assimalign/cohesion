@@ -152,6 +152,17 @@ internal sealed class SqlIndexManager
         }
     }
 
+    internal int PageCount(SqlCatalogIndex index, BTreeIndex tree)
+    {
+        ulong owner;
+        lock (_sync)
+        {
+            if (!_alternate.TryGetValue(Key(index.TableObjectId, index.Name), out var entry) ||
+                !ReferenceEquals(tree, entry.Tree) || !_owners.TryGetValue(entry.Registration.RootPageId, out owner)) { return int.MaxValue; }
+        }
+        return _options.Storage.GetOwnerIndexPageCount(owner);
+    }
+
     internal ulong PageOwner(BTreeIndexRegistration registration)
     { lock (_sync) { return _owners.GetValueOrDefault(registration.RootPageId, registration.ObjectId); } }
 

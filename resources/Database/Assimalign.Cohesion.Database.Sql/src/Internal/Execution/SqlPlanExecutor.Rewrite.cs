@@ -260,9 +260,10 @@ internal sealed partial class SqlPlanExecutor
                         foreach (var index in indexes)
                         {
                             if (!MatchesIndex(replacement, index.Metadata, values, prepared: true)) { continue; }
-                            await index.Index.InsertVersionAsync(bracket, BuildIndexKey(replacement, index.Ordinals, values, index.Metadata.KeyOrders),
+                            var key = BuildIndexKey(replacement, index.Ordinals, values, index.Metadata.KeyOrders);
+                            await index.Index.InsertVersionAsync(bracket, key,
                                 SqlRecordLocation.Pack(location.PageId, location.SlotIndex), version.Writer,
-                                TransactionSequence.None, BuildIndexPayload(replacement, index.Metadata, values), cancellationToken).ConfigureAwait(false);
+                                TransactionSequence.None, BuildIndexPayload(replacement, index.Metadata, values, key.Length), cancellationToken).ConfigureAwait(false);
                         }
                     }
                     finally { memory.Release(recordBytes); }
