@@ -166,11 +166,14 @@ one adapter, or one for each writer, and its record holds only the values that u
 needs. A record of this kind moves to a file like any other.
 
 A model can also keep a list in the stream. The deferred foreign key checks of SQL are one. Its
-adapter owns no index and undoes nothing, so an index record of it is just an entry of the list:
-18 bytes that move to a file with the rest and go when their statement fails or a savepoint
-takes them back. `ReadIndexEntriesCreated` reads the entries of one adapter type, oldest first,
-64 or so at a time. The adapter table knows the first and the last record of each adapter, and only
-the stretch between them is walked. `GetLedgerPosition` tells the model how far it has read.
+adapter owns no index and undoes nothing. An entry takes 18 bytes plus its key. It moves
+to a file with the stream and leaves when the statement fails or a savepoint takes it
+back. `ReadIndexEntriesCreated` reads entries of one adapter type, oldest first, in
+bounded groups. An optional parallel buffer receives the keys in the same order.
+A nonempty key is copied out of the ledger and stays valid across reads and spills.
+An empty key allocates nothing. The adapter table bounds the search by the first
+and last record of each adapter. The reader walks only the stretch between them.
+`GetLedgerPosition` tells the model how far it has read.
 
 Another thread can roll the transaction back while a statement of it runs. A model therefore reads
 its list, and the row versions the entries name, inside `TransactionCoordinator.ReadOwnWrites`. The

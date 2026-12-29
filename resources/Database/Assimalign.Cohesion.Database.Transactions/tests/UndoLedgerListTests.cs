@@ -101,6 +101,33 @@ public sealed class UndoLedgerListTests : IDisposable
         }
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - List keys survive later reads, spill and a shared adapter table")]
+    public void ReadCreated_EncodedKeys_ShouldRemainOwnedAcrossReads()
+    {
+        using var ledger = new UndoLedger(new UndoLedgerBudget(_space, memory: memoryLimit));
+        var name = new Name();
+        var entries = new (Name Index, ulong Location, long Position)[1];
+        var keys = new ReadOnlyMemory<byte>[1];
+        var retained = new List<ReadOnlyMemory<byte>>();
+        for (int i = 0; i < 300; i++)
+        {
+            ledger.Append(new(UndoLedger.Kind.IndexEntryCreated, (ulong)i + 1, name,
+                i % 3 == 0 ? default : Enumerable.Repeat((byte)i, 8057).ToArray()));
+        }
+        ledger.SpilledBytes.ShouldBeGreaterThan(0);
+        long position = 0;
+        while (position < ledger.Position)
+        {
+            ledger.ReadCreated(ref position, entries.AsSpan(), keys).ShouldBe(1);
+            retained.Add(keys[0]);
+        }
+        retained.Count.ShouldBe(300);
+        for (int i = 0; i < retained.Count; i++)
+        {
+            retained[i].Span.SequenceEqual(i % 3 == 0 ? [] : Enumerable.Repeat((byte)i, 8057).ToArray()).ShouldBeTrue();
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Undo list: one read stops after a stretch without an entry, because a rollback waits for it")]
     public void ReadCreated_LongStretchOfOthers_ShouldStopAndContinue()
     {
@@ -220,7 +247,7 @@ public sealed class UndoLedgerListTests : IDisposable
             foreach (ulong location in locations)
             {
                 if (location == 0) { throw new InvalidOperationException(); }
-                store.RecordIndexEntryCreated(writer.Sequence, name, default, location);
+                store.RecordIndexEntryCreated(writer.Sequence, name, new byte[] { (byte)location }, location);
             }
             return 0;
         });
@@ -231,7 +258,15 @@ public sealed class UndoLedgerListTests : IDisposable
             var buffer = new (Name Index, ulong Location, long Position)[2];
             store.ReadIndexEntriesCreated(writer.Sequence, ref position, buffer.AsSpan()[..0]).ShouldBe(0);
             while (position < store.GetLedgerPosition(writer.Sequence))
-            { found.AddRange(buffer.Take(store.ReadIndexEntriesCreated(writer.Sequence, ref position, buffer.AsSpan())).Select(entry => entry.Location)); }
+            {
+                var keys = new ReadOnlyMemory<byte>[buffer.Length];
+                int count = store.ReadIndexEntriesCreated(writer.Sequence, ref position, buffer.AsSpan(), keys);
+                for (int i = 0; i < count; i++)
+                {
+                    keys[i].ToArray().ShouldBe(new byte[] { (byte)buffer[i].Location });
+                    found.Add(buffer[i].Location);
+                }
+            }
             return found;
         }
     }
