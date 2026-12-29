@@ -40,6 +40,11 @@ internal sealed partial class SqlPlanExecutor
             plan.Steps.Exists(step => step.Kind is not (SqlJoinType.Inner or SqlJoinType.Cross)) ||
             Unique(plan.Inputs[plan.FirstBinding].Access) && (plan.Steps.TrueForAll(FindsOneRow) || LeadsToAWholeTable())) { return null; }
 
+        // The same shortcut applies to a small list of complete unique points when
+        // every step follows at most one row. No step multiplies that bound.
+        if (plan.Inputs[plan.FirstBinding].Access is SqlIndexSeekPath { Keys.Count: <= SqlOuterSeekPath.AssumedRows } points &&
+            points.Keys.AllUnique(points.Index) && plan.Steps.TrueForAll(FindsOneRow)) { return null; }
+
         // The conditions that can stand at any step. What else the WHERE has is checked for the joined rows.
         var terms = new List<(SqlBoundExpression Expression, ulong Inputs)>();
         List<SqlBoundExpression>? remaining = null;
@@ -82,6 +87,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 SqlIndexSeekPath { Cost.Estimate: { } observed } => observed,
                 SqlScanPath { Cost.Estimate: { } observed } => observed,
+                SqlEmptyPath => new(0, true, 0, 0),
                 SqlIndexSeekPath seek when Unique(seek) => null,
                 _ => probe(table, access as SqlIndexSeekPath),
             };
@@ -312,14 +318,19 @@ internal sealed partial class SqlPlanExecutor
                     rows = outerSeek.IsUniqueKey ? 1 : Math.Clamp(rows, 1, SqlOuterSeekPath.AssumedRows);
                     cost = SqlLinearJoinSearch.SeekCost + rows * SqlLinearJoinSearch.FetchCost;
                     break;
-                case SqlKeyedRowsPath:
+                case SqlKeyedRowsPath keyed:
+                    if (keyed is SqlKeyedIndexPath indexed)
+                    { rows = Math.Min(rows, estimates[input]?.Count ?? EstimateEntries(table, indexed.Seek, cancellationToken)); }
                     rows = Math.Min(rows, SqlOuterSeekPath.AssumedRows);
                     cost = rows * SqlLinearJoinSearch.ScanCost;
                     isFiltered = true;
                     break;
+                case SqlEmptyPath:
+                    rows = cost = 0;
+                    break;
                 case SqlIndexSeekPath seek:
-                    rows = Unique(seek) ? 1 : estimates[input] is { IsComplete: true } exact ? exact.Count : EstimateEntries(table, seek, cancellationToken);
-                    cost = SqlLinearJoinSearch.SeekCost + rows * SqlLinearJoinSearch.FetchCost;
+                    rows = Unique(seek) ? 1 : estimates[input]?.Count ?? EstimateEntries(table, seek, cancellationToken);
+                    cost = KeyWork(seek, rows);
                     counted = Counted(seek);
                     break;
                 default:
@@ -380,7 +391,7 @@ internal sealed partial class SqlPlanExecutor
             { BuildShare = isRepeated && inputs[input].Access.GetType() == typeof(SqlScanPath) ? repeatedBuild : 1 };
 
             ReadOnlySpan<int> Counted(SqlIndexSeekPath seek) => definition.GetKey(seek.Index.ColumnNames).Ordinals
-                .AsSpan(0, seek.EqualityValues.Count + (seek.Lower is null && seek.Upper is null ? 0 : 1));
+                .AsSpan(0, seek.Keys.Depth);
         }
 
         // Several equalities on the columns of one key find one row together. Their shares alone would say that the columns
@@ -558,7 +569,7 @@ internal sealed partial class SqlPlanExecutor
     {
         SqlBoundBinary
         {
-            Operator: SqlBinaryOperator.Equal or SqlBinaryOperator.LessThan or SqlBinaryOperator.LessOrEqual or
+            Operator: SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan or SqlBinaryOperator.LessOrEqual or
                 SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual,
         } comparison => (comparison.Left, comparison.Right) switch
         {
@@ -567,7 +578,16 @@ internal sealed partial class SqlPlanExecutor
             (_, SqlBoundColumn column) => column.Ordinal,
             _ => -1,
         },
-        SqlBoundBetween { IsNegated: false, LowOperand: SqlBoundColumn column } => column.Ordinal,
+        SqlBoundBetween { LowOperand: SqlBoundColumn column } => column.Ordinal,
+        SqlBoundIn { Operand: SqlBoundColumn column } => column.Ordinal,
+        SqlBoundInSubquery { Operand: SqlBoundColumn column } => column.Ordinal,
+        SqlBoundQuantifiedComparison { Operand: SqlBoundColumn column } => column.Ordinal,
+        SqlBoundQuantifiedArrayComparison { Operand: SqlBoundColumn column } => column.Ordinal,
+        SqlBoundLike { Operand: SqlBoundColumn column } => column.Ordinal,
+        SqlBoundIsNull { Operand: SqlBoundColumn column } => column.Ordinal,
+        SqlBoundColumn column => column.Ordinal,
+        SqlBoundBooleanTest test => ComparedColumn(test.Operand),
+        SqlBoundUnary { Operator: SqlUnaryOperator.Not } unary => ComparedColumn(unary.Operand),
         _ => -1,
     };
 }

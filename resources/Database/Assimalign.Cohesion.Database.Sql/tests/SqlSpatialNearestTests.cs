@@ -124,7 +124,14 @@ public sealed class SqlSpatialNearestTests
         await CheckAsync("LIMIT 3 OFFSET 2", 9003, 9004, 1);
         await CheckAsync("LIMIT 3", 9001, 9002, 9003);
         await CheckAsync("NULLS LAST LIMIT 3", 1, 9005, 9006);
-        await CheckAsync("LIMIT 3", 9002, 9004, 9005, "WHERE id > 5000 AND kind = 1 OR id = 9005");
+        // Only the six new rows can qualify. Check both the key range and the
+        // spatial walk with the same condition left entirely to the residual.
+        const string predicate = "id > 5000 AND kind = 1 OR id = 9005";
+        var byKey = await RowsAsync(session, $"SELECT id FROM t WHERE {predicate} ORDER BY g <-> ST_Point(0,0) LIMIT 3");
+        session.LastStatementMetrics!.AccessPath.ShouldBe("seek:PrimaryKey_t_id_0");
+        session.LastStatementMetrics.RecordsExamined.ShouldBe(6);
+        byKey.Select(row => row[0]).ShouldBe([9002, 9004, 9005]);
+        await CheckAsync("LIMIT 3", 9002, 9004, 9005, $"WHERE COALESCE(({predicate}), FALSE)");
         await CheckAsync("LIMIT 2", 9001, 9003, "WHERE g IS NOT NULL");
         await CheckAsync("LIMIT 2", 1, 9005, "WHERE ST_DWithin(g, ST_Point(0,0), 50)");
         await ExecuteAsync(session, "DELETE FROM t WHERE id = 9001");

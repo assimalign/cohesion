@@ -33,11 +33,11 @@ internal sealed partial class SqlPlanExecutor
             {
                 SqlIndexSeekPath { Cost.Estimate: { } observed } => observed,
                 SqlScanPath { Cost.Estimate: { } observed } => observed,
-                SqlIndexSeekPath seek when seek.Index.IsUnique && seek.EqualityValues.Count == seek.Index.ColumnNames.Count => null,
+                SqlEmptyPath => new(0, true, 0, 0),
+                SqlIndexSeekPath seek when seek.IsUniqueEquality => null,
                 _ => probe(relation.Source.Table!, inputs[binding].Access as SqlIndexSeekPath),
             };
-            baseRows[binding - start] = inputs[binding].Access is SqlIndexSeekPath unique && unique.Index.IsUnique &&
-                unique.EqualityValues.Count == unique.Index.ColumnNames.Count ? 1 : Estimate(estimates[binding]);
+            baseRows[binding - start] = AccessRows(inputs[binding].Access, estimates[binding]);
             logRows[binding - start] = Math.Log(baseRows[binding - start]);
         }
         var baseline = costBound(inputs, estimates);

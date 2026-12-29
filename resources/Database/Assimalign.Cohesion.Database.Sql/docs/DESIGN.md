@@ -2355,13 +2355,37 @@ these same bounds. Component-boundary workspace uses the stack through 64 column
 pooled buffer beyond that, returned even if encoding fails. Detached-plan range oracles
 exercise the cursor even when runtime costing chooses a broad table scan.
 
-The planner derives bounds from `=`, `<`, `<=`, `>`, `>=` and BETWEEN with directed indexes. BETWEEN
-SYMMETRIC gives none: only their evaluation shows which bound is the lower one. LIKE remains
-a residual filter after an equality-prefix seek; LIKE-prefix bounds are future work beside
-SQ-K3's ordered access. Matching ORDER BY can use forward or backward index scans without
-sorting (SQ-K3, below). Conservative floating predicate admission remains unchanged even though floating key equality/order now matches SQL
-comparison. Schema snapshots, migration
-comparison and the shared script renderer preserve key order through replacement and recovery.
+A key set describes disjoint ranges of one index in its physical order. Each endpoint cuts
+just before or just after every key with a given encoded prefix. An absent endpoint is unbounded.
+The two cuts around the same tuple describe a point. A lone point retains its values inline
+until the reader needs the bytes. Every key and no key are also sets.
+
+`SqlKeySetBuilder` projects the bound condition onto a table at its offset in the row. It asks
+which keys can give the requested truth values. NOT exchanges TRUE and FALSE. Boolean tests map
+their two answers to subsets of TRUE, FALSE and UNKNOWN. For a true conjunction the builder
+intersects ranges on the current column and extends each point with the next column's ranges.
+It computes that suffix once. A true disjunction combines complete branch sets, sorts them
+by their encoded lower bounds and merges overlaps. False conjunctions and disjunctions exchange
+the two operations. A term with no usable information allows every key. The complete WHERE
+filters every candidate.
+
+Comparisons exclude NULL for either definite answer. A value between stored values gives a cut
+on the side of its conversion determined by the SQL comparer. Equality then has no point.
+This applies to exact and approximate numbers and to dates beside timestamps. IEEE keys place
+NaN first and combine both zeros. BETWEEN uses two comparisons, SYMMETRIC both orientations.
+IN, quantified comparisons, DISTINCT FROM, NULL and Boolean tests also account for UNKNOWN.
+For example, a NULL in NOT IN rules out TRUE, while ALL on an empty array includes NULL keys.
+Quantified array comparisons with floating operands use double precision and put NaN last.
+The builder accounts for this order separately. Above 2^53 in magnitude it finds both ends
+of the interval of BIGINT keys that round to the same double. A comparison between NUMERIC
+and a finite approximate array value keeps all keys because of the possible loss of scale.
+
+LIKE uses the literal text before the first wildcard after ESCAPE processing and collation
+normalization. A pattern without wildcards supplies a point. CHAR keys omit trailing spaces,
+so the prefix omits padding. ILIKE requires a case-insensitive index. The exclusive end is the
+successor of the encoded prefix without its terminator, including the direction transform.
+An empty prefix, incompatible collation or failed evaluation leaves the term to the residual.
+Schema snapshots, migration comparison and script rendering preserve key direction and NULL order.
 
 | Code | Condition | SQLSTATE |
 |---|---|---|
@@ -2377,62 +2401,59 @@ Equal ordering keys have unspecified tie order; complete tie groups retain the s
 of rows under forward and backward scans, including NULL keys.
 
 Single-table SELECT compares bound source columns (including pass-through aliases and ordinals)
-with a contiguous prefix of the index suffix after equality-bound leading columns (including IS NULL). Every requested
-key must match its column's resolved collation and direction, or every direction must be
-reversed together. NULL placement must also agree (or reverse) whenever that key can contain NULL. Partial reversal, skipped unconstrained leading keys,
-computed ordering expressions and different collations retain sorting. The comparison follows
+with a contiguous prefix of the index suffix after columns fixed across the whole set.
+A fixed column can hold NULL. For an index on (a, b), `a IN (5, 6)` allows ORDER BY a, b
+and requires a sort for ORDER BY b. Every ordering key must match its resolved collation.
+Directions must all match or all reverse. NULL placement must also agree or reverse whenever
+the key can contain NULL and varies across the set. Partial reversal, skipped unconstrained
+leading keys, computed expressions and different collations require a sort. The comparison follows
 PostgreSQL src/backend/optimizer/path/pathkeys.c:720-814, particularly :771-780 for reversal.
-Partial indexes additionally require SQ-P2's strong implication proof; EXPLAIN retains that proof.
+Partial indexes also require SQ-P2's strong implication proof. EXPLAIN includes the proof.
 
-SqlOrderedIndexPath is a derived transient access record. Existing path, planner and statement
-object layouts stay unchanged. The catalog publishes immutable table-specific index vectors with
-its metadata changes. Planning takes `_sync` only to obtain the queried table's
+`SqlOrderedIndexPath` carries the set and the scan direction. The catalog publishes immutable
+index vectors for each table with its metadata changes. Planning takes `_sync` to obtain the
 vector, then matches outside it. The precheck and allocating pass share one matcher and reuse
-ordinary access's validated equality prefix and partial-index proof. Declining orders allocate
+the set's fixed columns and partial-index proof. Declining orders allocate
 neither an index list nor candidate paths. Complete unique equality lookups bypass ordered
-candidate construction and costing probes because at most one row can qualify. Integer, decimal, IEEE, Boolean, binary, JSONB, GUID, temporal
-and index-backed text/CHAR codecs have the same order as the SQL comparer. JSON ordering remains
-on the existing sorter. Queries with scalar subqueries, volatile projections,
-joins, groups or windows retain their existing sorting operators. Plain DISTINCT can omit sorting but
+candidate construction and costing probes because at most one row can qualify. Integer, decimal,
+IEEE, Boolean, binary, JSONB, GUID, temporal and index-backed text/CHAR codecs have the same
+order as the SQL comparer. JSON ordering uses a sort. Queries with scalar subqueries, volatile
+projections, joins, groups or windows use sorting operators. Plain DISTINCT can omit sorting but
 still consumes all candidates before duplicate elimination and pagination.
 A projection is volatile when it holds a call to a volatile overload, nextval or a cast to REGCLASS.
 The check resolves each call with the evaluator that bound the statement, so it sees the overload
 that binding chose. An evaluator without the columns does not know their types: it finds no overload
 for `ABS(COALESCE(b, a))`. The ranked top-k read and the seek bounds use the same check.
 
-ORDER BY keeps its existing defaults, ASC NULLS FIRST and DESC NULLS LAST. Index DDL now
-uses these same defaults (#1787). A default nullable index serves both default scan directions;
-an unfiltered LIMIT 10 visits at most ten qualifying entries with no retained sort. NULL placement is irrelevant for a key
-that cannot be NULL in returned rows: declared NOT NULL (including primary keys), an equality-bound
-prefix, a mandatory local NULL-rejecting conjunct, or a proven partial-index predicate supplies
-the proof. Ordering reuses SQ-P2's shared NULL-rejection rule: strict comparisons against any
-operand (including parameters), IN, BETWEEN, LIKE and IS NOT NULL reject NULL. Only mandatory AND
-conjuncts qualify; OR/NOT and the NULL-extended side of an outer join supply no proof. Joins
-retain their existing sorting stage. Equal ordering keys retain
-SQL's unspecified tie order; a final unique key is needed for deterministic LIMIT/OFFSET identity.
+ORDER BY and index DDL default to ASC NULLS FIRST and DESC NULLS LAST (#1787). A default nullable
+index serves both default scan directions. An unfiltered LIMIT 10 visits at most ten qualifying
+entries without a sort. NULL placement is immaterial for a fixed key and for a key that cannot
+be NULL in returned rows. A NOT NULL declaration (including primary keys), a mandatory local
+NULL-rejecting conjunct or a proven partial-index predicate can supply the proof. Ordering uses
+SQ-P2's shared NULL-rejection rule. Strict comparisons against any operand (including parameters),
+IN, BETWEEN, LIKE and IS NOT NULL reject NULL. Only mandatory AND conjuncts qualify. OR, NOT and
+the NULL-extended side of an outer join supply no proof. A final unique key makes LIMIT/OFFSET
+deterministic when ordering keys tie.
 
 Execution resolves the planned tree identity once before removing the sort. Missing or replaced
 trees use the heap scan and original sort. A resolved handle remains valid under the statement's
-reclamation horizon after detachment. Both directions use the incremental BTreeCursor and retain the full WHERE residual.
+reclamation horizon after detachment. Both directions retain the full WHERE residual.
 Ordinary ordered scans check both the entry and base-row version against the statement snapshot.
-A covered ordered scan uses the versioned entry as described under Included index columns. The latch order remains transaction/key locks,
-tree read latch, then page pin/pool monitor; each batch releases all latches before predicates or
-projection run. Non-DISTINCT LIMIT/OFFSET stops after enough qualifying rows, disposing the cursor
-even on cancellation, failure or early termination. No row/index write-maintenance path changes.
+A covered ordered scan uses the versioned entry as described under Included index columns.
+The latch order is transaction/key locks, tree read latch, then page pin/pool monitor. Each
+batch releases all latches before predicates or projection run. Non-DISTINCT LIMIT/OFFSET
+stops after enough qualifying rows. Cancellation, failure and early termination dispose the cursor.
 
-Order costing uses the existing bounded transient probes and four sequential-row work units per
-random heap fetch. Sorting contributes n*log2(min(n, LIMIT+OFFSET)+1)/8 work units. An ordered
-path credits the eliminated sort and, for fixed integer counts or supplied integer parameters,
-estimates heap visits as min(candidate rows, (LIMIT+OFFSET)/residual selectivity). An exact
-sibling probe supplies its count divided by the table count; an incomplete table probe supplies
-its known lower bound (at least 1,024). Remaining residual restrictions use PostgreSQL
-src/include/utils/selfuncs.h:34-55 defaults: equality 0.005, one inequality 1/3, a two-sided range
-0.005 and LIKE 0.005; independent conjuncts multiply. Restrictions enforced by the candidate or
-counted sibling are not charged again. Deferred count expressions execute only at startup;
-Plain DISTINCT gets no early-stop credit. DISTINCT ON uses its outer pagination as a lower bound on candidate visits when costing an ordered path. The winning full unbounded unconditional index proves the same population as the heap, permitting
-scan-versus-sort comparison even when its probe is a lower bound; selective paths still require
-an exact base count before abandoning index access. These are planning heuristics, never persisted
-statistics. A selective ordered path wins while a broad heap-fetch path can lose to scan-plus-sort.
+Order costing uses the same range and table estimates as unordered access. A sort costs
+n*log2(min(n, LIMIT+OFFSET)+1)/32 scan rows. A completely counted small table uses a
+divisor of 8 and prices an ordered fetch at four scan rows. An ordered path avoids the sort.
+For fixed integer counts and supplied parameters, expected visits are the smaller of the
+estimated rows and (LIMIT+OFFSET)/residual selectivity. A sibling's count divided by the table
+size supplies evidence for residual selectivity. Remaining terms use the defaults of PostgreSQL
+src/include/utils/selfuncs.h:34-55. Equality and LIKE each keep 0.005, one inequality 1/3 and
+a two-sided range 0.005. Independent conjuncts multiply. Terms enforced by the key set or
+counted sibling count once. Deferred counts run at startup. Plain DISTINCT receives no
+early-stop credit. DISTINCT ON uses outer pagination as a lower bound on visits.
 
 EXPLAIN names a heap-fetching ordered access `OrderedIndexScan` and a covered one `IndexOnlyScan`.
 Both report direction=forward/backward and sort_removed=true. The SELECT retains its bound
@@ -2441,7 +2462,8 @@ order vectors, explicit NULL placements, equality prefixes, collation ties and p
 an unindexed forced-sort table. Work counters demonstrate 1,024 -> 10 heap visits and 10 -> 0
 retained sort rows for LIMIT 7 OFFSET 3. Counter-driven nonparallel readers overlap committing key
 changes and physical rollback in both directions under Snapshot and READ COMMITTED. InMemory and
-TCP carry the same descriptions and rows. SQL format 54 and compiled schema v14 agree on the default key order.
+TCP carry the same descriptions and rows. SQL format 54 and compiled schema v14 agree on the
+default key order.
 
 ## Anonymous savepoint adapters (#1726, XT-3)
 
@@ -2522,13 +2544,11 @@ unrelated subtree whose empty result does not restrict a separately preserved ou
 Full residuals remain. UPDATE FROM/DELETE USING targets and MERGE sources follow the same row
 preservation analysis. Referential lookup caching proves only non-null compared key columns,
 independently of the mutating statement's WHERE. Partial indexes still cannot be FK targets or
-unconditional uniqueness evidence. A derived internal seek record carries proof text for EXPLAIN;
-ordinary path objects and planner instances retain their prior field layout and allocation costs.
+unconditional uniqueness evidence. A derived internal seek record carries proof text for EXPLAIN.
 An internal catalog presence query avoids allocating an index-description list just to discover
 that an ordinary join has no partial index; retained snapshots inspect their own index directory.
 The partial-join pass replaces input and probe paths only when the selected index carries a proof;
-unused partial indexes preserve the ordinary plan. Floating-zero bound guards run after column
-conversion, so integer/decimal zero cannot omit stored negative zero rows.
+unused partial indexes preserve the ordinary plan. Signed zeros have one encoded key.
 EXPLAIN adds ConflictArbiter children for inferred partial arbiters, each with its proof.
 PostgreSQL optimizer/util/predtest.c:118-181 supplies strong implication semantics;
 optimizer/util/plancat.c:1124-1144 supplies partial-arbiter predicate implication.
@@ -4149,6 +4169,16 @@ Computed merged keys do not acquire physical index probes. Ordinary equality and
 precedence remain unchanged. Grouping compares bound column values so qualified inputs and
 coerced merged names cannot accidentally share a key slot with different types.
 
+For a flat join, an impossible WHERE or INNER condition gives every input an
+`EmptyResult` path. No join order is searched. A global aggregate still gets its empty
+input and computes its one result. The proof uses the restrictions on each table from
+WHERE and the INNER steps. A LEFT step also contributes its own ON to the proof about
+its added table. If that ON cannot match, the step reads no partners and supplies one
+row of NULLs for each row on the left. The entire join is empty only when a condition
+above the step also rejects that NULL row. A test such as `q.id IS NULL` can therefore
+find unmatched rows even if every stored id is non-NULL. The same proof runs with the
+values of independent subqueries when they are available.
+
 The bound fallback executes left-deep in written order; only its first INNER pair may swap
 for an index. #1629's exact DP search may replace eligible three-to-eight relation INNER/CROSS
 graphs with a certified plan after costing left-deep and bushy candidates (see the costing
@@ -4893,6 +4923,21 @@ for the exact supported forms and semantics.
 
 ### Keys from an enclosing row
 
+An independent scalar or set subquery in a comparison can supply keys once its frame is full.
+The executor retains the bound query level until then, builds the sets, prices them and chooses
+the join order. A unique equality or a few counted entries on a single table can keep
+their first choice and use the subquery in the residual. A scalar with no rows supplies NULL.
+An empty set supplies an empty list.
+A level run for each enclosing row keeps its join order and reuses the choice for the same
+statement store. A new attempt after a write conflict uses the new frame's values.
+The chosen level reads the same derived relations as the rest of the statement. So a WITH
+query that FROM and a subquery read runs once, and a recursive term finds its working table.
+Correlated values, deferred actions and row counts supply no such keys. Stored views and
+SQL function bodies keep their scans. Membership vectors in temporary files stay there.
+A list whose length alone prices it above a scan can stay a residual. EXPLAIN prints the term
+and `chosen=when_lists_are_read` without evaluating it. EXPLAIN ANALYZE describes the resulting
+access.
+
 `EXISTS (SELECT 1 FROM item i WHERE i.ord = o.id)` reads `item` through an index on `ord`. The
 planner binds a `SqlOuterSeekPath`: an index and one bound expression per leading key column. Each
 run of the subquery computes these values from the enclosing row and opens an ordinary seek. The
@@ -4903,7 +4948,7 @@ complete WHERE stays the residual predicate, as it does for a seek on constants.
 | Which terms | `column = value`, either way round, in the AND terms of WHERE. In a join also the ON terms of a LEFT step for its own input, and WHERE for every input that no LEFT step extends with NULL. |
 | Which values | Columns of enclosing rows, constants and parameters, with a sign, `+`, `-`, `*` and standard casts. A value with a function call or a subquery selects no index. |
 | Which indexes | Every ordered index without a predicate. A text key needs the collation of the comparison. A complete unique key comes first, then the longest prefix, then the name. |
-| Constants beside it | A complete unique key of constants stays, and so does a seek on constants that finds up to 16 entries. A complete unique key with the outer value comes next. Otherwise each run estimates the entries of its key and of the constants (`BTreeIndex.EstimateRange`, a few pages) and reads the smaller range. EXPLAIN prints `alternative=` and the index of the constants. |
+| Constants beside it | A complete unique key of constants stays, and so does a single range of constants that finds up to 16 entries. A complete unique key with the outer value comes next. Otherwise each run estimates the entries of its key and of the constants (`BTreeIndex.EstimateRange`, a few pages) and reads the smaller range. EXPLAIN prints `alternative=` and the index of the constants. |
 | A NULL key, or one the column cannot hold | No row is equal to it, so the run reads nothing. |
 | A key that fails, or text with half of a surrogate pair | The run uses the path of the constants alone. The residual predicate then reports the failure, if a row reaches it. |
 | An index that was dropped or replaced | The run scans. |
@@ -4931,14 +4976,14 @@ the key without an estimate, except the one row of a unique key. A key can have 
 
 ### Rows kept by a key of an enclosing row
 
-`EXISTS (SELECT 1 FROM item i WHERE i.ord = o.id)` without an index on `ord` would read all of
-`item` for each row of `o`. The planner replaces that scan by a `SqlKeyedRowsPath`: the equalities
-of the condition as keys, and the terms that read only `item` as filters. The first run scans. From
-the second run on the statement keeps the rows of `item` in a hash table (`SqlKeyedRows`), and each
-run looks up its key. Only the access path differs. A run gets its rows in the order of the scan,
-the whole condition is checked for each of them, and aggregates, ORDER BY, LIMIT and the early end
-of EXISTS work as before. So the path serves every subquery that runs once per outer row, in every
-place where one is allowed, and the bodies of views and SQL functions.
+In `EXISTS (SELECT 1 FROM item i WHERE i.ord = o.id AND i.price > 10)`, an index on
+`price` can narrow the read even when there is no index on `ord`. The planner uses the
+equality with the enclosing row as a lookup key for kept rows (`SqlKeyedRowsPath`).
+Costing chooses a scan or the ranges of the constant condition. The first run reads
+that path directly. From the second run on, the statement shares a read of the same
+path, keeps the rows in a hash table and looks them up by the enclosing key. Each run
+receives the rows in the order of the chosen path and checks the complete condition.
+The rule also applies to individual inputs of a flat join inside a subquery.
 
 | Question | Rule |
 | --- | --- |
@@ -4946,13 +4991,14 @@ place where one is allowed, and the bodies of views and SQL functions.
 | Which terms | The AND terms before the first one that can fail or has an effect, such as a division, a function call or a comparison with text of a derived table, which can be half of a surrogate pair. The check of a row ends at its first false term, so a row that these terms refuse never reaches the failing one. The terms after it are only checked, as every term is. |
 | A NULL key | No row is equal to NULL. If every term of the condition is known to be harmless, a row with a NULL key is not kept and a run with a NULL key reads nothing. Otherwise the check goes on after an unknown term and can fail: then every run gets the rows with a NULL key too, and a run with a NULL key scans. |
 | An outer value that fails, or text with half of a surrogate pair | The run scans. The condition reports the failure when a row reaches it, or nothing when the table is empty. |
-| How much is read | All runs share one scan (`SqlKeptScan`). It stops at the first row that the current run can use and goes on when a later run needs more. An EXISTS that finds a row on the first page does not read the rest. |
-| How much memory | All kept rows of a statement take at most half of its memory budget. They are not needed for a result, so they never fail a statement: when they do not fit, or another operator needs the space, they are dropped and the path scans for the rest of the statement. |
-| A run that scans | It is the first one, or one after the rows were dropped. In a join it passes only the rows that a lookup would find, so the hash tables and loops of the join keep no more rows than in any other run. A table on its own passes every row, and the condition checks it. |
+| How much is read | Runs after the first share one read (`SqlKeptScan`). It stops at the first row that the current run can use and goes on when a later run needs more. An EXISTS that finds a row on the first page does not read the rest. |
+| How much memory | All kept rows of a statement take at most half of its memory budget. They are not needed for a result, so they never fail a statement: when they do not fit, or another operator needs the space, the statement drops them and each run reads the chosen path directly. |
+| An index that another session drops meanwhile | The shared read keeps its tree, whose pages stay until the statement ends. A run that loses its kept rows reads this tree again and goes on behind the rows that it has returned. |
+| A direct read | It is the first one, or one after the rows were dropped. In a join it passes only the rows that a lookup would find, so the hash tables and loops of the join keep no more rows than in any other run. A table on its own passes every row, and the condition checks it. |
 | Which rows | The rows of the statement's snapshot and those it wrote itself: a function in RETURNING sees them. Each written row therefore drops the kept ones, and the next run is a first one again. |
 
-An index comes first: the path replaces a scan only. It has no cost of its own, so the order of a
-join and the choice of its indexes stay as they are.
+A constant unique equality reads at most one row and needs no kept rows. A key supplied by
+the enclosing row can also lead directly to an index lookup.
 
 **Joins in the subquery.** The input with the key gets the path. An input without such a key would
 still be read whole for each outer row, so the executor keeps two of these by the equality of the
@@ -4970,7 +5016,8 @@ rows that do not fit leave the join as it is. A join with a tree (RIGHT, FULL, L
 parenthesized joins), a join with a lock clause, the target of an UPDATE or DELETE and an equality
 between expressions keep no rows.
 
-EXPLAIN prints `KeyedTableScan` with the keys and `keeps_rows=from_second_run`. EXPLAIN ANALYZE adds
+EXPLAIN prints `KeyedTableScan` or `KeyedIndexSeek` with the keys, any constant ranges and
+`keeps_rows=from_second_run`. EXPLAIN ANALYZE adds
 `kept_rows=`, and `kept_status=did_not_fit` when the rows were dropped. A join step prints
 `kept_first_rows=` and `kept_inner_rows=` with `kept_first_status=` and `kept_inner_status=`.
 
@@ -5063,6 +5110,7 @@ SQL's combined operators, not a shared or independently executable algebra:
 | `Select` | Bound projection, filter, ordering and result modifiers above the chosen access. |
 | `TableScan`, `IndexSeek`, `OrderedIndexScan` | Heap scan or heap-fetching index access. Indexed accesses name the catalog index and applicable bounds. A bound that comes from an enclosing row prints as `outer.` and the column's name, or as `(expression)`. |
 | `KeyedTableScan` | Heap scan whose rows the statement keeps by a key of an enclosing row, from the second run of the subquery on. ANALYZE includes the number of kept rows. |
+| `KeyedIndexSeek` | The statement keeps the rows found in the constant ranges by a key of an enclosing row. |
 | `IndexOnlyScan` | Single-table access that supplies every required value from one resolved index. ANALYZE includes visible index entries read and base rows fetched. |
 | `IndexScanWithHeapFetch` | A covering candidate executed with base-row fetches. ANALYZE includes both read counters. |
 | `NestedLoopJoin`, `HashJoin`, `JoinStep` | N-way join. Its JoinSteps stand in the order in which they run. Each one describes its kind and has its own scan or correlated index seek child |
@@ -7376,26 +7424,35 @@ project reference or InternalsVisibleTo change is required.
   populated one. The arity walk runs first, so a wrong count still reports
   `CS01006`. Every DML RETURNING list uses the same CS05017 aggregate refusal,
   because it projects one written row at a time.
-- **Access-path binding and probe costing (#1522).** The planner flattens the WHERE clause's top-level `AND`
-  conjuncts into per-column sargable predicates — `column op comparand` where
-  the comparand is plan-time evaluable (literal/parameter, no column
-  references), non-null, and coercible to the column's storage type; `BETWEEN`
-  contributes its two bounds, `BETWEEN SYMMETRIC` none — then binds candidate indexes by **equality
-  prefix** over its leading key columns (ties prefer a usable range
-  bound, then uniqueness, then name — deterministic), extended by range bounds
-  on the next key column. **Range sargability is a type matrix**: only types
-  whose evaluator comparison order provably equals the key codec's byte order
-  (integers, decimal, boolean, JSONB, temporal types and strings under matching
-  byte-expressible collations) get range seeks; floats, Guid, binary and json remain equality-only.
-  String predicates with expression/index collation mismatch scan. Everything else — `OR` at the top level,
-  computed columns, column-to-column comparisons, null comparands — falls
-  back to the per-object scan. Scalar-subquery comparands also scan because
-  they are not plan-time evaluable. **The full WHERE always remains the residual
-  predicate**, re-evaluated on every fetched row, so access-path selection
-  can cost performance but never correctness. UPDATE and DELETE use the same
-  selector with their own relation evaluator, so aliases and qualified keys resolve
-  identically to the residual predicate (#1274). A caller may supply its own scope
-  and applicable conjunct set for access selection.
+- **Access-path binding and probe costing (#1522).** SELECT, locking reads, UPDATE, DELETE
+  and each eligible input of a flat join use the same key set builder. The empty index checks
+  row-independent conditions even on a table with no index. An impossible predicate gives
+  `EmptyResult`. A partial index requires proof from the whole applicable condition.
+  Indexes with the same leading column can share a sorted list when no suffix extends
+  its points. Opposite directions reverse the list and its non-NULL components. A
+  competing seek can be priced before a long list is prepared. One complete unique
+  key or a few fully counted entries can leave the list to the residual.
+  A list or product of point prefixes can use up to one sixteenth of statement memory.
+  The estimate includes the range array, encoded bytes and endpoint tuples. A product that
+  exceeds the limit retains a shorter prefix. A runtime set that cannot reserve its bytes
+  leaves the original path in place.
+  Up to sixteen ranges share a probe of 512 entries and 32 pages. For a longer list the
+  executor counts sixteen evenly spaced ranges and scales the sum (`estimate_kind=sampled`).
+  When the ranges omit only individual points, as in NOT IN, the executor samples those
+  points and subtracts their estimated count from the size of the enclosing range.
+  A complete unique point without NULL costs at most one row and needs no probe.
+  `BTreeIndex.EstimateRange` supplies the size of wide ranges and the whole table.
+  Each descent costs 11 and the first fetch 13. Subsequent visits cost 5/0.75 for a
+  single range and 5/0.65 for separated runs. A scanned row costs 5, and so does an entry
+  of an index that supplies every value of a top-level SELECT. Each range beyond
+  sixteen adds 1/8 unit of residual work per row to both prices, up to 48 units. The
+  comparison normalizes the prices to the same scan unit. On a completely counted
+  small table with up to sixteen ranges, more than sixteen candidates covering at least
+  a quarter of the table favor a scan. Longer lists pay for every descent on any table.
+  Ties between indexes favor the longest equality prefix, then a range, uniqueness and name.
+  EXPLAIN shows the first eight ranges and `ranges=` for a set of several ranges.
+  **The full WHERE always remains the residual predicate**, including terms that supplied
+  the bounds.
 - **DML target materialization (#1274).** UPDATE and DELETE fully drain the chosen
   seek or scan before taking sorted row locks, then sorted unique-key locks, then
   entering the apply gate. Tree read latches end before residual/subquery evaluation;
@@ -7410,25 +7467,22 @@ project reference or InternalsVisibleTo change is required.
   maintenance tree still refuses writes. PostgreSQL similarly drives ModifyTable
   from its outer child plan (`src/backend/executor/nodeModifyTable.c:4442,4497`);
   Cohesion reuses its existing SELECT seek and retains its two-phase write discipline.
-- **Seek execution is snapshot-anchored.** The executor drives the B+Tree
-  cursor incrementally through bounded batches (#1542), passing cancellation at open and on every move. DML still drains all targets before apply for Halloween safety. The cursor reads through the **statement snapshot** (the `BTreeIndex.OpenCursor(snapshot,
-  …)` overload — the same snapshot the equivalent scan filters through, which
-  is the equivalence anchor under ReadCommitted's per-statement re-capture).
+- **Seek execution is snapshot-anchored.** A reader visits the ranges in index order,
+  reversing both range order and cursor direction for a backward scan. Every range uses
+  the same statement snapshot and checks cancellation. Each cursor advances in bounded
+  batches under that snapshot (#1542). DML drains its targets before applying changes.
   A covered SELECT decodes the visible entry's key and payload. A heap-fetching seek
   unpacks the visible entry's row location, fetches the row and rechecks the row's stamps
   against the same snapshot before it decodes a value. An invisible entry never reaches either
-  decoder. **A dangling entry is
-  told from an unreadable row by a positive check (#1342):** the fetch is
-  `Storage.TryReadRecord` with the table's object id as owner, which skips an
-  entry whose row was reclaimed beneath it (its slot deleted or reverted, its
-  page freed, or the page reallocated to another table or as an index node)
-  and throws for a row page that fails its checksum or cannot be read. Until
-  #1342 the fetch skipped on any `StorageException`, so a corrupt page dropped
-  its rows from the result instead of failing the statement. A row the fetch
-  returns is the table's, so one that does not decode fails the statement too
-  (#1362; "Error model" below). **A lookup by a complete unique key opens no cursor.** The seek asks
-  the tree for the entry of the key (`BTreeIndex.TryFindVisible`): one descent, whatever the number
-  of versions the key has. The tree also tells whether the snapshot sees another entry of the key. A
+  decoder. `Storage.TryReadRecord` uses the table's object id to distinguish a dangling
+  entry from an unreadable row (#1342). It skips an entry whose slot was deleted or reverted
+  or whose page was freed or reallocated to another table or as an index node. An unreadable
+  row page, a failed checksum or an undecodable row fails the statement (#1362, "Error model"
+  below). A complete unique point without NULL can avoid the cursor,
+  including each point of a list. A covered read of an INCLUDE payload uses a cursor to get
+  the visible version's payload. For a heap or key-only lookup the seek asks the tree for the
+  entry of the key in one descent (`BTreeIndex.TryFindVisible`).
+  The tree also tells whether the snapshot sees another entry of the key. A
   snapshot older than the index can see two rows of a key. The seek then reads all entries of the
   key through a cursor, as it does when the row does not agree with its entry. Prefix ranges ride
   the codec's order preservation: every composite key starting with prefix `P`
@@ -7782,7 +7836,7 @@ project reference or InternalsVisibleTo change is required.
   runs the terms first to last and stops at the first that decides the result, which
   is the order and stopping point of the nested binary operators it replaces, and
   three-valued logic gives the same result (#1069's short-circuit contract). The
-  sargable and join-equality collectors read every term of a conjunction, a nested
+  key set builder and join-equality collector read the terms of a conjunction, a nested
   parenthesized conjunction included, CHECK validation requires every term to be
   Boolean, `StaticOperandType` and `GroupExpressionType` type a chain as Boolean, and
   grouping and persisted-definition equivalence compare operator and term count.
@@ -7794,8 +7848,8 @@ project reference or InternalsVisibleTo change is required.
   binder's system-relation resolver (`ResolveRelation`), the planner's validators and
   binders (`ValidateFunctionCalls`, `ValidateExpression`, `StaticOperandType`,
   `ContainsAggregate`, `ContainsCast`, `ReferencesAnyColumn`, `RejectColumnReferences`,
-  `ContainsStar`, the sargable and join
-  equality collectors, ordering alias binding, grouping binding, `SameGroupExpression`,
+  `ContainsStar`, the key set builder and join
+  equality collector, ordering alias binding, grouping binding, `SameGroupExpression`,
   `GroupExpressionType`, the subquery source walk and `PlanSubqueries`), the
   expression binder (`SqlExpressionEvaluator.Bind`), the evaluator (`EvaluateCore`,
   `FindCollation`), CHECK validation
@@ -8327,9 +8381,12 @@ shows the live INCLUDE definition.
 ### Covered SELECT access
 
 A top-level SELECT on one current stored table can use one B-tree for its entire access.
-The executor considers the binder's selected seek or ordered path first, then its other bound
-candidates, then complete unconditional indexes in catalog order. A partial candidate requires
-the existing proof that the query implies the index predicate. The converse would omit rows.
+The executor compares bounded candidates by cost. An index that supplies every value needs no
+row fetch, so one of its ranges never gives way to a scan. A complete unique lookup or a single
+ordered range without alternatives can check coverage directly. With no bound path, and where a
+scan costs less than the bounded candidates, the executor considers complete unconditional
+indexes in catalog order before it scans the table.
+A partial candidate requires proof that the query implies the index predicate.
 The planner checks every projected source column, WHERE operand and ORDER BY operand. Matching
 an ORDER BY to the index still requires the ordinary direction, collation, equality-prefix and
 NULL-placement checks. Other supported orders retain the sort. Plain DISTINCT, LIMIT and OFFSET
@@ -8350,11 +8407,10 @@ A snapshot bound to a retired table definition also uses its existing access.
 
 The winning candidate must resolve to the same physical tree as the catalog definition before
 EXPLAIN or execution selects it. The statement retains that handle and its reclamation horizon.
-An unresolved candidate is declined. Coverage takes precedence over the heap-fetch cost probes.
-An uncovered query continues through the existing choice and costs. The cursor visits only its
-bound range, in the chosen direction, and applies the complete residual to reconstructed values.
-Each accepted entry uses its own key and payload. A malformed tuple fails through the existing
-storage-corruption channel.
+An unresolved candidate is declined. The covered reader visits only the chosen ranges in
+the requested direction and applies the complete residual to reconstructed values. A key-only
+unique point can use `TryFindVisible`. A cursor supplies the visible version's INCLUDE payload.
+A malformed tuple raises a storage-corruption error.
 
 | Stored key type | Value available for residuals, ordering and projection |
 | --- | --- |
@@ -13646,7 +13702,7 @@ The following decisions run for each use of the stored input binding.
 | --- | --- |
 | Current values, column types, overloads, projection and grouping expressions | Rebind computed projections, arithmetic, virtual programs, grouping keys, aggregate arguments, HAVING, output slots and ORDER BY. Immutable standard calls such as ABS, LOWER, UPPER, LENGTH and TRIM fold afresh, including deferred failures. No folded parameter or transaction instant survives publication. |
 | Current LIMIT and OFFSET | `BindCount` supplies fresh expressions. Ordered costing reads known integer windows. `SqlRowCount.Initialize` validates counts at execution, including NULL and negative values. |
-| Comparand, column range, collation, direction and key order | `TryAddPredicate` and `TryBuildSeek` re-evaluate conversions, losslessness, NULL, signed zero, equality prefixes and the tightest inclusive or exclusive range bounds. The complete residual remains in force. |
+| Comparand, column range, collation, direction and key order | `SqlKeySetBuilder` projects the bound condition using the current values, collation and key directions. The complete residual remains in force. |
 | Original local restrictions and partial predicates | Re-run `ProvePartialIndex` and `PlanPartialJoinAccess`. The current implication rules exclude parameters and parameter-derived constants as literal witnesses. A separate literal can prove membership while a parameter changes the usable range. |
 | ON, WHERE, nullable sides, coercibility and equality edges | `BindStoredSteps` binds each ON in its comma item's visibility prefix. `PushJoinPredicates` rebuilds local filters, transitive equalities, input seeks, unique first-driver choices and the ways from restricted rows. LEFT keeps the preserved side and its null-extension boundary. |
 | Ordering keys, equality prefixes, NULL placement, alternatives and coverage | `SelectOrderedAccessPath` rebuilds ordered candidates. `Cost` resolves coverage and the session's heap override. `Choose` and `ChooseOrdered` probe current candidates and totals, recompute residual selectivity, top-N and sort work, and choose the index or scan again. |
@@ -13943,18 +13999,25 @@ checked for each joined row, so a step may also run as it was written.
 
 **Which joins are searched**
 
-The search takes a join of 2 to 64 stored tables whose steps are all INNER or CROSS, when a term of
-the WHERE went to one of them. Each table keeps the access path that its own conditions choose. The
-body of a view or a derived table is a join of its own and is searched like any other.
+The search takes a join of 2 to 64 stored tables whose steps are all INNER or CROSS when a
+term of the WHERE went to one of them. Each table keeps the access path that its own
+conditions choose. The row count belongs to that choice, including a scan selected over
+a wide range. A two-table ON join compares directions and can read a short counted
+range once to build a hash table or to start probes into the other input. Larger ON
+joins use the join order search for their bound steps. When a required input with an
+exact count of zero would come late in a flat join, execution checks the range in the
+reader's snapshot before reading the earlier inputs. A count alone cannot prove a result.
+The body of a view or a derived table is a
+join of its own and is searched like any other.
 
-A join with all its conditions in ON goes through the two searches above, and so do the sources of
+Other ON joins go through the two searches above, and so do the sources of
 UPDATE, DELETE and MERGE. A join with an outer join, a parenthesized group, a derived table, a lock
 clause or a read of a recursive query keeps its written order, in which only the first two tables
 may change places. The steps of all of them use their terms.
 
-A join that starts at one row stays as it is when no other order can be better: when it finds one
-row in each other table, and when it has two tables and only the join finds rows of the second one
-by an index.
+A join starting with up to sixteen complete unique points keeps its order when every step
+finds at most one row by a unique key. A two-table join also keeps its order when it starts
+at one row and only the join finds rows of the second table by an index.
 
 **How the order is found**
 
@@ -13978,12 +14041,14 @@ single tables of the cheapest order move to another place while that saves work.
 
 **What the search knows about the rows**
 
-No statistics are stored. The numbers come from the indexes and from the conditions:
+The search uses the same estimates for key sets as a single-table read. A pair of complete
+unique keys contributes two candidate rows. The search charges for other conditions only
+where the set leaves them to the residual. No statistics are stored.
 
 | Number | Where it comes from |
 | --- | --- |
 | Rows of a table | The count of the probe when it saw the whole table, else the range estimate of a whole index (`BTreeIndex.EstimateRange`), else 4,096. |
-| Rows that its own conditions keep | The range of the index for the terms that it answers. Every other term keeps a part: an equality one of the values of its column, a comparison 1/3, BETWEEN 1/9, LIKE 1/20, a BOOLEAN 1/2. |
+| Rows that its own conditions keep | The sum over the ranges of the chosen index. Every other term keeps a part: an equality one of the values of its column, a comparison 1/3, BETWEEN 1/9, LIKE 1/20, a BOOLEAN 1/2. |
 | Values of a column | One for each row of a key, two for a BOOLEAN. A column that has to equal a key has the values of that key. Any other column has the square root of its rows, but at least 32, or 200 as the first column of an index. No column has more values than rows. |
 | Rows of a join | The product of the rows, divided by the values of all equal columns but the one with the fewest. Columns that equalities connect, directly or over other columns, count together. |
 | A key of several columns | A table that gives all of them finds one row. |
@@ -14108,7 +14173,11 @@ else changes: each step, the complete ON and the complete WHERE run as before, o
 - The restricted table with the fewest rows is followed first, and the way with the lowest cost is
   taken. What an earlier way has read is spent, so a later one has to cost less than the rows that
   the earlier one leaves to read.
-- A first table with at most 16 rows to read follows no way.
+- A route may start at any number of ranges. Costing compares the alternative indexes
+  of the starting table and extends an incomplete count across every range before
+  following it. A first table with a single range of at most 16 rows follows no way.
+  In a many-to-many pair a later seek can lead to the restricted member of the pair.
+  When independent subqueries supply keys, costing also compares routes from those keys.
 - The keys are outside the grant of the statement, as all of costing is. Each step may hold 1 MiB of
   them.
 - The number of rows is exact, so costing chooses between lookups and hash tables with it.
@@ -14129,14 +14198,14 @@ would then read all that go with it, also those that the restriction rejects.
 There are no ways in RIGHT, FULL, grouped and lateral joins, in the sources of UPDATE, DELETE and
 MERGE, in locking reads, in statements that read a recursive query and where restrictions stay at
 their written level. A join that was searched for the conditions of its WHERE follows none either.
-Partial indexes, IN and LIKE start none. `SqlJoinKeysTests` compares the results with those of the
-written join, also for random tables and conditions and in an old snapshot.
+A start needs one range of an unconditional index. A literal LIKE prefix can provide that
+range. A list of ranges stays on its own table. `SqlJoinKeysTests` compares results with the
+written join for random tables and conditions and in an old snapshot.
 
 ### Existing costing contract
 
-No catalog statistic, maintenance command, storage format change or legacy reader is introduced.
-Binding still proves sargability and keeps the entire WHERE/ON residual. Competing seek paths
-are ranked by snapshot-visible B+Tree range counts. Each initial probe visits at most 32 pages and
+Binding keeps the entire WHERE/ON residual. Competing seeks use transient snapshot-visible
+B+Tree counts and range estimates. Each initial probe visits at most 32 pages and
 examines at most 512 physical entries, including invisible entries and the stopping key.
 Exact exhaustion and incomplete lower bounds are distinct. Probes use CountRange's tree read
 latch, with table/index identity validation around the count. DROP detaches indexes without
@@ -14147,20 +14216,13 @@ seek counts, join direction and hash selection, retaining the original bound acc
 Readers keep the shape they bound. Mutation execution rechecks definitions and can replan.
 A detached or replaced index yields an unknown estimate. Costing does not enter the database-wide lock
 manager or add grants to an MVCC reader.
-Counts are transient. A cached scan-input join retains its old vector solely for comparison
-with fresh probes (#1780). Unique complete equalities need no probe.
-A selected range of at most 16 candidates skips the base-table probe. Join estimates are lazy,
-reuse input access-path counts, and run only for hash keys or competing indexed directions;
-a complete unique first-step probe skips pair costing, and later unique/indexed steps need none.
-Deterministic 100k-row common-query measurements confirm fewer costing page reads, four fewer
-lock-manager acquisitions per statement and lower allocations; the stored-query allocation
-guard retains its 4293.296 bytes/query ceiling.
-Equal estimated costs retain binding's equality-prefix/range/uniqueness/name tie-break.
-Incomplete counts cost at least 1024 candidates or twice their observed visible count; unknown
-inputs cost 4096. These are planning heuristics, not reported exact cardinalities. A seek with
-more than 16 candidates loses to a scan only when an exact base probe costs no more than four
-random fetch units per seek candidate. Small indexed inner inputs (at most 16 exact candidates)
-and unique complete probes retain their index nested loop.
+A cached scan-input join retains its count vector solely for comparison with fresh probes
+(#1780). Complete unique points without NULL need no count. Up to sixteen ranges with at
+most sixteen candidates skip the base-table probe. A broad range uses the estimate of its
+span. Longer lists scale a sample across the set. Join estimates reuse these observations.
+An incomplete scan in the bound fallback counts at least 1024 rows or twice its visible
+count. Unknown inputs count as 4096. An exact small inner input of at most sixteen rows and
+a unique complete probe keep their index nested loop.
 
 In the bound fallback, a safe mandatory equality compares hash build plus probe work with nested work.
 An unindexed loop costs the input product; an index loop costs outer rows times

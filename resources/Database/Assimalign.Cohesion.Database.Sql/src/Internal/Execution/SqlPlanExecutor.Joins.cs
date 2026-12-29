@@ -29,7 +29,7 @@ internal sealed partial class SqlPlanExecutor
             Dictionary<SqlDerivedRelation, List<object?[]>>? derivedRows = null;
             foreach (var binding in plan.Bindings)
             {
-                if (binding.Source.Derived is not { } derived || derived is SqlLateralRelation) { continue; }
+                if (plan.IsEmpty || binding.Source.Derived is not { } derived || derived is SqlLateralRelation) { continue; }
                 var materialized = await PrepareJoinRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
                 if (derived.IsCorrelated && materialized.Count != 0 && statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget) is null)
                 { derivedBytes += AdmitSelectRows(materialized, cancellationToken); }
@@ -149,7 +149,7 @@ internal sealed partial class SqlPlanExecutor
             Dictionary<SqlDerivedRelation, List<object?[]>>? derivedRows = null;
             foreach (var binding in plan.Bindings)
             {
-                if (binding.Source.Derived is not { } derived || derived is SqlLateralRelation) { continue; }
+                if (plan.IsEmpty || binding.Source.Derived is not { } derived || derived is SqlLateralRelation) { continue; }
                 var materialized = await PrepareJoinRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
                 if (derived.IsCorrelated) { derivedBytes += AdmitSelectRows(materialized, cancellationToken); }
                 (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] = materialized;
@@ -199,14 +199,26 @@ internal sealed partial class SqlPlanExecutor
     {
         // Every earlier step is retained by a later loop. Only the final index inner
         // is a fresh read for each delivered pair. Delivery detaches selected binary cells only.
+        if (plan.IsEmpty) { yield break; }
         Array.Fill(sharedColumns, true);
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
         var inputEvaluator = ExecutionEvaluator(null, cancellationToken);
         var inputIndexes = new BTreeIndex?[plan.Bindings.Count];
         for (int i = 0; i < plan.Inputs.Count; i++)
         {
-            if (plan.Inputs[i].Access is SqlIndexSeekPath seek &&
-                TryResolveSeekTree(plan.Bindings[i].Source.Table!, seek.Index, out var tree)) { inputIndexes[i] = tree; }
+            if (plan.Inputs[i].Access is not SqlIndexSeekPath seek ||
+                !TryResolveSeekTree(plan.Bindings[i].Source.Table!, seek.Index, out var tree)) { continue; }
+            inputIndexes[i] = tree;
+            // Retention limits can keep a counted empty input late in a flat
+            // INNER join. Check the actual range in the reader's snapshot before
+            // building the prefix. A count by itself never suppresses a row.
+            if (i != plan.FirstBinding && plan.Tree is null && plan.Steps.Count > 1 &&
+                seek.Cost?.Estimate is { IsComplete: true, Count: 0 } &&
+                (i == 0 || plan is SqlSearchedJoinPlan || plan.Steps[i - 1].Kind != SqlJoinType.LeftOuter))
+            {
+                using var check = SeekRows(plan.Bindings[i].Source.Table!, seek, tree, statement, cancellationToken).GetEnumerator();
+                if (!check.MoveNext()) { yield break; }
+            }
         }
         RecordJoinSpillPolicies(plan, statement.Metrics, spillOwner);
         if (plan.Tree is not null)
@@ -348,7 +360,7 @@ internal sealed partial class SqlPlanExecutor
                         {
                             var values = JoinProbeValues(access, outer);
                             candidates = values is null ? [] : FilterInput(RowValues(SeekRows(inner.Source.Table!,
-                                new SqlIndexSeekPath(access.Index, values, null, null), indexes[level]!, statement, cancellationToken)), innerBinding);
+                                new SqlIndexSeekPath(access.Index, values), indexes[level]!, statement, cancellationToken)), innerBinding);
                         }
                         cursors[level] = candidates.GetEnumerator();
                         matched[level] = false;
@@ -397,6 +409,7 @@ internal sealed partial class SqlPlanExecutor
         {
             // Joined DML already applied this binding's pushed filter before retaining identities.
             if (dmlTarget?.Binding == binding) { return dmlTarget.Value.Rows; }
+            if (plan.Inputs[binding].Access is SqlEmptyPath) { return []; }
             var source = plan.Bindings[binding].Source;
             if (plan is SqlLockJoinPlan locking && locking.Slots[binding] >= 0)
             {

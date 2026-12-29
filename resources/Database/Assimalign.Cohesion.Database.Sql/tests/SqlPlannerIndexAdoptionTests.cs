@@ -90,18 +90,18 @@ public sealed class SqlPlannerIndexAdoptionTests
         Seek(PlanOf(database, "SELECT id FROM t WHERE tenant = 1")).Index.Name.ShouldBe("ix_tenant_seq");
         var composite = Seek(PlanOf(database, "SELECT id FROM t WHERE tenant = 1 AND seq = 2"));
         composite.Index.Name.ShouldBe("ix_tenant_seq");
-        composite.EqualityValues.Count.ShouldBe(2);
+        composite.Keys.FixedCount.ShouldBe(2);
         Scan(PlanOf(database, "SELECT id FROM t WHERE seq = 2"));
 
         // Equality prefix + range on the next key column.
         var prefixRange = Seek(PlanOf(database, "SELECT id FROM t WHERE tenant = 1 AND seq > 10"));
-        prefixRange.EqualityValues.Count.ShouldBe(1);
-        prefixRange.Lower.ShouldNotBeNull();
+        prefixRange.Keys.FixedCount.ShouldBe(1);
+        prefixRange.Keys.Ranges!.Single().Start.Values.ShouldBe(new object?[] { 1, 10 });
 
         // Ranges on order-safe types seek; BETWEEN is its two bounds.
         var range = Seek(PlanOf(database, "SELECT id FROM t WHERE id BETWEEN 10 AND 20"));
-        range.Lower!.Value.Inclusive.ShouldBeTrue();
-        range.Upper!.Value.Inclusive.ShouldBeTrue();
+        range.Keys.Ranges!.Single().Start.After.ShouldBeFalse();
+        range.Keys.Ranges!.Single().End.After.ShouldBeTrue();
 
         // Strings use the same code-point comparison and byte encoding for
         // equality and ranges, including supplementary-plane characters.
@@ -109,11 +109,11 @@ public sealed class SqlPlannerIndexAdoptionTests
         Seek(PlanOf(database, "SELECT id FROM t WHERE name > 'ada'")).Index.Name.ShouldBe("ix_name");
 
         // Non-sargable shapes fall back: non-indexed column, column-to-column
-        // comparison, computed column, null comparand, OR at the top level.
+        // comparison, computed column, OR with an unindexed branch. A NULL comparison is empty.
         Scan(PlanOf(database, "SELECT id FROM t WHERE note = 'x'"));
         Scan(PlanOf(database, "SELECT id FROM t WHERE id = seq"));
         Scan(PlanOf(database, "SELECT id FROM t WHERE ABS(id) = 5"));
-        Scan(PlanOf(database, "SELECT id FROM t WHERE id = NULL"));
+        ((SqlSelectPlan)PlanOf(database, "SELECT id FROM t WHERE id = NULL")).Access.ShouldBeOfType<SqlEmptyPath>();
         Scan(PlanOf(database, "SELECT id FROM t WHERE id = 5 OR seq = 2"));
 
         // A conjunct on the index plus residual conjuncts still seeks — the

@@ -21,11 +21,11 @@ public sealed class SqlDmlSeekTests
     [InlineData("x.name = 'ALICE'", true)]
     [InlineData("x.name >= 'alice' AND x.name < 'charlie'", true)]
     [InlineData("x.name COLLATE binary = 'alice'", false)]
-    [InlineData("x.id > CAST('1.5' AS DECIMAL)", false)]
+    [InlineData("x.id > CAST('1.5' AS DECIMAL)", true)]
     [InlineData("x.id = NULL", false)]
-    [InlineData("x.name IS NULL", false)]
+    [InlineData("x.name IS NULL", true)]
     [InlineData("x.id = 2 AND x.v = 999", true)]
-    [InlineData("x.id = 2 OR x.id = 4", false)]
+    [InlineData("x.id = 2 OR x.id = 4", true)]
     public async Task ExecuteAsync_IndexedPredicates_ShouldMatchScanAndReturning(string predicate, bool seek)
     {
         // Arrange: the same table definition and input, with and without secondary indexes.
@@ -56,7 +56,7 @@ public sealed class SqlDmlSeekTests
                 var after = await RowsAsync(await session.ExecuteAsync("SELECT id,name,v FROM t ORDER BY id", cancellationToken: CancellationToken.None));
 
                 // Assert
-                string expectedPath = indexed && seek
+                string expectedPath = predicate == "x.id = NULL" ? "empty" : indexed && seek
                     ? predicate.Contains("name", StringComparison.Ordinal) ? "seek:ix_name" : "seek:ix_id"
                     : "scan";
                 metrics.AccessPath.ShouldBe(expectedPath);
@@ -101,10 +101,10 @@ public sealed class SqlDmlSeekTests
         (await RowsAsync(await session.ExecuteAsync("SELECT id FROM t", cancellationToken: CancellationToken.None))).Count.ShouldBe(4);
     }
 
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - DML seek: scalar-subquery comparands scan and mutate the correct row (#1274)")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - DML seek: scalar-subquery comparands seek and mutate the correct row (#1274)")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ExecuteAsync_ScalarSubqueryComparand_ShouldFallBackToScan(bool delete)
+    public async Task ExecuteAsync_ScalarSubqueryComparand_ShouldUseScalarKey(bool delete)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("dml-scalar-comparand", new());
@@ -122,7 +122,8 @@ public sealed class SqlDmlSeekTests
 
         // Assert
         result.AffectedCount.ShouldBe(1);
-        metrics.AccessPath.ShouldBe("scan");
+        metrics.AccessPath.ShouldBe("seek:PrimaryKey_t_id_0");
+        metrics.RecordsExamined.ShouldBe(4);
         rows.ShouldHaveSingleItem().ShouldBe(new object?[] { 3, delete ? 30 : 99 });
         var remaining = await RowsAsync(await session.ExecuteAsync("SELECT id,v FROM t ORDER BY id", cancellationToken: CancellationToken.None));
         remaining.Count.ShouldBe(delete ? 2 : 3);

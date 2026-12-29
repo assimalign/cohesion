@@ -103,8 +103,15 @@ internal static class SqlIndexKeyEncoding
             // Complement the complete component, including variable-width terminators.
             // Components of one storage type are prefix-free; concatenation therefore
             // reverses only this column, including strings that prefix another string.
-            for (int i = 0; i < component.Length; i++) { component[i] = (byte)~component[i]; }
+            ReverseNonNull(component);
         }
+    }
+
+    // Reversing a prepared list changes the direction of each non-NULL
+    // component without interpreting its value or repeating normalization.
+    internal static void ReverseNonNull(Span<byte> component)
+    {
+        for (int i = 0; i < component.Length; i++) { component[i] = (byte)~component[i]; }
     }
 
     // Encodes an index key or its first columns. Positions gives the place of each column's value;
@@ -138,91 +145,26 @@ internal static class SqlIndexKeyEncoding
         }
     }
 
-    // Logical bounds are ascending SQL comparisons. Translate them to physical
-    // order only after encoding every equality-prefix component.
-    internal static IndexKeyRange BuildSeekRange(SqlCatalogTable table, SqlIndexSeekPath seek, int[] indexOrdinals, Collation defaultCollation)
+    internal static IndexKeyRange BuildSeekRange(SqlCatalogTable table, SqlIndexSeekPath seek,
+        int[] indexOrdinals, Collation defaultCollation, int position = 0)
     {
-        // A proven partial-index subset scan (#1630, SQ-P2) has no prefix and no bounds:
-        // it reads the whole tree, NULL keys included.
-        if (seek.EqualityValues.Count == 0 && seek.Lower is null && seek.Upper is null) { return IndexKeyRange.All; }
-        byte[] prefix = EncodeKey(new DatabaseKeyWriter(), table, seek.Index.KeyOrders, indexOrdinals, seek.EqualityValues, null, defaultCollation);
-        if (seek.Lower is null && seek.Upper is null)
-        {
-            return new IndexKeyRange(
-                new IndexKey(prefix),
-                PrefixSuccessor(prefix) is { } successor ? new IndexKey(successor) : null,
-                IsStartInclusive: true,
-                IsEndInclusive: false);
-        }
-
-        int rangeOrdinal = indexOrdinals[seek.EqualityValues.Count];
-        var rangeType = table.Columns[rangeOrdinal].Type.Type;
-        var rangeCollation = table.Columns[rangeOrdinal].Collation ?? defaultCollation;
-
-        IndexKey? start = seek.EqualityValues.Count > 0 ? new IndexKey(prefix) : null;
-        bool startInclusive = true;
-        IndexKey? end = seek.EqualityValues.Count > 0 && PrefixSuccessor(prefix) is { } prefixEnd ? new IndexKey(prefixEnd) : null;
-        bool endInclusive = false;
-
-        var rangeOrder = seek.Index.KeyOrders[seek.EqualityValues.Count];
-        bool descending = ((int)rangeOrder & 2) != 0;
-        bool nullsFirst = ((int)rangeOrder & 1) == 0;
-        if ((descending ? seek.Upper : seek.Lower) is { } lower)
-        {
-            byte[] lowerKey = AppendComponent(prefix, rangeType, lower.Value, rangeCollation, rangeOrder);
-
-            // Exclusive lower: skip every composite key whose range component
-            // equals the bound — start at the bound's prefix successor.
-            start = lower.Inclusive
-                ? new IndexKey(lowerKey)
-                : PrefixSuccessor(lowerKey) is { } lowerSuccessor ? new IndexKey(lowerSuccessor) : null;
-            startInclusive = true;
-        }
-        else if (nullsFirst)
-        {
-            // Comparison bounds never contain NULL. Skip its entire component
-            // block, including every suffix, when this physical side is open.
-            start = new IndexKey(AppendMarker(prefix, 0x01));
-        }
-
-        if ((descending ? seek.Lower : seek.Upper) is { } upper)
-        {
-            byte[] upperKey = AppendComponent(prefix, rangeType, upper.Value, rangeCollation, rangeOrder);
-
-            // Inclusive upper: admit every composite key whose range component
-            // equals the bound — end (exclusively) at the bound's successor.
-            end = upper.Inclusive
-                ? PrefixSuccessor(upperKey) is { } upperSuccessor ? new IndexKey(upperSuccessor) : null
-                : new IndexKey(upperKey);
-            endInclusive = false;
-        }
-        else if (!nullsFirst)
-        {
-            end = new IndexKey(AppendMarker(prefix, 0xFF));
-        }
-
-        return new IndexKeyRange(start, end, startInclusive, endInclusive);
+        if (seek.Keys.Ranges is { } ranges) { return ranges[position].Physical(); }
+        if (seek.Keys.Point is not { } values) { return IndexKeyRange.All; }
+        var bytes = EncodeKey(new DatabaseKeyWriter(), table, seek.Index.KeyOrders, indexOrdinals,
+            values, null, defaultCollation);
+        return new IndexKeyRange(new IndexKey(bytes), PrefixSuccessor(bytes) is { } end ? new IndexKey(end) : null);
     }
 
-    private static byte[] AppendMarker(byte[] prefix, byte marker)
+    internal static byte[] Component(DatabaseKeyWriter writer, SqlCatalogColumn column, object? value,
+        Collation collation, SqlCatalogIndexKeyOrder order, bool like = false)
     {
-        var combined = new byte[prefix.Length + 1];
-        prefix.CopyTo(combined, 0);
-        combined[^1] = marker;
-        return combined;
-    }
-
-    private static byte[] AppendComponent(byte[] prefix, DatabaseType type, object? value, Collation collation, SqlCatalogIndexKeyOrder order)
-    {
-        var writer = new DatabaseKeyWriter();
-        SqlRowCodec.AppendKeyValue(writer, type, value, collation);
-        byte[] component = writer.ToArray();
-        Transform(component, order);
-
-        var combined = new byte[prefix.Length + component.Length];
-        prefix.CopyTo(combined, 0);
-        component.CopyTo(combined, prefix.Length);
-        return combined;
+        writer.Reset();
+        SqlRowCodec.AppendKeyValue(writer, column.Type.Type, value, collation);
+        // Text components end in the two bytes escape, terminator. Complementing the
+        // unterminated prefix also works for DESC, including an escaped embedded zero.
+        byte[] bytes = like ? writer.WrittenSpan[..^2].ToArray() : writer.ToArray();
+        Transform(bytes, order);
+        return bytes;
     }
 
     /// <summary>
@@ -230,7 +172,7 @@ internal static class SqlIndexKeyEncoding
     /// given prefix, or null when none exists (an all-0xFF prefix): increment
     /// the last non-0xFF byte and truncate behind it.
     /// </summary>
-    private static byte[]? PrefixSuccessor(byte[] prefix)
+    internal static byte[]? PrefixSuccessor(byte[] prefix)
     {
         for (int i = prefix.Length - 1; i >= 0; i--)
         {

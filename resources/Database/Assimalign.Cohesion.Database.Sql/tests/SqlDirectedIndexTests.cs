@@ -142,6 +142,13 @@ public sealed class SqlDirectedIndexTests
         // range as a scan, which must not leave the range encoder unexercised.
         var request = SqlQueryRequest.FromSql("SELECT id FROM t WHERE " + predicate);
         var plan = new SqlPlanner(database.Catalog, null).Plan(request.Statement.SqlExpression).ShouldBeOfType<SqlSelectPlan>();
+        if (predicate.EndsWith(" < -1", StringComparison.Ordinal))
+        {
+            plan.Access.ShouldBeOfType<SqlEmptyPath>();
+            expected.ShouldBeEmpty();
+            session.LastStatementMetrics!.RecordsExamined.ShouldBe(0);
+            return;
+        }
         var seek = plan.Access.ShouldBeOfType<SqlIndexSeekPath>();
         int[] ordinals = seek.Index.ColumnNames.Select(name => Enumerable.Range(0, plan.Table.Columns.Count).Single(i => plan.Table.Columns[i].Name == name)).ToArray();
         var range = SqlIndexKeyEncoding.BuildSeekRange(plan.Table, seek, ordinals, database.Catalog.DefaultCollation);
@@ -170,7 +177,7 @@ public sealed class SqlDirectedIndexTests
         database.Catalog.TryGetTable("dbo", "t", out var table).ShouldBeTrue();
         database.Catalog.TryGetIndex(table.ObjectId, "ix", out var metadata).ShouldBeTrue();
         int[] ordinals = metadata.ColumnNames.Select(name => Enumerable.Range(0, table.Columns.Count).Single(i => table.Columns[i].Name == name)).ToArray();
-        var range = SqlIndexKeyEncoding.BuildSeekRange(table, new SqlIndexSeekPath(metadata, prefix, null, null), ordinals, database.Catalog.DefaultCollation);
+        var range = SqlIndexKeyEncoding.BuildSeekRange(table, new SqlIndexSeekPath(metadata, prefix), ordinals, database.Catalog.DefaultCollation);
         database.IndexManager.TryGetIndex(table.ObjectId, "ix", out var index).ShouldBeTrue();
         await using var reader = await database.CreateSessionAsync(CancellationToken.None);
         await using var transaction = await reader.BeginTransactionAsync(IsolationLevel.Snapshot, CancellationToken.None);

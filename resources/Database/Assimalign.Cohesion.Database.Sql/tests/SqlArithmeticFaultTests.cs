@@ -133,9 +133,16 @@ public sealed class SqlArithmeticFaultTests
         await using var engine = CreateEngine();
         await using var session = await SeedAsync(engine);
 
-        // Act
-        var failure = await Should.ThrowAsync<DatabaseException>(() =>
-            ExecuteAsync(session, $"SELECT COUNT(*) FROM numbers WHERE {predicate}"));
+        // Act. NULL AND a condition can be FALSE or UNKNOWN. WHERE alone admits
+        // neither. Asking for UNKNOWN still has to evaluate the right operand.
+        string statement = $"SELECT COUNT(*) FROM numbers WHERE {predicate}";
+        if (predicate.StartsWith("NULL AND", System.StringComparison.Ordinal))
+        {
+            (await ScalarAsync(session, statement)).ShouldBe(0L);
+            session.LastStatementMetrics!.RecordsExamined.ShouldBe(0);
+            statement = $"SELECT COUNT(*) FROM numbers WHERE ({predicate}) IS UNKNOWN";
+        }
+        var failure = await Should.ThrowAsync<DatabaseException>(() => ExecuteAsync(session, statement));
 
         // Assert
         AssertCode(failure, divisionByZero);

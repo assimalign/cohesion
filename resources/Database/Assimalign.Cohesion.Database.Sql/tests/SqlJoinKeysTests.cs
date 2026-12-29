@@ -43,6 +43,7 @@ public sealed class SqlJoinKeysTests
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: a condition on a joined row reads only the rows that lead to it")]
     [InlineData(orders, "c.name = 'n7'", byCustomer)]
     [InlineData(orders, "c.name = @name", byCustomer)]
+    [InlineData(orders, "c.name LIKE 'n7'", byCustomer)]
     [InlineData(orders, "c.name = 'n7' AND o.note IS NOT NULL", byCustomer)]
     [InlineData(orders, "c.name = 'n7' AND o.total + 1 > 5 AND c.city || 'x' = 'c7x'", byCustomer)]
     [InlineData(orders, "c.name BETWEEN 'n7' AND 'n7' AND c.id IS NOT NULL", byCustomer)]
@@ -76,7 +77,7 @@ public sealed class SqlJoinKeysTests
         await using var session = await ShopAsync(database);
         var parameters = new Dictionary<string, object?> { ["name"] = "n7" };
         string sql = $"SELECT * FROM {from} WHERE {where}";
-        string written = $"SELECT * FROM {from} WHERE ({where}) IS TRUE";
+        string written = $"SELECT * FROM {from} WHERE COALESCE(({where}), FALSE)";
         (await StartAsync(session, written, parameters)).ShouldStartWith("TableScan");
         var expected = await RowsAsync(session, written, parameters);
 
@@ -119,7 +120,12 @@ public sealed class SqlJoinKeysTests
 
         // Assert
         rows.Count.ShouldBe(count);
-        (await StartAsync(session, sql)).ShouldBe("TableScan ~");
+        if (where == "c.name = NULL")
+        {
+            session.LastStatementMetrics!.RecordsExamined.ShouldBe(0);
+            (await StartAsync(session, sql)).ShouldBe("EmptyResult ~");
+        }
+        else { (await StartAsync(session, sql)).ShouldBe("TableScan ~"); }
     }
 
     /// <summary>
@@ -136,7 +142,6 @@ public sealed class SqlJoinKeysTests
     [InlineData("DROP INDEX customer_name ON customers", orders, "c.name = 'n7'")]
     [InlineData("DELETE FROM orders WHERE id > 16", orders, "c.name = 'n7'")]
     [InlineData("SELECT 1", orders, "c.id > 0")]
-    [InlineData("SELECT 1", orders, "c.name LIKE 'n7'")]
     [InlineData("SELECT 1", "orders o LEFT JOIN (SELECT id, name FROM customers) c ON c.id = o.customer", "c.name = 'n7'")]
     [InlineData("SELECT 1", "orders o LEFT JOIN customers c ON c.id = o.customer + 0", "c.name = 'n7'")]
     [InlineData("SELECT 1", "orders o LEFT JOIN customers c ON c.id = o.customer OR c.id = 1", "c.name = 'n7'")]
@@ -155,7 +160,7 @@ public sealed class SqlJoinKeysTests
         var rows = await RowsAsync(session, $"SELECT * FROM {from} WHERE {where}");
 
         // Assert
-        rows.ShouldBe(await RowsAsync(session, $"SELECT * FROM {from} WHERE ({where}) IS TRUE"));
+        rows.ShouldBe(await RowsAsync(session, $"SELECT * FROM {from} WHERE COALESCE(({where}), FALSE)"));
         rows.ShouldNotBeEmpty();
         (await StartAsync(session, $"SELECT * FROM {from} WHERE {where}")).ShouldBe("TableScan ~");
     }
@@ -186,7 +191,7 @@ public sealed class SqlJoinKeysTests
         var rows = await RowsAsync(session, $"SELECT * FROM {from} WHERE {where}");
 
         // Assert
-        rows.ShouldBe(await RowsAsync(session, $"SELECT * FROM {from} WHERE ({where}) IS TRUE"));
+        rows.ShouldBe(await RowsAsync(session, $"SELECT * FROM {from} WHERE COALESCE(({where}), FALSE)"));
         (await StartAsync(session, $"SELECT * FROM {from} WHERE {where}")).ShouldBe(start);
     }
 
@@ -227,7 +232,7 @@ public sealed class SqlJoinKeysTests
         var rows = await RowsAsync(session, $"SELECT * FROM {from} WHERE {where}");
 
         // Assert
-        rows.ShouldBe(await RowsAsync(session, $"SELECT * FROM {from} WHERE ({where}) IS TRUE"));
+        rows.ShouldBe(await RowsAsync(session, $"SELECT * FROM {from} WHERE COALESCE(({where}), FALSE)"));
         rows.ShouldNotBeEmpty();
         (await StartAsync(session, $"SELECT * FROM {from} WHERE {where}")).ShouldBe(start);
     }

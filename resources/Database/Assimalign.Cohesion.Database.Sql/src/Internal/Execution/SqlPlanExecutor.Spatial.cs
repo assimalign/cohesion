@@ -66,7 +66,7 @@ internal sealed partial class SqlPlanExecutor
 
         var candidate = SpatialAccess(table, where!, access, statement, token, offset, columns ?? table.Columns);
         if (candidate is not SqlSpatialPath spatial || access is not SqlIndexSeekPath seek ||
-            seek.EqualityValues.Count == 0 && seek.Lower is null && seek.Upper is null)
+            seek.Keys.IsAll)
         { return candidate; }
 
         var estimate = seek.Cost!.Estimate!.Value;
@@ -206,7 +206,8 @@ internal sealed partial class SqlPlanExecutor
         return selected;
 
         // Keep an existing non-spatial access path and its original evaluation order.
-        SqlScanPath? Exact(string reason) => access is SqlScanPath and not SqlOuterSeekPath ? new() { SpatialReason = reason } : null;
+        SqlScanPath? Exact(string reason) => access is SqlScanPath and not (SqlOuterSeekPath or SqlKeyedRowsPath)
+            ? new() { SpatialReason = reason } : null;
 
         static object? Argument(SqlBoundCall call, int index, SqlExpressionEvaluator evaluator)
         {

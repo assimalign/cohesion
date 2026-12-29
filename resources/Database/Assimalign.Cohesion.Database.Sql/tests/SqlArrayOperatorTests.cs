@@ -115,7 +115,7 @@ public sealed class SqlArrayOperatorTests
         error.Message.ShouldContain("[]");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - An array parameter remains a residual over an indexed column")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - An array parameter supplies fresh keys and remains a residual")]
     public async Task ExecuteAsync_QuantifiedArray_ShouldUseEachParameterAtExecution()
     {
         await using var engine = SqlDatabaseEngine.Create("array-residual", new());
@@ -134,7 +134,13 @@ public sealed class SqlArrayOperatorTests
             var values = new List<int>();
             await foreach (var row in result.GetRowsAsync()) { values.Add(row.GetInt32(0)); }
             values.ShouldBe(expected);
-            session.LastStatementMetrics!.AccessPath.ShouldNotStartWith("seek:", Case.Sensitive);
+            session.LastStatementMetrics!.RecordsExamined.ShouldBe(expected.LongLength);
+            session.LastStatementMetrics.AccessPath.ShouldBe(expected.Length switch
+            {
+                0 => "empty",
+                1 => "seek:PrimaryKey_numbers_n_0",
+                _ => "ordered:PrimaryKey_numbers_n_0:forward",
+            });
         }
     }
 

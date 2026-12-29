@@ -41,6 +41,12 @@ internal enum SqlStatementUsage : byte
 [DebuggerTypeProxy(typeof(SqlStatementBinding.DebugView))]
 internal readonly struct SqlStatementBinding : IDisposable
 {
+    // An ordinary and a cached bind use the same grant. Nested binders inherit
+    // it until another statement enters, including a reentrant statement.
+    [ThreadStatic] private static long? _budget;
+    private readonly long? _previousBudget;
+    internal static long StatementMemoryBudget => _budget ?? 64L << 20;
+
     [ThreadStatic] private static SqlStatementUsage _usage;
     [ThreadStatic] private static SqlFunctionEnvironment? _environment;
     // Only INSERT SELECT and reusable bodies need table identities. A nested
@@ -52,8 +58,10 @@ internal readonly struct SqlStatementBinding : IDisposable
     private readonly SqlStatementUsage _previous;
     private readonly SqlFunctionEnvironment? _previousEnvironment;
 
-    internal SqlStatementBinding(SqlFunctionEnvironment? functions, bool collectTables = false)
+    internal SqlStatementBinding(SqlFunctionEnvironment? functions, bool collectTables = false, long? budget = null)
     {
+        _previousBudget = _budget;
+        _budget = budget ?? _budget;
         _previousTables = _tables;
         _previousCollectTables = _collectTables;
         _tables = null;
@@ -100,6 +108,7 @@ internal readonly struct SqlStatementBinding : IDisposable
 
     public void Dispose()
     {
+        _budget = _previousBudget;
         _tables = _previousTables;
         _collectTables = _previousCollectTables;
         _usage = _previous;

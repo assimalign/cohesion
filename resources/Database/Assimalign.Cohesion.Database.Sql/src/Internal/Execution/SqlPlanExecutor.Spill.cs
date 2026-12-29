@@ -140,7 +140,7 @@ internal sealed partial class SqlPlanExecutor
                     SqlSystemViewPlan view => ExecuteSystemView(view, statement, cancellationToken, plan, spillOwner, hashInput),
                     SqlConstantPlan constant => ExecuteRootConstant(constant, plan, cancellationToken, spillOwner),
                     SqlGroupPlan group => await ExecuteGroupAsync(group, statement, cancellationToken, (SqlGroupPlan)plan, spillOwner).ConfigureAwait(false),
-                    SqlSubqueryPlan subquery => await ExecuteRootSubqueriesAsync(subquery.Input, subquery.Queries, statement, cancellationToken, spillOwner, location).ConfigureAwait(false),
+                    SqlSubqueryPlan subquery => await ExecuteRootSubqueriesAsync(subquery.Input, subquery.Queries, subquery.Deferred, statement, cancellationToken, spillOwner, location).ConfigureAwait(false),
                     SqlJoinPlan join => await (CanPipelineJoinOutput((SqlJoinPlan)plan)
                         ? ExecutePipelinedJoinAsync(join, statement, cancellationToken, spillOwner: spillOwner, hashInput: hashInput).AsTask()
                         : ExecuteJoinAsync(join, statement, cancellationToken, spillOwner, hashInput)).ConfigureAwait(false),
@@ -212,7 +212,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private async Task<DatabaseResult> ExecuteRootSubqueriesAsync(SqlPlan input, IReadOnlyList<SqlSubqueryBinding> queries,
-        SqlStatementContext statement, CancellationToken token, SqlDatabaseSession owner, Location? location)
+        SqlDeferredAccess? access, SqlStatementContext statement, CancellationToken token, SqlDatabaseSession owner, Location? location)
     {
         // Each child owns its internal result while its scalar or set slot is built.
         var parent = _subqueryValues;
@@ -221,6 +221,7 @@ internal sealed partial class SqlPlanExecutor
         try
         {
             await FillSubqueryFrameAsync(frame, queries, statement, true, token).ConfigureAwait(false);
+            input = ChooseDeferred(input, access, frame, statement, token);
             return await (frame.HasRowCounts ? ExecuteCountedAsync(input, statement, token, owner, location)
                 : ExecuteRootAsync(input, statement, token, owner, location)).ConfigureAwait(false);
         }

@@ -96,29 +96,8 @@ internal sealed partial class SqlPlanner
         {
             var binding = plan.Bindings[i];
             if (binding.Source.Table is not { } table || restrictions[i].Count == 0) { continue; }
-            // These are original local comparisons, never a transitive equality supplied
-            // by another input. Coercion remains the existing seek builder's contract.
-            var bounds = new Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>>();
-            foreach (var term in restrictions[i])
-            {
-                if (!SqlPredicateImplication.Comparison(term, out var column, out var op, out var value, out var collation)) { continue; }
-                int local = column.Ordinal - binding.Offset;
-                var metadata = table.Columns[local];
-                if ((metadata.Type.ElementType ?? metadata.Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json &&
-                    collation.Resolve(null) != (metadata.Collation ?? _catalog.DefaultCollation)) { continue; }
-                if (op != SqlBinaryOperator.Equal && !IsRangeSargable(metadata.Type.Type)) { continue; }
-                try
-                {
-                    var stored = SqlPlanExecutor.CoerceComparand(value, metadata);
-                    if (stored is null || SqlExpressionEvaluator.Compare(value, stored) != 0) { continue; }
-                    // Integer/decimal zero can become floating zero during conversion too.
-                    if (stored is double number && number == 0d || stored is float single && single == 0f) { continue; }
-                    if (!bounds.TryGetValue(local, out var values)) { bounds.Add(local, values = []); }
-                    values.Add((op, stored));
-                }
-                catch (DatabaseException) { /* Retain failures in the original residual. */ }
-            }
-            var access = SelectAccessPath(table, bounds, restrictions: restrictions[i], offset: binding.Offset);
+            var condition = Conjunction([.. restrictions[i]]);
+            var access = SelectAccessPath(table, condition, binding.Offset, restrictions[i]);
             if (access is SqlPartialIndexSeekPath) { inputs[i] = inputs[i] with { Access = access }; }
         }
         // The lateral loop can scan stored leaves through a proven partial index.

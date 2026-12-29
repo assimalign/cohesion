@@ -92,7 +92,7 @@ public sealed class SqlOrderedIndexScalarTests
             var expected = await Rows(session, "SELECT b FROM plain" + tail);
             var actual = await Rows(session, "SELECT b FROM t" + tail);
             actual.ShouldBe(expected);
-            session.LastStatementMetrics!.AccessPath.ShouldBe("ordered:ix:" + (reverse ? "backward" : "forward"));
+            session.LastStatementMetrics!.AccessPath.ShouldBe(predicate == "b>2 AND b<0" ? "empty" : "ordered:ix:" + (reverse ? "backward" : "forward"));
             session.LastStatementMetrics.PeakOrderedRows.ShouldBe(0);
         }
     }

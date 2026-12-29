@@ -229,13 +229,18 @@ public sealed class SqlJoinIndexSemanticsTests
         if (key == "1.000")
         {
             seek.ShouldBe([(10,100),(10,101),(11,100),(11,101)]);
-            plan.Inputs[1].Access.ShouldBeOfType<SqlIndexSeekPath>().EqualityValues.ShouldBe(new object?[] { 1 });
-            plan.Inputs[2].Access.ShouldBeOfType<SqlIndexSeekPath>().EqualityValues.ShouldBe(new object?[] { 1L });
+            plan.Inputs[1].Access.ShouldBeOfType<SqlIndexSeekPath>().Keys.Point.ShouldBe(new object?[] { 1 });
+            plan.Inputs[2].Access.ShouldBeOfType<SqlIndexSeekPath>().Keys.Point.ShouldBe(new object?[] { 1L });
         }
         else
         {
             seek.ShouldBeEmpty();
-            plan.Inputs[1].Access.ShouldBeOfType<SqlScanPath>();
+            if (key is null)
+            {
+                session.LastStatementMetrics!.RecordsExamined.ShouldBe(0);
+                foreach (var input in plan.Inputs) { input.Access.ShouldBeOfType<SqlEmptyPath>(); }
+            }
+            else { plan.Inputs[1].Access.ShouldBeOfType<SqlScanPath>(); }
         }
 
         async Task<(int, int)[]> PairsAsync()

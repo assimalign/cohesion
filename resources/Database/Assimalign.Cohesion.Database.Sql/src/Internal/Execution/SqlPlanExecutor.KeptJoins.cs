@@ -63,7 +63,7 @@ internal sealed partial class SqlPlanExecutor
     {
         var table = plan.Bindings[binding].Source.Table!;
         if (statement.Metrics.Spill!.Kept!.Begin(path, table) is not { } scan) { return null; }
-        scan.Open(Scan(table, statement, token));
+        scan.Open(KeyedSource(scan, statement, token));
         ReadToKey(scan, ExecutionEvaluator(null, token), null, token);
         return scan.Rows;
     }
@@ -84,11 +84,15 @@ internal sealed partial class SqlPlanExecutor
         if (keys is null || keys.Computed) { return kept.AddJoin(step, new SqlKeptJoin(null, null, null, inner)); }
         // A step that seeks an index reads no more than it needs.
         var build = step.Hash is not null && IsWholeTable(inner) ? Path(inner, keys.InnerOrdinals, plan.Bindings[inner].Offset) : null;
-        var driver = level == 0 && step.Kind == SqlJoinType.Inner && IsWholeTable(plan.FirstBinding) && IsOuterKey(plan.Inputs[inner].Access)
+        // Do not enumerate the outer-key range to find partners of a constant
+        // seek that already probes them by index (possibly by a unique key).
+        var driver = level == 0 && step.Kind == SqlJoinType.Inner && IsWholeTable(plan.FirstBinding) &&
+            (step.Access is null || IsWholeScan(plan.Inputs[plan.FirstBinding].Access)) && IsOuterKey(plan.Inputs[inner].Access)
             ? Path(plan.FirstBinding, keys.OuterOrdinals, 0) : null;
         return kept.AddJoin(step, new SqlKeptJoin(keys, build, driver, inner));
 
-        bool IsWholeTable(int binding) => plan.Bindings[binding].Source.Table is not null && IsWholeScan(plan.Inputs[binding].Access);
+        bool IsWholeTable(int binding) => plan.Bindings[binding].Source.Table is not null &&
+            (IsWholeScan(plan.Inputs[binding].Access) || plan.Inputs[binding].Access is SqlIndexSeekPath { IsUniqueEquality: false });
 
         SqlKeyedRowsPath Path(int binding, int[] ordinals, int offset)
         {
@@ -98,7 +102,8 @@ internal sealed partial class SqlPlanExecutor
                 var column = new SqlBoundColumn(ordinals[i] + offset);
                 columns[i] = new SqlRowKey(column, column, keys.Collations[i], false);
             }
-            return new SqlKeyedRowsPath(columns, plan.Inputs[binding].Filter is { } filter ? [filter] : [], true, plan.Bindings[binding].Offset);
+            return new SqlKeyedRowsPath(columns, plan.Inputs[binding].Filter is { } filter ? [filter] : [], true, plan.Bindings[binding].Offset)
+                .WithSource(plan.Inputs[binding].Access);
         }
     }
 

@@ -101,12 +101,12 @@ internal sealed partial class SqlPlanExecutor
             {
                 SqlIndexSeekPath { Cost.Estimate: { } observed } => observed,
                 SqlScanPath { Cost.Estimate: { } observed } => observed,
-                SqlIndexSeekPath seek when seek.Index.IsUnique && seek.EqualityValues.Count == seek.Index.ColumnNames.Count => null,
+                SqlEmptyPath => new(0, true, 0, 0),
+                SqlIndexSeekPath seek when seek.IsUniqueEquality => null,
                 _ => probe(plan.Bindings[binding].Source.Table!, inputs[binding].Access as SqlIndexSeekPath),
             };
             // An unprobed unique equality has an upper bound of one, not an exact observation.
-            baseRows[i] = inputs[binding].Access is SqlIndexSeekPath unique && unique.Index.IsUnique &&
-                unique.EqualityValues.Count == unique.Index.ColumnNames.Count ? 1 : Estimate(estimates[binding]);
+            baseRows[i] = AccessRows(inputs[binding].Access, estimates[binding]);
             HashSet<SqlBoundExpression>? known = null;
             var local = DistinctConjuncts(inputs[binding].Filter, ref known);
             foreach (var term in terms)
@@ -405,7 +405,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private static bool Unique(SqlAccessPath access) => access is SqlIndexSeekPath seek &&
-        seek.Index.IsUnique && seek.EqualityValues.Count == seek.Index.ColumnNames.Count;
+        seek.IsUniqueEquality;
 
     private static double FlatRetainedBytes(SqlJoinPlan plan, bool bound)
     {
@@ -414,7 +414,7 @@ internal sealed partial class SqlPlanExecutor
         {
             var step = plan.Steps[i];
             int binding = bound && i == 0 && plan.FirstBinding == 1 ? 0 : step.Binding;
-            double rows = Unique(plan.Inputs[binding].Access) ? 1 : Estimate(plan.InputEstimates?[binding]);
+            double rows = AccessRows(plan.Inputs[binding].Access, plan.InputEstimates?[binding]);
             int width = 24 + 40 * plan.Bindings[binding].Source.Columns.Count;
             retained += step.Hash is not null ? JoinBuildBytes(rows, width) : step.Access is null ? JoinBufferBytes(rows, width) : 0;
         }

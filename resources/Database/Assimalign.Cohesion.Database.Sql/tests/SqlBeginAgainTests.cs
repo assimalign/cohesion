@@ -101,6 +101,24 @@ public sealed class SqlBeginAgainTests
         (await test.ValuesAsync("SELECT v FROM t WHERE v >= -100 ORDER BY v")).ShouldBe(values.Order().ToArray());
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - A restarted write reads the new independent keys")]
+    public async Task ExecuteAsync_ReplacedKeySet_ShouldOpenTheNewPoint()
+    {
+        // Arrange. The first write changes its own source of keys while the target is locked.
+        await using var test = await StartAsync();
+        test.Change("UPDATE t SET v = 3 WHERE id = 2");
+
+        // Act
+        var returned = await test.ValuesAsync(
+            "UPDATE t SET v = grow(v) WHERE id IN (SELECT v FROM t WHERE id = 2) RETURNING id", test.Session);
+
+        // Assert
+        returned.ShouldBe([3]);
+        test.Calls.ShouldBe(2);
+        test.Session.LastStatementMetrics!.AccessPath.ShouldBe("seek:PrimaryKey_t_id_0");
+        (await test.ValuesAsync("SELECT v FROM t ORDER BY id")).ShouldBe([0, 1, 3, 4, 4]);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Begin again: Should lock the rows of SELECT as they are now")]
     [InlineData("FOR UPDATE", false)]
     [InlineData("FOR UPDATE", true)]

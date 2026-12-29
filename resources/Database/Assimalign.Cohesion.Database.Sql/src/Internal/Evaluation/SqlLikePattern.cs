@@ -18,6 +18,10 @@ internal sealed class SqlLikePattern
     private readonly Collation? _normalizedFor;
     private readonly string?[]? _normalizedTokens;
 
+    internal string? Prefix => _tokens.Length == 0 ? null : (_normalizedTokens ?? _tokens)[0];
+    internal bool IsLiteral => _tokens is [ { Length: > 0 } ];
+    internal bool IsPrefix => _tokens is [ { Length: > 0 }, null ];
+
     private SqlLikePattern(string?[] tokens, Collation? normalizedFor = null, string?[]? normalizedTokens = null)
     {
         _tokens = tokens;

@@ -471,7 +471,7 @@ public sealed class SqlJoinExecutionTests
 
         // Assert
         plan.FirstBinding.ShouldBe(1);
-        plan.Inputs[1].Access.ShouldBeOfType<SqlIndexSeekPath>().EqualityValues.ShouldBe(new object?[] { 1 });
+        plan.Inputs[1].Access.ShouldBeOfType<SqlIndexSeekPath>().Keys.Point.ShouldBe(new object?[] { 1 });
         rows.Select(row => string.Join("|", row)).ShouldBe(["1|10", "1|11"]);
         MetricsOf(session).RecordsExamined.ShouldBe(3);
         described.ShouldContain(row => Equals(row[1], 0) && Equals(row[2], "IndexSeek") &&
@@ -505,7 +505,7 @@ public sealed class SqlJoinExecutionTests
         // Assert
         Plan(where).Inputs[1].Filter.ShouldBeNull();
         Plan(on).Inputs[1].Filter.ShouldNotBeNull();
-        Plan(on).Inputs[0].Access.ShouldBeOfType<SqlIndexSeekPath>().Lower.ShouldNotBeNull();
+        Plan(on).Inputs[0].Access.ShouldBeOfType<SqlIndexSeekPath>().Keys.Ranges!.Single().Start.Values.ShouldNotBeNull();
         whereRows.Select(row => string.Join("|", row)).ShouldBe(["1|keep", "3|"]);
         onRows.Select(row => string.Join("|", row)).ShouldBe(["2|", "3|"]);
         laterInner.ShouldHaveSingleItem().ShouldBe(new object?[] { 3 });

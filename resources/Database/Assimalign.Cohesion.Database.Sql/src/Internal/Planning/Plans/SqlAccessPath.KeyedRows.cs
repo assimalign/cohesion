@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// </remarks>
 [DebuggerDisplay("SqlKeyedRowsPath")]
 [DebuggerTypeProxy(typeof(SqlKeyedRowsPath.DebugView))]
-internal sealed record SqlKeyedRowsPath : SqlScanPath
+internal record SqlKeyedRowsPath : SqlScanPath
 {
     internal SqlKeyedRowsPath(SqlRowKey[] keys, SqlBoundExpression[] filters, bool isWholeCondition, int offset)
     {
@@ -34,6 +34,15 @@ internal sealed record SqlKeyedRowsPath : SqlScanPath
     // Where the columns of the table begin in the rows that the keys and filters read.
     internal int Offset { get; }
 
+    // Keep the ordinary scan path at its original size. Only an indexed source
+    // needs the additional reference, including when it supplies a hash build.
+    internal SqlKeyedRowsPath WithSource(SqlAccessPath source) => source switch
+    {
+        SqlIndexSeekPath seek => new SqlKeyedIndexPath(this, seek),
+        SqlScanPath scan when this is SqlKeyedIndexPath => new SqlKeyedRowsPath(Keys, Filters, IsWholeCondition, Offset) { Cost = scan.Cost },
+        _ => this,
+    };
+
     private sealed class DebugView
     {
         private readonly SqlKeyedRowsPath _target;
@@ -48,4 +57,18 @@ internal sealed record SqlKeyedRowsPath : SqlScanPath
         public bool IsWholeCondition => _target.IsWholeCondition;
         public int Offset => _target.Offset;
     }
+}
+
+/// <summary>
+/// The first run and the shared read both visit the constant ranges.
+/// </summary>
+internal sealed record SqlKeyedIndexPath : SqlKeyedRowsPath
+{
+    internal SqlKeyedIndexPath(SqlKeyedRowsPath path, SqlIndexSeekPath seek) : base(path)
+    {
+        Seek = seek;
+        Cost = seek.Cost;
+    }
+
+    internal SqlIndexSeekPath Seek { get; }
 }

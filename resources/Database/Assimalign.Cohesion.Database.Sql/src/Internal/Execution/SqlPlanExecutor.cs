@@ -198,9 +198,9 @@ internal sealed partial class SqlPlanExecutor
                 case SqlDefinitionPlan definition:
                     return await ExecuteDefinitionAsync(definition, statement, cancellationToken).ConfigureAwait(false);
                 case SqlSubqueryPlan subquery:
-                    return await ExecuteSubqueriesAsync(subquery.Input, subquery.Queries, statement, cancellationToken).ConfigureAwait(false);
+                    return await ExecuteSubqueriesAsync(subquery.Input, subquery.Queries, subquery.Deferred, statement, cancellationToken).ConfigureAwait(false);
                 case SqlCorrelatedSubqueryPlan correlated:
-                    return await ExecuteSubqueriesAsync(correlated.Input, correlated.Queries, statement, cancellationToken).ConfigureAwait(false);
+                    return await ExecuteSubqueriesAsync(correlated.Input, correlated.Queries, correlated.Deferred, statement, cancellationToken).ConfigureAwait(false);
                 case SqlInsertSelectPlan insertSelect:
                     _definitions.EnsurePredicatesResolved(insertSelect.Table, cancellationToken);
                     return await ExecuteInsertSelectAsync(insertSelect, statement, cancellationToken).ConfigureAwait(false);
@@ -2376,6 +2376,11 @@ internal sealed partial class SqlPlanExecutor
         SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
+        if (access is SqlEmptyPath)
+        {
+            statement.Metrics.AccessPath = "empty";
+            return [];
+        }
         if (access is SqlOuterSeekPath outer)
         {
             if (ResolveOuterSeek(table, outer, frame, cancellationToken) is not { } resolved)
@@ -2434,47 +2439,42 @@ internal sealed partial class SqlPlanExecutor
         TransactionSnapshot? snapshotOverride = null, int[]? indexOrdinals = null)
     {
         indexOrdinals ??= _definitions.Get(table, cancellationToken).GetKey(seek.Index.ColumnNames).Ordinals;
-        var snapshot = snapshotOverride ?? statement.Snapshot;
+        snapshotOverride ??= statement.Snapshot;
         var defaults = _definitions.Get(table, cancellationToken).MissingValues;
-        if (seek.IsUniqueEquality)
+        for (int i = 0; i < seek.Keys.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!index.TryFindVisible(snapshot, EncodeUniqueKey(table, seek, indexOrdinals), out ulong entry, out bool hasOthers)) { yield break; }
-            if (!hasOthers && TryReadSeekRow(table, entry, snapshot, statement, defaults, out var found))
+            int position = seek is SqlOrderedIndexPath { Reverse: true } ? seek.Keys.Count - 1 - i : i;
+            if (seek.Keys.UniquePoint(seek.Index, position))
             {
-                yield return found;
-                yield break;
-            }
-            // An old snapshot sees several rows of the key, or the row does not agree with its entry.
-            // The cursor reads every entry of the key.
-        }
-        var range = BuildSeekRange(table, seek, indexOrdinals);
-
-        // Each cursor batch copies entries under the tree's read latch and releases it
-        // before a move returns. No latch is held across residual/subquery evaluation or
-        // a DML row-lock wait. DML drains this cursor before taking sorted row locks,
-        // then sorted unique-key locks, then the apply gate and storage/index latches.
-        // The finally below also disposes on predicate failure and cancellation.
-        var cursor = index.OpenCursor(snapshot, range, reverse: seek is SqlOrderedIndexPath { Reverse: true }, cancellationToken: cancellationToken);
-
-        try
-        {
-            while (cursor.MoveNextAsync(cancellationToken).GetAwaiter().GetResult())
-            {
-                if (TryReadSeekRow(table, cursor.CurrentEntryReference, snapshot, statement, defaults, out var row))
+                var key = seek.Keys.Ranges is { } points ? points[position].Start.Bytes! : EncodeUniqueKey(table, seek, indexOrdinals);
+                if (!index.TryFindVisible(snapshotOverride, key, out ulong entry, out bool hasOthers)) { continue; }
+                if (!hasOthers && TryReadSeekRow(table, entry, snapshotOverride, statement, defaults, out var found))
                 {
-                    yield return row;
+                    yield return found;
+                    continue;
+                }
+                // An older snapshot can see several entries. The cursor also handles a row
+                // that no longer agrees with the entry.
+            }
+            var range = BuildSeekRange(table, seek, indexOrdinals, position);
+            var cursor = index.OpenCursor(snapshotOverride, range, seek is SqlOrderedIndexPath { Reverse: true },
+                cancellationToken: cancellationToken);
+            try
+            {
+                // No tree latch spans residual evaluation or a row lock wait.
+                while (cursor.MoveNextAsync(cancellationToken).GetAwaiter().GetResult())
+                {
+                    if (TryReadSeekRow(table, cursor.CurrentEntryReference, snapshotOverride, statement, defaults, out var row))
+                    { yield return row; }
                 }
             }
-        }
-        finally
-        {
-            cursor.DisposeAsync().GetAwaiter().GetResult();
+            finally { cursor.DisposeAsync().GetAwaiter().GetResult(); }
         }
     }
 
     private byte[] EncodeUniqueKey(SqlCatalogTable table, SqlIndexSeekPath seek, int[] indexOrdinals)
-        => SqlIndexKeyEncoding.EncodeKey(new DatabaseKeyWriter(), table, seek.Index.KeyOrders, indexOrdinals, seek.EqualityValues, null,
+        => SqlIndexKeyEncoding.EncodeKey(new DatabaseKeyWriter(), table, seek.Index.KeyOrders, indexOrdinals, seek.Keys.Point!, null,
             _catalog.DefaultCollation);
 
     // Only a row reclaimed beneath the entry is skipped; a page that fails its checksum or cannot
@@ -2496,16 +2496,8 @@ internal sealed partial class SqlPlanExecutor
         return true;
     }
 
-    /// <summary>
-    /// Encodes the seek's key range: the equality prefix (encoded exactly like
-    /// the maintenance path encodes keys, temporal identity included), extended
-    /// by the optional range bounds on the next key column. Prefix semantics
-    /// ride the codec's order-preservation: every composite key starting with
-    /// prefix P sorts in [P, successor(P)), where successor increments the last
-    /// non-0xFF byte.
-    /// </summary>
-    private IndexKeyRange BuildSeekRange(SqlCatalogTable table, SqlIndexSeekPath seek, int[] indexOrdinals)
-        => SqlIndexKeyEncoding.BuildSeekRange(table, seek, indexOrdinals, _catalog.DefaultCollation);
+    private IndexKeyRange BuildSeekRange(SqlCatalogTable table, SqlIndexSeekPath seek, int[] indexOrdinals, int position = 0)
+        => SqlIndexKeyEncoding.BuildSeekRange(table, seek, indexOrdinals, _catalog.DefaultCollation, position);
 
     /// <summary>
     /// Scans the table's visible row versions through the statement's snapshot:

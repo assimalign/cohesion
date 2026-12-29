@@ -137,6 +137,18 @@ internal sealed partial class SqlPlanner
                 + (metrics is null ? "" : "; hash_status=" + (isUnused ? "not_used" : spilled ? "spilled" : "fitting"));
         }
 
+        void QueryInput(SqlPlan input, SqlDeferredAccess? access, int parent)
+        {
+            if (access is not null)
+            {
+                if (access.Chosen is { } chosen) { Visit(chosen, parent); return; }
+                int child = nodes.Count;
+                Add("DeferredAccess", parent, detail: access.Term + "; chosen=when_lists_are_read");
+                parent = child;
+            }
+            Visit(input, parent);
+        }
+
         void Visit(SqlPlan current, int? parent, SqlSubqueryBinding? subqueryBinding = null)
         {
             System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
@@ -411,11 +423,11 @@ internal sealed partial class SqlPlanner
                     break;
                 case SqlCorrelatedSubqueryPlan correlated:
                     foreach (var child in correlated.Queries) { Visit(child.Query, id, child); }
-                    Visit(correlated.Input, id);
+                    QueryInput(correlated.Input, correlated.Deferred, id);
                     break;
                 case SqlSubqueryPlan subqueries:
                     foreach (var child in subqueries.Queries) { Visit(child.Query, id, child); }
-                    Visit(subqueries.Input, id);
+                    QueryInput(subqueries.Input, subqueries.Deferred, id);
                     break;
                 case SqlWithPlan with:
                     foreach (var relation in with.Relations)
@@ -516,8 +528,10 @@ internal sealed partial class SqlPlanner
                 SqlScanPath scanPath => scanPath.Cost?.Estimate,
                 _ => null,
             });
-            string? probe = estimate is { } count ?
-                $"estimate_kind={(count.IsComplete ? "exact_probe" : "lower_bound")}; probe_entries={count.EntriesExamined}; probe_pages={count.PagesVisited}" : null;
+            // A single covered interval shows its SQL bound and any spatial
+            // decision. The count still supplies the estimated rows column.
+            string? probe = estimate is { } count && (leaf is not { Seek.Keys.Count: 1 } || comparison is not null) ?
+                $"estimate_kind={(count.IsComplete ? "exact_probe" : access is SqlIndexSeekPath { Keys.Count: > 16 } ? "sampled" : access is SqlIndexSeekPath ? "range" : "lower_bound")}; probe_entries={count.EntriesExamined}; probe_pages={count.PagesVisited}" : null;
             if (access is SqlSpatialPath spatial)
             {
                 string detail = $"SPATIAL ({spatial.Index.ColumnNames[0]}) {spatial.Predicate}; ranges={spatial.Ranges.Length}; recheck=WHERE";
@@ -560,18 +574,16 @@ internal sealed partial class SqlPlanner
             }
             if (access is SqlKeyedRowsPath keyed)
             {
-                Add("KeyedTableScan", parent, Target(table), detail: KeyedRowsDetail(keyed, table, metrics?.Spill?.Kept?.Find(keyed), metrics is not null) +
+                var index = (keyed as SqlKeyedIndexPath)?.Seek.Index;
+                Add(index is null ? "KeyedTableScan" : "KeyedIndexSeek", parent, Target(table), index?.Name,
+                    detail: KeyedRowsDetail(keyed, table, metrics?.Spill?.Kept?.Find(keyed), metrics is not null) +
                     (probe is null ? "" : "; " + probe), actual: actual);
                 return;
             }
+            if (access is SqlEmptyPath)
+            { Add("EmptyResult", parent, Target(table), detail: "WHERE is never TRUE", estimated: 0, actual: actual); return; }
             if (access is SqlScanPath) { Add("TableScan", parent, Target(table), detail: probe, estimated: estimate?.Count, actual: actual); return; }
             if (access is not SqlIndexSeekPath seek) { throw new UnreachableException(); }
-            var bounds = new List<string>();
-            for (int i = 0; i < seek.EqualityValues.Count; i++)
-            { bounds.Add(seek.EqualityValues[i] is null ? $"{seek.Index.ColumnNames[i]} IS NULL" : $"{seek.Index.ColumnNames[i]} = {Value(seek.EqualityValues[i])}"); }
-            int next = seek.EqualityValues.Count;
-            if (seek.Lower is { } lower) { bounds.Add($"{seek.Index.ColumnNames[next]} {(lower.Inclusive ? ">=" : ">")} {Value(lower.Value)}"); }
-            if (seek.Upper is { } upper) { bounds.Add($"{seek.Index.ColumnNames[next]} {(upper.Inclusive ? "<=" : "<")} {Value(upper.Value)}"); }
             string? proof = seek switch { SqlPartialIndexSeekPath partial => partial.Proof, SqlOrderedIndexPath ordered => ordered.Proof, _ => null };
             string name = seek is SqlOrderedIndexPath ? "OrderedIndexScan" : "IndexSeek";
             if (leaf is not null)
@@ -579,10 +591,10 @@ internal sealed partial class SqlPlanner
                 name = leaf.FetchHeap || metrics?.BaseRowsFetched > 0 ? "IndexScanWithHeapFetch" : "IndexOnlyScan";
             }
             Add(name, parent, Target(table), seek.Index.Name,
-                string.Join(" AND ", bounds) + (seek is SqlOrderedIndexPath order ? "; direction=" + (order.Reverse ? "backward" : "forward") + "; sort_removed=true" : "") +
+                DescribeKeys(seek) + (seek is SqlOrderedIndexPath order ? "; direction=" + (order.Reverse ? "backward" : "forward") + "; sort_removed=true" : "") +
                 (proof is not null ? "; partial_predicate=" + seek.Index.Predicate + "; implied_by=" + proof : "") + (probe is null ? string.Empty : "; " + probe) +
                 (leaf is not null && metrics is not null ? $"; index_entries_read={metrics.IndexEntriesRead}; base_rows_fetched={metrics.BaseRowsFetched}" : ""),
-                estimated: estimate?.Count ?? (seek.Index.IsUnique && seek.EqualityValues.Count == seek.Index.ColumnNames.Count ? 1 : null), actual: actual);
+                estimated: estimate?.Count ?? (seek.Keys.AllUnique(seek.Index) ? seek.Keys.Count : null), actual: actual);
         }
 
         static string SpatialCounts(SqlSpatialComparisonCost comparison)
@@ -608,6 +620,75 @@ internal sealed partial class SqlPlanner
 
     private static string Target(SqlRelationSource source) => source.Derived is not null ? source.Name : source.Schema + "." + source.Name;
     private static string Target(SqlCatalogTable table) => table.Schema + "." + table.Name;
+    internal static string DescribeKeys(SqlIndexSeekPath seek)
+    {
+        var keys = seek.Keys;
+        var names = seek.Index.ColumnNames;
+        if (keys.IsAll) { return string.Empty; }
+        if (keys.Point is { } point) { return string.Join(" AND ", point.Select(Equality)); }
+        var ranges = keys.Ranges!;
+        const int shown = 8;
+        string suffix = ranges.Length > 1 ? (ranges.Length > shown ? ", ..." : "") + $"; ranges={ranges.Length}" : "";
+        if (keys.EqualityCount > 0 && Array.TrueForAll(ranges, r => r.IsPoint && r.Start.Values!.Length == keys.EqualityCount &&
+            !Array.Exists(r.Start.Values, static value => value is null)))
+        {
+            string columns = Tuple(names.Take(keys.EqualityCount));
+            string values = string.Join(", ", ranges.Take(shown).Select(r => Tuple(r.Start.Values!.Select(Value))));
+            return $"{columns} IN ({values})" + suffix;
+        }
+        return string.Join(" OR ", ranges.Take(shown).Select(DescribeRange)) + suffix;
+
+        string Equality(object? value, int i) => value is null ? $"{names[i]} IS NULL" : $"{names[i]} = {Value(value)}";
+
+        static string Tuple(IEnumerable<string> columns)
+        {
+            string text = string.Join(", ", columns);
+            return columns.Skip(1).Any() ? "(" + text + ")" : text;
+        }
+
+        string DescribeRange(SqlKeyRange range)
+        {
+            if (range.IsPoint) { return string.Join(" AND ", range.Start.Values!.Select(Equality)); }
+            var terms = new List<string>();
+            var a = range.Start.Values;
+            var b = range.End.Values;
+            int fixedCount = 0;
+            while (a is not null && b is not null && fixedCount < a.Length && fixedCount < b.Length &&
+                !(range.Start.Like && fixedCount == a.Length - 1) && Equals(a[fixedCount], b[fixedCount]))
+            {
+                terms.Add(Equality(a[fixedCount], fixedCount));
+                fixedCount++;
+            }
+            bool descending = fixedCount < names.Count && ((int)seek.Index.KeyOrders[fixedCount] & 2) != 0;
+            Side(descending ? range.End : range.Start, true);
+            Side(descending ? range.Start : range.End, false);
+            if (terms.Count == 0 || terms.Count == fixedCount && !range.IsPoint && fixedCount < names.Count)
+            { terms.Add(names[fixedCount] + " IS NOT NULL"); }
+            return string.Join(" AND ", terms);
+
+            void Side(SqlKeyBound bound, bool lower)
+            {
+                if (bound.Values is not { } values || values.Length <= fixedCount || values[^1] is null) { return; }
+                if (bound.Like)
+                {
+                    string name = names[fixedCount];
+                    string pattern = Value(values[^1] + "%");
+                    if (range.Start.Like && range.End.Like)
+                    {
+                        if (!bound.After) { terms.Add(name + " LIKE " + pattern); }
+                    }
+                    else if (!lower) { terms.Add(name + " < " + Value(values[^1])); }
+                    else { terms.Add(name + " >= " + Value(values[^1]) + " AND " + name + " NOT LIKE " + pattern); }
+                    return;
+                }
+                string columns = Tuple(names.Skip(fixedCount).Take(values.Length - fixedCount));
+                string op = lower ? ">" : "<";
+                if (lower != (bound.After ^ descending)) { op += "="; }
+                terms.Add(columns + " " + op + " " + Tuple(values.Skip(fixedCount).Select(Value)));
+            }
+        }
+    }
+
     private static string Value(object? value) => value switch
     {
         null => "NULL",
