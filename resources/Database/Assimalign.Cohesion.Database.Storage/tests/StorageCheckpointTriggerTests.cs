@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 
 using Shouldly;
@@ -68,10 +69,10 @@ public sealed class StorageCheckpointTriggerTests
         storage.Insert("one");
         storage.Insert("two");
         long afterInserts = storage.JournalLength;
-        long journalBytes = storage.CaptureLive().Journal.Length;
+        long journalBytes = JournalImage.Frames(storage.CaptureLive().Journal).Sum(frame => frame.Length);
         storage.Checkpoint();
         long afterCheckpoint = storage.JournalLength;
-        long checkpointBytes = storage.CaptureLive().Journal.Length;
+        long checkpointBytes = JournalImage.Frames(storage.CaptureLive().Journal).Sum(frame => frame.Length);
         storage.Insert("three");
         var images = storage.CaptureDurable();
         using var reopened = TornStorage.Open(images);
@@ -82,7 +83,7 @@ public sealed class StorageCheckpointTriggerTests
         afterInserts.ShouldBeGreaterThan(afterCheckpoint);
         afterCheckpoint.ShouldBe(checkpointBytes);
         afterCheckpoint.ShouldBeLessThan(100);
-        reopened.JournalLength.ShouldBe(images.Journal.Length);
+        reopened.JournalLength.ShouldBe(JournalImage.Frames(images.Journal).Sum(frame => frame.Length));
     }
 
     [Fact(DisplayName = "Cohesion Test [Storage] - Checkpoint trigger: crossing the size asks for one checkpoint per cycle")]

@@ -446,7 +446,7 @@ public sealed class StorageOfflineTests
         storage.DataFaults.OnWriteAt = (slotOffset, () =>
         {
             storage.Log.AppendOperation(0, [1, 2, 3]);
-            storage.JournalFaults.FailNextWrite();
+            storage.JournalFaults.FailWrites = 2; // The speculative fill and the frame write both fail.
             drainError = Should.Throw<StorageOfflineException>(() => storage.Log.Flush());
             offlineAfterTheDrain = storage.OfflineError;
         });

@@ -243,12 +243,12 @@ public sealed class KeyValueDatabase : DatabaseInstance
             throw _catalog.InvalidRegistration();
         }
 
-        // Synchronous over the ValueTask by design: the in-process
-        // implementations complete synchronously and instance open is a
-        // synchronous path (the SqlDatabase precedent).
+        // Open blocks on the bootstrap, including the logical commit. Keep
+        // admission and journal confirmation on this thread even under contention.
         var context = _coordinator.BeginAsync(IsolationLevel.Snapshot)
             .AsTask().GetAwaiter().GetResult();
 
+        context.BlockingCaller = true;
         ulong owner = 0;
         bool built = false;
         BTreeIndex index;

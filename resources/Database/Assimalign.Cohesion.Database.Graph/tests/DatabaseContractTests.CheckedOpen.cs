@@ -30,7 +30,7 @@ public sealed partial class DatabaseContractTests
         // Assert: one pass verifies and applies the records, one finds the records of each page, and the
         // check reads those of the pages it needs. A second replay would add at least one pass.
         strategy.Opens.ShouldBe(1);
-        strategy.JournalReadsAtOpen.ShouldBeLessThan(3L * image.Journal.Length);
+        strategy.JournalReadsAtOpen.ShouldBeLessThan(CountingMemoryStream.JournalReadBytes(image.Journal, 3));
         (await ReadDataAsync(database)).ShouldBe(7);
     }
 
@@ -84,7 +84,7 @@ public sealed partial class DatabaseContractTests
         {
             string directory = await CaptureUnfinishedAsync(root, [], CancellationToken.None, writes: 1_000);
             var image = (Data: File.ReadAllBytes(Path.Combine(directory, DataSet + ".dat")), Journal: File.ReadAllBytes(Path.Combine(directory, DataSet + ".log")));
-            image.Journal.Length.ShouldBeGreaterThan(2 * Page.Size);
+            JournalFrames.UsedLength(image.Journal).ShouldBeGreaterThan(2L * Page.Size);
             return image;
         }
         finally { Directory.Delete(root, recursive: true); }

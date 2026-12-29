@@ -47,9 +47,9 @@ public sealed class KeyValueBootstrapPrefixTests : IDisposable
         var strategy = new FaultInjectingJournalStorageStrategy(durable: true);
         await using var engine = KeyValueDatabaseEngine.Create("bootstrap", new() { StorageStrategy = strategy });
         int count = 0;
-        strategy.JournalWritten = () =>
+        strategy.JournalWritten = frames =>
         {
-            if (++count == drains) { strategy.CopyDatabase("source", "cut"); }
+            if (frames && ++count == drains) { strategy.CopyDatabase("source", "cut"); }
         };
         try { await engine.CreateDatabaseAsync("source", TestTimeout.Token()); }
         finally { strategy.JournalWritten = null; }
@@ -125,12 +125,14 @@ public sealed class KeyValueBootstrapPrefixTests : IDisposable
         // Capture the actual drain, including worker-thread and non-durable writes.
         // These bytes survive this cut even if the policy requires no fsync.
         int drains = 0;
+        int fills = 0;
         strategy.StorageCreated = () =>
         {
             if (flushes == 0) { strategy.CopyDatabase("source", cut); }
         };
-        strategy.JournalWritten = () =>
+        strategy.JournalWritten = frames =>
         {
+            if (!frames) { fills++; return; }
             if (++drains == flushes) { strategy.CopyDatabase("source", cut); }
         };
         KeyValueDatabase source;
@@ -141,6 +143,7 @@ public sealed class KeyValueBootstrapPrefixTests : IDisposable
             strategy.StorageCreated = null;
         }
         drains.ShouldBe(5);
+        fills.ShouldBe(durability == StorageCommitDurability.None ? 0 : 1);
         var original = source.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
 
         // Check the input before recovery can reclaim or rebuild the tree. The first
@@ -170,7 +173,7 @@ public sealed class KeyValueBootstrapPrefixTests : IDisposable
         }
 
         // The final checkpoint flushes pages before writing slot one and only
-        // truncates the bootstrap journal after the header has reached storage.
+        // restarts the bootstrap journal after the header has reached storage.
         // Pair its materialized pages with the last full bootstrap journal.
         if (cut is "header" or "torn")
         {
@@ -253,9 +256,9 @@ public sealed class KeyValueBootstrapPrefixTests : IDisposable
         var token = timeout.Token;
         var strategy = new FaultInjectingJournalStorageStrategy(durable: true);
         int drains = 0;
-        strategy.JournalWritten = () =>
+        strategy.JournalWritten = frames =>
         {
-            if (++drains == 3) { strategy.CopyDatabase("source", "resume"); }
+            if (frames && ++drains == 3) { strategy.CopyDatabase("source", "resume"); }
         };
         await using (var engine = KeyValueDatabaseEngine.Create("create", new() { StorageStrategy = strategy }))
         {

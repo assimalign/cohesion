@@ -30,8 +30,10 @@ public sealed class StorageCrashFuzzTests
 
     public StorageCrashFuzzTests(ITestOutputHelper output) => _output = output;
 
-    [Fact(DisplayName = "Cohesion Test [Storage] - Crash fuzz: a crash at every write of a mixed workload recovers exactly the acknowledged commits")]
-    public void Workload_CrashAtEveryWrite_ShouldRecoverTheAcknowledgedCommits()
+    [Theory(DisplayName = "Cohesion Test [Storage] - Crash fuzz: every write and sector-mode flush recovers exactly the acknowledged commits")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Workload_CrashAtEveryWrite_ShouldRecoverTheAcknowledgedCommits(bool sectors)
     {
         int seeds = int.TryParse(Environment.GetEnvironmentVariable("COHESION_STORAGE_CRASH_FUZZ_SEEDS"), out int configured) && configured > 0
             ? configured
@@ -41,7 +43,7 @@ public sealed class StorageCrashFuzzTests
         for (int seed = 1; seed <= seeds; seed++)
         {
             // The dry run counts the workload's writes and checks the uncrashed outcome.
-            var dryPoint = new CrashPoint();
+            var dryPoint = new CrashPoint { SectorSeed = sectors ? seed : null };
             var dry = Run(seed, dryPoint, crashAtWrite: 0);
             dry.Crashed.ShouldBeFalse();
             int writes = dryPoint.Writes - dry.CreationWrites;
@@ -49,15 +51,23 @@ public sealed class StorageCrashFuzzTests
 
             for (int write = 1; write <= writes; write++)
             {
-                var point = new CrashPoint { DurableSectors = (write * 7) % 17 };
+                var point = new CrashPoint { SectorSeed = sectors ? seed * 10000 + write : null, DurableSectors = (write * 7) % 17 };
                 var run = Run(seed, point, write);
                 run.Crashed.ShouldBeTrue($"seed {seed}, write {write}");
                 string at = $"seed {seed}, write {write} ({point.Log[point.CrashAtWrite - 1]}), {point.DurableSectors} sectors";
 
-                using var recovered = TornStorage.Open(run.Storage.CaptureDurable());
-                var actual = Snapshot(recovered);
-                bool matches = Matches(actual, run.Committed) || (run.InFlight is not null && Matches(actual, run.InFlight));
-                matches.ShouldBeTrue($"{at}: recovered state is neither the acknowledged commits nor those plus the one in flight");
+                try
+                {
+                    using var recovered = TornStorage.Open(run.Storage.CaptureDurable());
+                    var actual = Snapshot(recovered);
+                    bool matches = Matches(actual, run.Committed) || (run.InFlight is not null && Matches(actual, run.InFlight));
+                    matches.ShouldBeTrue($"{at}: recovered state is neither the acknowledged commits nor those plus the one in flight");
+                }
+                catch (Exception error)
+                {
+                    // Any failure has to name the crash that led to it.
+                    throw new ShouldAssertException($"{at}, sector seed {point.SectorSeed}", error);
+                }
                 points++;
             }
         }

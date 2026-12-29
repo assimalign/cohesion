@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Storage;
 /// <remarks>
 /// <para>
 /// Every storage file, regardless of database model, begins with a file header page
-/// (<see cref="PageType.FileHeader"/>). Storage format 5 uses this page 0 layout.
+/// (<see cref="PageType.FileHeader"/>). Storage format 6 uses this page 0 layout.
 /// </para>
 /// <code>
 /// Page 0 (8 KiB)
@@ -130,10 +130,10 @@ public unsafe struct StorageFileHeader
     public const int ExpectedMagic = 0x434F4845;
 
     /// <summary>
-    /// The only storage format this engine opens. Format 5 requires journal frame version 5,
+    /// The only storage format this engine opens. Format 6 requires cycle-tagged journal frame version 6,
     /// checksummed pages, alternating header slots and a persisted checkpoint anchor.
     /// </summary>
-    public const int CurrentFormatVersion = 5;
+    public const int CurrentFormatVersion = 6;
 
     /// <summary>
     /// Validates that the header names this engine's file format: the expected magic number

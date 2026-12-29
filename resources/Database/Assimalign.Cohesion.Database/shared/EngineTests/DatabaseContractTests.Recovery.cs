@@ -27,7 +27,10 @@ public sealed partial class DatabaseContractTests
         {
             string directory = await CaptureUnfinishedAsync(root, [], CancellationToken.None);
             string journal = Path.Combine(directory, DataSet + ".log");
-            byte[] evidence = File.ReadAllBytes(journal);
+            byte[] image = File.ReadAllBytes(journal);
+            // The scrub preserves every verified byte. It must discard spare capacity
+            // before extending the interrupted cycle.
+            byte[] evidence = image[..checked((int)JournalFrames.UsedLength(image))];
             Exception injected = kind switch
             {
                 nameof(InvalidOperationException) => new InvalidOperationException(),

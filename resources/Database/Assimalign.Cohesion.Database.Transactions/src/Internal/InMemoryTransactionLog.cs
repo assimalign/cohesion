@@ -28,7 +28,7 @@ internal sealed class InMemoryTransactionLog : TransactionLog
     }
 
     /// <inheritdoc />
-    public override ValueTask AppendCommitAsync(TransactionSequence sequence, CancellationToken cancellationToken = default)
+    public override ValueTask AppendCommitAsync(TransactionSequence sequence, bool blocking, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Append(sequence.Value, commit);

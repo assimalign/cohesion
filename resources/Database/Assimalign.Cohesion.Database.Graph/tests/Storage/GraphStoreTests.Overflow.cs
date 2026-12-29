@@ -559,7 +559,7 @@ public sealed partial class GraphStoreTests
         int frames = 0;
         for (int end = initialLength; end < log.Length;)
         {
-            // Length and magic precede the frame body. CRC32C follows it.
+            // Length and cycle precede the frame body. CRC32C follows it.
             end += 12 + BinaryPrimitives.ReadInt32LittleEndian(log.AsSpan(end));
             await VerifyAsync(start, log[..end]);
             frames++;

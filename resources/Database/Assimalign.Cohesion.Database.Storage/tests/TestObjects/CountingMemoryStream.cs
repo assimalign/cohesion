@@ -13,6 +13,19 @@ internal sealed class CountingMemoryStream : MemoryStream
         Writes = 0;
     }
 
+    /// <summary>
+    /// Counts read-ahead into the spare extent on the initial verification only.
+    /// Later passes can read at most the verified prefix.
+    /// </summary>
+    internal static long JournalReadBytes(byte[] image, int passes)
+    {
+        if (passes == 0) { return 0; }
+        using var file = new CountingMemoryStream(image);
+        using var journal = StorageJournal.Create(file);
+        long used = journal.Length;
+        return file.BytesRead + (passes - 1) * used;
+    }
+
     internal int Writes { get; private set; }
     internal long BytesRead { get; private set; }
     internal Action? BytesReading { get; set; }

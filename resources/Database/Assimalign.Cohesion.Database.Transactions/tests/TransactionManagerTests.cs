@@ -253,7 +253,7 @@ public class TransactionManagerTests
     {
         public override ValueTask AppendBeginAsync(TransactionSequence sequence, CancellationToken cancellationToken = default) => default;
 
-        public override ValueTask AppendCommitAsync(TransactionSequence sequence, CancellationToken cancellationToken = default)
+        public override ValueTask AppendCommitAsync(TransactionSequence sequence, bool blocking, CancellationToken cancellationToken = default)
             => throw new InvalidOperationException("Simulated durability failure.");
 
         public override ValueTask AppendAbortAsync(TransactionSequence sequence, CancellationToken cancellationToken = default) => default;

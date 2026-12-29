@@ -7,8 +7,7 @@ using Assimalign.Cohesion.FileSystem;
 namespace Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
 /// <summary>
-/// A stream that models crash semantics: bytes written are "in the OS page cache"
-/// and survive a crash only if they were flushed. <see cref="CaptureDurable"/>
+/// A simulated file with a live image and a crash image. <see cref="CaptureDurable"/>
 /// returns what would remain on disk after a power loss at that instant.
 /// </summary>
 /// <remarks>
@@ -30,6 +29,12 @@ namespace Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 /// point throws <see cref="SimulatedPowerLossException"/> and changes nothing durable: the
 /// process is gone.
 /// </para>
+/// <para>
+/// With a sector seed, each 512-byte sector touched by each write independently keeps
+/// the previous bytes or takes the new ones. Length changes get their own draws. Only
+/// a successful durable flush replaces the entire crash image with the live file.
+/// Flushes themselves are crash points in this mode.
+/// </para>
 /// </remarks>
 public sealed class CrashSimulationStream : IFileSystemFileHandle
 {
@@ -40,6 +45,10 @@ public sealed class CrashSimulationStream : IFileSystemFileHandle
     private readonly bool _writeThrough;
     private readonly CrashPoint? _crashPoint;
     private readonly string _name;
+    // Bytes beyond a lost length extension can survive and become visible
+    // with a later extension. Keep the crash image and its EOF separately.
+    private readonly bool _sectors;
+    private int _eof;
     private byte[] _durable = Array.Empty<byte>();
 
     /// <summary>
@@ -53,7 +62,8 @@ public sealed class CrashSimulationStream : IFileSystemFileHandle
     /// <param name="name">The stream's name in the crash point's write log.</param>
     public CrashSimulationStream(bool writeThrough = false, CrashPoint? crashPoint = null, string name = "stream")
     {
-        _writeThrough = writeThrough;
+        _sectors = crashPoint?.SectorSeed is not null;
+        _writeThrough = !_sectors && writeThrough;
         _crashPoint = crashPoint;
         _name = name;
     }
@@ -71,6 +81,7 @@ public sealed class CrashSimulationStream : IFileSystemFileHandle
         _live.Write(content);
         _live.Position = 0;
         _durable = (byte[])content.Clone();
+        _eof = content.Length;
     }
 
     /// <summary>
@@ -89,7 +100,7 @@ public sealed class CrashSimulationStream : IFileSystemFileHandle
     /// <summary>
     /// Returns the bytes that would survive a crash (power loss) right now.
     /// </summary>
-    public byte[] CaptureDurable() => (byte[])_durable.Clone();
+    public byte[] CaptureDurable() => _sectors ? _durable[.._eof] : (byte[])_durable.Clone();
 
     /// <summary>
     /// Returns the live (post-crash-lost) content, for assertions on what was pending.
@@ -106,13 +117,18 @@ public sealed class CrashSimulationStream : IFileSystemFileHandle
     public void Flush(bool durable = false)
     {
         _crashPoint?.ThrowIfCrashed();
+        if (_sectors && _crashPoint!.Next(_name, durable ? "Sync" : "Flush", 0, 0))
+        {
+            throw new SimulatedPowerLossException();
+        }
 
         // Preserve the fixture's flush-gated persistence, including ordinary
         // flushes. Durable requests now have an explicit, simulated contract.
         FlushCount++;
-        if (durable || !DurableFlushesOnly)
+        if (durable || (!_sectors && !DurableFlushesOnly))
         {
             _durable = _live.ToArray();
+            _eof = _durable.Length;
         }
         _crashPoint?.Flushed?.Invoke(_name, durable);
     }
@@ -134,9 +150,14 @@ public sealed class CrashSimulationStream : IFileSystemFileHandle
     /// <inheritdoc />
     public void SetLength(long value)
     {
-        if (_crashPoint is not null && _crashPoint.Next(_name, "SetLength", value, 0))
+        bool crash = _crashPoint?.Next(_name, "SetLength", value, 0) == true;
+        if (_sectors && _crashPoint!.Keep())
         {
-            // Power is lost before the length change reaches the media.
+            _eof = checked((int)value);
+            Array.Resize(ref _durable, _eof);
+        }
+        if (crash)
+        {
             throw new SimulatedPowerLossException();
         }
 
@@ -151,11 +172,29 @@ public sealed class CrashSimulationStream : IFileSystemFileHandle
     /// <inheritdoc />
     public void Write(ReadOnlySpan<byte> buffer, long offset)
     {
-        if (_crashPoint is not null && _crashPoint.Next(_name, "Write", offset, buffer.Length))
+        bool crash = _crashPoint?.Next(_name, "Write", offset, buffer.Length) == true;
+        if (_sectors)
+        {
+            // Decide separately for every write, even when two writes touch
+            // the same sector. A lost slice leaves the previous bytes in place.
+            int end = checked((int)(offset + buffer.Length));
+            if (_durable.Length < end) { Array.Resize(ref _durable, end); }
+            if (end > _live.Length && _crashPoint!.Keep()) { _eof = end; }
+            for (int at = (int)offset; at < end;)
+            {
+                int count = Math.Min(end - at, SectorSize - at % SectorSize);
+                if (_crashPoint!.Keep())
+                {
+                    buffer.Slice(at - (int)offset, count).CopyTo(_durable.AsSpan(at));
+                }
+                at += count;
+            }
+        }
+        if (crash)
         {
             if (_writeThrough)
             {
-                int start = Math.Min(buffer.Length, _crashPoint.DurableSectorOffset * SectorSize);
+                int start = Math.Min(buffer.Length, _crashPoint!.DurableSectorOffset * SectorSize);
                 int durable = Math.Min(buffer.Length - start, _crashPoint.DurableSectors * SectorSize);
                 if (durable > 0)
                 {

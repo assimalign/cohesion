@@ -40,7 +40,9 @@ public sealed class SqlRecoveryFenceTests : IDisposable
         var token = TestTimeout.Token();
         var (writer, heap, leaf, records) = await CaptureCrashAsync(token);
         string journal = Path.Combine(_root, "sales", "sql.log");
-        byte[] evidence = File.ReadAllBytes(journal);
+        // Recovery may reuse all bytes after the last verified frame.
+        byte[] image = File.ReadAllBytes(journal);
+        byte[] evidence = image[..checked((int)JournalFrames.UsedLength(image))];
         evidence.ShouldNotBeEmpty();
         var lastFault = new InvalidOperationException("Recovery stopped.");
         InvalidOperationException injected = fault == "fence" ? new UnreadablePurgeException(lastFault) : lastFault;
@@ -86,7 +88,9 @@ public sealed class SqlRecoveryFenceTests : IDisposable
         var token = TestTimeout.Token();
         var (writer, _, leaf, records) = await CaptureCrashAsync(token);
         string journal = Path.Combine(_root, "sales", "sql.log");
-        byte[] evidence = File.ReadAllBytes(journal);
+        // Recovery may reuse all bytes after the last verified frame.
+        byte[] image = File.ReadAllBytes(journal);
+        byte[] evidence = image[..checked((int)JournalFrames.UsedLength(image))];
         evidence.ShouldNotBeEmpty();
         var lastFault = new InvalidOperationException();
         var injected = new UnreadablePurgeException(new UnreadablePurgeException(lastFault));
@@ -228,7 +232,9 @@ public sealed class SqlRecoveryFenceTests : IDisposable
         var token = TestTimeout.Token();
         var (writer, heap, leaf, records) = await CaptureCrashAsync(token);
         string path = Path.Combine(_root, "sales", "sql.log");
-        byte[] evidence = File.ReadAllBytes(path);
+        // Recovery may reuse all bytes after the last verified frame.
+        byte[] image = File.ReadAllBytes(path);
+        byte[] evidence = image[..checked((int)JournalFrames.UsedLength(image))];
         await using var engine = SqlDatabaseEngine.Create("recover", new() { RootPath = _root });
         var worker = engine.Workers.OfType<SqlCheckpointWorker>().Single();
         int requests = 0;

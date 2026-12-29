@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -180,6 +181,7 @@ internal sealed class GraphOperation
         return DatabaseFailure.ReportEnd(Ended(), error);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     internal async ValueTask CompleteAsync()
     {
         await _completionGate.WaitAsync().ConfigureAwait(false);

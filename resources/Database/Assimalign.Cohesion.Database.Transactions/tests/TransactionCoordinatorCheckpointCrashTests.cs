@@ -2,25 +2,91 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Transactions.Internal;
 
 namespace Assimalign.Cohesion.Database.Transactions.Tests;
 
 /// <summary>
 /// #1242's acceptance at the transaction layer: power is lost at every write a coordinator
-/// checkpoint issues — data pages, the header slot, the journal truncation, the checkpoint
-/// record — some writes torn, with logical writers and a reader in flight. After every crash the
+/// checkpoint issues (data pages, the header slot, the checkpoint record and the
+/// optional trim), some writes torn, with logical writers and a reader in flight. After every crash the
 /// recovered coordinator classifies each writer as aborted and scrubs its version, the committed
 /// version stays visible, and LSNs keep increasing.
 /// </summary>
 public sealed class TransactionCoordinatorCheckpointCrashTests
 {
     private const int writerCount = 40;
+
+    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Commit failure inline and after suspension leaves both written commits unconfirmed and ended")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CommitAsync_FailedSharedFlush_ShouldEndBothWritersCommitted(bool gated)
+    {
+        using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        bool armed = false;
+        var point = new CrashPoint
+        {
+            Flushed = (file, durable) =>
+            {
+                if (armed && file == "journal" && durable)
+                {
+                    started.Set();
+                    if (!release.Wait(TimeSpan.FromSeconds(10))) { throw new TimeoutException(); }
+                    throw new IOException("Injected journal failure.");
+                }
+            }
+        };
+        using var storage = CrashStorage.Create(point);
+        await using var coordinator = gated ? new TransactionCoordinator(storage, storage.Log, storage.Records) : null;
+        var log = new JournalTransactionLog(storage.Log);
+        await using var direct = gated ? null : TransactionManager.Create(log,
+            new LockManager(), VersionStore.CreateInMemory());
+
+        async ValueTask<TransactionContext> BeginWriterAsync()
+        {
+            if (coordinator is null)
+            {
+                var context = await direct!.BeginAsync();
+                log.EnterWriter(context.Sequence);
+                return context;
+            }
+            var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+            await InsertAsync(coordinator, storage, writer);
+            return writer;
+        }
+
+        ValueTask CommitAsync(TransactionContext writer) =>
+            coordinator is null ? direct!.CommitAsync(writer) : coordinator.CommitAsync(writer);
+
+        var first = await BeginWriterAsync();
+        var second = await BeginWriterAsync();
+        armed = true;
+        var leader = DedicatedTestTask.Run(async () => await CommitAsync(first));
+        Task pending;
+        try
+        {
+            started.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+            pending = CommitAsync(second).AsTask();
+            pending.IsCompleted.ShouldBeFalse();
+            second.State.ShouldBe(TransactionState.Active);
+        }
+        finally { armed = false; release.Set(); }
+
+        var failure = await Should.ThrowAsync<TransactionCommitUnconfirmedException>(leader.WaitAsync(TimeSpan.FromSeconds(10)));
+        var refusal = await Should.ThrowAsync<TransactionCommitUnconfirmedException>(pending.WaitAsync(TimeSpan.FromSeconds(10)));
+        failure.InnerException.ShouldBeSameAs(storage.Log.OfflineError);
+        refusal.InnerException.ShouldBeOfType<StorageOfflineException>().ShouldNotBeSameAs(storage.Log.OfflineError);
+        first.State.ShouldBe(TransactionState.Committed);
+        second.State.ShouldBe(TransactionState.Committed);
+    }
 
     [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Coordinator checkpoint: a crash at every write of a checkpoint keeps in-flight writers' versions invisible and LSNs increasing")]
     public async Task Checkpoint_CrashAtEveryWrite_ShouldKeepUncommittedVersionsInvisible()
@@ -31,7 +97,7 @@ public sealed class TransactionCoordinatorCheckpointCrashTests
         int before = dryPoint.Writes;
         dry.Coordinator.Checkpoint();
         int checkpointWrites = dryPoint.Writes - before;
-        dryPoint.Log.Skip(before).ShouldContain(entry => entry.StartsWith("journal SetLength", StringComparison.Ordinal));
+        dryPoint.Log.Skip(before).ShouldContain(entry => entry.StartsWith("journal Write 0 ", StringComparison.Ordinal));
 
         for (int write = 1; write <= checkpointWrites; write++)
         {
@@ -41,7 +107,16 @@ public sealed class TransactionCoordinatorCheckpointCrashTests
                 var scenario = await ArrangeAsync(point); // abandoned after its simulated power loss
                 point.CrashAtWrite = point.Writes + write;
                 point.DurableSectors = sectors;
-                SimulatedPowerLossException.ShouldBeThrownBy(() => scenario.Coordinator.Checkpoint(), $"write {write}, {sectors} sectors");
+                if (dryPoint.Log[before + write - 1].StartsWith("journal SetLength ", StringComparison.Ordinal))
+                {
+                    // Only the post-flush trim is optional. The crash still happened.
+                    scenario.Coordinator.Checkpoint();
+                    point.HasCrashed.ShouldBeTrue();
+                }
+                else
+                {
+                    SimulatedPowerLossException.ShouldBeThrownBy(() => scenario.Coordinator.Checkpoint(), $"write {write}, {sectors} sectors");
+                }
                 string at = $"crash at checkpoint write {write} ({point.Log[point.CrashAtWrite - 1]}), {sectors} sectors";
 
                 using var reopened = CrashStorage.Open(scenario.Storage.CaptureDurable());

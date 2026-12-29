@@ -35,12 +35,13 @@ public sealed class StorageCheckpointAnchorTests
         reopened.CheckpointActiveTransactions.ShouldBe([5L, 9L]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Storage] - Checkpoint anchor: a checkpoint record lost after the truncation leaves the anchor")]
-    public void Checkpoint_RecordAppendFailsAfterTheTruncation_ShouldKeepTheAnchor()
+    [Fact(DisplayName = "Cohesion Test [Storage] - Checkpoint anchor: a checkpoint record lost before the restart leaves the anchor")]
+    public void Checkpoint_FirstSectorWriteFails_ShouldKeepTheAnchor()
     {
         // Arrange: a journal with records, and a checkpoint whose own record cannot be appended.
         using var storage = AnchorStorage.Create();
         storage.Insert("kept");
+        var original = storage.CaptureImages().Journal;
         storage.JournalStream.FailWrites = 1;
 
         // Act: the failed write of the record takes the storage offline (#1252).
@@ -48,13 +49,13 @@ public sealed class StorageCheckpointAnchorTests
         var images = storage.CaptureImages();
         using var reopened = AnchorStorage.Open(images.Data, images.Journal);
 
-        // Assert: the truncation emptied the journal, and only the anchor still names the
-        // transaction; the data the checkpoint flushed survives.
+        // The first sector did not land. The whole finished cycle survives, and
+        // only the new header names writer 7.
         offline.InnerException.ShouldBeOfType<IOException>();
         storage.IsOffline.ShouldBeTrue();
         storage.JournalStream.FailWrites.ShouldBe(0);
-        images.Journal.ShouldBeEmpty();
-        reopened.Log.ReadAll().ShouldBeEmpty();
+        images.Journal.ShouldBe(original);
+        reopened.Log.ReadAll().ShouldNotContain(record => record.TransactionSequence == 7);
         reopened.CheckpointActiveTransactions.ShouldBe([7L]);
         reopened.CountRecords().ShouldBe(1);
     }
@@ -125,9 +126,9 @@ public sealed class StorageCheckpointAnchorTests
         storage.FreeAll(pages);
         long[] anchor = [.. Enumerable.Range(1, StorageHeaderPage.InlineAnchorCapacity + StorageHeaderPage.AnchorPageCapacity + 5).Select(i => (long)i)];
 
-        // Act: the checkpoint loses power at the journal truncation — after its header slot
+        // Act: the checkpoint loses power at the journal restart, after its header slot
         // is durable, before the journal loses the Free images of the reused pages.
-        point.CrashWhen = (stream, operation, _, _) => stream == "journal" && operation == "SetLength";
+        point.CrashWhen = (stream, operation, offset, _) => stream == "journal" && operation == "Write" && offset == 0;
         SimulatedPowerLossException.ShouldBeThrownBy(() => storage.Checkpoint(anchor));
         var images = storage.CaptureDurable();
         using var reopened = TornStorage.Open(images);
@@ -167,8 +168,8 @@ public sealed class StorageCheckpointAnchorTests
         long freer = storage.FreeOwner(9, awaitDurability: false);
         long[] anchor = [.. Enumerable.Range(1, StorageHeaderPage.InlineAnchorCapacity + 1).Select(i => (long)i)];
 
-        // Act: a checkpoint whose anchor needs a chain page loses power at the truncation.
-        point.CrashWhen = (stream, operation, _, _) => stream == "journal" && operation == "SetLength";
+        // Act: a checkpoint whose anchor needs a chain page loses power at the restart.
+        point.CrashWhen = (stream, operation, offset, _) => stream == "journal" && operation == "Write" && offset == 0;
         SimulatedPowerLossException.ShouldBeThrownBy(() => storage.Checkpoint(anchor));
         var images = storage.CaptureDurable();
         using var reopened = TornStorage.Open(images);

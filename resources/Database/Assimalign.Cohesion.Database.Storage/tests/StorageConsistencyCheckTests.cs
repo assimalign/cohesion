@@ -192,7 +192,7 @@ public sealed class StorageConsistencyCheckTests
         storage.AllocatePageForWrite(transaction, PageType.Index).Dispose();
         storage.AllocatePageForWrite(transaction, PageType.Index).Dispose();
         check.IsCached((long)pageId).ShouldBeFalse();
-        storage.JournalFaults.FailNextWrite();
+        storage.JournalFaults.FailWrites = 2; // The speculative fill and the frame write both fail.
         Should.Throw<StorageOfflineException>(() => storage.Log.Flush());
         long comparisons = check.Checks;
 

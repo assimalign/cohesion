@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Blob.Internal;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Blob.Protocol;
@@ -118,7 +119,8 @@ public sealed class BlobContainer
                 throw DatabaseException.CreateBlobFailure("CB03002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BlobContainerOpenWriteAsyncDatabase, name));
             }
 
-            var stream = _database.DataStorage.OpenWrite(_database.Coordinator, operation.Context, async (content, writeRest) =>
+            [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+            async ValueTask CompleteAsync(BlobContentReference content, Func<StorageTransaction, ulong>? writeRest)
             {
                 operation.EnsureActive();
                 cancellationToken.ThrowIfCancellationRequested();
@@ -137,7 +139,10 @@ public sealed class BlobContainer
                         return writeRest?.Invoke(bracket) ?? content.Head;
                     }).ConfigureAwait(false);
                 await operation.CompleteAsync().ConfigureAwait(false);
-            }, error => operation.AbortAsync(operation.TranslateFailure(error)), cancellationToken);
+            }
+
+            var stream = _database.DataStorage.OpenWrite(_database.Coordinator, operation.Context, CompleteAsync,
+                error => operation.AbortAsync(operation.TranslateFailure(error)), cancellationToken);
             return new BlobGuardedStream(stream, operation);
         }
         catch (Exception error)

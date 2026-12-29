@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -36,6 +37,7 @@ internal sealed class KeyValueStatistics
             : CommitChangesAsync(coordinator, context, delta);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask CommitChangesAsync(TransactionCoordinator coordinator, TransactionContext context,
         (long Entries, long Bytes) delta)
     {

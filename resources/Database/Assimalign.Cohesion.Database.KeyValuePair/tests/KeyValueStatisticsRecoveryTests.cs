@@ -81,7 +81,7 @@ public sealed class KeyValueStatisticsRecoveryTests
         await database.PutAsync(writer, second, value, cancellationToken: token);
         database.Coordinator.Checkpoint(token);
         database.DataStorage.WriteAheadJournal.Flush();
-        int start = strategy.Capture("source").Journal.Length;
+        int start = checked((int)database.DataStorage.WriteAheadJournal.Length);
 
         await using var transaction = await writer.BeginTransactionAsync(token);
         await database.PutAsync(writer, first, second, cancellationToken: token);
@@ -93,9 +93,10 @@ public sealed class KeyValueStatisticsRecoveryTests
         else { await transaction.RollbackAsync(token); }
         database.DataStorage.WriteAheadJournal.Flush();
 
-        // WAL frames carry an Int32 body length, magic, body and checksum. Preserve
+        // WAL frames carry an Int32 body length, cycle, body and checksum. Preserve
         // the checkpoint data and cut the live journal before cleanup can repair it.
-        byte[] journal = strategy.Capture("source").Journal;
+        int used = checked((int)database.DataStorage.WriteAheadJournal.Length);
+        byte[] journal = strategy.Capture("source").Journal[..used];
         int frames = 0;
         for (int end = start; end < journal.Length;)
         {

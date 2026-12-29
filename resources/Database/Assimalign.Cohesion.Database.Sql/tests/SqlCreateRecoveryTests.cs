@@ -316,10 +316,11 @@ public sealed partial class SqlCreateRecoveryTests : IDisposable
         strategy.DurableChanged = () =>
         {
             var image = strategy.GetDurableImage("sales");
-            int start = image.Journal.Length < length ? 0 : length;
-            length = image.Journal.Length;
+            int end = checked((int)JournalFrames.UsedLength(image.Journal));
+            int start = end < length ? 0 : length;
+            length = end;
             if (start == length) { return; }
-            var appended = image.Journal.AsSpan(start);
+            var appended = image.Journal.AsSpan(start, length - start);
             if (JournalFrames.Carries(appended, JournalRecordType.CommitTransaction) ||
                 JournalFrames.Carries(appended, JournalRecordType.Checkpoint))
             {

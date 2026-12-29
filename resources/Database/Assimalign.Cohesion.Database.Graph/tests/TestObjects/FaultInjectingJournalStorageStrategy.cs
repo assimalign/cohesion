@@ -454,7 +454,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : GraphStorageStrateg
 
             lock (_gate)
             {
-                _journal.ConfirmedLength = _journal.Length;
+                _journal.ConfirmedLength = _journal.UsedLength;
             }
         }
 

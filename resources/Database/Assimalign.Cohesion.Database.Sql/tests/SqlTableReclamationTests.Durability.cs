@@ -10,6 +10,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -139,7 +140,7 @@ public sealed partial class SqlTableReclamationTests
                     crossings++;
                 }
                 strategy.JournalFlushes("db").ShouldBe(flushes);
-                strategy.GetDurableImage("db").Journal.LongLength.ShouldBe(confirmed);
+                JournalFrames.UsedLength(strategy.GetDurableImage("db").Journal).ShouldBe(confirmed);
                 (length - confirmed).ShouldBeLessThan(limit);
                 batches++;
             };

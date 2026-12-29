@@ -450,7 +450,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : BlobStorageStrategy
 
             lock (_gate)
             {
-                _journal.ConfirmedLength = _journal.Length;
+                _journal.ConfirmedLength = _journal.UsedLength;
             }
         }
 

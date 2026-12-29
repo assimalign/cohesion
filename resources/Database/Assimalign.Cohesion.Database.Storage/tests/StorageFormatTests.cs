@@ -32,6 +32,7 @@ public sealed class StorageFormatTests
     [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]
+    [InlineData(5)]
     [InlineData(0)]
     [InlineData(int.MaxValue)]
     public void Open_OtherFormatVersion_ShouldBeRefusedBeforeAnyChecksum(int version)
@@ -55,19 +56,19 @@ public sealed class StorageFormatTests
         refusal.Message.ShouldContain(version < StorageFileHeader.CurrentFormatVersion ? "does not upgrade" : "newer engine");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Storage] - Format fence: the current format is 5, and a header names it exactly")]
-    public void FileHeader_CurrentFormat_ShouldBeFiveAndExact()
+    [Fact(DisplayName = "Cohesion Test [Storage] - Format fence: the current format is 6, and a header names it exactly")]
+    public void FileHeader_CurrentFormat_ShouldBeSixAndExact()
     {
         // Arrange
-        var current = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 5 };
-        var older = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 4 };
-        var newer = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 6 };
+        var current = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 6 };
+        var older = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 5 };
+        var newer = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 7 };
 
         // Act
         bool[] valid = [current.IsValid(), older.IsValid(), newer.IsValid()];
 
         // Assert
-        StorageFileHeader.CurrentFormatVersion.ShouldBe(5);
+        StorageFileHeader.CurrentFormatVersion.ShouldBe(6);
         valid.ShouldBe([true, false, false]);
     }
 
@@ -78,6 +79,7 @@ public sealed class StorageFormatTests
     [Theory(DisplayName = "Cohesion Test [Storage] - Format fence: earlier file sets and journal frames fail with CK06001 and stay byte-identical")]
     [InlineData(2, 3)]
     [InlineData(4, 4)]
+    [InlineData(5, 5)]
     public void Open_EarlierFileSet_ShouldBeRefusedAndLeftByteIdentical(int fileVersion, byte frameVersion)
     {
         // Arrange
@@ -86,7 +88,7 @@ public sealed class StorageFormatTests
         storage.Log.Flush();
         var images = storage.CaptureDurable();
         BinaryPrimitives.WriteInt32LittleEndian(images.Data.AsSpan(StorageHeaderPage.FormatVersionOffset), fileVersion);
-        byte[] journalBytes = [.. images.Journal, .. FrameOfVersion(frameVersion, lsn: 1000)];
+        byte[] journalBytes = [.. images.Journal, .. FrameOfVersion(frameVersion, images.Journal, lsn: 1000)];
         var data = new CrashSimulationStream(images.Data, writeThrough: true);
         var journal = new CrashSimulationStream(journalBytes, writeThrough: true);
 
@@ -97,31 +99,31 @@ public sealed class StorageFormatTests
         // Assert
         refusal.Message.ShouldStartWith(StorageFormatException.ErrorCode + ":");
         refusal.FoundVersion.ShouldBe(fileVersion);
-        refusal.SupportedVersion.ShouldBe(5);
+        refusal.SupportedVersion.ShouldBe(6);
         data.CaptureLive().ShouldBe(images.Data);
         data.CaptureDurable().ShouldBe(images.Data);
         journal.CaptureLive().ShouldBe(journalBytes);
         journal.CaptureDurable().ShouldBe(journalBytes);
         frameRefusal.FoundVersion.ShouldBe(frameVersion);
-        frameRefusal.SupportedVersion.ShouldBe(5);
+        frameRefusal.SupportedVersion.ShouldBe(6);
         frameRefusal.Message.ShouldContain($"journal frame format {frameVersion}");
     }
 
     /// <summary>
-    /// Builds a whole journal frame of another frame version: its length, magic and CRC-32C
+    /// Builds a whole journal frame of another frame version: its length, cycle and CRC-32C
     /// verify, so a reader must refuse it rather than stop at it as a torn tail.
     /// </summary>
-    private static byte[] FrameOfVersion(byte version, long lsn)
+    private static byte[] FrameOfVersion(byte version, byte[] journal, long lsn)
     {
         const int bodyLength = 1 + sizeof(long) + sizeof(long) + 1 + sizeof(long);
         var frame = new byte[sizeof(int) + sizeof(int) + bodyLength + sizeof(uint)];
         BinaryPrimitives.WriteInt32LittleEndian(frame, bodyLength);
-        BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(sizeof(int)), 0x324C4157);
+        journal.AsSpan(4, 4).CopyTo(frame.AsSpan(4));
         var body = frame.AsSpan(sizeof(int) + sizeof(int), bodyLength);
         body[0] = version;
         BinaryPrimitives.WriteInt64LittleEndian(body[1..], lsn);
         body[17] = (byte)JournalRecordType.CommitTransaction;
-        BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(sizeof(int) + sizeof(int) + bodyLength), Crc32C.Compute(body));
+        BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(sizeof(int) + sizeof(int) + bodyLength), Crc32C.Compute(frame.AsSpan(0, frame.Length - sizeof(uint))));
         return frame;
     }
 
@@ -284,7 +286,8 @@ public sealed class StorageFormatTests
     [Theory(DisplayName = "Cohesion Test [Storage] - Format fence: a verified journal frame of another version is a format error, not a torn tail")]
     [InlineData(3)]
     [InlineData(4)]
-    [InlineData(6)]
+    [InlineData(5)]
+    [InlineData(7)]
     public void Open_JournalFrameOfAnotherVersion_ShouldBeAFormatError(byte version)
     {
         // Arrange: a crashed file set whose journal holds a transaction; its second frame is
@@ -296,7 +299,7 @@ public sealed class StorageFormatTests
         journal[second + 8] = version;
         BinaryPrimitives.WriteUInt32LittleEndian(
             journal.AsSpan(second + 8 + bodyLength),
-            Crc32C.Compute(journal.AsSpan(second + 8, bodyLength)));
+            Crc32C.Compute(journal.AsSpan(second, 8 + bodyLength)));
 
         // Act
         var refusal = Should.Throw<StorageFormatException>(() => TornStorage.Open(images));
@@ -304,7 +307,7 @@ public sealed class StorageFormatTests
 
         // Assert
         refusal.FoundVersion.ShouldBe(version);
-        refusal.SupportedVersion.ShouldBe(5);
+        refusal.SupportedVersion.ShouldBe(6);
         refusal.Message.ShouldContain("Journal frame 2");
         refusal.Message.ShouldContain("not a torn tail");
         refusal.Message.ShouldContain("#1152");
@@ -317,7 +320,7 @@ public sealed class StorageFormatTests
         // Arrange
         var images = CrashedImages();
         int second = FrameOffsets(images.Journal)[1];
-        images.Journal[second + 8] = 6; // a version byte changed without its CRC: torn, not foreign
+        images.Journal[second + 8] = 7; // a version byte changed without its CRC: torn, not foreign
 
         // Act
         using var reopened = TornStorage.Open(images);
@@ -362,19 +365,11 @@ public sealed class StorageFormatTests
         var storage = TornStorage.Create(point); // abandoned after its simulated power loss
         var (pageId, slot) = storage.Insert("old");
         long lastLsn = storage.Log.LastLsn;
-        bool truncated = false;
-        point.CrashWhen = (stream, operation, _, _) =>
-        {
-            if (stream == "journal" && operation == "SetLength")
-            {
-                truncated = true;
-                return false;
-            }
-
-            return truncated && stream == "journal" && operation == "Write";
-        };
-        SimulatedPowerLossException.ShouldBeThrownBy(() => storage.Checkpoint());
+        point.DurableSectors = 1;
+        point.CrashWhen = (stream, operation, offset, _) => stream == "journal" && operation == "Write" && offset == 0;
+        SimulatedPowerLossException.ShouldBeThrownBy(() => storage.Checkpoint([.. Enumerable.Range(1, 60).Select(i => (long)i)]));
         var images = storage.CaptureDurable();
+        JournalImage.Records(images.Journal).ShouldBeEmpty();
 
         // Act: reopen on the empty journal, commit an update of the same page, and crash before
         // the page reaches the data file.
@@ -402,7 +397,6 @@ public sealed class StorageFormatTests
         // at or below it, so the update journals the page's full image before its delta, which
         // chains onto that image.
         recovered.Read(pageId, slot).ShouldBe("new");
-        images.Journal.ShouldBeEmpty();
         resumedLsn.ShouldBe(lastLsn);
         image.Lsn.ShouldBeGreaterThan(lastLsn);
         System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(delta.Payload.Span).ShouldBe(image.Lsn);
@@ -747,7 +741,8 @@ public sealed class StorageFormatTests
         storage.Checkpoint();
         var torn = storage.BeginTransaction();
         storage.Update(torn, pageId, slot, "v2");
-        long drainStart = storage.CaptureDurable().Journal.Length;
+        byte[] before = storage.CaptureDurable().Journal;
+        int drainStart = checked((int)(storage.Log.Length - storage.Log.BufferedLength));
         point.DurableSectors = 1;
         point.CrashWhen = (stream, operation, _, count) => stream == "journal" && operation == "Write" && count > 2 * CrashSimulationStream.SectorSize;
         SimulatedPowerLossException.ShouldBeThrownBy(() => storage.Log.Flush());
@@ -773,7 +768,10 @@ public sealed class StorageFormatTests
         // Assert: one sector of the torn drain reached the media — the begin record whole, then
         // the start of the full page image after the verified frames; the new bracket replaced the
         // torn bytes and reads back after the second crash.
-        ((long)images.Journal.Length).ShouldBe(drainStart + CrashSimulationStream.SectorSize);
+        images.Journal.Length.ShouldBe(before.Length);
+        images.Journal.AsSpan(drainStart + CrashSimulationStream.SectorSize)
+            .SequenceEqual(before.AsSpan(drainStart + CrashSimulationStream.SectorSize)).ShouldBeTrue();
+        verifiedFrames.ShouldBe(2);
         FrameOffsets(images.Journal)[verifiedFrames].ShouldBeLessThan(images.Journal.Length);
         recovered.Read(pageId, slot).ShouldBe("v3");
         recovered.Log.ReadAll().Count(record => record.Type == JournalRecordType.CommitTransaction).ShouldBe(1);
@@ -791,23 +789,14 @@ public sealed class StorageFormatTests
     [InlineData(false)]
     public void Append_AfterAJournalWithNoVerifiedFrame_ShouldSurviveTheNextCrash(bool checkpointOnOpen)
     {
-        // Arrange: the checkpoint record (100 writers, more than a sector) tears after the truncation.
+        // Arrange: the checkpoint record (100 writers, more than a sector) tears after its first sector.
         var point = new CrashPoint();
         var storage = TornStorage.Create(point); // abandoned after its simulated power loss
         var (pageId, slot) = storage.Insert("v1");
+        long previous = storage.Journal.Length;
         long[] writers = [.. Enumerable.Range(1, 100).Select(i => (long)i)];
-        bool truncated = false;
         point.DurableSectors = 1;
-        point.CrashWhen = (stream, operation, _, _) =>
-        {
-            if (stream == "journal" && operation == "SetLength")
-            {
-                truncated = true;
-                return false;
-            }
-
-            return truncated && stream == "journal" && operation == "Write";
-        };
+        point.CrashWhen = (stream, operation, offset, _) => stream == "journal" && operation == "Write" && offset == 0;
         SimulatedPowerLossException.ShouldBeThrownBy(() => storage.Checkpoint(writers));
         var images = storage.CaptureDurable();
 
@@ -827,10 +816,79 @@ public sealed class StorageFormatTests
         using var recovered = TornStorage.Open(second);
 
         // Assert
-        images.Journal.Length.ShouldBe(CrashSimulationStream.SectorSize);
+        images.Journal.LongLength.ShouldBe(previous + StorageJournal.InitialBufferSize);
         StorageJournal.Create(new MemoryStream(images.Journal)).ReadAll().ShouldBeEmpty();
         recovered.Read(pageId, slot).ShouldBe("v2");
         recovered.CheckpointActiveTransactions.ShouldBe(writers);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Sector loss at each write and flush preserves the last commit through restart, shrink and first append")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Recover_EachSectorBoundary_ShouldKeepConfirmedWork(bool restart)
+    {
+        using var original = TornStorage.Create();
+        original.Insert("old");
+        original.Log.EnsureDurable(original.Log.AppendOperation(0, new byte[180000]));
+        original.Checkpoint();
+        original.Insert("confirmed");
+        var images = original.CaptureDurable();
+        var writers = Enumerable.Range(1, 150).Select(i => (long)i).ToArray();
+
+        void Run(TornStorage storage)
+        {
+            if (restart) { storage.Checkpoint(writers); }
+            else { storage.Insert("pending"); }
+        }
+
+        var dry = new CrashPoint { SectorSeed = 0 };
+        using var opened = TornStorage.Open(images, dry);
+        int before = dry.Writes;
+        Run(opened);
+        var steps = dry.Log.Skip(before).ToArray();
+        if (restart)
+        {
+            steps.TakeLast(5).ShouldBe(["journal Write 0 512", "journal Sync 0 0", "journal Write 512 726",
+                "journal Sync 0 0", "journal SetLength 65536 0"]);
+        }
+        else
+        {
+            var journal = steps.Where(line => line.StartsWith("journal ", StringComparison.Ordinal)).ToArray();
+            journal[0].ShouldStartWith("journal SetLength ");
+            journal[1].ShouldBe("journal Sync 0 0");
+            journal[^1].ShouldBe("journal Sync 0 0");
+        }
+
+        for (int step = 0; step < steps.Length; step++)
+        {
+            for (int seed = 1; seed <= 32; seed++)
+            {
+                string context = $"seed {seed}, step {step}, {steps[step]}";
+                try
+                {
+                    var point = new CrashPoint { SectorSeed = seed };
+                    var interrupted = TornStorage.Open(images, point);
+                    point.CrashAtWrite = point.Writes + step + 1;
+                    try { Run(interrupted); }
+                    catch (Exception error) when (error is SimulatedPowerLossException || error.InnerException is SimulatedPowerLossException) { }
+                    point.HasCrashed.ShouldBeTrue(context);
+                    point.Log[^1].ShouldBe(steps[step], context);
+                    using var recovered = TornStorage.Open(interrupted.CaptureDurable());
+                    var rows = recovered.ScanText();
+                    rows.Take(2).ShouldBe(["old", "confirmed"], context);
+                    if (restart) { rows.Count.ShouldBe(2, context); }
+                    else if (rows.Count > 2) { rows.ShouldBe(["old", "confirmed", "pending"], context); }
+                    recovered.Insert("next");
+                    using var again = TornStorage.Open(recovered.CaptureDurable());
+                    again.ScanText().ShouldBe(rows.Append("next"), context);
+                }
+                catch (Exception error)
+                {
+                    // Any failure has to name the crash that led to it.
+                    throw new ShouldAssertException(context, error);
+                }
+            }
+        }
     }
 
     // ---------------------------------------------------------------- crash at every step
@@ -852,7 +910,7 @@ public sealed class StorageFormatTests
         int before = dryPoint.Writes;
         dry.Checkpoint(writers);
         int checkpointWrites = dryPoint.Writes - before;
-        dryPoint.Log.Skip(before).ShouldContain(entry => entry.StartsWith("journal SetLength", StringComparison.Ordinal));
+        dryPoint.Log.Skip(before).ShouldContain(entry => entry.StartsWith("journal Write 0 ", StringComparison.Ordinal));
         dry.Dispose();
 
         // Act and assert: one crash per write and sector count, each checked after its reopen.
@@ -954,7 +1012,9 @@ public sealed class StorageFormatTests
         while (offset + 8 <= journal.Length)
         {
             offsets.Add(offset);
-            offset += 8 + BinaryPrimitives.ReadInt32LittleEndian(journal.AsSpan(offset)) + sizeof(uint);
+            int length = BinaryPrimitives.ReadInt32LittleEndian(journal.AsSpan(offset));
+            if (length < 26 || length > journal.Length - offset - 12) { break; }
+            offset += 8 + length + sizeof(uint);
         }
 
         return [.. offsets];

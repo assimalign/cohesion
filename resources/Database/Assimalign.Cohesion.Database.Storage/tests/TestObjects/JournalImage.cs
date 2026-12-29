@@ -13,7 +13,6 @@ namespace Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 internal static class JournalImage
 {
     private const int prefixSize = sizeof(int) + sizeof(int);
-    private const int magic = 0x324C4157; // 'WAL2'
 
     /// <summary>
     /// The frames of a journal, in order, up to the first that does not frame.
@@ -25,7 +24,7 @@ internal static class JournalImage
         while (journal.Length - offset >= prefixSize)
         {
             int body = BinaryPrimitives.ReadInt32LittleEndian(journal.AsSpan(offset));
-            if (BinaryPrimitives.ReadInt32LittleEndian(journal.AsSpan(offset + sizeof(int))) != magic
+            if (!journal.AsSpan(offset + sizeof(int), sizeof(uint)).SequenceEqual(journal.AsSpan(sizeof(int), sizeof(uint)))
                 || body < 26
                 || journal.Length - offset - prefixSize - sizeof(uint) < body)
             {

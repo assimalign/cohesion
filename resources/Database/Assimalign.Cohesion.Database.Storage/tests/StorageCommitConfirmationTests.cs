@@ -71,7 +71,7 @@ public sealed class StorageCommitConfirmationTests
         journal.LastLsn.ShouldBe(last);
         journal.PendingBytes.ShouldBe(0);
         storage.JournalFaults.Flushes.ShouldBe(flushes + 1);
-        storage.CaptureDurable().Journal.LongLength.ShouldBe(journal.Length);
+        JournalImage.Frames(storage.CaptureDurable().Journal).Sum(frame => (long)frame.Length).ShouldBe(journal.Length);
         groups.ShouldBe(mode == StorageCommitDurability.Grouped ? 1 : 0);
     }
 

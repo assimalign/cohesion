@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -11,7 +12,7 @@ using Assimalign.Cohesion.Database.Storage;
 /// Transaction log bound to the storage write-ahead log: lifecycle records ride the
 /// same journal as page images, and commit acknowledges only after the journal is
 /// durable up to the commit record (the write-ahead rule). Group commit falls out of
-/// the journal's <see cref="StorageJournal.EnsureDurable"/> — a flush that covers one
+/// the journal's <see cref="StorageJournal.EnsureDurableAsync"/>: a flush that covers one
 /// commit covers every earlier record, so concurrent commits share fsyncs.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("JournalTransactionLog")]
@@ -53,7 +54,7 @@ internal sealed class JournalTransactionLog : TransactionLog
     }
 
     /// <inheritdoc />
-    public override ValueTask AppendCommitAsync(TransactionSequence sequence, CancellationToken cancellationToken = default)
+    public override ValueTask AppendCommitAsync(TransactionSequence sequence, bool blocking, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         long lsn;
@@ -70,7 +71,13 @@ internal sealed class JournalTransactionLog : TransactionLog
 
         try
         {
-            _journal.EnsureDurable(lsn);
+            if (blocking)
+            {
+                _journal.EnsureDurable(lsn);
+                return default;
+            }
+            var wait = _journal.EnsureDurableAsync(lsn);
+            return wait.IsCompletedSuccessfully ? wait : ConfirmAsync(wait, sequence);
         }
         catch (Exception exception)
         {
@@ -78,8 +85,18 @@ internal sealed class JournalTransactionLog : TransactionLog
             // transaction can no longer abort, only its durability is open.
             throw new TransactionCommitUnconfirmedException(UnconfirmedMessage(sequence), exception);
         }
+    }
 
-        return default;
+    // Only a suspended or faulted wait needs an async frame. The record has
+    // already left the writer set, just as for an inline force failure.
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    internal static async ValueTask ConfirmAsync(ValueTask wait, TransactionSequence sequence)
+    {
+        try { await wait.ConfigureAwait(false); }
+        catch (Exception exception)
+        {
+            throw new TransactionCommitUnconfirmedException(UnconfirmedMessage(sequence), exception);
+        }
     }
 
     /// <summary>

@@ -664,14 +664,14 @@ public partial class TransactionCoordinatorRollbackTests
         await coordinator.RollbackAsync(writer);
         writer.State.ShouldBe(TransactionState.RolledBack);
 
-        // Act: the checkpoint truncates the journal, then cannot append its record.
+        // Act: tear the first frame of the new cycle, leaving no verifiable journal.
         // The journal holds every record first, so the checkpoint's first journal write is its own
         // record (#1252: appends are buffered); the failed write takes the storage offline.
         storage.Log.Flush();
-        storage.JournalStream.FailWrites = 1;
+        storage.JournalStream.TearWrites = 1;
         var offline = Should.Throw<StorageOfflineException>(() => coordinator.Checkpoint());
         offline.InnerException.ShouldBeOfType<IOException>();
-        storage.JournalStream.FailWrites.ShouldBe(0);
+        storage.JournalStream.TearWrites.ShouldBe(0);
         bool journalNamesTheWriter = storage.Log.ReadAll().Any(record => record.TransactionSequence == (long)writer.Sequence.Value);
         (byte[] Data, byte[] Journal) images;
         if (cleanClose)
@@ -731,10 +731,10 @@ public partial class TransactionCoordinatorRollbackTests
         }
 
         // Act: allow the new anchor's initialization image to drain, then fail the
-        // checkpoint record after truncation; the process stops with only the header anchor.
+        // checkpoint record after its first sector; the process stops with only the header anchor.
         storage.Log.Flush();
-        storage.JournalStream.SkipWrites = 1;
-        storage.JournalStream.FailWrites = 1;
+        storage.JournalStream.SkipWrites = 2;
+        storage.JournalStream.TearWrites = 1;
         Should.Throw<StorageOfflineException>(() => coordinator.Checkpoint()).InnerException.ShouldBeOfType<IOException>();
         var images = storage.CaptureClosedImages();
         using var reopened = RollbackStorage.Open(images.Data, images.Journal);
@@ -746,8 +746,9 @@ public partial class TransactionCoordinatorRollbackTests
         // Assert
         reopened.Log.ReadAll().ShouldAllBe(record => record.Type == JournalRecordType.Checkpoint);
         storage.JournalStream.SkipWrites.ShouldBe(0);
-        storage.JournalStream.FailWrites.ShouldBe(0);
-        images.Journal.ShouldBeEmpty();
+        storage.JournalStream.TearWrites.ShouldBe(0);
+        using var lost = StorageJournal.Create(new MemoryStream(images.Journal));
+        lost.ReadAll().ShouldBeEmpty();
         anchored.Count.ShouldBe(writers);
         anchored.ShouldBe(contexts.Select(context => (long)context.Sequence.Value).Order(), ignoreOrder: false);
         contexts.ShouldAllBe(context => plan.Aborted.Contains(context.Sequence));
@@ -765,7 +766,7 @@ public partial class TransactionCoordinatorRollbackTests
 
         // Act: the checkpoint loses its record, then the process stops.
         storage.Log.Flush();
-        storage.JournalStream.FailWrites = 1;
+        storage.JournalStream.TearWrites = 1;
         Should.Throw<StorageOfflineException>(() => coordinator.Checkpoint()).InnerException.ShouldBeOfType<IOException>();
         storage.CheckpointActiveTransactions.ShouldBe([(long)writer.Sequence.Value]);
         var images = storage.CaptureClosedImages();
@@ -775,9 +776,10 @@ public partial class TransactionCoordinatorRollbackTests
         recovered.CompleteRecovery();
         var reader = await recovered.BeginAsync(IsolationLevel.Snapshot);
 
-        // Assert: the journal the crash left was empty, the anchor survived, and the uncommitted
+        // Assert: the crash left no verifiable frames, the anchor survived, and the uncommitted
         // version is scrubbed.
-        images.Journal.ShouldBeEmpty();
+        using var lost = StorageJournal.Create(new MemoryStream(images.Journal));
+        lost.ReadAll().ShouldBeEmpty();
         plan.Aborted.ShouldContain(writer.Sequence);
         RecordCount(reopened).ShouldBe(0);
         (await recovered.VersionStore.GetVisibleVersionAsync(0, location, reader.Snapshot)).ShouldBeNull();

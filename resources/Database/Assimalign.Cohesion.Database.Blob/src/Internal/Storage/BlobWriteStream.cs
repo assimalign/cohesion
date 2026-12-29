@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -70,6 +71,8 @@ internal sealed class BlobWriteStream : Stream
     public override void Write(ReadOnlySpan<byte> buffer)
     {
         EnsureWritable();
+        bool previous = _context.BlockingCaller;
+        _context.BlockingCaller = true;
         try
         {
             while (!buffer.IsEmpty)
@@ -96,6 +99,7 @@ internal sealed class BlobWriteStream : Stream
             FailAsync(error).AsTask().GetAwaiter().GetResult();
             throw;
         }
+        finally { _context.BlockingCaller = previous; }
     }
 
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
@@ -135,7 +139,13 @@ internal sealed class BlobWriteStream : Stream
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
-    public override void Flush() => FlushAsync(default).GetAwaiter().GetResult();
+    public override void Flush()
+    {
+        bool previous = _context.BlockingCaller;
+        _context.BlockingCaller = true;
+        try { FlushAsync(default).GetAwaiter().GetResult(); }
+        finally { _context.BlockingCaller = previous; }
+    }
 
     public override async Task FlushAsync(CancellationToken cancellationToken)
     {
@@ -239,6 +249,7 @@ internal sealed class BlobWriteStream : Stream
         await _abort(error).ConfigureAwait(false);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask CompleteAsync()
     {
         if (_disposed)
@@ -275,7 +286,12 @@ internal sealed class BlobWriteStream : Stream
     {
         if (disposing)
         {
-            CompleteAsync().AsTask().GetAwaiter().GetResult();
+            // Completion can publish and commit through a pinned statement view.
+            // Restore the setting for an explicit transaction that outlives us.
+            bool previous = _context.BlockingCaller;
+            _context.BlockingCaller = true;
+            try { CompleteAsync().AsTask().GetAwaiter().GetResult(); }
+            finally { _context.BlockingCaller = previous; }
         }
 
         base.Dispose(disposing);

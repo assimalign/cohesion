@@ -18,7 +18,7 @@ using Assimalign.Cohesion.Database.Tests;
 /// <summary>
 /// Tests for the engine-owned background workers: they spawn with the engine
 /// (create → use → dispose; no claim handshake, no external scheduler), the
-/// checkpointer truncates the journal while foreground work runs, grouped
+/// checkpointer restarts the journal while foreground work runs, grouped
 /// commits ride the write-ahead flush worker, and everything quiesces on dispose —
 /// identical behavior embedded or hosted (R10), because nothing outside the engine
 /// participates.
@@ -47,16 +47,6 @@ public sealed class SqlEngineWorkerTests : IDisposable
         }
     }
 
-    // A database's directory is the lower case of its name, holding its files (#1392).
-    private string DataJournalPath(string database)
-        => Path.Combine(_rootPath, database.ToLowerInvariant(), "sql.log");
-
-    private static long GetFileLength(string path)
-    {
-        using var stream = HeldFile.Open(path);
-        return stream.Length;
-    }
-
     private static async Task<int> CountRowsAsync(SqlDatabaseSession session)
     {
         var result = await session.ExecuteAsync("SELECT id FROM t");
@@ -72,21 +62,29 @@ public sealed class SqlEngineWorkerTests : IDisposable
     }
 
     /// <summary>
-    /// Polls until the journal of the database is truncated (a checkpoint pass
-    /// landed) or the deadline lapses.
+    /// Waits for the worker to force its new cycle, then verifies the checkpoint
+    /// directly on the held file, whose physical extent can span many cycles.
     /// </summary>
-    private async Task WaitForCheckpointTruncationAsync(string database, int timeoutMilliseconds = 15_000)
+    private async Task WaitForCheckpointAsync(SqlDatabase database)
     {
-        string dataJournal = DataJournalPath(database);
-        long deadline = Environment.TickCount64 + timeoutMilliseconds;
-
-        while (Environment.TickCount64 < deadline
-            && GetFileLength(dataJournal) >= 512)
+        var journal = database.DataStorage.WriteAheadJournal;
+        long deadline = Environment.TickCount64 + 15_000;
+        // A worker can checkpoint with a logical writer in flight. Its small
+        // commit can then fit beside that checkpoint in the same sector.
+        while (Environment.TickCount64 < deadline && (journal.Length is 0 or >= 512
+            || database.DataStorage.JournalBytesSinceCheckpoint != 0 || journal.DurableLsn < journal.LastLsn))
         {
             await Task.Delay(50);
         }
 
-        GetFileLength(dataJournal).ShouldBeLessThan(512);
+        journal.Length.ShouldBeLessThan(512);
+        using var file = HeldFile.Open(Path.Combine(_rootPath, database.Name.ToString().ToLowerInvariant(), "sql.log"));
+        var bytes = new byte[journal.Length];
+        file.ReadExactly(bytes);
+        using var reader = StorageJournal.Create(new MemoryStream(bytes));
+        var checkpoint = reader.ReadAll().ShouldHaveSingleItem();
+        checkpoint.Type.ShouldBe(JournalRecordType.Checkpoint);
+        checkpoint.Lsn.ShouldBe(journal.DurableLsn);
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Workers: The engine exposes the six-worker inventory from creation")]
@@ -178,8 +176,8 @@ public sealed class SqlEngineWorkerTests : IDisposable
         stoppedDuringCallback.ShouldBeTrue();
     }
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Checkpoint worker: The engine-owned checkpointer truncates the journal and keeps data recoverable")]
-    public async Task CheckpointWorker_SelfScheduled_ShouldTruncateTheJournalAndPreserveData()
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Checkpoint worker: The engine-owned checkpointer restarts the journal and keeps data recoverable")]
+    public async Task CheckpointWorker_SelfScheduled_ShouldRestartTheJournalAndPreserveData()
     {
         // Arrange: a fast checkpoint cadence so the engine's own checkpoint loop —
         // spawned at creation, no host anywhere — lands passes during the test.
@@ -200,9 +198,9 @@ public sealed class SqlEngineWorkerTests : IDisposable
             }
         }
 
-        // Act / Assert: within a bounded wait the checkpointer truncates the
+        // Act / Assert: within a bounded wait the checkpointer restarts the
         // journal containing the commits' full-page images.
-        await WaitForCheckpointTruncationAsync("wal");
+        await WaitForCheckpointAsync(database);
 
         // And the data survives disposal + a fresh engine over the same files.
         await engine.DisposeAsync();
@@ -238,14 +236,8 @@ public sealed class SqlEngineWorkerTests : IDisposable
 
         await transaction.CommitAsync();
 
-        // Assert: with the transaction resolved, a later pass truncates.
-        long deadline = Environment.TickCount64 + 15_000;
-        while (Environment.TickCount64 < deadline && GetFileLength(DataJournalPath("busy-db")) >= 512)
-        {
-            await Task.Delay(50);
-        }
-
-        GetFileLength(DataJournalPath("busy-db")).ShouldBeLessThan(512);
+        // Assert: with the transaction resolved, a later pass restarts the journal.
+        await WaitForCheckpointAsync(database);
         engine.State.ShouldBe(EngineState.Running);
     }
 
@@ -292,8 +284,8 @@ public sealed class SqlEngineWorkerTests : IDisposable
         }
 
         // Act / Assert: within a bounded wait the engine-owned checkpointer
-        // truncates the journal — background durability with no host at all.
-        await WaitForCheckpointTruncationAsync("embedded-db");
+        // restarts the journal. Durability works in the background with no host at all.
+        await WaitForCheckpointAsync(database);
 
         // Dispose (quiesces the workers), then prove the data recovered by a fresh
         // engine.

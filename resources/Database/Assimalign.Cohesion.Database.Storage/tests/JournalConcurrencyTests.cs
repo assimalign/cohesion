@@ -51,7 +51,8 @@ public sealed class JournalConcurrencyTests
             // Assert: no record sits behind the old torn tail, and offsets remain contiguous.
             using var crash = StorageJournal.Create(new MemoryStream(medium.CaptureDurable()));
             crash.ReadAll().Select(record => record.Lsn).ShouldBe([1L, first, later]);
-            medium.Length.ShouldBe(3 * 38);
+            reopened.Length.ShouldBe(3 * 38);
+            medium.Length.ShouldBe(38 + StorageJournal.InitialBufferSize);
         }
         finally
         {
@@ -365,6 +366,199 @@ public sealed class JournalConcurrencyTests
         using var reopened = StorageJournal.Create(new MemoryStream(medium.CaptureDurable()));
         var survived = reopened.ReadAll().Select(record => record.Lsn).ToHashSet();
         acknowledged.ShouldAllBe(lsn => survived.Contains(lsn));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - Async journal force: a single writer forces inline and allocates nothing")]
+    public async Task EnsureDurableAsync_OneWriter_ShouldReturnCompletedWithoutAllocating()
+    {
+        int thread = 0;
+        var point = new CrashPoint { Flushed = (_, _) => thread = Environment.CurrentManagedThreadId };
+        using var single = StorageJournal.Create(new CrashSimulationStream(crashPoint: point));
+        int caller = Environment.CurrentManagedThreadId;
+        var result = single.EnsureDurableAsync(single.AppendCommit(1));
+        result.IsCompletedSuccessfully.ShouldBeTrue();
+        thread.ShouldBe(caller);
+        await result;
+
+        var stream = new MemoryStream(256 * 1024);
+        using var journal = StorageJournal.Create(new SimulatedDurableFileHandle(stream));
+        for (int i = 0; i < 10; i++) { await journal.EnsureDurableAsync(journal.AppendCommit(1)); }
+
+        bool completed = true;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            long lsn = journal.AppendCommit(2);
+            var force = journal.EnsureDurableAsync(lsn);
+            completed &= force.IsCompletedSuccessfully;
+            await force;
+            var covered = journal.EnsureDurableAsync(lsn);
+            completed &= covered.IsCompletedSuccessfully;
+            await covered;
+        }
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        completed.ShouldBeTrue();
+        allocated.ShouldBe(0);
+        journal.DurableLsn.ShouldBe(110);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Async journal force: a stalled leader releases callers and a single worker covers the next batch")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EnsureDurableAsync_TwoBatches_ShouldFlushTwice(bool write)
+    {
+        var faults = new DeviceFaults();
+        using var medium = new CrashSimulationStream();
+        using var journal = StorageJournal.Create(faults.WrapJournal(medium));
+        long first = journal.AppendCommit(1);
+        int leaderThread = 0;
+        Stall(faults, write);
+        var leader = DedicatedTestTask.Run(async () =>
+        {
+            leaderThread = Environment.CurrentManagedThreadId;
+            var force = journal.EnsureDurableAsync(first);
+            force.IsCompletedSuccessfully.ShouldBeTrue();
+            await force;
+        });
+        try
+        {
+            WaitForStall(faults, write);
+            var later = Enumerable.Range(2, 64).Select(i => journal.AppendCommit(i)).ToArray();
+            var waits = later.Reverse().Select(journal.EnsureDurableAsync).ToArray();
+            var covered = journal.EnsureDurableAsync(first);
+            var continuation = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            covered.GetAwaiter().UnsafeOnCompleted(() =>
+            {
+                covered.GetAwaiter().GetResult();
+                continuation.SetResult(Environment.CurrentManagedThreadId);
+            });
+            waits.All(wait => !wait.IsCompleted).ShouldBeTrue();
+            continuation.Task.IsCompleted.ShouldBeFalse();
+
+            Release(faults, write);
+            await Task.WhenAll(waits.Select(wait => wait.AsTask()).Append(leader)).WaitAsync(TimeSpan.FromSeconds(10));
+            (await continuation.Task.WaitAsync(TimeSpan.FromSeconds(10))).ShouldNotBe(leaderThread);
+            journal.DurableLsn.ShouldBe(later[^1]);
+            medium.FlushCount.ShouldBe(2);
+            JournalImage.Records(medium.CaptureDurable()).Count.ShouldBe(65);
+        }
+        finally { faults.Clear(); }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Async journal force: the failing caller sees the first failure and waiters see refusal unless already durable")]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task EnsureDurableAsync_Failure_ShouldRefuseEveryUnconfirmedWaiter(bool write, bool worker)
+    {
+        var faults = new DeviceFaults();
+        int flushes = 0;
+        var point = new CrashPoint
+        {
+            Flushed = (_, _) =>
+            {
+                if (++flushes == 2 && worker) { faults.FailJournalFlushes = true; }
+            }
+        };
+        using var medium = new CrashSimulationStream(crashPoint: point);
+        using var journal = StorageJournal.Create(faults.WrapJournal(medium));
+        journal.EnsureDurable(journal.AppendCommit(1));
+        long first = journal.AppendCommit(2);
+        Stall(faults, write);
+        var leader = DedicatedTestTask.Run(() => journal.EnsureDurableAsync(first).GetAwaiter().GetResult());
+        try
+        {
+            WaitForStall(faults, write);
+            var later = journal.EnsureDurableAsync(journal.AppendCommit(3)).AsTask();
+            var same = journal.EnsureDurableAsync(first).AsTask();
+            if (write) { faults.FailJournalWrites = true; }
+            else if (!worker) { faults.FailJournalFlushes = true; }
+            Release(faults, write);
+
+            if (worker)
+            {
+                await Task.WhenAll(leader, same).WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            else
+            {
+                (await Should.ThrowAsync<StorageOfflineException>(leader)).ShouldBeSameAs(journal.OfflineError);
+                (await Should.ThrowAsync<StorageOfflineException>(same)).ShouldNotBeSameAs(journal.OfflineError);
+            }
+            var refusal = await Should.ThrowAsync<StorageOfflineException>(later.WaitAsync(TimeSpan.FromSeconds(10)));
+            refusal.ShouldNotBeSameAs(journal.OfflineError);
+            refusal.InnerException.ShouldBeSameAs(journal.OfflineError!.InnerException);
+            journal.EnsureDurableAsync(1).IsCompletedSuccessfully.ShouldBeTrue();
+            Should.Throw<StorageOfflineException>(() => { _ = journal.EnsureDurableAsync(3); });
+        }
+        finally { faults.Clear(); }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - Async journal force: loss of a previously declared durable capability takes the journal offline")]
+    public void EnsureDurableAsync_ProviderLostCapability_ShouldGoOffline()
+    {
+        var handle = new FlushFaultingHandle(new CrashSimulationStream());
+        using var journal = StorageJournal.Create(handle);
+        journal.EnsureDurable(journal.AppendCommit(1));
+        long second = journal.AppendCommit(2);
+        handle.RefuseDurableFlush = true;
+
+        var failure = Should.Throw<StorageOfflineException>(() => { _ = journal.EnsureDurableAsync(second); });
+
+        failure.InnerException.ShouldBeOfType<NotSupportedException>();
+        journal.IsOffline.ShouldBeTrue();
+        journal.DurableLsn.ShouldBe(1);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - Async journal force: an overlapping synchronous force owns the handoff until it returns")]
+    public async Task EnsureDurableAsync_OverlappingForces_ShouldStillReleaseFollowers()
+    {
+        using var firstEntered = new ManualResetEventSlim();
+        using var secondEntered = new ManualResetEventSlim();
+        using var releaseFirst = new ManualResetEventSlim();
+        using var releaseSecond = new ManualResetEventSlim();
+        var timeout = TimeSpan.FromSeconds(10);
+        int forces = 0;
+        var point = new CrashPoint
+        {
+            Flushed = (_, _) =>
+            {
+                bool first = ++forces == 1;
+                (first ? firstEntered : secondEntered).Set();
+                if (!(first ? releaseFirst : releaseSecond).Wait(timeout)) { throw new TimeoutException(); }
+            }
+        };
+        using var journal = StorageJournal.Create(new CrashSimulationStream(crashPoint: point));
+        long one = journal.AppendCommit(1);
+        var leader = DedicatedTestTask.Run(async () => await journal.EnsureDurableAsync(one));
+        try
+        {
+            firstEntered.Wait(timeout).ShouldBeTrue();
+            long two = journal.AppendCommit(2);
+            Thread? blocking = null;
+            var sync = DedicatedTestTask.Run(() =>
+            {
+                Volatile.Write(ref blocking, Thread.CurrentThread);
+                journal.EnsureDurable(two);
+            });
+            // The synchronous caller has registered and is waiting for the medium.
+            SpinWait.SpinUntil(() => Volatile.Read(ref blocking) is { } thread &&
+                (thread.ThreadState & ThreadState.WaitSleepJoin) != 0, timeout).ShouldBeTrue();
+            releaseFirst.Set();
+            secondEntered.Wait(timeout).ShouldBeTrue();
+            await leader.WaitAsync(timeout);
+
+            var follower = await DedicatedTestTask.Run(() => journal.EnsureDurableAsync(two)).WaitAsync(timeout);
+            follower.IsCompleted.ShouldBeFalse();
+            releaseSecond.Set();
+            await Task.WhenAll(sync, follower.AsTask()).WaitAsync(timeout);
+            forces.ShouldBe(2);
+        }
+        finally
+        {
+            releaseFirst.Set();
+            releaseSecond.Set();
+        }
     }
 
     private static void Stall(DeviceFaults faults, bool write)

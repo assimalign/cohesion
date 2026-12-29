@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Tracing;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -526,6 +527,11 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// store then retains the writer's tombstones for pruning. A reader ends and
     /// releases its locks without appending a lifecycle record or awaiting durability.
     /// </summary>
+    /// <remarks>
+    /// Await the task once. A caller that has to block sets
+    /// <see cref="TransactionContext.BlockingCaller"/> before the call and blocks on
+    /// <see cref="ValueTask.AsTask"/>.
+    /// </remarks>
     /// <param name="context">The transaction to commit.</param>
     /// <param name="cancellationToken">
     /// Observed only before the manager claims the end. A token canceled by then leaves
@@ -539,6 +545,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// <see cref="TransactionManager.CommitAsync"/>). Its tombstones are retained for
     /// pruning like those of any committed writer.
     /// </exception>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public async ValueTask CommitAsync(TransactionContext context, CancellationToken cancellationToken = default)
     {
         try
@@ -925,7 +932,9 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(apply);
 
-        await _applyGate.WaitAsync(cancellationToken, "Statement", unchecked((long)context.Sequence.Value)).ConfigureAwait(false);
+        long sequence = unchecked((long)context.Sequence.Value);
+        if (context.BlockingCaller) { _applyGate.Wait(cancellationToken, "Statement", sequence); }
+        else { await _applyGate.WaitAsync(cancellationToken, "Statement", sequence).ConfigureAwait(false); }
         TransactionCheckpointInterlock.Ownership? ownership = null;
         try
         {
@@ -1505,10 +1514,10 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// <summary>
     /// The manager's journal-bound transaction log, gated so lifecycle appends
     /// and checkpoint truncation are mutually exclusive: the checkpoint captures
-    /// the writer list and truncates under the same gate no append can
+    /// the writer list and restarts the file under the same gate no append can
     /// interleave with, which is what makes recovery classification sound across
-    /// truncation. Durability: commit appends the record under the gate and
-    /// flushes outside it — if a checkpoint truncated past the record first, the
+    /// a restart. Durability: commit appends the record under the gate and
+    /// flushes outside it. If a checkpoint restarted past the record first, the
     /// checkpoint's own durable flush already covered the outcome.
     /// </summary>
     /// <remarks>
@@ -1580,7 +1589,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
             }
         }
 
-        public override ValueTask AppendCommitAsync(TransactionSequence sequence, CancellationToken cancellationToken = default)
+        public override ValueTask AppendCommitAsync(TransactionSequence sequence, bool blocking, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -1607,7 +1616,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
                 Forget((long)sequence.Value);
             }
 
-            // Durability outside the gate: if a checkpoint truncated past the
+            // Durability outside the gate: if a checkpoint restarted past the
             // record under a durable mode it already flushed everything durably,
             // and EnsureDurable on an already-durable LSN is a no-op. A storage
             // under None claims no durability here, and an initialized storage
@@ -1617,7 +1626,13 @@ public sealed class TransactionCoordinator : IAsyncDisposable
             // the transaction committed non-durably.
             try
             {
-                _coordinator._storage.EnsureCommitDurable(lsn);
+                if (blocking)
+                {
+                    _coordinator._storage.EnsureCommitDurable(lsn);
+                    return default;
+                }
+                var wait = _coordinator._storage.EnsureCommitDurableAsync(lsn);
+                return wait.IsCompletedSuccessfully ? wait : JournalTransactionLog.ConfirmAsync(wait, sequence);
             }
             catch (Exception exception)
             {
@@ -1627,8 +1642,6 @@ public sealed class TransactionCoordinator : IAsyncDisposable
                 // offline, so the reopen's recovery decides whether it survives (#1243).
                 throw new TransactionCommitUnconfirmedException(JournalTransactionLog.UnconfirmedMessage(sequence), exception);
             }
-
-            return default;
         }
 
         public override ValueTask AppendAbortAsync(TransactionSequence sequence, CancellationToken cancellationToken = default)

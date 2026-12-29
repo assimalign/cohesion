@@ -37,7 +37,7 @@ public sealed class SqlOpenRecoveryTests
 
         // Assert: one pass verifies and applies the records, one finds the records of each page, and the
         // check reads those of the catalog pages. A second replay would add at least one pass.
-        strategy.JournalReadsAtOpen.ShouldBeLessThan(3L * image.Journal.Length);
+        strategy.JournalReadsAtOpen.ShouldBeLessThan(CountingMemoryStream.JournalReadBytes(image.Journal, 3));
         database.Catalog.ShouldBeSameAs(database.DataStorage.CheckedCatalog);
         await AssertRowsAsync(database, token);
     }
@@ -71,11 +71,12 @@ public sealed class SqlOpenRecoveryTests
         var strategy = new ImageStorageStrategy(image);
         await using var engine = SqlDatabaseEngine.Create("cancel", new() { StorageStrategy = strategy });
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+        long boundary = CountingMemoryStream.JournalReadBytes(image.Journal, passes);
         int late = 0;
         strategy.JournalReading = () =>
         {
             if (cancellation.IsCancellationRequested) { late++; }
-            else if (strategy.Journal!.BytesRead >= (long)passes * image.Journal.Length) { cancellation.Cancel(); }
+            else if (strategy.Journal!.BytesRead >= boundary) { cancellation.Cancel(); }
         };
 
         // Act
@@ -196,7 +197,7 @@ public sealed class SqlOpenRecoveryTests
         database.Coordinator.Checkpoint(token);
         for (int id = 0; id < rowCount; id++) { await ExecuteAsync(database, $"UPDATE orders SET round = 2 WHERE id = {id}", token); }
         var image = strategy.CaptureDurableImages().GetDurableImage("sales");
-        image.Journal.Length.ShouldBeGreaterThan(8 * Page.Size);
+        JournalFrames.UsedLength(image.Journal).ShouldBeGreaterThan(8L * Page.Size);
         return (image.Data, image.Journal);
     }
 
@@ -227,13 +228,14 @@ public sealed class SqlOpenRecoveryTests
     {
         const int prefixSize = 2 * sizeof(int);
         int offset = 0;
-        while (offset < journal.Length / 2)
+        long middle = JournalFrames.UsedLength(journal) / 2;
+        while (offset < middle)
         {
             offset += prefixSize + BinaryPrimitives.ReadInt32LittleEndian(journal.AsSpan(offset)) + sizeof(uint);
         }
         var body = journal.AsSpan(offset + prefixSize, BinaryPrimitives.ReadInt32LittleEndian(journal.AsSpan(offset)));
         body[0]++;
-        BinaryPrimitives.WriteUInt32LittleEndian(journal.AsSpan(offset + prefixSize + body.Length), Crc32C.Compute(body));
+        BinaryPrimitives.WriteUInt32LittleEndian(journal.AsSpan(offset + prefixSize + body.Length), Crc32C.Compute(journal.AsSpan(offset, prefixSize + body.Length)));
     }
 
     private static string Note(int id) => new((char)('a' + id % 26), 400);

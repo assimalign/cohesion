@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -432,9 +431,10 @@ public abstract class DatabaseSession : IAsyncDisposable
     // finally (DatabaseExecutionSession<TRequest> for a typed request, DatabaseLanguageSession<TRequest>
     // for statement text, with a null request). The prologue then hands the core's task here. A
     // core that completed returns without a wrapper; only a core that has not completed
-    // successfully is awaited, in a pooled wrapper. The events of a core that returned are written
-    // once the flag is cleared. The tail is non-generic, so every model shares one pooled async box
-    // type, as before the capability split.
+    // successfully is awaited, in a wrapper. Its task goes to the developer, who may block on it,
+    // so the wrapper has no pooling builder (DESIGN.md, "A result can be blocked on"). The events
+    // of a core that returned are written once the flag is cleared. The tail is non-generic, so
+    // every model shares one wrapper.
     private protected ValueTask<DatabaseResult> CompleteTraced(ValueTask<DatabaseResult> pending, DatabaseRequest? request, bool startWritten, long started)
     {
         if (!pending.IsCompletedSuccessfully)
@@ -451,7 +451,6 @@ public abstract class DatabaseSession : IAsyncDisposable
     }
 
     // The rest of a traced statement whose core did not complete successfully at once.
-    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<DatabaseResult> AwaitTracedAsync(ValueTask<DatabaseResult> pending, DatabaseRequest? request, bool startWritten, long started)
     {
         DatabaseResult result;

@@ -96,7 +96,7 @@ public sealed class JournalBufferTests
         medium.FailNextTruncation = true;
 
         // Act
-        var failure = Should.Throw<StorageOfflineException>(() => journal.Checkpoint([]));
+        var failure = Should.Throw<StorageOfflineException>(() => journal.Checkpoint([], forceDurable: false));
 
         // Assert
         failure.Cause.ShouldBe(StorageOfflineCause.JournalFlush);
@@ -294,7 +294,7 @@ public sealed class JournalBufferTests
         medium.Length.ShouldBe(written);
         Reopen(medium).Select(record => record.Lsn).ShouldBe([1L, 2L]);
 
-        // Arrange: a healthy journal drains its buffer, then truncates.
+        // A healthy journal drains its buffer before overwriting the first frame.
         var healthy = new RecordingHandle();
         using var other = StorageJournal.Create(new StorageStream(healthy));
         other.AppendBegin(1);
@@ -306,7 +306,7 @@ public sealed class JournalBufferTests
 
         // Assert
         healthy.Log.SkipWhile(entry => !entry.StartsWith("Write 38 38", StringComparison.Ordinal))
-            .Select(entry => entry.Split(' ')[0]).Take(3).ShouldBe(["Write", "SetLength", "Write"]);
+            .Take(3).ShouldBe(["Write 38 38", "Write 0 46", "Flush True"]);
         Reopen(healthy).Single().Type.ShouldBe(JournalRecordType.Checkpoint);
     }
 
