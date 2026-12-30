@@ -40,6 +40,7 @@ query routing from node labels.
 - `src/Internal/Forms/` holds the modal form control and its XAML.
 - `src/Internal/Language/` connects Visual Studio's language client to the window's host.
 - `src/Internal/Documents/` defines query document types, stores document targets, and runs editor queries.
+- `src/Schemas/` holds the MSBuild item schema and the XML editor catalog.
 - `src/Properties/` holds assembly attributes and error message resources.
 - `src/.vsextension/` holds the extension's string resources.
 
@@ -174,6 +175,31 @@ opens existing files. Each session uses its own folder under `%TEMP%\Cohesion\Qu
 The target label and a session counter produce names such as `sample 1.csql`.
 Shutdown removes empty scratch files. Startup removes inactive session folders older than seven
 days. A marker held open for the session protects long-running Visual Studio windows.
+
+## MSBuild IntelliSense
+
+The XML editor reads the [Cohesion catalog](../src/Schemas/Assimalign.Cohesion.MSBuild.Catalog.xml)
+alongside Visual Studio's own catalog. Both associate `.csproj`, `.props` and `.targets` with
+the MSBuild namespace. The editor loads both schemas, so `ValueType` appears alongside
+items such as `PackageReference`. Completion works without starting the Cohesion host.
+
+The [Cohesion schema](../src/Schemas/Assimalign.Cohesion.MSBuild.xsd) adds `ValueType` to
+the `msb:Item` substitution group and extends `msb:SimpleItemType`. Visual Studio locates
+`Microsoft.Build.xsd` in its language folder. An `xs:include` would tie us to one language.
+The editor uses the enumerations for completion and the documentation for tooltips.
+The catalog leaves validation off so the editor accepts expressions such as `RuntimeType="$(IdType)"`.
+The SDK checks required metadata and limits `Comparison` to `String`.
+
+The Release VSIX places both files directly under `$Schemas`. The installer maps that
+folder to the [XML editor schema cache](https://learn.microsoft.com/visualstudio/xml-tools/schema-cache)
+at `<VS install>\Xml\Schemas`. The editor looks for catalogs only at the root.
+Each `Content` item sets `InstallRoot="Schemas"` and uses just the file name as its `Link`.
+Otherwise the VSSDK adds the source folder again and creates `$Schemas/Schemas/`.
+
+Debug omits both files because F5 deploys to the experimental instance, which shares
+`Xml\Schemas` with the main instance. To try completion, install the Release VSIX or
+copy both files from [src/Schemas](../src/Schemas/) directly into `<VS install>\Xml\Schemas`.
+Remove any files you copied by hand when you finish.
 
 ## Build and approved exceptions
 

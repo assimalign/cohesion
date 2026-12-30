@@ -34,6 +34,14 @@ both solutions turn on for this project (`<Deploy />` in its `.slnx` entry). Do 
 `DeployExtension`: that older VSSDK deployment cannot find an out-of-process extension and fails
 with VSSDK1031. If the Deploy step reports "Skipped Deploy", tick Deploy for this project in
 Configuration Manager.
+
+Debug leaves out the MSBuild schema and catalog. The experimental instance shares
+`Xml\Schemas` with your main instance. To try [ValueType IntelliSense](docs/DESIGN.md#msbuild-intellisense)
+with F5, install the Release VSIX or copy both files from [src/Schemas](src/Schemas/)
+directly into `<VS install>\Xml\Schemas`.
+In a `.csproj` file, check that IntelliSense offers both `ValueType` and `PackageReference`
+inside an `ItemGroup`.
+
 In the experimental instance, follow the [query walkthrough](docs/OVERVIEW.md).
 To check **Web APIs**, start a Local Web program, switch tools, expand **Running locally**
 and double-click a route or operation. Run its `.chttp` request and check the status,

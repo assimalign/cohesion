@@ -20,3 +20,9 @@ Use **Save As** outside the temporary query folder to keep the text.
 
 You can also browse tables and views, inspect node details and upload files to a Blob
 container. See the [walkthrough and connection settings](https://github.com/assimalign/cohesion/blob/main/extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/OVERVIEW.md).
+
+## Edit a project file
+
+In a `.csproj`, `.props` or `.targets` file, IntelliSense suggests `ValueType` inside an
+`ItemGroup`. Choose `RuntimeType` to see values such as `Guid`. Tooltips explain each
+setting and its default. You can enter metadata as attributes or child elements.

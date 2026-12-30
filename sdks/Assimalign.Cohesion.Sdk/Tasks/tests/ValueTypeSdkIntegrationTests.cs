@@ -4,6 +4,8 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml.Linq;
+using System.Xml.Schema;
 
 using Shouldly;
 using Xunit;
@@ -43,7 +45,7 @@ public sealed class ValueTypeSdkIntegrationTests
     }
 
     /// <summary>
-    /// Checks that the SDK reports all invalid items and lists only its supported runtime types.
+    /// Checks that the SDK reports all invalid items and lists the same runtime types and kinds as the editor.
     /// </summary>
     /// <returns>A task that completes after checking the diagnostics.</returns>
     [Fact(DisplayName = "Cohesion Test [Sdk] - ValueType rejects Ulid, invalid Kind and paths outside the project")]
@@ -53,6 +55,14 @@ public sealed class ValueTypeSdkIntegrationTests
         const string fixture = "InvalidValueTypes";
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var workspace = ConsumerWorkspace.Create(fixture);
+        XNamespace xs = XmlSchema.Namespace;
+        var schema = XElement.Load(Path.Combine(ConsumerWorkspace.RepositoryRoot, "extensions", "VisualStudio",
+            "Assimalign.Cohesion.VisualStudio", "src", "Schemas", "Assimalign.Cohesion.MSBuild.xsd"));
+
+        string AllowedValues(string typeName) => string.Join(", ", schema.Elements(xs + "simpleType")
+            .Single(type => (string?)type.Attribute("name") == typeName)
+            .Descendants(xs + "enumeration")
+            .Select(choice => choice.Attribute("value")!.Value));
 
         // Act
         DotNetBuildResult result = await workspace.BuildAsync(fixture, timeout.Token);
@@ -60,8 +70,9 @@ public sealed class ValueTypeSdkIntegrationTests
         // Assert
         result.ExitCode.ShouldNotBe(0, result.Output);
         result.Output.ShouldContain("COHVT001: ValueType 'OrderId.cs' has invalid or missing RuntimeType 'Ulid'. " +
-            "Allowed values: Int, Short, Long, UInt, UShort, ULong, Double, Decimal, String, Guid.", Case.Sensitive);
-        result.Output.ShouldContain("COHVT003: ValueType 'OrderName.cs' has invalid or missing Kind 'Record'", Case.Sensitive);
+            $"Allowed values: {AllowedValues("CohesionRuntimeType")}.", Case.Sensitive);
+        result.Output.ShouldContain("COHVT003: ValueType 'OrderName.cs' has invalid or missing Kind 'Record'. " +
+            $"Allowed values: {AllowedValues("CohesionValueTypeKind")}.", Case.Sensitive);
         result.Output.ShouldContain("COHVT007: ValueType", Case.Sensitive);
         result.Output.ShouldNotContain("CohesionValueType");
         Directory.GetFiles(workspace.RootDirectory, "*.generated.cs", SearchOption.AllDirectories).ShouldBeEmpty();

@@ -42,6 +42,8 @@ internal sealed class ConsumerWorkspace : IDisposable
 
     public string LocalPackageFeedDirectory { get; }
 
+    internal static string RepositoryRoot => _repositoryRoot;
+
     internal static string SdkPackageVersion => _packageVersion;
 
     public static ConsumerWorkspace Create(params string[] fixtureNames)

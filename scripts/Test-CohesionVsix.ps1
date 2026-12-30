@@ -38,6 +38,7 @@ try {
     }
 
     $binary = 'Assimalign.Cohesion.Ide.Host'
+    $expectedSchemas = @()
     if ($Target) {
         $package = Read-Entry 'extension/package.json' | ConvertFrom-Json
         if ($identity.Id -cne 'cohesion-vscode' -or $identity.Publisher -cne 'assimalign' -or
@@ -69,14 +70,19 @@ try {
             throw 'Expected the Assimalign.cohesion-visualstudio publish manifest and Marketplace overview.'
         }
         $expectedHosts = @("host/win-x64/$binary.exe", "host/win-arm64/$binary.exe")
+        $expectedSchemas = @(
+            '$Schemas/Assimalign.Cohesion.MSBuild.xsd'
+            '$Schemas/Assimalign.Cohesion.MSBuild.Catalog.xml'
+        )
     }
 
     $hosts = @($archive.Entries | Where-Object Name -Like 'Assimalign.Cohesion.Ide.Host*')
     if ($hosts.Count -ne $expectedHosts.Count) {
         throw "Unexpected set of IDE hosts in $Path."
     }
-    foreach ($name in $expectedHosts) {
-        if ($archive.GetEntry($name).Length -le 0) { throw "Missing or empty $name in $Path." }
+    foreach ($name in $expectedHosts + $expectedSchemas) {
+        $entry = $archive.GetEntry($name)
+        if (!$entry -or $entry.Length -eq 0) { throw "Missing or empty $name in $Path." }
     }
 }
 finally {

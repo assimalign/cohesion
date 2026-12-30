@@ -4,6 +4,21 @@ The extension opens the [IDE tools](../../../../tooling/Ide/Assimalign.Cohesion.
 in Visual Studio 2026. The VSIX includes the native host, so there is no separate tool server to
 configure. See [Build and test](../README.md) for installation prerequisites.
 
+## Declare a value object
+
+In a `.csproj`, `.props` or `.targets` file, type `<` inside an `ItemGroup` and choose
+`ValueType`. IntelliSense suggests metadata such as `RuntimeType` and lists its values,
+including `Guid`. Hover over a name to see what it does and which default applies.
+
+```xml
+<ItemGroup>
+    <ValueType Include="ValueObjects\OrderId.cs" RuntimeType="Guid" Namespace="Orders" />
+</ItemGroup>
+```
+
+The Cohesion SDK uses the file name to generate an `OrderId` struct in `Orders`.
+Keep the path in `Include`. You can write the metadata as attributes or child elements.
+
 ## Run a query
 
 1. Open **View → Other Windows → Cohesion**. The new tab initially docks beside Solution Explorer.

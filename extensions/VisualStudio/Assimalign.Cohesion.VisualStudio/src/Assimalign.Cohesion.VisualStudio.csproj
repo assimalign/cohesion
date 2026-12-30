@@ -40,6 +40,14 @@
         <Content Include="@(_HostRid->'obj\$(Configuration)\host\%(Identity)\Assimalign.Cohesion.Ide.Host.exe')"
                  CopyToOutputDirectory="PreserveNewest" IncludeInVSIX="true" />
     </ItemGroup>
+    <!-- Debug F5 deploys to the experimental instance, which shares Xml\Schemas with the main instance.
+         Flat links keep both files at the root where the XML editor looks for catalogs. -->
+    <ItemGroup Condition="'$(Configuration)' == 'Release'">
+        <Content Include="Schemas\Assimalign.Cohesion.MSBuild.xsd"
+                 Link="Assimalign.Cohesion.MSBuild.xsd" IncludeInVSIX="true" InstallRoot="Schemas" />
+        <Content Include="Schemas\Assimalign.Cohesion.MSBuild.Catalog.xml"
+                 Link="Assimalign.Cohesion.MSBuild.Catalog.xml" IncludeInVSIX="true" InstallRoot="Schemas" />
+    </ItemGroup>
     <!-- The SDK generator always emits the CLR's fourth version component. Keep the
          Marketplace identity at three components before VSSDK consumes the manifest. -->
     <Target Name="StampCohesionMarketplaceVersion" AfterTargets="CoreCompile"
