@@ -31,6 +31,17 @@ public sealed class AllocationCounterTests
         enabled.ShouldBeOfType<bool>().ShouldBeFalse();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database] - Allocation counter: Should run optimized code from the first call")]
+    public void TestHost_AllocationMeasurement_ShouldDisableTieredCompilation()
+    {
+        // Act
+        bool known = AppContext.TryGetSwitch("System.Runtime.TieredCompilation", out bool enabled);
+
+        // Assert: code that is not optimized yet leaves boxes on the heap.
+        known.ShouldBeTrue();
+        enabled.ShouldBeFalse();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database] - Heap limit: Should collect in the background, as an application does")]
     public async Task HeapProcess_LimitedHeap_ShouldCollectInTheBackground()
     {

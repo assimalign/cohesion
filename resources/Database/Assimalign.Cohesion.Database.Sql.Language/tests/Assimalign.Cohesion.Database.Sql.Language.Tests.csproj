@@ -2,9 +2,6 @@
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Database.Sql.Language.Tests</RootNamespace>
 		<IsPackable>false</IsPackable>
-		<!-- Exact parse allocation budgets must use one JIT tier: optimized code keeps some
-		     temporary objects off the heap. -->
-		<TieredCompilation>false</TieredCompilation>
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />
