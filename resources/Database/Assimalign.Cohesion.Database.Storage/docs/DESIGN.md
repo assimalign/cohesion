@@ -744,6 +744,12 @@ are `unsafe` overlays — the pool guarantees pointer stability for the handle's
   PostgreSQL `src/backend/storage/buffer/freelist.c:238–311` supplies the clock/atomic
   reservation precedent; Cohesion uses a pool-local hand under the mapping monitor,
   without PostgreSQL's global atomic sweep/allocation counters. No code copied.
+- **Resident count.** Under the mapping monitor (`_syncRoot`), each resident page has one
+  node in `_accessOrder`. Publication, detachment and disposal update the list and the page
+  map together. The list length gives the resident count without taking the map's locks.
+  Admission adds `_loadingFrames` for reserved buffers that have no mapping. A victim counts
+  as resident until its write succeeds and the pool detaches it. A failed load gives up its
+  reservation without publishing a node.
 - **Buffers and clock nodes are reused.** Each frame owns one pinned 8 KiB array and
   one clock node. Eviction detaches the node and recycles the frame; fresh/overwrite
   pages are zeroed before publication. Cold loads allocate a concurrent-map node;
