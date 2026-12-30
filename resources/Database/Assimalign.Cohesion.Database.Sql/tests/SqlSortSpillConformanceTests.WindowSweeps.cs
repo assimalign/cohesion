@@ -128,6 +128,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Shape 10 pins which operator refuses the complete cross-join frame.
         database.Catalog.ReadAllColumnsForTest = shape == 10;
         await using var session = await database.CreateSessionAsync(); await Seed(session, 1600);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         if (shape >= 16) { await SeedWindowReviewAsync(session); }
         if (shape == 19) { await session.ExecuteAsync("INSERT INTO u VALUES(2),(3),(4),(5),(6),(7),(8)"); }
         string sql = WindowSweepSql(shape);

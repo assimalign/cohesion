@@ -53,6 +53,7 @@ public sealed partial class SqlSortSpillConformanceTests
             }
             await using var engine = await builder.BuildAsync();
             await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+            session.Database.Catalog.ForceRowWindowsForTest = true;
             await Seed(session);
             if (kind == "sql-function") { await session.ExecuteAsync("CREATE FUNCTION norm(s TEXT) RETURNS TEXT IMMUTABLE RETURN s"); }
             if (kind == "sql-domain") { await session.ExecuteAsync("CREATE DOMAIN positive AS INT CHECK(VALUE>0)"); }
@@ -135,6 +136,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var engine = await builder.BuildAsync();
         var database = await engine.CreateDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync();
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await Seed(session);
         if (setup is not null) { await session.ExecuteAsync(setup); }
         if (extra is not null) { await session.ExecuteAsync(extra); }
@@ -179,6 +181,7 @@ public sealed partial class SqlSortSpillConformanceTests
             static value => value ? 1 : 0, SqlCastContext.Assignment));
         await using var engine = await builder.BuildAsync();
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await Seed(session);
         if (setup is not null) { await session.ExecuteAsync(setup); }
         await using var reference = (DatabaseResultSet)await session.ExecuteAsync(windowQuery);
@@ -201,6 +204,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         await using var engine = await CreateWindowAsync("safe-view", grant);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await Seed(session, 1600);
         await SeedWindowReviewAsync(session);
         await session.ExecuteAsync("CREATE FUNCTION unused(s TEXT) RETURNS TEXT IMMUTABLE RETURN s");

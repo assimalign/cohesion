@@ -31,7 +31,9 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var reference = await CreateWindowAsync("collated-fit", 67108864);
         await using var spilled = await CreateWindowAsync("collated-spill", 262144);
         await using var a = await (await reference.CreateDatabaseAsync("db")).CreateSessionAsync();
+        a.Database.Catalog.ForceRowWindowsForTest = true;
         await using var b = await (await spilled.CreateDatabaseAsync("db")).CreateSessionAsync();
+        b.Database.Catalog.ForceRowWindowsForTest = true;
         int sorts = 0;
         SqlRowCollector.ObserveSpill = phase => { if (phase == "window-keys") { sorts++; } };
         try
@@ -81,7 +83,9 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var reference = await CreateWindowAsync("window-reference", 67108864, logs[0]);
         await using var spilled = await CreateWindowAsync("window-spilled", 262144, logs[1]);
         await using var a = await (await reference.CreateDatabaseAsync("db")).CreateSessionAsync();
+        a.Database.Catalog.ForceRowWindowsForTest = true;
         await using var b = await (await spilled.CreateDatabaseAsync("db")).CreateSessionAsync();
+        b.Database.Catalog.ForceRowWindowsForTest = true;
         await Seed(a, 12000); await Seed(b, 12000);
         foreach (string sql in _windowCorpus)
         {

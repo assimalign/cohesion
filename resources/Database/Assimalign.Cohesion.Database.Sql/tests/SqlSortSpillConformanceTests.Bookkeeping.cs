@@ -28,6 +28,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         await using var engine = await CreateWindowAsync("abandoned", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await Seed(session);
         var phases = new HashSet<string>();
         SqlRowCollector.ObserveSpill = name => phases.Add(name);

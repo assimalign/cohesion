@@ -33,6 +33,7 @@ public sealed partial class SqlSortSpillConformanceTests
             TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
             var database = await engine.CreateDatabaseAsync("db", guard.Token);
             await using var session = await database.CreateSessionAsync(guard.Token);
+            session.Database.Catalog.ForceRowWindowsForTest = true;
             await session.ExecuteAsync("CREATE TABLE t(id INT,note TEXT)", cancellationToken: guard.Token);
             await session.ExecuteAsync("INSERT INTO t VALUES" + string.Join(',', Enumerable.Range(0,96).Select(i => $"({i},'{new string('x',2048)}')")), cancellationToken: guard.Token);
             SqlRowCollector.ObserveSpill = phase =>

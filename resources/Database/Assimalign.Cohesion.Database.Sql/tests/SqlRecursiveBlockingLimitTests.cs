@@ -125,6 +125,7 @@ public sealed class SqlRecursiveBlockingLimitTests
         // Arrange. UNION keeps the seen set for this narrow chain. Its worktable and
         // the window can each reserve their spill workspace even at 256 KiB.
         await using var fixture = await SqlRecursiveLimitFixture.CreateAsync(100000, grant);
+        fixture.Session.Database.Catalog.ForceRowWindowsForTest = true;
         const string recursive = "WITH RECURSIVE r(n) AS (SELECT CAST(1 AS BIGINT) UNION " +
             "SELECT n + 1 FROM r WHERE n < 100000) ";
         var expected = await fixture.ReadAsync(window);

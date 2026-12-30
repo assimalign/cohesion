@@ -39,6 +39,7 @@ public sealed partial class SqlSortSpillConformanceTests
         {
             await using var engine = await CreateWindowAsync("window-cache-live-" + count, grant, quota: 536870912);
             await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+            session.Database.Catalog.ForceRowWindowsForTest = true;
             await Seed(session, count / 256);
             await session.ExecuteAsync("INSERT INTO u VALUES" + string.Join(',', Enumerable.Range(2, 255).Select(i => $"({i})")));
             await session.ExecuteAsync("CREATE TABLE big(k INT)");
@@ -116,6 +117,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var engine = await builder.BuildAsync();
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await session.ExecuteAsync("CREATE TABLE t(id INT,note TEXT)");
         for (int first = 0; first < 32768; first += 128)
         { await session.ExecuteAsync("INSERT INTO t VALUES" + string.Join(',', Enumerable.Range(first, 128).Select(i => $"({i},'{new string('x', 2048)}')"))); }

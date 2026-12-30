@@ -197,6 +197,7 @@ public sealed partial class SqlSortSpillConformanceTests
         var token = CancellationToken.None;
         await using var engine = await CreateWindowAsync("recursive-window", 262144, quota: 67108864);
         await using var session = await (await engine.CreateDatabaseAsync("db", token)).CreateSessionAsync(token);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
 
         // Act
         int count = 0;

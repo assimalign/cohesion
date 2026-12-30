@@ -110,6 +110,7 @@ public sealed partial class SqlSortSpillConformanceTests
                 await using var engine = await builder.BuildAsync();
                 var database = await engine.CreateDatabaseAsync("db"); database.Definitions.ForceSelectRetentionBasePath = reference;
                 await using var session = await database.CreateSessionAsync(); await Seed(session);
+                session.Database.Catalog.ForceRowWindowsForTest = true;
                 // Act
                 try
                 {
@@ -145,6 +146,7 @@ public sealed partial class SqlSortSpillConformanceTests
         const long grant = 262144;
         await using var engine = await CreateWindowAsync("window-sort-close", grant);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync(); await Seed(session);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         using var cancellation = new CancellationTokenSource();
         var inputRuns = new HashSet<StorageTempRun>();
         int seals = 0, decoded = 0; bool injected = false;

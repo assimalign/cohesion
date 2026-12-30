@@ -73,9 +73,26 @@ internal sealed partial class SqlPlanExecutor
         if (result is SqlSpilledResultSet) { return result; }
         var input = (SqlMaterializedResultSet)result;
         var memory = RecursiveScratch!;
-        memory.Reserve(input.RowBufferBytes);
-        foreach (var row in input.Rows) { memory.Retain(row); }
-        return input;
+        long reserved = 0;
+        int retained = 0;
+        try
+        {
+            memory.Reserve(input.RowBufferBytes);
+            reserved = input.RowBufferBytes;
+            for (; retained < input.Rows.Count; retained++) { memory.Retain(input.Rows[retained]); }
+            return input;
+        }
+        catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure) && CanSpillRecursive(statement))
+        {
+            // The completed rows of the input can also be read from a file, as they are when
+            // the input itself found no room for them.
+            SqlOperatorSpillRefusal.Record(statement.Metrics, failure);
+            for (int index = 0; index < retained; index++) { memory.ReleaseRow(input.Rows[index]); }
+            memory.Release(reserved);
+            reserved = 0;
+            return SqlOutputSpool.SpillMaterialized(input, statement.Metrics, _definitions.StatementMemoryBudget,
+                statement.ExecutionSession!, ref reserved, cancellationToken);
+        }
     }
 
     [System.Diagnostics.DebuggerDisplay("RecursiveInputResultSet")]

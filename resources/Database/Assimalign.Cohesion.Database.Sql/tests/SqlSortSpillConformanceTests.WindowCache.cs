@@ -21,6 +21,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         await using var engine = await CreateWindowAsync("window-binding", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await Seed(session);
         const string safe = "CREATE OR REPLACE FUNCTION leaf(x INT) RETURNS INT IMMUTABLE RETURN x";
         const string unsafeBody = "CREATE OR REPLACE FUNCTION leaf(x INT) RETURNS INT IMMUTABLE RETURN watched(CAST(x AS TEXT))";

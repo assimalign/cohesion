@@ -1,6 +1,5 @@
 using System;
 using System.Globalization;
-using System.Numerics;
 
 using Assimalign.Cohesion.Database.Types;
 
@@ -52,9 +51,9 @@ internal static class SqlWindowRange
             { throw new SqlExecutionException(basis is TimeSpan ? SqlExecutionException.IntervalOverflowCode : SqlExecutionException.DatetimeOverflowCode, ErrorMessages.WindowRangeBoundary); }
             return less ? Ticks(value) <= boundary : Ticks(value) >= boundary;
         }
-        var target = Scaled(Convert.ToDecimal(basis, CultureInfo.InvariantCulture)) +
-            (subtract ? -Scaled(Convert.ToDecimal(offset, CultureInfo.InvariantCulture)) : Scaled(Convert.ToDecimal(offset, CultureInfo.InvariantCulture)));
-        int comparison = Scaled(Convert.ToDecimal(value, CultureInfo.InvariantCulture)).CompareTo(target);
+        var target = SqlValueComparer.Scaled(Convert.ToDecimal(basis, CultureInfo.InvariantCulture)) +
+            (subtract ? -SqlValueComparer.Scaled(Convert.ToDecimal(offset, CultureInfo.InvariantCulture)) : SqlValueComparer.Scaled(Convert.ToDecimal(offset, CultureInfo.InvariantCulture)));
+        int comparison = SqlValueComparer.Scaled(Convert.ToDecimal(value, CultureInfo.InvariantCulture)).CompareTo(target);
         return less ? comparison <= 0 : comparison >= 0;
     }
 
@@ -69,13 +68,4 @@ internal static class SqlWindowRange
         TimeSpan interval => interval.Ticks,
         _ => throw new SqlExecutionException("CS02074", ErrorMessages.WindowRangeKeyType),
     };
-
-    internal static BigInteger Scaled(decimal value)
-    {
-        Span<int> bits = stackalloc int[4];
-        decimal.GetBits(value, bits);
-        var result = ((BigInteger)(uint)bits[2] << 64) | ((BigInteger)(uint)bits[1] << 32) | (uint)bits[0];
-        result *= BigInteger.Pow(10, 28 - ((bits[3] >> 16) & 0xff));
-        return bits[3] < 0 ? -result : result;
-    }
 }

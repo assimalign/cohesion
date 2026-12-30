@@ -29,6 +29,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var engine = await CreateWindowAsync("window-reader-order", grant);
         var database = await engine.CreateDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync(); await Seed(session, 1600);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         StorageTempRun[] keyRuns = [], finalRuns = [];
         int ordinalGrants = 0, distinctGrants = 0, distinctRows = 0;
         bool ordinalPending = false, distinctPending = false;

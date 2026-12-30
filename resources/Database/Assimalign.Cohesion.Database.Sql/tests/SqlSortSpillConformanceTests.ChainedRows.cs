@@ -29,7 +29,9 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var reference = await Create("reference", 536870912);
         await using var spilled = await Create("spilled", grant, quota: 536870912);
         await using var a = await (await reference.CreateDatabaseAsync("db")).CreateSessionAsync();
+        a.Database.Catalog.ForceRowWindowsForTest = true;
         await using var b = await (await spilled.CreateDatabaseAsync("db")).CreateSessionAsync();
+        b.Database.Catalog.ForceRowWindowsForTest = true;
         await Seed(a, 32);
         await Seed(b, 32);
         // The TEXT tag and lengths occupy ten bytes. RPAD checks the worst

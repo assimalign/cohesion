@@ -21,6 +21,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var engine = await CreateWindowAsync("window-sql-definitions", 262144);
         var database = await engine.CreateDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync(); await Seed(session);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await session.ExecuteAsync(definition);
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
@@ -46,6 +47,7 @@ public sealed partial class SqlSortSpillConformanceTests
             await using var engine = await builder.BuildAsync();
             var database = await engine.CreateDatabaseAsync("db");
             await using var session = await database.CreateSessionAsync(); await Seed(session);
+            session.Database.Catalog.ForceRowWindowsForTest = true;
             var outcomes = new List<(string?, long)>();
             foreach (bool forceBase in new[] { true, false })
             {

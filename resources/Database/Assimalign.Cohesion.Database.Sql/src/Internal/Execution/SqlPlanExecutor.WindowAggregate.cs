@@ -28,10 +28,10 @@ internal sealed partial class SqlPlanExecutor
     private async Task<DatabaseResult> ExecuteWindowAggregateAsync(SqlWindowAggregatePlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken, SqlDatabaseSession? spillOwner = null)
     {
-        using var memory = new SqlWindowMemory.Stage(statement.Metrics, _definitions.StatementMemoryBudget) { ReadsInputBack = spillOwner is null };
+        using var memory = WindowMemory(plan, statement.Metrics, spillOwner);
         // Statement caches, joined DML and recursive scratch keep their own
         // reservations across this stage, including each spilled pass.
-        memory.Reserve(128L + 96L * (plan.InputWidth + plan.Projections.Count) + 64L * plan.OrderBy.Count);
+        memory.Reserve(WindowFixedBytes(plan));
         DatabaseResult inputResult;
         memory.ExpectOutput(((SqlRelationPlan)plan.Input).OutputProjections);
         try
@@ -70,8 +70,13 @@ internal sealed partial class SqlPlanExecutor
         int copied = 0;
         bool expressionsStarted = false, outputStarted = false;
         long previousVisits = statement.Metrics.WindowFrameWorkVisits;
+        if (memory is SqlWindowMemory.Positional { Active: true } positions &&
+            TryPositionalWindow(plan, stageInput, positions, width, evaluator, spillOwner, frameOffsets, cancellationToken) is { } completed)
+        { return completed; }
+        _catalog.ObserveWindowForTest?.Invoke("rows");
         if (stageInput is SqlWindowInputSpool spooledInput)
         {
+            if (memory is SqlWindowMemory.Positional { Active: true } onDisk) { onDisk.Recount(null, cancellationToken); }
             if (spillOwner is not null)
             {
                 return await PreserveWindowRefusalAsync(SpillWindowStageAsync(spooledInput, plan, width, spillOwner,
@@ -80,10 +85,18 @@ internal sealed partial class SqlPlanExecutor
             }
             // The input can use files although its window cannot. The groups and
             // hash tables below are gone now, so more rows can fit than before.
+            foreach (var offsets in frameOffsets.Values)
+            { memory.Reserve(128); memory.RetainValue(offsets.Start); memory.RetainValue(offsets.End); }
             input = ReadSpilledInput(spooledInput, memory, cancellationToken);
         }
         try
         {
+            if (memory is SqlWindowMemory.Positional { Active: true } retry)
+            {
+                retry.Recount(input!.Rows, cancellationToken);
+                foreach (var offsets in frameOffsets.Values)
+                { memory.Reserve(128); memory.RetainValue(offsets.Start); memory.RetainValue(offsets.End); }
+            }
             long inputBufferBytes = input!.RowBufferBytes;
             memory.Reserve(inputBufferBytes); // input and growing augmented list coexist
             for (int index = 0; index < input.Rows.Count; index++)
@@ -259,7 +272,10 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var row in rows) { source.Append(row[..plan.InputWidth], cancellationToken); }
                 for (int i = copied; i < input!.Rows.Count; i++) { source.Append(input.Rows[i], cancellationToken); }
                 rows.Clear(); rows.Capacity = 0; input.ClearRows();
-                keys = null; sorted = WindowPartitionOrder.Empty; collations = null; frameOffsets.Clear(); keyBytes = 0;
+                keys = null; sorted = WindowPartitionOrder.Empty; collations = null; keyBytes = 0;
+                // Positional bindings cover the whole statement, including a
+                // subsequent handoff from row evaluation to a file.
+                if (memory is not SqlWindowMemory.Positional) { frameOffsets.Clear(); }
                 statement.Metrics.RestoreWindowFrameWorkVisits(previousVisits);
                 if (statement.Metrics.IsAnalyzing)
                 {
@@ -391,7 +407,7 @@ internal sealed partial class SqlPlanExecutor
                     }
                     if (sorted.Disk is { } spool)
                     {
-                        spool.Emit(row);
+                        spool.Emit(row, group);
                         foreach (var function in group.Functions)
                         { if (row[function.Ordinal] is { } value) { memory.ReleaseValue(value); } }
                     }
@@ -622,20 +638,7 @@ internal sealed partial class SqlPlanExecutor
         {
             if (offset is null) { return 0; }
             await PrepareSubqueriesAsync(offset, [], statement, cancellationToken).ConfigureAwait(false);
-            var value = evaluator.Evaluate(offset, []);
-            if (value is null) { throw new SqlExecutionException("CS02071", ErrorMessages.WindowFrameNull); }
-            if (mode == SqlWindowFrameMode.Range) { SqlWindowRange.ValidateOffset(value); return value; }
-            long number = value switch
-            {
-                null => throw new SqlExecutionException("CS02071", ErrorMessages.WindowFrameNull),
-                sbyte n => n,
-                short n => n,
-                int n => n,
-                long n => n,
-                _ => throw new SqlExecutionException("CS02070", ErrorMessages.WindowFrameInteger),
-            };
-            if (number < 0) { throw new SqlExecutionException("CS02072", ErrorMessages.WindowFrameNegative); }
-            return number;
+            return ValidateWindowOffset(evaluator.Evaluate(offset, []), mode);
         }
 
         async Task<object?> ValueFrameAsync(SqlWindowFunction function, int position, WindowMembers members)
@@ -720,6 +723,22 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
+    private static object ValidateWindowOffset(object? value, SqlWindowFrameMode mode)
+    {
+        if (value is null) { throw new SqlExecutionException("CS02071", ErrorMessages.WindowFrameNull); }
+        if (mode == SqlWindowFrameMode.Range) { SqlWindowRange.ValidateOffset(value); return value; }
+        long number = value switch
+        {
+            sbyte n => n,
+            short n => n,
+            int n => n,
+            long n => n,
+            _ => throw new SqlExecutionException("CS02070", ErrorMessages.WindowFrameInteger),
+        };
+        if (number < 0) { throw new SqlExecutionException("CS02072", ErrorMessages.WindowFrameNegative); }
+        return number;
+    }
+
     internal static bool WindowRestartSensitive(SqlBoundExpression? expression)
     {
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
@@ -777,7 +796,7 @@ internal sealed partial class SqlPlanExecutor
         return checked((int)(index < largeRows ? index / (small + 1) + 1 : largeCount + (index - largeRows) / small + 1));
     }
 
-    private static int CompareWindowKey(object? a, object? b, SqlBoundOrdering ordering, Collation collation)
+    internal static int CompareWindowKey(object? a, object? b, SqlBoundOrdering ordering, Collation collation)
         => a is null ? b is null ? 0 : ordering.NullsFirst ? -1 : 1
             : b is null ? ordering.NullsFirst ? 1 : -1
             : (ordering.IsDescending ? -1 : 1) * Math.Sign(SqlValueComparer.Compare(a, b, collation));

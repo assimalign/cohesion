@@ -258,6 +258,7 @@ public sealed partial class SqlWindowInputTests
         // Arrange
         await using var engine = await CreateAsync(262144, false);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await SeedAsync(session);
 
         // Act

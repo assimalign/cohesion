@@ -381,4 +381,14 @@ internal static class SqlValueComparer
         return power >= 0 ? (binaryCoefficient << power, BigInteger.One)
             : (binaryCoefficient, BigInteger.One << -power);
     }
+
+    // A common scale for exact decimal keys, frame bounds and moving accumulators.
+    internal static BigInteger Scaled(decimal value)
+    {
+        Span<int> bits = stackalloc int[4];
+        decimal.GetBits(value, bits);
+        var result = ((BigInteger)(uint)bits[2] << 64) | ((BigInteger)(uint)bits[1] << 32) | (uint)bits[0];
+        result *= BigInteger.Pow(10, 28 - ((bits[3] >> 16) & 0xff));
+        return bits[3] < 0 ? -result : result;
+    }
 }

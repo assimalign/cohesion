@@ -37,7 +37,10 @@ internal sealed record SqlWindowAggregatePlan(SqlPlan Input, IReadOnlyList<SqlCa
 }
 
 internal sealed record SqlWindowFunction(SqlWindowExpression Expression, string Name, int Ordinal,
-    IReadOnlyList<SqlBoundExpression> Arguments, DatabaseType Type, SqlWindowFrameBinding? Frame, SqlGroupAggregate? Aggregate);
+    IReadOnlyList<SqlBoundExpression> Arguments, DatabaseType Type, SqlWindowFrameBinding? Frame, SqlGroupAggregate? Aggregate)
+{
+    internal bool IntegerSum { get; init; }
+}
 
 internal sealed record SqlWindowFrameBinding(SqlWindowFrame Syntax, SqlBoundExpression? StartOffset, SqlBoundExpression? EndOffset);
 
@@ -47,6 +50,7 @@ internal sealed record SqlWindowGroup(IReadOnlyList<SqlExpression> PartitionSynt
     IReadOnlyList<SqlOrderByColumn> OrderSyntax, IReadOnlyList<SqlBoundOrdering> Partition,
     IReadOnlyList<SqlBoundOrdering> Ordering, List<SqlWindowFunction> Functions)
 {
+    internal DatabaseType[] KeyTypes { get; init; } = [];
     internal bool SortShared { get; set; }
     internal bool HasGroupColumn { get; init; }
     internal bool HasVolatileKey { get; init; }

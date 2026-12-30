@@ -66,7 +66,13 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
     {
         if (memory is null) { return false; }
         if (input is not null) { input.Append(row, token); return true; }
-        try { memory.Retain(row); return false; }
+        try
+        {
+            if (memory is SqlWindowMemory.Positional { Active: true } positional)
+            { positional.RetainInput(rows, row, owner is not null, token); }
+            else { memory.Retain(row); }
+            return false;
+        }
         catch (SqlExecutionException failure) when (owner is not null && IsMemoryRefusal(failure))
         {
             // Rows that come back fit only when the operators below the window give memory back until then.
@@ -88,6 +94,7 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
                     SqlRowCollector.ObserveBuffer?.Invoke("window-drain", buffered);
                 }
                 rows.Clear(); rows.Capacity = 0;
+                if (memory is SqlWindowMemory.Positional { Active: true } positional) { positional.ReleaseList(); }
                 spool.Append(row, token);
                 input = spool;
                 return true;
@@ -135,9 +142,9 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
 
     internal long ReadBytes => (_sorted?.BufferBytes ?? StorageTempSpace.PageSize + (long)_run!.MaximumRecordLength) + 256L + 2 * _maximumDecoded;
 
-    internal IEnumerable<object?[]> Read(CancellationToken token)
+    internal IEnumerable<object?[]> Read(CancellationToken token, bool keepRun = false)
     {
-        Seal(token);
+        Seal(token, releaseWriter: keepRun);
         long readBytes = ReadBytes;
         _metrics.ReservePlainSelectMemory(readBytes, _budget);
         try
@@ -157,7 +164,7 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
         {
             // A stage run is consumed once. Its merge workspace must die while its
             // reservation is still held, before a successor sort or DISTINCT reserves.
-            try { Dispose(); }
+            try { if (!keepRun || _sorted is not null) { Dispose(); } }
             finally { _metrics.ReleasePlainSelectMemory(readBytes); }
         }
     }

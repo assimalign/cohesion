@@ -167,6 +167,7 @@ public sealed partial class SqlSortSpillConformanceTests : IDisposable
         if (refusal == 6)
         {
             // The derived sort and the window can each use their own files.
+            session.Database.Catalog.ForceRowWindowsForTest = true;
             await using var result = (DatabaseResultSet)await session.ExecuteAsync(sql);
             var actual = await Rows(result);
             actual.Length.ShouldBe(4000);

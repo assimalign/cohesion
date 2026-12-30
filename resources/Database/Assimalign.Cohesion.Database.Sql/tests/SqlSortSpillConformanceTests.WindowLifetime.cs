@@ -24,6 +24,7 @@ public sealed partial class SqlSortSpillConformanceTests
         var token = CancellationToken.None;
         await using var engine = await CreateWindowAsync("window-large-partition", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db", token)).CreateSessionAsync(token);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await Seed(session, 8000);
         string clause = partitioned ? "PARTITION BY 0 ORDER BY id" : "";
         string sql = $"SELECT id,ROW_NUMBER() OVER({clause}) FROM t";
@@ -53,6 +54,7 @@ public sealed partial class SqlSortSpillConformanceTests
         var token = CancellationToken.None;
         await using var engine = await CreateWindowAsync("window-partition-cap", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db", token)).CreateSessionAsync(token);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await Seed(session, 1414);
         const string sql = "SELECT window_sum(id) OVER(PARTITION BY 0 ORDER BY id ROWS UNBOUNDED PRECEDING) FROM t LIMIT 1";
 
@@ -76,6 +78,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         await using var engine = await CreateWindowAsync("window-owner-close", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync(); await Seed(session);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         Task closing = Task.CompletedTask; bool exercised = false;
         long closedBytes = -1;
         int closedFiles = -1;
@@ -118,6 +121,7 @@ public sealed partial class SqlSortSpillConformanceTests
         var token = CancellationToken.None;
         await using var engine = await CreateWindowAsync("window-nested-ownership", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db", token)).CreateSessionAsync(token);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         using var statement = engine.TempSpace!.CreateStatement(65536);
         using var run = statement.CreateRun(token);
         run.Append([1], token);
@@ -147,6 +151,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         await using var engine = await CreateWindowAsync("window-damage", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync(); await Seed(session);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         bool armed = false, injected = false;
         SqlRowCollector.ObserveSpill = phase => { if (phase == "window-keys") { armed = true; } };
         BeforeRead(engine.TempSpace!, () =>
@@ -179,6 +184,7 @@ public sealed partial class SqlSortSpillConformanceTests
         var token = CancellationToken.None;
         await using var engine = await CreateWindowAsync("window-partition-damage", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db", token)).CreateSessionAsync(token);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await Seed(session);
         bool damaged = false;
         SqlRowCollector.ObserveSpill = phase =>
@@ -215,6 +221,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         await using var engine = await CreateWindowAsync("window-slots", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync(); await Seed(session);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         var held = new List<DatabaseResultSet>();
         try
         {
@@ -258,6 +265,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         await using var engine = await CreateWindowAsync("window-cancel", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync(); await Seed(session);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         using var cancellation = new CancellationTokenSource(); bool exercised = false, sorting = false;
         void Cancel() { exercised = true; cancellation.Cancel(); cancellation.Token.ThrowIfCancellationRequested(); }
         SqlRowCollector.ObserveSpill = phase =>
@@ -303,6 +311,7 @@ public sealed partial class SqlSortSpillConformanceTests
             builder.Functions.Add(SqlAggregateFunction.Create<long,int,long>("window_sum", () => 0, (s,v) => s+v, s => s));
             await using var engine = await builder.BuildAsync();
             await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+            session.Database.Catalog.ForceRowWindowsForTest = true;
             await Seed(session, workCap ? 15000 : 4000);
             // Act
             var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql));
@@ -322,6 +331,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         await using var engine = await CreateWindowAsync("window-close", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync(); await Seed(session);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         bool injected = false;
         SqlRowCollector.ObserveSpill = phase =>
         {

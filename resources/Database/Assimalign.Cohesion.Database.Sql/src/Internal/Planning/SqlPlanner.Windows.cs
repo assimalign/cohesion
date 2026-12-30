@@ -199,8 +199,12 @@ internal sealed partial class SqlPlanner
                     return new SqlBoundOrdering(value, false, true, collation);
                 });
                 var ordering = BindOrdering(keys.Order, scope);
+                var types = new DatabaseType[partition.Length + ordering.Count];
+                for (int i = 0; i < partition.Length; i++) { types[i] = scope.StaticTypeOf(keys.Partition[i]); }
+                for (int i = 0; i < ordering.Count; i++) { types[partition.Length + i] = scope.StaticTypeOf(keys.Order[i].Expression); }
                 group = new(keys.Partition, keys.Order, partition, ordering, [])
                 {
+                    KeyTypes = types,
                     // A completed aggregate slot is a read, even when its inputs were volatile (#1763).
                     HasVolatileKey = partition.Exists(VolatileKey) || ordering.Exists(VolatileKey),
                     HasGroupColumn = select.GroupBy.Count != 0 && (keys.Partition.Exists(ReadsGroupColumn) ||
@@ -219,7 +223,12 @@ internal sealed partial class SqlPlanner
                 Coerce(0, element);
                 if (arguments.Length > 2) { Coerce(2, element); }
             }
-            group.Functions.Add(new(window, name, ordinal, arguments, type, frame, aggregate));
+            group.Functions.Add(new(window, name, ordinal, arguments, type, frame, aggregate)
+            {
+                // At most Int32.MaxValue inputs, so their exact sum fits in a signed long.
+                IntegerSum = name == "SUM" && aggregate?.Function is SqlSumFunction &&
+                    scope.StaticTypeOf(call.Arguments[0]) is DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32,
+            });
 
             void Coerce(int index, DatabaseTypeInfo? element)
             {
