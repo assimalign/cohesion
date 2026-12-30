@@ -11,9 +11,11 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
-    // Keep the ordinary executor and non-recursive relation cache layouts unchanged.
+    // Only recursive statements need the producer tables and scratch space.
     private RecursiveExecution? RecursiveState => (_materializedRelations as RecursiveRelationRows)?.Execution;
     private SqlWindowMemory? RecursiveScratch => RecursiveState is null ? null : SqlWindowMemory.RecursiveFor(_metrics);
+    // The depth of nested pulls fits beside the executor's flags in the same eight bytes.
+    private int _producerDepth;
     internal static Action<long, long, long>? RecursiveProgress { get; set; }
 
     private async Task<DatabaseResult> ExecuteRecursiveStatementAsync(SqlPlan plan, SqlStatementContext statement,
@@ -311,7 +313,22 @@ internal sealed partial class SqlPlanExecutor
                     _producer = _executor.ReadRecursiveQueryAsync(operand?.Query ?? _relation.Query,
                         _frame is null ? null : new SqlSubqueryValues(_frame), _statement, _cancellationToken).GetAsyncEnumerator(_cancellationToken);
                 }
-                if (await _producer.MoveNextAsync().ConfigureAwait(false))
+                // A deep WITH can stack joins and windows on the way down and inline their
+                // continuations on the way back. Break both chains without reading ahead.
+                const int pullsPerStack = 32;
+                bool next;
+                try
+                {
+                    if (++_executor._producerDepth % pullsPerStack == 0)
+                    { await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding); }
+                    next = await _producer.MoveNextAsync().ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (_executor._producerDepth-- % pullsPerStack == 0)
+                    { await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding); }
+                }
+                if (next)
                 {
                     _cancellationToken.ThrowIfCancellationRequested();
                     var row = _producer.Current;

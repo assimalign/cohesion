@@ -885,6 +885,9 @@ scalar/EXISTS bodies and CTAS source results remain registered for cleanup witho
 internal-consumer flag is separate from shared-stage quota and refusal provenance. EXPLAIN
 unwraps sequence scopes when attributing actual spill fields, preserving fitting plan text.
 
+Before a set operation or join can use files, the executor checks its inputs for correlated
+or deferred work. A derived relation keeps a negative answer so later readers skip the check.
+
 Eligible set operations and nested-loop buffers hand off only after the original CS05067
 admission fails. UNION ALL appends converted operands to an encounter-order run. UNION
 uses the fitting seen set before HashSpill, including a charged bounded filter after handoff.
@@ -1234,6 +1237,9 @@ weak-reference assertion catches a kept prefix before delivery. No persistent fo
 diagnostic identity changes.
 
 ### Memory for arrays, SQL/JSON and regular expressions
+
+The executor checks whether each derived relation needs the statement's expression scope.
+Once all its tables are bound, the relation keeps a negative answer so the check runs only once.
 
 Array operations, SQL/JSON and regular expressions charge the ledger of the statement
 while they run. Sort, hash and output buffers charge the same ledger and take what the
@@ -4711,6 +4717,7 @@ furthest reader advances its producer. Working and intermediate tables are disjo
 immutable ranges of that buffer. This avoids duplicate payload storage while
 preserving PostgreSQL's iteration boundaries. An outer LIMIT, EXISTS or scalar
 subquery can stop production early, including when a CTE has multiple readers.
+Long chains of nested pulls resume on a fresh stack every 32 producers in both directions.
 ORDER BY, grouping and INTERSECT/EXCEPT still need their complete inputs.
 Within recursive statements, windows, sorts and set operations consume completed inputs; blocking consumers
 that retain unbounded input exhaust StatementMemoryBudget with CS05067. Grouping of native

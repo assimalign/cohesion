@@ -13,6 +13,11 @@ internal record SqlDerivedRelation(string Name, SqlPlan Query, IReadOnlyList<Sql
     internal bool ReadsRecursiveQuery { get; init; }
     internal SqlCatalogView? CatalogView { get; init; }
 
+    // View bodies can be shared by concurrent readers. Each fact only changes from false to
+    // true, and neither depends on a statement's rows, memory grant or execution stack.
+    internal bool NeedsNoExpressionScope { get; set; }
+    internal bool HasNoSpillCorrelation { get; set; }
+
     private sealed class DebugView
     {
         private readonly global::Assimalign.Cohesion.Database.Sql.Internal.SqlDerivedRelation _target;
