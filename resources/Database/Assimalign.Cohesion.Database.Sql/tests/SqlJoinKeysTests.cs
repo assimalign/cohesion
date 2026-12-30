@@ -580,9 +580,9 @@ public sealed class SqlJoinKeysTests
         plan.Skip(1).ShouldBe([
             "1|0|IndexSeek|dbo.customers|customer_name|name = 'n7'; estimate_kind=exact_probe; probe_entries=2; probe_pages=1|1|1",
             "2|0|JoinStep|dbo.orders|~|Inner; IndexNestedLoop; estimate_kind=heuristic; hash_budget=no_spill|499|3",
-            "3|2|IndexSeek|dbo.orders|order_customer|customer = c.id|~|~",
+            "3|2|IndexSeek|dbo.orders|order_customer|customer = c.id|~|5",
             "4|0|JoinStep|dbo.lines|~|Inner; IndexNestedLoop; estimate_kind=heuristic; hash_budget=no_spill|~|9",
-            "5|4|IndexOnlyScan|dbo.lines|PrimaryKey_lines_order_id_line_0|order_id = o.id; index_entries_read=9; base_rows_fetched=0|~|~",
+            "5|4|IndexOnlyScan|dbo.lines|PrimaryKey_lines_order_id_line_0|order_id = o.id; index_entries_read=9; base_rows_fetched=0|~|9",
         ]);
     }
 

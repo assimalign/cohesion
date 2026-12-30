@@ -50,6 +50,15 @@ internal sealed partial class SqlPlanExecutor
                     var binding = plan.Bindings[node.Binding];
                     var rows = new SelectJoinBuffer();
                     results.Add(node, (rows, binding.Offset, binding.Offset + binding.FrameWidth));
+                    if (plan.Limit is not null && plan.OrderBy.Count == 0 && ReferenceEquals(node, plan.Tree!.Left))
+                    {
+                        // The root reads this leaf once. Peek before starting a potentially
+                        // expensive right side and let the buffer own the cursor until then.
+                        var cursor = readInput(node.Binding).GetEnumerator();
+                        rows.Memory.Spool = cursor;
+                        if (!cursor.MoveNext()) { ReleaseSpool(rows); }
+                        continue;
+                    }
                     foreach (var input in readInput(node.Binding))
                     {
                         if (ReferenceEquals(node, plan.Tree) && statement.Metrics.Analysis(plan) is { } work) { work.Candidates++; }
@@ -220,9 +229,24 @@ internal sealed partial class SqlPlanExecutor
         }
         SelectJoinRows ReadRows(SelectJoinBuffer buffer)
         {
+            if (buffer.Memory.Spool is IEnumerator<object?[]> cursor)
+            {
+                return new(ProbeRows(cursor, plan.Bindings[plan.Tree!.Left!.Binding].Offset, plan.Columns.Count).GetEnumerator());
+            }
             if (buffer.Memory.Spool is SqlJoinInnerSpool innerSpool) { return new(innerSpool.Read(cancellationToken).GetEnumerator()); }
             if (buffer.Memory.Spool is not SqlStagedSortSource source) { return new(buffer); }
             source.Seal(cancellationToken); return new(source.Read(cancellationToken).GetEnumerator());
+        }
+
+        // ReleaseSpool closes the cursor even when the build fails or no more pairs are needed.
+        static IEnumerable<object?[]> ProbeRows(IEnumerator<object?[]> cursor, int start, int width)
+        {
+            do
+            {
+                var frame = new object?[width];
+                cursor.Current.CopyTo(frame, start);
+                yield return frame;
+            } while (cursor.MoveNext());
         }
 
         void Retain(SqlJoinTree node, object?[] row, SelectJoinBuffer buffer, bool borrowed = false)

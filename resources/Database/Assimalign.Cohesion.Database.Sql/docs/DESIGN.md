@@ -1056,7 +1056,7 @@ Before giving back the block, a suspended producer writes complete 256-entry blo
 and keeps the remainder in its fixed reservation. It can then binary-search the on-disk levels.
 If this writeback exhausts temp space, the requesting operator's reservation raises CK05002
 and later probes of the seen set rethrow that first failure.
-UNION ALL skips this index. LIMIT and EXISTS keep their original stopping points.
+UNION ALL skips this index. Its operands can stop as soon as the output page is full.
 
 Both operators use the statement's captured value-identity gate and shared temp quota.
 The result and membership indexes use logical row positions. Their reusable buffers
@@ -1192,7 +1192,7 @@ its state; scalar/EXISTS readers additionally reserve workspace plus two decoded
 the existing private row format, quotas, reserve floor and located CK05 diagnostics.
 EXPLAIN ANALYZE reports an output run through the existing spill byte/run fields.
 Staged unordered join sources seal and report their run before projection, including
-when the final projection fits or LIMIT 0 consumes no source row.
+when the final projection fits.
 
 Delivery uses SqlSpilledResultSet's lazy, rewindable cursors. Closing an enumeration frees
 its cursor; disposing the result releases its runs. Session/engine close and server
@@ -1754,13 +1754,12 @@ Fitting file-engine inputs therefore avoid the staged row conversion and per-row
 
 The ordinal merge completes before a downstream ORDER BY starts. Without ORDER BY, HAVING
 and projection append directly to an input-order output spool; there is no second external
-sort. OFFSET rows still execute projections and LIMIT stops at the original group boundary. LIMIT 0
-executes neither HAVING nor projection and releases temporary ownership before return. The single summary
-reader plus decoded-row overlap reserves from the statement ledger; the downstream
-collector gets only the remainder. The source spool, hash partitions, ordinal runs and
-downstream sort share one StorageTempStatement and one physical quota. A delivered
-SqlSpilledResultSet takes that owner; otherwise execution disposes it. Partition writers,
-bounded codec frames and the bounded recursion stack are row-count-independent scratch.
+sort. OFFSET rows execute projections and LIMIT stops at the group boundary. LIMIT 0
+skips grouping altogether. The summary reader and decoded row share the statement ledger.
+The downstream collector gets only the remainder. The source spool, hash partitions,
+ordinal runs and downstream sort share one StorageTempStatement and one physical quota.
+A delivered SqlSpilledResultSet takes that owner. Otherwise execution disposes it. Partition
+writers, bounded codec frames and the bounded recursion stack are row-count-independent scratch.
 The shared statement-wide allowance above is 262,144 B (256 KiB), not an additional aggregation allowance: at most eight 8,192 B
 partition writer pages, one 8,192 B summary writer page, an 8,192 B reader page, a record
 frame of at most 16,360 B, and an 8,192 B final-run writer page account for at most
@@ -3529,14 +3528,12 @@ immediately, discard OFFSET rows and stop at LIMIT. They retain no deferred inpu
 Kept output rows and group state still charge the statement grant.
 Scan and grouped predicate/projection effects interleave per reached row (PostgreSQL
 src/include/executor/execScan.h:224-235 and src/backend/executor/nodeAgg.c:1378-1384).
-Joins, correlated or not, filter every candidate pair before projection, buffering qualifying pairs;
-nextval() in their WHERE therefore runs for every pair even under LIMIT 1. The projection window
-then consumes OFFSET rows and stops at LIMIT. This differs from PostgreSQL, whose nested loop
-projects and returns each qualifying pair as its Limit node pulls it, and stops at LIMIT
-(src/backend/optimizer/plan/initsplan.c:2975-2979, src/backend/executor/nodeNestloop.c:194-219,
-nodeLimit.c:153-159). With two rows in t, the four-pair query
+For an unordered join, correlation can supply a value to either WHERE or the select list.
+Each pair that passes WHERE reaches the select list before the next pair. OFFSET discards
+projected rows. Once LIMIT is satisfied, no further pair calls a function. With two rows in t,
 `SELECT nextval('s') FROM t a CROSS JOIN t b WHERE nextval('s') > 0 LIMIT 1` returns 2 in
-PostgreSQL and 5 here.
+both engines. The first call tests the pair and the second supplies the result
+(PostgreSQL src/backend/executor/nodeNestloop.c:194-219 and nodeLimit.c:153-159).
 Ordered deferral keeps filtering before retention and uses the ordinary budgeted sort collector
 on plain, correlated, grouped and grouping-set paths, including LIMIT and deep OFFSET pages.
 Plain and correlated top-N retention stays bounded by OFFSET + LIMIT when ordering collations are
@@ -3983,8 +3980,9 @@ no pair. A volatile expression runs wherever the body evaluates it, including se
 duplicate outer rows. EXPLAIN marks each parameterized edge LateralLoop and lists the supplying
 columns. EXPLAIN ANALYZE reports the body execution count and the rows it produced before ON.
 
-The loop borrows the outer row from its left buffer. Its fixed 1,024-byte frame allowance covers
-the parameter and child frames. A 512-byte cache frame owns independent subquery slots
+Each level of the loop holds one left row until it finishes or closes the right input.
+Its fixed 1,024-byte frame allowance covers the parameter and child frames.
+A 512-byte cache frame owns independent subquery slots
 when an ordinary loop has no enclosing budgeted frame or a recursive loop has no frame.
 A recursive term shares its enclosing frame's independent slots across working frontiers.
 The recursive statement ledger owns their in-memory vectors and closes spilled membership
@@ -4506,60 +4504,53 @@ There is no upgrade reader. SQL-visible grammar and limits live in DIALECT.md.
 
 ## What SELECT retains
 
-Plain GROUP BY and global aggregates consume eligible scan, seek, system-view, constant and
-join inputs one row at a time; groups, aggregate DISTINCT tuples and ordered aggregate inputs
-keep their existing state. Plain SELECT joins pass filtered rows to projection or the ordered
-collector without a matches list. Flat nested loops keep each unindexed, unhashed inner in memory
-until refusal, then eligible inners spool once. Normalized joins stream their root output; eligible
-non-hash child buffers also spool, and hash builds retain their own charge. Unordered,
-non-DISTINCT scan and join EXISTS and scalar bodies retain at most two result rows, with an
-explicit per-plan retention argument. EXISTS reads no
-further than its first row ([Output of EXISTS](#output-of-exists)). Plain unordered DISTINCT with
-fixed collations keeps the first projected occurrence in input order. It still consumes all input
-before pagination. CHAR cells cross the same output/input normalization as a materialized row, and
-retained binary cells are detached from reusable producers.
+The executor checks the counts before opening a query. A zero LIMIT returns an empty result
+with the query's columns, even for a sort, aggregate, window or locking read. A literal or
+parameter of zero also skips the relations of a WITH. OFFSET must still be valid.
 
-A window input uses the same pipeline as its SELECT. Recursive evaluation, DML sources and
-a frame with correlated or deferred queries can require materialization. An independent
-subquery has its value before the input starts, so each stage reads it like a constant, and a
-grouping, a join output or a DISTINCT beside it streams and spills like any other. A subquery
-waits for its rows when it is correlated, when it is deferred until an operand is reached, or
-when its list is in a file. A statement with such a query and with subqueries in its own
-expressions (keys, arguments, FILTER, inner ordering, HAVING and output included) stays staged.
-Statements using arrays, SQL/JSON or regular expressions without memory set aside for them
-stage input to avoid overlapping scalar grants with a live hash build. Retained output and
-sort buffers can overlap scalar grants. A plain buffer that exhausts the grant reports
-CS05067. A window or SQL/JSON operation that exceeds the grant even with plain bytes excluded
-reports CS05079 or CS05094. Grouping keeps deferred key/aggregate collations on the original
-path.
-Application aggregates, volatile or sequence group transitions and join outputs use staged
-evaluation. Input errors can prevent consumer calls. Consumer failures drain remaining
-input predicates before surfacing, preserving their calls and work. Statement memory refusal
-(CS05067) and cancellation abort input immediately. Join and DISTINCT consumers also abort
-immediately on out-of-memory. If later input would also
-have failed, CS05067 now wins; that statement was going to fail either way. Tree joins keep volatile
-WHERE predicates on the staged path; a nonvolatile WHERE failure drains all remaining ON work.
-Bounded bodies and plain DISTINCT also fall back when both input and output are volatile,
-preserving the staged call order.
-DISTINCT hashing and collation errors surface after evaluation of the preceding projections.
-Ordered and grouped DISTINCT and deferred collations keep their original collectors. A DISTINCT
-whose own frame has correlated queries stays on base.
-A DISTINCT in the body of a correlated subquery runs once per invocation and may pipeline;
-results match either way. Independent volatile ordered join projections
-keep the full source sort, which is required to evaluate those projections in sorted order.
-Derived tables, views and CTE caches retain their existing statement lifetime and materialization.
-An eligibility walk reaching its stack guard also selects the original path.
+An unordered scan or join without grouping, aggregates or window functions reads through
+the first OFFSET + LIMIT qualifying rows in plan order. The consumer closes its enumerators
+as soon as it has those rows. DISTINCT counts first occurrences, including the ones that
+OFFSET discards. Once a DISTINCT hash spills, the partitions need the rest of the input.
+A scalar subquery without ordering needs at most two output rows. The second is a cardinality
+error. EXISTS needs one ([Output of EXISTS](#output-of-exists)).
 
-Except for [streaming function scans](#built-in-function-scans), joins in these pipelines drain
-all candidates and WHERE predicates even at LIMIT 0 or after the output window fills.
-Bounded subquery bodies evaluate their projections before checking scalar cardinality. Stored
-scans can stop early. Each retained plain SELECT buffer reserves statement memory before adding
-an entry (#1776, SQ-L1b). Admission reports CS05067 unless a sort, hash or output handoff
-applies. CTAS sources use SELECT pipelines and grants. Eligible sorted and unordered source
-output can spill. CTAS admits only materialized rows kept after pagination, independent of list
-capacity (#1762). Per-database test switches select collectors, observe operator entry and count
-retained DISTINCT or subquery rows.
-The separate forced-GC regression proves streamed group/join inputs retain no growing list.
+- A flat loop delivers rows while it reads an unindexed inner for the first outer row. It
+  keeps the inner rows for the next outer row while the statement uses at most half of its
+  memory, since the delivered rows need memory too. The next outer row reads a larger inner
+  once more and keeps it in memory or in a file, as a loop without LIMIT does. When it fits
+  in neither, each outer row reads it again, because a join that has delivered a row cannot
+  start again with a smaller plan. A hash needs its build rows before probing. A normalized
+  join streams its root and can retain child results. A LATERAL loop holds one current left
+  row at each level. It evaluates an independent right input once and a dependent right input
+  once per left row.
+- A join tests WHERE before counting a match. A correlated predicate and projection use
+  the same row frame. An independent subquery with a prepared value acts like a constant.
+  A derived table, view or WITH relation can materialize its whole result before the outer
+  query takes its first row.
+- An unordered UNION ALL passes the total bound into operand planning. At execution each
+  operand gets the remaining count or its own smaller LIMIT, with its own OFFSET intact.
+  UNION counts different rows between operands. Both stop opening operands once full.
+  INTERSECT and EXCEPT need both sides.
+- A failure in a join predicate, projection or DISTINCT comparison ends the read immediately.
+  This includes stack guards. The executor does no further work to find a second error.
+  An independent volatile projection over an ordered join needs the sorted source rows.
+  Ordered and grouped DISTINCT use their own collectors.
+
+Plain GROUP BY and global aggregates consume eligible scans, seeks, system views, constants
+and joins one row at a time. Groups, distinct aggregate tuples and ordered aggregate inputs
+keep their state. Grouping can finish reading its input after an aggregate transition fails.
+Application aggregates, volatile transitions, deferred collations and expressions that
+require row-by-row subquery preparation can require staged group input.
+
+Recursive evaluation and DML sources have their own retention rules. Statements using arrays,
+SQL/JSON or regular expressions can stage input to keep room for expression evaluation.
+A plain buffer reserves memory before adding an entry. It reports CS05067 on refusal unless
+a sort, hash or output handoff applies. A window or SQL/JSON operation that exceeds the grant
+even with plain bytes excluded reports CS05079 or CS05094. CTAS charges its source like any
+SELECT and admits only the materialized output after pagination. CHAR cells cross the same
+output and input normalization as a materialized row. Retained binary cells are detached
+from reusable producers.
 
 Each buffer has one reservation owner at these code boundaries. A child releases its result
 charge before returning; the consumer admits the materialized rows for its own retention scope.
@@ -4569,16 +4560,17 @@ failures, cancellation and abandoned enumeration. Cache reservations hold no row
 | Pipeline | Reservation owner and release | Retention boundary |
 |---|---|---|
 | Group input | Group method owns separate key and completed-match maps; buffered aggregates own DISTINCT and ordered-input maps, released in finally; staged input has a separate result reservation, returned after its last row. | `EnumerateGroupInputAsync` delivers `GroupInputRow` directly to `ExecutePipelinedGroupAsync`; keys and aggregate state survive at its accumulation step, including aggregate DISTINCT tuples and ordered-input buffers. `groups` and their accumulators live until `ExecutePipelinedGroupAsync` returns. The base counterpart is `ExecuteMaterializedPlainGroupAsync`'s input result, held until its last row is read; an input over a quarter of the statement memory returns each row when the next one is read, and `SqlCollectedInput` sends the unread rows to a file when states that cannot go there need their memory. Its groups have the same method lifetime. |
-| Join output | Projection method and enumerator locals; normalized child charges release when the parent drops those lists, all remaining charges in finally. | `ProjectJoinRowsAsync` retains outputs at `rows.Add` or `SqlRowCollector.Add`; `rows` passes to the result set. `EnumerateJoinRowsAsync` retains each flat step with no index or hash in `buffered[level]` until the enumerator finishes. `EnumerateNormalizedJoinRowsAsync` retains child buffers at `Retain`; `outer.Rows` and `results[...]` live until the parent node finishes; on the materialized fallback, the root output also stays in `results[plan.Tree]` until enumeration finishes. Hash builds keep their existing admission; normalized builds are disposed after their parent consumes them, and flat builds in the enumerator's `finally`. The base counterpart is `ExecuteJoinAsync`'s matches list, held through projection until that method returns. |
+| Join output | Each enumerator owns its open cursors, buffered inputs and hash builds. The projection owns the retained output. | `ProjectJoinRowsAsync` sends rows to its output list or ordered collector. `ExecuteJoinAsync` can stage qualifying matches until projection. A flat loop reuses the inner rows of its first pass when it kept them. A normalized join can read the first leaf directly and release its other child buffers as each parent finishes. Closing the root also disposes any active probe, hash, spool or LATERAL frame. |
 | Bounded body | Projection method until return, then subquery materializer until copying finishes. | `ExecuteBoundedSubqueryBodyAsync` passes its explicit retention argument to `ProjectAndSortRows` or `ProjectJoinRowsAsync`; their output-list additions retain at most two rows. The unordered `ProjectAndSortRows` addition is shared by every unordered SELECT using the materialized projection path, including unbounded scans and fallbacks. `rows` passes to the result set; bounded-body rows are cleared in `MaterializePlainSubqueryAsync` after copying values into the existing statement/frame cache. |
-| Unordered DISTINCT | Projection method owns both seen and rows until return; Deduplicate owns base seen until it returns. | `ProjectUnorderedDistinct` and the DISTINCT branch in `ProjectJoinRowsAsync` retain the same first output in `seen.Add` and `rows.Add`; `seen` lives until the pipeline returns, and `rows` passes to the result set after pagination following the full drain. The base counterpart is `Deduplicate` over the full projected list; its `seen` lives until `Deduplicate` returns. |
+| Unordered DISTINCT | The projection owns the seen keys and output list until return. | `ProjectUnorderedDistinct`, `ProjectCorrelatedDistinctAsync` and `ProjectJoinRowsAsync` retain the first representative of each key. They stop on a full page or at the end of the input. A spilled hash finishes its partitions before pagination. The forced collector uses `Deduplicate` over the projected list. |
 | Ordering and output | Collector until Finish/disposal; explicit sources, selected lists and outputs until their consumer returns; SortRows owns evaluated keys until sorting returns. | All plain scan, system-view, constant, join and group outputs retain lists in `ProjectAndSortRows`, `ProjectJoinRowsAsync` or `SqlRowCollector.Add`. The collector keeps output rows, ordering-key arrays and stable-sort entries in `_rows`/`_ordered` until `Finish`, which clears entries and transfers output rows to the result set; the collector's backing-array capacity lives until its consumer returns. Unbounded or deferred-collation sorts keep every entry; bounded sorts keep at most OFFSET + LIMIT. Volatile and sequence fallbacks also retain source/completed-group lists (`sources`, `selected`, `matches`) through projection. `SortRows` keeps evaluated keys and the array of row positions it sorts until the sort returns; its sorted list lives through its consumer. Output list capacity survives pagination but is never an admission cost; only the kept row count is charged. |
 | Correlated and sequence output | Each materialization method until return; collector entries until Finish/disposal. | `MaterializeOrdinaryCorrelatedSelectAsync` and `MaterializeSequenceSelectAsync` retain the same collector rows/keys; the latter keeps augmented source rows until its final projection completes. Their output lists, and `MaterializeUnorderedSequenceSelectAsync`'s `returned`, pass to the result set. The enclosing frame's current `Row` and prepared-expression `Evaluated` values survive until the next row or frame release. |
 | Materialized relations and subqueries | RelationRows.Reserved until executor exit (nested view scope until restoration); frame value reservations until frame release, correlated vectors until BeginRow. | `MaterializeRelationAsync` copies derived/view rows into lists cached in `_materializedRelations`; independent relation and CTE caches live for the statement executor, with catalog-view scopes restored after materialization. Join-local `derivedRows` references last through the join consumer. `MaterializePlainSubqueryAsync` copies scalar/EXISTS/IN values into statement/frame arrays: independent values live for the statement, correlated values until the frame advances or clears; child result rows and temporary copy lists also overlap during materialization. |
 | Set operands | Operand method until return, then set consumer until it returns; seen/counts have the set consumer lifetime. | `MaterializeSetOperandAsync` retains converted operand rows; `ExecuteSetOperationAsync` retains output `rows`, a UNION DISTINCT `seen`, or INTERSECT/EXCEPT `left`, `right`, `counts` and optional `seen` through the set consumer. Its final `MaterializeSelect` can overlap these with projected/sorted output; that output passes to the result set. |
 
-The two retention paths have these charge relationships; successful results and evaluation
-order remain the same. A pipelined peak can exceed base when group state overlaps a live
+Tests can force the staged collectors and observe each operator's retained rows. The two
+paths can read different numbers of rows and call functions in different orders. A
+pipelined peak can exceed the staged peak when group state overlaps a live
 hash input, or when a later projection failure prevents base from reaching DISTINCT state.
 
 | Shape | Charge comparison between pipelined and forced base |
@@ -4593,15 +4585,14 @@ hash input, or when a later projection failure prevents base from reaching DISTI
 | Window, recursion and grouping sets | Input pipelines follow the SELECT switch. Completed window rows, recursive scratch and grouping sets have separate owners. |
 | CTAS | Equal admission for equal kept output, after pagination; source charges follow the selected path and sequence source width. Sequence deferral keeps its sources and can peak above a sequence-free form. |
 
-Ordered peaks publish only after input succeeds, before a deferred consumer failure is surfaced.
+Ordered peaks publish only after input succeeds.
 Eligibility caches only static plan inspection in a lazily created, reference-keyed executor map
 for correlated statements. It uses a subtype in the existing optional relation-state slot so
 ordinary statements and CTEs pay no extra allocation. The DML flag,
 recursive state, current frame's correlated queries, SQL/JSON scope and forced-base switch are
 read on every check. LIMIT/OFFSET execution copies keep their original static plan as the map key.
-Join consumers defer stack-guard failures until input drains; cancellation, out-of-memory
-and statement memory failures abort immediately. The group path drains
-other consumer failures, preserving the original input evaluation.
+Cancellation and memory refusal unwind the active input. Grouping preserves its own
+input evaluation order for other consumer failures.
 
 The cursor/normalized traversal stacks, current joined-row frames, shared-column flags and
 collation arrays also live through their enumerator or consumer; their size follows the plan,
@@ -4921,8 +4912,9 @@ CTE scope fields live in one optional state object, allocated only for WITH;
 stored-only execution retains its existing allocation budget. Each definition uses
 the existing SqlDerivedRelation output contract, preserving types and collation
 provenance. One executor cache materializes uncorrelated relations by identity for the
-whole statement; correlated derived relations rematerialize per outer frame. SqlWithPlan pre-materializes reachable definitions before the input's
-first write, under the same statement context. Binary values detach on retention
+whole statement. Correlated derived relations rematerialize per outer frame. SqlWithPlan
+fills reachable definitions before the input's first write under the same statement context.
+A SELECT with a zero literal or parameter skips this work. Binary values detach on retention
 and delivery. EXPLAIN maps WITH and constant-source plans. Scalar/aggregate bodies
 without FROM use one implicit row, as do top-level queries, set operands, views, derived tables
 and scalar/IN/EXISTS children (#1373). All bodies,
@@ -8062,11 +8054,9 @@ project reference or InternalsVisibleTo change is required.
   matches feed projection and key evaluation directly, without a source-row list.
   Unordered scans allocate only their output list, keeping sort state off the
   ordinary lookup path and preserving its existing allocation budget.
-  An unordered non-DISTINCT LIMIT stops after OFFSET + LIMIT qualifying rows;
-  LIMIT 0 reads none. Ordered non-DISTINCT LIMIT 0 also reads none: the row
-  collector is complete at construction, so no projection or key is evaluated.
-  The independent-volatile fallback is the exception: it lists, sorts and projects
-  every input before the window. Each evaluated row still reports its expression failures,
+  An unordered LIMIT stops after OFFSET + LIMIT qualifying outputs. LIMIT 0 opens no input.
+  With a positive LIMIT the independent volatile ORDER BY path sorts and projects the full
+  input before pagination. Each reached row reports its expression failures,
   while unvisited rows are not evaluated. ORDER BY with a positive non-DISTINCT LIMIT
   evaluates every input but retains a max-heap of at most OFFSET + LIMIT outputs
   and fixed key tuples, then sorts that heap. The input ordinal breaks key ties
@@ -14169,8 +14159,13 @@ The search also accounts for the amount of work each step can avoid.
   counts because the numbers are estimates. This lets a join start at a key that may be
   missing instead of scanning a large table.
 - A loop counts at least 40 rows on each side unless one side is known to be small.
-- EXISTS ends a join at its first row. The search still counts half of the join at least, because a
-  join without a match is read to its end. A LIMIT does not end a join, so it changes nothing.
+- For an unordered join without DISTINCT, the search divides OFFSET + LIMIT by the
+  expected output rows, up to a share of one. It uses literal and parameter values from
+  this execution, including bounds supplied by UNION ALL. The estimate uses the logarithm
+  of the group size, then applies the fixed steps in order. Each LEFT step preserves at
+  least one row per incoming row. The share discounts the scan and per-row work. Building
+  a hash still costs a full read. Only EXISTS pays for at least half the join, since a
+  search for a missing match reads to the end.
 - A join that runs for each enclosing row keeps its hashes
   ([Rows kept by a key of an enclosing row](#rows-kept-by-a-key-of-an-enclosing-row)), so one run
   pays a tenth of a build. A seek by a value of the enclosing row finds as many rows as the

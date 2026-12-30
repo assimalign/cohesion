@@ -21,10 +21,8 @@ internal sealed partial class SqlPlanExecutor
         _subqueryValues = frame;
         try
         {
-            await FillSubqueryFrameAsync(frame, queries, statement, false, cancellationToken).ConfigureAwait(false);
-            input = ChooseDeferred(input, access, frame, statement, cancellationToken);
-            return await (frame.HasRowCounts ? ExecuteCountedAsync(input, statement, cancellationToken)
-                : ExecuteAsync(input, statement, cancellationToken)).ConfigureAwait(false);
+            input = await PrepareSubqueryInputAsync(input, frame, queries, access, statement, false, cancellationToken).ConfigureAwait(false);
+            return await ExecuteAsync(input, statement, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -35,9 +33,18 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    private async ValueTask FillSubqueryFrameAsync(SqlSubqueryValues frame, IReadOnlyList<SqlSubqueryBinding> queries,
-        SqlStatementContext statement, bool spillRoot, CancellationToken cancellationToken)
+    private async ValueTask<SqlPlan> PrepareSubqueryInputAsync(SqlPlan input, SqlSubqueryValues frame,
+        IReadOnlyList<SqlSubqueryBinding> queries, SqlDeferredAccess? access, SqlStatementContext statement,
+        bool spillRoot, CancellationToken cancellationToken)
     {
+        // Only the count expressions need a value before we know whether a row is needed.
+        if (frame.HasRowCounts) { await PrepareSubqueryCountsAsync(input, statement, cancellationToken).ConfigureAwait(false); }
+        var (limit, _) = RowCounts(input);
+        if (limit is { Expression: not null, KnownCount: null } || frame.HasRowCounts)
+        {
+            input = InitializeWindow(input, cancellationToken);
+            if (RowCounts(input).Limit?.Count == 0) { return input; }
+        }
         foreach (var query in queries)
         {
             if (query.IsCorrelated || query.IsDeferred || query.IsRowCount) { continue; }
@@ -51,6 +58,7 @@ internal sealed partial class SqlPlanExecutor
             }
             frame.Set(query.Slot, values);
         }
+        return ChooseDeferred(input, access, frame, statement, cancellationToken);
     }
 
     private SqlSubqueryValues CreateSubqueryFrame(IReadOnlyList<SqlSubqueryBinding> queries, bool deferred)

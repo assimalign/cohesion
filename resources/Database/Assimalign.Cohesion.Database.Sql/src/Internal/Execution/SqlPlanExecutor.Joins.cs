@@ -22,40 +22,27 @@ internal sealed partial class SqlPlanExecutor
     {
         RecordJoinSpillPolicies(plan, statement.Metrics, spillOwner);
         SqlSelectMemory matchBytes = default;
-        long derivedBytes = 0;
+        var (derivedRows, derivedBytes) = await PrepareJoinInputsAsync(plan, statement, cancellationToken).ConfigureAwait(false);
         List<object?[]>? matches = null;
         try
         {
-            Dictionary<SqlDerivedRelation, List<object?[]>>? derivedRows = null;
-            foreach (var binding in plan.Bindings)
-            {
-                if (plan.IsEmpty || binding.Source.Derived is not { } derived || derived is SqlLateralRelation) { continue; }
-                var materialized = await PrepareJoinRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
-                if (derived.IsCorrelated && materialized.Count != 0)
-                { derivedBytes += AdmitSelectRows(materialized, cancellationToken); }
-                (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] = materialized;
-            }
-            foreach (var table in TablesInLockOrder(plan.Bindings))
-            {
-                await statement.Coordinator.LockManager.AcquireAsync(statement.Transaction.Sequence,
-                    LockResource.Object(table.ObjectId), LockMode.IntentShared, cancellationToken).ConfigureAwait(false);
-                // Only read-only statements may use an immutable retired TRUNCATE owner.
-                // INSERT sources and DML subqueries inherit the enclosing statement's check.
-                if (_isDml || !_catalog.IsTruncatedTable(table)) { EnsureCurrentDefinition(table); }
-            }
-            // Require binding's image even when an empty outer input would skip virtual enumeration.
-            if (plan.Bindings.Exists(binding => binding.Source.View is not null))
-            {
-                _ = statement.RequireCatalogSnapshot();
-            }
-
             var sharedColumns = new bool[plan.Columns.Count];
             var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken, sharedColumns);
             var sourceOwner = spillOwner is not null && plan.OrderBy is not SqlDistinctOnOrdering && plan.OrderBy.Count > 0 && HasSequenceProjection(plan.Projections) && !OrderingUsesSequence(plan.Projections, plan.OrderByProjections?.Values)
                 ? null : spillOwner;
-            if (plan.Limit?.Count == 0 && HasStreamingFunction(plan)) { return MaterializeProjected(plan.Projections, []); }
+            // Keep a correlated WHERE and projection in the same frame. Scalar JSON
+            // can also reach this path without an expression reserve. Its projection
+            // must finish before the next predicate, including on a failing row.
+            if (plan.OrderBy.Count == 0 && !_definitions.ForceSelectRetentionBasePath &&
+                (plan.IsDistinct || _subqueryValues is { HasCorrelatedQueries: true } ||
+                    CanPipelineSource && RecursiveState is null && SqlJsonPathExecution.IsStatement(statement.Metrics)))
+            {
+                return await ProjectJoinRowsAsync(plan, statement, sharedColumns, derivedRows, evaluator,
+                    cancellationToken, null, spillOwner, hashInput).ConfigureAwait(false);
+            }
+            long qualifying = 0;
             matches = new List<object?[]>();
-            await foreach (var row in EnumerateJoinRowsAsync(plan, statement, sharedColumns, cancellationToken, derivedRows, spillOwner: spillOwner).ConfigureAwait(false))
+            await foreach (var row in EnumerateJoinRowsAsync(plan, statement, sharedColumns, cancellationToken, derivedRows, streamRoot: true, spillOwner: spillOwner).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 await PrepareSubqueriesAsync(plan.Where, row, statement, cancellationToken).ConfigureAwait(false);
@@ -64,7 +51,7 @@ internal sealed partial class SqlPlanExecutor
                     if (RetainStagedSortSource(matches, row, ref matchBytes, plan.OrderBy,
                         sourceOwner, cancellationToken, hashInput: hashInput)) { matches.Add(row); }
                     if (plan.OrderBy.Count == 0 && !plan.IsDistinct && plan.Limit is { } limit &&
-                        matches.Count - (plan.Offset?.Count ?? 0) >= limit.Count && HasStreamingFunction(plan)) { break; }
+                        ++qualifying - (plan.Offset?.Count ?? 0) >= limit.Count) { break; }
                 }
             }
 
@@ -133,7 +120,7 @@ internal sealed partial class SqlPlanExecutor
         { if (step.Hash is not null) { metrics.RecordHashSpillPolicy(step, allowed); } }
     }
 
-    // Shared with group input: retain derived materialization, lock, definition and snapshot order.
+    // Keep the same relation, lock and snapshot order for every join consumer.
     private async ValueTask<(Dictionary<SqlDerivedRelation, List<object?[]>>? Rows, long Bytes)> PrepareJoinInputsAsync(SqlJoinPlan plan,
         SqlStatementContext statement, CancellationToken cancellationToken, bool locking = false)
     {
@@ -329,18 +316,15 @@ internal sealed partial class SqlPlanExecutor
                         { candidates = ReadInput(innerBinding); }
                         else if (accesses[level] is not { } access)
                         {
-                            if (buffered[level].Rows is null)
+                            if (buffered[level].Rows is null && plan.Limit is not null && plan.OrderBy.Count == 0)
+                            { candidates = ReadFirstPass(ReadInput(innerBinding), buffered, level, plan, cancellationToken); }
+                            else
                             {
-                                var buffer = new List<object?[]>();
-                                buffered[level].Rows = buffer;
-                                foreach (var item in ReadInput(innerBinding))
-                                {
-                                    RetainNestedLoopInner(buffer, item, ref buffered[level].Memory, plan, spillOwner, cancellationToken);
-                                }
-                                (buffered[level].Memory.Spool as SqlJoinInnerSpool)?.Seal(cancellationToken);
-                                SqlRowCollector.ObserveBuffer?.Invoke("join-inner", buffer);
+                                if (buffered[level].Rows is null || ReferenceEquals(buffered[level].Rows, _largeInner))
+                                { KeepNestedLoopInner(ReadInput(innerBinding), ref buffered[level], rows[^1] is not null, plan, spillOwner, cancellationToken); }
+                                candidates = ReferenceEquals(buffered[level].Rows, _unkeptInner) ? ReadInput(innerBinding)
+                                    : ReadNestedLoopInner(buffered[level].Rows!, buffered[level].Memory, cancellationToken);
                             }
-                            candidates = ReadNestedLoopInner(buffered[level].Rows!, buffered[level].Memory, cancellationToken);
                         }
                         else
                         {

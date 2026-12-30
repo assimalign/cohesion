@@ -312,8 +312,40 @@ internal sealed partial class SqlPlanExecutor
         IReadOnlyList<SqlProjection> projections, SqlBoundExpression? where, IReadOnlyList<SqlBoundOrdering> orderBy,
         SqlRowCount? limit, SqlRowCount? offset, bool distinct, SqlStatementContext statement, CancellationToken cancellationToken)
     {
+        if (distinct && orderBy.Count == 0 && !_definitions.ForceSelectRetentionBasePath)
+        {
+            return await ProjectCorrelatedDistinctAsync(rows, projections, where, limit, offset, statement, cancellationToken).ConfigureAwait(false);
+        }
         return await MaterializeCorrelatedSelectAsync(rows, projections, orderBy, limit, offset, distinct,
             ExecutionEvaluator(_subqueryValues, cancellationToken), statement, cancellationToken, where).ConfigureAwait(false);
+    }
+
+    private async Task<DatabaseResult> ProjectCorrelatedDistinctAsync(IEnumerable<object?[]> rows,
+        IReadOnlyList<SqlProjection> projections, SqlBoundExpression? where, SqlRowCount? limit, SqlRowCount? offset,
+        SqlStatementContext statement, CancellationToken cancellationToken)
+    {
+        var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
+        _definitions.ObserveSelectRetention?.Invoke("distinct", true, 0);
+        var distinct = new List<object?[]>();
+        HashSet<object?[]>? seen = null;
+        SqlSelectMemory retainedBytes = default, seenBytes = default;
+        try
+        {
+            foreach (var row in rows)
+            {
+                var output = await ReadCorrelatedRowAsync(row, where, projections, evaluator, statement, cancellationToken).ConfigureAwait(false);
+                if (output is null) { continue; }
+                seen ??= new(new GroupKeyComparer(CaptureProjectionCollations(projections, evaluator, null, cancellationToken)));
+                if (seen.Contains(output)) { continue; }
+                RetainSelectRow(ref seenBytes, output, overhead: 64);
+                RetainSelectRow(ref retainedBytes, output);
+                seen.Add(output); distinct.Add(output);
+                if (limit is not null && distinct.Count - (offset?.Count ?? 0) >= limit.Count) { break; }
+            }
+            _definitions.ObserveSelectRetention?.Invoke("distinct", true, distinct.Count);
+            return MaterializeProjected(projections, ApplyRowWindow(distinct, limit, offset));
+        }
+        finally { ReleaseSelectMemory(ref retainedBytes); ReleaseSelectMemory(ref seenBytes); }
     }
 
     /// <summary>Computes projection and sort values within each outer row's frame, then sorts fixed keys.</summary>
@@ -357,7 +389,6 @@ internal sealed partial class SqlPlanExecutor
         using var collected = new SqlRowCollector(orderBy, _subqueryValues,
             distinct ? null : limit, distinct ? null : offset, cancellationToken, statement.Metrics, SelectBufferBudget, output: SqlWindowMemory.TakeOutput(_metrics, projections));
         Collation[]? projectionCollations = null;
-        if (collected.IsComplete) { return MaterializeProjected(projections, []); }
         foreach (var source in matches)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -407,7 +438,6 @@ internal sealed partial class SqlPlanExecutor
             var memory = RecursiveScratch;
             long skip = offset?.Count ?? 0;
             long remaining = limit?.Count ?? long.MaxValue;
-            if (remaining == 0) { return MaterializeProjected(projections, returned); }
             foreach (var source in matches)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -457,10 +487,8 @@ internal sealed partial class SqlPlanExecutor
         long selectedBytes = 0;
         try
         {
-            if (limit?.Count == 0) { return MaterializeProjected(projections, []); }
             using var collected = new SqlRowCollector(orderBy, _subqueryValues, limit,
                 offset, cancellationToken, statement.Metrics, SelectBufferBudget);
-            if (collected.IsComplete) { return MaterializeProjected(projections, []); }
             foreach (var source in matches)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -542,5 +570,20 @@ internal sealed partial class SqlPlanExecutor
             }
         }
         return output;
+    }
+
+    // A sequence call in WHERE shares a row with the projection only for a sequence projection.
+    private async ValueTask<object?[]?> ReadCorrelatedRowAsync(object?[] source, SqlBoundExpression? where,
+        IReadOnlyList<SqlProjection> projections,
+        SqlExpressionEvaluator evaluator, SqlStatementContext statement, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        bool sequences = HasSequenceProjection(projections);
+        using var candidate = sequences ? SqlSequenceExecution.Current?.BeginRow() : null;
+        await PrepareSubqueriesAsync(where, source, statement, cancellationToken).ConfigureAwait(false);
+        if (!evaluator.Matches(where, source)) { return null; }
+        using var selected = sequences ? null : SqlSequenceExecution.Current?.BeginRow();
+        return await ProjectCorrelatedRowAsync(source, projections, evaluator, statement, sequences,
+            cancellationToken).ConfigureAwait(false);
     }
 }

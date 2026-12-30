@@ -48,7 +48,8 @@ internal sealed partial class SqlPlanExecutor
     }
 
     // The first move completes every required build. A refusal here can retry
-    // the bound order or a smaller plan without delivering a row twice.
+    // the bound order or a smaller plan without delivering a row twice. Only a
+    // limited loop builds later, and KeepNestedLoopInner handles its refusal.
     private async IAsyncEnumerable<object?[]> EnumerateJoinRowsWithRestartAsync(SqlJoinPlan plan, SqlStatementContext statement,
         bool[] sharedColumns, [EnumeratorCancellation] CancellationToken cancellationToken,
         IReadOnlyDictionary<SqlDerivedRelation, List<object?[]>>? derivedRows,

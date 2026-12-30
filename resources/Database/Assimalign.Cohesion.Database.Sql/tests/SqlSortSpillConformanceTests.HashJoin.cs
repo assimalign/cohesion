@@ -47,6 +47,32 @@ public sealed partial class SqlSortSpillConformanceTests
         TempBytes(spilled.TempSpace!).ShouldBe(0); Statements(spilled.TempSpace!).ShouldBeEmpty(); Files(spilled).ShouldBe(0);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - LIMIT releases the active probe, spilled hash and statement grant")]
+    public async Task ExecuteAsync_LimitedSpilledJoin_ShouldCloseAtFirstPair()
+    {
+        // Arrange
+        await using var engine = await Create("limited-hash", 262144);
+        await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        await SeedHashJoin(session);
+
+        // Act
+        await using (var result = (DatabaseResultSet)await session.ExecuteAsync(
+            "SELECT l.id,r.id FROM jl l JOIN jr r ON l.id=r.id LIMIT 1", cancellationToken: CancellationToken.None))
+        { (await Rows(result)).ShouldHaveSingleItem().Cells.ShouldBe([1000, 1000]); }
+
+        // Assert
+        var metrics = session.LastStatementMetrics.ShouldNotBeNull();
+        metrics.JoinCandidatePairs.ShouldBe(1);
+        SqlHashSpillMetrics.For(metrics).ShouldNotBeNull().PhysicalBytes.ShouldBeGreaterThan(0);
+        metrics.HashMemoryBytes.ShouldBe(0);
+        metrics.PlainSelectMemoryBytes.ShouldBe(0);
+        TempBytes(engine.TempSpace!).ShouldBe(0);
+        Statements(engine.TempSpace!).ShouldBeEmpty();
+        Files(engine).ShouldBe(0);
+        await using var next = (DatabaseResultSet)await session.ExecuteAsync("SELECT 42", cancellationToken: CancellationToken.None);
+        (await Rows(next)).ShouldHaveSingleItem().Cells.ShouldBe([42]);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sql] - Hash join reports its indexed build when every probe key is NULL (#1789)")]
     public async Task ExecuteAsync_HashJoinNullProbes_ShouldReportSpilledBytes()
     {
@@ -113,7 +139,9 @@ public sealed partial class SqlSortSpillConformanceTests
         foreach (string function in new[] { "stamp", "fails_on" })
         {
             calls[0].Clear(); calls[1].Clear();
-            string sql = $"SELECT l.id,r.id FROM jl l LEFT JOIN jr r ON l.id=r.id WHERE {function}(l.id-1000)>=0 LIMIT 32";
+            // Of 1500 possible matches the fixture nulls the 12 multiples of 127.
+            // Request the final 32 so the predicate reaches its fault at value 317.
+            string sql = $"SELECT l.id,r.id FROM jl l LEFT JOIN jr r ON l.id=r.id WHERE {function}(l.id-1000)>=0 LIMIT 32 OFFSET 1456";
             // Act / Assert
             if (function == "stamp")
             {
@@ -129,7 +157,9 @@ public sealed partial class SqlSortSpillConformanceTests
                 actual.Diagnostics[0].Code.ShouldBe(expected.Diagnostics[0].Code);
                 actual.Message.ShouldBe(expected.Message);
             }
-            calls[1].ShouldBe(calls[0]); calls[1].ShouldNotBeEmpty();
+            calls[1].ShouldBe(calls[0]);
+            calls[1].Count.ShouldBe(function == "stamp" ? 2480 : 1307);
+            if (function == "fails_on") { calls[1].Last().ShouldBe(317L); }
             TempBytes(spilled.TempSpace!).ShouldBe(0); Statements(spilled.TempSpace!).ShouldBeEmpty(); Files(spilled).ShouldBe(0);
         }
     }
@@ -327,7 +357,15 @@ public sealed partial class SqlSortSpillConformanceTests
         // Act / Assert
         if (!temp)
         {
-            var failure=await Should.ThrowAsync<DatabaseException>(async()=>await session.ExecuteAsync(sql));
+            // The loop of a limited LEFT JOIN reads its inner rows again when it finds no room for
+            // them. A FULL JOIN has to remember which of them found a partner.
+            await using (var limited = (DatabaseResultSet)await session.ExecuteAsync(sql))
+            { (await Rows(limited)).Length.ShouldBe(32); }
+            SqlHashSpillMetrics.For(session.LastStatementMetrics!).ShouldBeNull();
+            session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
+            session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
+            var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
+                "SELECT l.id,r.id FROM jl l FULL JOIN jr r ON l.id=r.id LIMIT 32"));
             failure.Diagnostics[0].Code.ShouldBe("CS05067"); SqlHashSpillMetrics.For(session.LastStatementMetrics!).ShouldBeNull();
         }
         else

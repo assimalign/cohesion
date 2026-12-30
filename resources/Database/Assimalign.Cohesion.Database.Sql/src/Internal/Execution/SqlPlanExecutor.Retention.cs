@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -76,14 +75,16 @@ internal sealed partial class SqlPlanExecutor
         => plan is SqlSelectPlan { IsDistinct: true } && CanPipelineSelectRetention() && RetentionEligible(plan, RetentionCheck.OrderedDistinct);
 
     private bool CanPipelinePlainDistinct(SqlPlan plan)
-        => (plan switch
-        {
-            SqlSelectPlan p => p.IsDistinct,
-            SqlSystemViewPlan p => p.IsDistinct,
-            SqlConstantPlan p => p.IsDistinct,
-            _ => false
-        })
+    {
+        // Even a scalar expression that needs the statement grant must see only
+        // the requested prefix. There is no live join build beside this scan.
+        if (plan is SqlSelectPlan { IsDistinct: true, OrderBy.Count: 0, Limit: not null }
+            or SqlSystemViewPlan { IsDistinct: true, OrderBy.Count: 0, Limit: not null }
+            or SqlConstantPlan { IsDistinct: true, OrderBy.Count: 0, Limit: not null })
+        { return !_definitions.ForceSelectRetentionBasePath && RecursiveState is null; }
+        return plan is (SqlSelectPlan { IsDistinct: true } or SqlSystemViewPlan { IsDistinct: true } or SqlConstantPlan { IsDistinct: true })
             && CanPipelineSelectRetention() && RetentionEligible(plan, RetentionCheck.Distinct);
+    }
 
     private bool CanPipelineSelectRetention(SqlPlan? input = null, bool setsAside = false)
         => !_definitions.ForceSelectRetentionBasePath // Differential tests use the unchanged collectors.
@@ -144,12 +145,9 @@ internal sealed partial class SqlPlanExecutor
         try
         {
             if (PreparesSubqueries && HasRetentionSubquery(plan)) { return false; }
-            if (!plan.IsDistinct && plan.OrderBy.Count == 0 && HasStreamingFunction(plan)) { return true; }
-            return CanStreamRetentionTree(plan)
-                // Finish input before volatile outputs/keys, even when a later input row fails.
-                && !RetentionOutputIsVolatile(plan)
-                // Ordered DISTINCT must choose its representative after the stable sort.
-                && (!plan.IsDistinct || InspectUnorderedDistinct(plan.Projections, plan.OrderBy));
+            // An independent volatile output needs its inputs in sorted order.
+            if (plan.OrderBy.Count == 0) { return true; }
+            return !plan.IsDistinct && !RetentionOutputIsVolatile(plan);
         }
         catch (InsufficientExecutionStackException)
         {
@@ -164,8 +162,6 @@ internal sealed partial class SqlPlanExecutor
         {
             return plan is SqlSelectPlan or SqlJoinPlan
                 && !HasRetentionSubquery(plan) // Includes independent children; call traversal omits their bodies.
-                && !(RetentionInputIsVolatile(plan) && ((SqlRelationPlan)plan).OutputProjections
-                    .Exists(projection => RetentionHasVolatileCall(projection.Value))) // Preserve staged call order.
                 && plan switch
                 {
                     SqlSelectPlan scan => !scan.IsDistinct && scan.OrderBy.Count == 0,
@@ -202,8 +198,7 @@ internal sealed partial class SqlPlanExecutor
                 SqlConstantPlan p => p.IsDistinct,
                 _ => false
             })
-                && plan is SqlRelationPlan relation && !(PreparesSubqueries && HasRetentionSubquery(plan))
-                && !(RetentionInputIsVolatile(plan) && relation.OutputProjections.Exists(projection => RetentionHasVolatileCall(projection.Value)))
+                && !(PreparesSubqueries && HasRetentionSubquery(plan))
                 && plan switch
                 {
                     SqlSelectPlan p => p.IsDistinct && InspectUnorderedDistinct(p.Projections, orderedInput ? [] : p.OrderBy),
@@ -318,9 +313,9 @@ internal sealed partial class SqlPlanExecutor
             ContainsLike |= plan.ContainsLike;
             _metrics = metrics;
             var initialized = InitializeWindow(plan, cancellationToken);
-            var result = initialized is SqlSelectPlan scan
+            var result = EmptyWindow(initialized, cancellationToken) ?? (initialized is SqlSelectPlan scan
                 ? ExecuteSelect(scan, statement, cancellationToken, retainRows)
-                : await ExecutePipelinedJoinAsync((SqlJoinPlan)initialized, statement, cancellationToken, retainRows).ConfigureAwait(false);
+                : await ExecutePipelinedJoinAsync((SqlJoinPlan)initialized, statement, cancellationToken, retainRows).ConfigureAwait(false));
             if (frame is not null)
             {
                 if (plan is SqlSelectPlan)
@@ -417,10 +412,10 @@ internal sealed partial class SqlPlanExecutor
         {
             var shared = new bool[joined.Columns.Count];
             var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken, shared);
-            await foreach (var source in EnumerateRetentionJoinRowsAsync(joined, statement, shared, derived,
-                evaluator, cancellationToken, spillOwner).ConfigureAwait(false))
+            await foreach (var source in EnumerateJoinRowsAsync(joined, statement, shared, cancellationToken, derived,
+                streamRoot: true, spillOwner: spillOwner).ConfigureAwait(false))
             {
-                if (joined.Tree is null && !evaluator.Matches(joined.Where, source)) { continue; }
+                if (!evaluator.Matches(joined.Where, source)) { continue; }
                 yield return GroupInputRow(source, joined.OutputProjections, evaluator, cancellationToken);
             }
         }
@@ -441,7 +436,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private DatabaseResult ProjectUnorderedDistinct(IEnumerable<object?[]> matches, IReadOnlyList<SqlProjection> projections,
-        SqlRowCount? limit, SqlRowCount? offset, SqlExpressionEvaluator evaluator, CancellationToken cancellationToken, SqlDatabaseSession? spillOwner = null)
+        SqlRowCount? limit, SqlRowCount? offset, SqlExpressionEvaluator evaluator, CancellationToken cancellationToken, SqlDatabaseSession? spillOwner, bool orderedInput)
     {
         SqlSelectMemory retainedBytes = default, seenBytes = default;
         HashSpill? spill = null;
@@ -450,54 +445,42 @@ internal sealed partial class SqlPlanExecutor
         try
         {
             _definitions.ObserveSelectRetention?.Invoke("distinct", true, 0);
-            var collations = projections.MapToArray(projection => projection.Collation.Resolve(evaluator.SubqueryValues));
-            var seen = new HashSet<object?[]>(new GroupKeyComparer(collations));
+            Collation[]? collations = null;
+            HashSet<object?[]>? seen = null;
             var rows = new List<object?[]>();
-            ExceptionDispatchInfo? distinctFailure = null;
             foreach (var source in matches)
             {
                 var output = ProjectRow(source, projections, evaluator, cancellationToken);
+                collations ??= CaptureProjectionCollations(projections, evaluator, null, cancellationToken);
+                seen ??= new(new GroupKeyComparer(collations));
                 long inputOrdinal = ordinal++;
-                // Base projected every row before hashing. A collation/hash failure must not
-                // suppress later projection calls; a projection failure still stops at its base row.
-                if (distinctFailure is not null) { continue; }
+                if (seen.Contains(output)) { continue; }
+                if (spill is not null) { spill.Append(output, [], inputOrdinal, cancellationToken); continue; }
+                long previous = seenBytes.Bytes;
                 try
                 {
-                    if (!seen.Contains(output))
-                    {
-                        if (spill is null)
-                        {
-                            long previous = seenBytes.Bytes;
-                            try
-                            {
-                                RetainSelectRow(ref seenBytes, output, overhead: 64);
-                                RetainSelectRow(ref retainedBytes, output);
-                                seen.Add(output); rows.Add(output);
-                            }
-                            catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode && spillOwner?.Database.Engine.TempSpace is not null)
-                            {
-                                if (seenBytes.Bytes != previous)
-                                {
-                                    long bytes = seenBytes.RemoveRow(output, 64); seenBytes.Bytes -= bytes;
-                                    _metrics!.ReleasePlainSelectMemory(bytes);
-                                }
-                                SqlOperatorSpillRefusal.RecordOutputHandoff(_metrics!, failure);
-                                spill = new HashSpill(this, spillOwner, collations);
-                                spill.Append(output, [], inputOrdinal, cancellationToken);
-                            }
-                        }
-                        else { spill.Append(output, [], inputOrdinal, cancellationToken); }
-                    }
+                    RetainSelectRow(ref seenBytes, output, overhead: 64);
+                    RetainSelectRow(ref retainedBytes, output);
+                    seen.Add(output); rows.Add(output);
+                    if (!orderedInput && limit is not null && rows.Count - (offset?.Count ?? 0) >= limit.Count) { break; }
                 }
-                catch (Exception failure) when (CanDeferRetentionFailure(failure))
-                { distinctFailure = ExceptionDispatchInfo.Capture(failure); }
+                catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode && spillOwner?.Database.Engine.TempSpace is not null)
+                {
+                    if (seenBytes.Bytes != previous)
+                    {
+                        long bytes = seenBytes.RemoveRow(output, 64); seenBytes.Bytes -= bytes;
+                        _metrics!.ReleasePlainSelectMemory(bytes);
+                    }
+                    SqlOperatorSpillRefusal.RecordOutputHandoff(_metrics!, failure);
+                    spill = new HashSpill(this, spillOwner, collations);
+                    spill.Append(output, [], inputOrdinal, cancellationToken);
+                }
             }
             cancellationToken.ThrowIfCancellationRequested();
-            distinctFailure?.Throw();
             if (spill is not null)
             {
                 spill.EmitDistinct(rows, cancellationToken);
-                rows.Clear(); rows.Capacity = 0; seen.Clear(); seen.TrimExcess();
+                rows.Clear(); rows.Capacity = 0; seen!.Clear(); seen.TrimExcess();
                 ReleaseSelectMemory(ref retainedBytes); ReleaseSelectMemory(ref seenBytes);
                 return spill.FinishDistinct(projections, limit, offset, cancellationToken);
             }
@@ -506,39 +489,6 @@ internal sealed partial class SqlPlanExecutor
         }
         catch (Exception failure) { spillFailure = failure; throw; }
         finally { ReleaseSelectMemory(ref retainedBytes); ReleaseSelectMemory(ref seenBytes); spill?.Dispose(spillFailure); }
-    }
-
-    // As in grouped consumption, stack-guard failures wait for the base input drain.
-    // Cancellation, OOM and statement memory refusal still abort immediately.
-    private static bool CanDeferRetentionFailure(Exception failure)
-        => failure is not (OperationCanceledException or OutOfMemoryException or SqlDefinitionChangedException)
-            && (failure is not SqlExecutionException sql || !SqlWindowInputSpool.IsMemoryRefusal(sql));
-
-    private IAsyncEnumerable<object?[]> EnumerateRetentionJoinRowsAsync(SqlJoinPlan plan, SqlStatementContext statement,
-        bool[] sharedColumns, IReadOnlyDictionary<SqlDerivedRelation, List<object?[]>>? derived,
-        SqlExpressionEvaluator evaluator, CancellationToken cancellationToken, SqlDatabaseSession? spillOwner = null)
-        => plan.Tree is not null && plan.Where is not null
-            ? EnumerateFilteredRetentionTreeAsync(plan, spillOwner is null ? statement.WithoutSession() : statement.WithSession(spillOwner), sharedColumns, derived, evaluator, cancellationToken)
-            : EnumerateJoinRowsAsync(plan, statement, sharedColumns, cancellationToken, derived, streamRoot: true, spillOwner: spillOwner);
-
-    private async IAsyncEnumerable<object?[]> EnumerateFilteredRetentionTreeAsync(SqlJoinPlan plan, SqlStatementContext statement,
-        bool[] sharedColumns, IReadOnlyDictionary<SqlDerivedRelation, List<object?[]>>? derived,
-        SqlExpressionEvaluator evaluator, [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        ExceptionDispatchInfo? whereFailure = null;
-        await foreach (var source in EnumerateJoinRowsAsync(plan, statement, sharedColumns, cancellationToken, derived,
-            streamRoot: true, spillOwner: statement.Session).ConfigureAwait(false))
-        {
-            // Base completed the root's ON work before its first WHERE. A WHERE failure
-            // stops further predicates, but must still drain every remaining ON candidate.
-            if (whereFailure is not null) { continue; }
-            bool matches;
-            try { matches = evaluator.Matches(plan.Where, source); }
-            catch (Exception failure) when (CanDeferRetentionFailure(failure) && !HasStreamingFunction(plan))
-            { whereFailure = ExceptionDispatchInfo.Capture(failure); continue; }
-            if (matches) { yield return source; }
-        }
-        whereFailure?.Throw();
     }
 
     private async ValueTask<DatabaseResult> ProjectJoinRowsAsync(SqlJoinPlan plan, SqlStatementContext statement,
@@ -552,8 +502,7 @@ internal sealed partial class SqlPlanExecutor
         object? collection = null;
         try
         {
-            var seen = plan.IsDistinct ? new HashSet<object?[]>(new GroupKeyComparer(plan.Projections
-                .MapToArray(projection => projection.Collation.Resolve(_subqueryValues)))) : null;
+            HashSet<object?[]>? seen = null;
             // Publish the ordered-row peak only after the complete input drain. A window takes each
             // row at once when a refused one can go to a file. Otherwise it takes them after the join.
             collection = plan.OrderBy.Count != 0
@@ -562,102 +511,80 @@ internal sealed partial class SqlPlanExecutor
                 : spillOwner is null ? null : SqlWindowMemory.TakeOutput(_metrics, plan.Projections);
             long skip = plan.Offset?.Count ?? 0;
             long remaining = plan.Limit?.Count ?? long.MaxValue;
-            ExceptionDispatchInfo? projectionFailure = null;
-            ExceptionDispatchInfo? distinctFailure = null;
+            if (retainRows is { } bound) { remaining = Math.Min(remaining, bound); }
             _definitions.ObserveSelectRetention?.Invoke("join-matches", true, 0);
-            if (seen is not null) { _definitions.ObserveSelectRetention?.Invoke("distinct", true, 0); }
-            if (remaining == 0 && HasStreamingFunction(plan)) { return MaterializeProjected(plan.Projections, []); }
-            await foreach (var source in EnumerateRetentionJoinRowsAsync(plan, statement, sharedColumns, derived,
-                evaluator, cancellationToken, spillOwner).ConfigureAwait(false))
+            if (plan.IsDistinct) { _definitions.ObserveSelectRetention?.Invoke("distinct", true, 0); }
+            await foreach (var source in EnumerateJoinRowsAsync(plan, statement, sharedColumns, cancellationToken, derived,
+                streamRoot: true, spillOwner: spillOwner).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                // Existing joins drain all predicates. A function cursor closes immediately
-                // at the requested row count or on a consumer failure, and EXISTS at its first row.
-                if (plan.Tree is null && !evaluator.Matches(plan.Where, source)) { continue; }
-                if (projectionFailure is not null) { continue; }
-                try
+                object?[] output;
+                if (_subqueryValues is { HasCorrelatedQueries: true })
                 {
-                    if (collection is not SqlRowCollector collector)
-                    {
-                        if (seen is null && remaining == 0) { continue; }
-                        var output = ProjectRow(source, plan.Projections, evaluator, cancellationToken);
-                        if (seen is not null)
-                        {
-                            if (distinctFailure is null)
-                            {
-                                try
-                                {
-                                    if (!seen.Contains(output))
-                                    {
-                                        RetainSelectRow(ref seenBytes, output, overhead: 64);
-                                        RetainSelectRow(ref retainedBytes, output);
-                                        seen.Add(output); rows.Add(output);
-                                    }
-                                }
-                                catch (Exception failure) when (CanDeferRetentionFailure(failure) && !HasStreamingFunction(plan))
-                                { distinctFailure = ExceptionDispatchInfo.Capture(failure); }
-                            }
-                            continue;
-                        }
-                        if (skip > 0) { skip--; continue; }
-                        if (retainRows is null || rows.Count < retainRows)
-                        {
-                            if (hashInput is null)
-                            {
-                                if (collection is SqlWindowMemory window)
-                                {
-                                    var spool = retainedBytes.Spool as SqlWindowInputSpool;
-                                    if (SqlWindowInputSpool.Retain(rows, output, window, statement.Metrics,
-                                        _definitions.StatementMemoryBudget, spillOwner, cancellationToken, ref spool))
-                                    { retainedBytes.Spool = spool; }
-                                    else { rows.Add(output); }
-                                }
-                                else if (collection is SqlOutputSpool outputSpool) { outputSpool.Append(output, cancellationToken); }
-                                else
-                                {
-                                    try { RetainSelectRow(ref retainedBytes, output); rows.Add(output); }
-                                    catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
-                                        && spillOwner?.Database.Engine.TempSpace is not null && retainRows is null)
-                                    {
-                                        SqlOperatorSpillRefusal.RecordOutputHandoff(statement.Metrics, failure);
-                                        collection = SqlOutputSpool.Add(rows, output, ref retainedBytes, statement.Metrics, _definitions.StatementMemoryBudget, spillOwner, cancellationToken);
-                                    }
-                                }
-                            }
-                            else if (RetainStagedSortSource(rows, output, ref retainedBytes, [], spillOwner, cancellationToken, hashInput: hashInput))
-                            { rows.Add(output); }
-                        }
-                        remaining--;
-                        if ((remaining == 0 || rows.Count == retainRows) &&
-                            (ReferenceEquals(plan.Limit, SqlRowCount.FirstRow) || HasStreamingFunction(plan))) { break; }
-                    }
-                    else
-                    {
-                        if (collector.IsComplete) { continue; }
-                        var output = ProjectRow(source, plan.Projections, evaluator, cancellationToken);
-                        var ordered = source;
-                        if (plan.OrderByProjections is { Count: > 0 })
-                        {
-                            ordered = new object?[source.Length + output.Length];
-                            source.CopyTo(ordered, 0);
-                            output.CopyTo(ordered, source.Length);
-                        }
-                        var keys = new object?[plan.OrderBy.Count];
-                        for (int i = 0; i < keys.Length; i++) { keys[i] = evaluator.Evaluate(plan.OrderBy[i].Key, ordered); }
-                        collector.Add(output, keys, spillOwner);
-                    }
+                    var projected = await ReadCorrelatedRowAsync(source, plan.Where, plan.Projections, evaluator, statement,
+                        cancellationToken).ConfigureAwait(false);
+                    if (projected is null) { continue; }
+                    output = projected;
                 }
-                catch (Exception failure) when (CanDeferRetentionFailure(failure) && !HasStreamingFunction(plan))
+                else
                 {
-                    // Base finished all input predicates before the first projection/key error.
-                    // Keep draining those predicates, without evaluating further consumer expressions.
-                    projectionFailure = ExceptionDispatchInfo.Capture(failure);
+                    if (!evaluator.Matches(plan.Where, source)) { continue; }
+                    output = ProjectRow(source, plan.Projections, evaluator, cancellationToken);
+                }
+                if (collection is SqlRowCollector collector)
+                {
+                    var ordered = source;
+                    if (plan.OrderByProjections is { Count: > 0 })
+                    {
+                        ordered = new object?[source.Length + output.Length];
+                        source.CopyTo(ordered, 0);
+                        output.CopyTo(ordered, source.Length);
+                    }
+                    var keys = new object?[plan.OrderBy.Count];
+                    for (int i = 0; i < keys.Length; i++) { keys[i] = evaluator.Evaluate(plan.OrderBy[i].Key, ordered); }
+                    collector.Add(output, keys, spillOwner);
+                }
+                else if (plan.IsDistinct)
+                {
+                    seen ??= new(new GroupKeyComparer(CaptureProjectionCollations(plan.Projections, evaluator, null, cancellationToken)));
+                    if (seen.Contains(output)) { continue; }
+                    RetainSelectRow(ref seenBytes, output, overhead: 64);
+                    RetainSelectRow(ref retainedBytes, output);
+                    seen.Add(output); rows.Add(output);
+                    if (rows.Count - skip >= remaining) { break; }
+                }
+                else
+                {
+                    if (skip > 0) { skip--; continue; }
+                    if (hashInput is null)
+                    {
+                        if (collection is SqlWindowMemory window)
+                        {
+                            var spool = retainedBytes.Spool as SqlWindowInputSpool;
+                            if (SqlWindowInputSpool.Retain(rows, output, window, statement.Metrics,
+                                _definitions.StatementMemoryBudget, spillOwner, cancellationToken, ref spool))
+                            { retainedBytes.Spool = spool; }
+                            else { rows.Add(output); }
+                        }
+                        else if (collection is SqlOutputSpool outputSpool) { outputSpool.Append(output, cancellationToken); }
+                        else
+                        {
+                            try { RetainSelectRow(ref retainedBytes, output); rows.Add(output); }
+                            catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
+                                && spillOwner?.Database.Engine.TempSpace is not null && retainRows is null)
+                            {
+                                SqlOperatorSpillRefusal.RecordOutputHandoff(statement.Metrics, failure);
+                                collection = SqlOutputSpool.Add(rows, output, ref retainedBytes, statement.Metrics, _definitions.StatementMemoryBudget, spillOwner, cancellationToken);
+                            }
+                        }
+                    }
+                    else if (RetainStagedSortSource(rows, output, ref retainedBytes, [], spillOwner, cancellationToken, hashInput: hashInput))
+                    { rows.Add(output); }
+                    if (--remaining == 0) { break; }
                 }
             }
             if (collection is SqlRowCollector { HasOrderBy: true } measured)
             { statement.Metrics.PeakOrderedRows = Math.Max(statement.Metrics.PeakOrderedRows, measured.RetainedCount); }
-            projectionFailure?.Throw();
-            distinctFailure?.Throw();
             if (collection is SqlRowCollector completed)
             {
                 if (completed.HasSpilled) { return FinishCollected(completed, plan.Projections, plan.Limit, plan.Offset, false, evaluator, cancellationToken, resolveEmptyCollations: false); }

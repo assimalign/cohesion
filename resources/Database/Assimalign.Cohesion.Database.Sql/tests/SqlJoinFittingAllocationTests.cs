@@ -72,8 +72,10 @@ public sealed class SqlJoinFittingAllocationTests
             // Flat and normalized iterators have no separate DML target state.
             // Includes the search and the written restart plan for a flat join. The search keeps what it
             // has learned about its inputs, and it estimates a derived input from its plan.
-            long[] originalBytes = [20336000, 19744000, 16136000, 16016000, 29464000, 24920000, 17440000, 18600000, 18440000, 20976000, 20056000, 20000000, 24488000, 22248000, 24056000];
-            long[] originalPeaks = [1368, 1440, 1936, 2104, 3040, 3576, 2216, 2088, 2216, 1888, 1096, 1472, 1712, 3776, 2048];
+            // Streaming volatile projections drop the matches list. Tree predicates no longer
+            // need a draining iterator. LIMIT skips unused pairs and DISTINCT captures keys once.
+            long[] originalBytes = [20336000, 19744000, 16136000, 16016000, 29464000, 24920000, 17080000, 17936000, 17776000, 20976000, 19416000, 19904000, 24488000, 22248000, 24056000];
+            long[] originalPeaks = [1368, 1440, 1936, 2104, 3040, 3576, 2104, 2088, 2216, 1888, 1096, 1472, 1712, 3776, 2048];
             for(int index=0;index<sql.Length;index++)
             {
                 var request=SqlQueryRequest.FromSql(sql[index]); Measure(256);

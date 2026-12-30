@@ -349,6 +349,13 @@ internal sealed class SqlStatementMetrics
         return work;
     }
 
+    // Execution copies with initialized or tightened counts belong to the original EXPLAIN node.
+    internal void ShareAnalysis(SqlPlan plan, SqlPlan bounded)
+    {
+        if (!ReferenceEquals(plan, bounded) && (_accessPath as JoinWork)?.Operators?.Scope is { } scope)
+        { scope.Work[bounded] = Analysis(plan)!; }
+    }
+
     // The nested loop that runs in place of a planned hash counts its pairs for the planned step.
     // Every run of a correlated join shares one, so what the statement holds does not grow with the runs.
     internal SqlJoinStep CompareInsteadOfHash(SqlJoinStep step)

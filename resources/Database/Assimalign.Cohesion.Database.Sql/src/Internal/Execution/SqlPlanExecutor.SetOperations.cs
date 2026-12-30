@@ -29,7 +29,20 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var operand in plan.Operands)
                 {
                     int start = rows.Count;
-                    await MaterializeSetOperandAsync(operand.Query, operand.Values, plan, statement, cancellationToken, rows, seen).ConfigureAwait(false);
+                    var query = operand.Query;
+                    if (plan.OrderBy.Count == 0 && plan.Limit is not null)
+                    {
+                        var stage = SetStages.For(statement.Metrics, plan)?.Stage;
+                        long remaining = UnionRows(plan) - (stage is not null && plan.IsAll ? stage.RowsWritten : start);
+                        if (remaining <= 0) { break; }
+                        if (plan.IsAll)
+                        {
+                            query = BoundRows(query, remaining);
+                            if (statement.Metrics.IsAnalyzing && !ReferenceEquals(query, operand.Query))
+                            { statement.Metrics.ShareAnalysis(StatementInput(operand.Query), StatementInput(query)); }
+                        }
+                    }
+                    await MaterializeSetOperandAsync(query, operand.Values, plan, statement, cancellationToken, rows, seen).ConfigureAwait(false);
                     if (SetStages.For(statement.Metrics, plan)?.Pending is not null)
                     {
                         ReleaseSelectMemory(ref retainedBytes); ReleaseSelectMemory(ref seenBytes);

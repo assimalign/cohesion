@@ -144,7 +144,7 @@ internal sealed partial class SqlPlanExecutor
             },
             SqlSubqueryPlan p => p with { Input = Rewrite(p.Input), Queries = RewriteQueries(p.Queries) },
             SqlCorrelatedSubqueryPlan p => p with { Input = Rewrite(p.Input), Queries = RewriteQueries(p.Queries) },
-            SqlSetOperationPlan p => p with { Operands = [.. p.Operands.MapToArray(q => q with { Query = Rewrite(q.Query) })] },
+            SqlSetOperationPlan p => RewriteSet(p),
             SqlRecursiveUnionPlan p => RewriteRecursion(p),
             SqlWithPlan p => p with { Input = Rewrite(p.Input), Relations = p.Relations.MapToArray(RewriteRelation) },
             SqlInsertSelectPlan p => p with { Source = Rewrite(p.Source) },
@@ -156,6 +156,11 @@ internal sealed partial class SqlPlanExecutor
         return definitionChanged ? plan : costed;
 
         SqlPlan Rewrite(SqlPlan child) => RewriteQuery(child, inputCanSpill);
+
+        SqlSetOperationPlan RewriteSet(SqlSetOperationPlan set) => set with
+        {
+            Operands = [.. set.Operands.MapToArray(q => q with { Query = Rewrite(BoundUnionOperand(set, q.Query)) })],
+        };
 
         // A few entries found without the values of the subqueries are cheaper
         // to check directly. The subqueries still run and supply the residual.
@@ -197,7 +202,7 @@ internal sealed partial class SqlPlanExecutor
             => queries.Count == 0 ? queries : queries.MapToArray(query => query with
             {
                 // IN (SELECT ...) has the files of its statement, also when it runs for each row.
-                Query = RewriteQuery(query.Query, query.Kind == SqlSubqueryKind.Set ? canSpill : inputCanSpill && RunsWithFiles(query), query.IsCorrelated),
+                Query = RewriteQuery(BoundSubquery(query), query.Kind == SqlSubqueryKind.Set ? canSpill : inputCanSpill && RunsWithFiles(query), query.IsCorrelated),
             });
 
         // The queries of the actions wait for no other query of the statement.
@@ -862,9 +867,7 @@ internal sealed partial class SqlPlanExecutor
     private static double CostCount(SqlRowCount? count, double absent)
     {
         if (count is null) { return absent; }
-        if (count.Expression is null) { return count.Count; }
-        object? value = count.Expression switch { SqlBoundConstant constant => constant.Value, SqlBoundParameter parameter => parameter.Value, _ => null };
-        return value switch { sbyte n when n >= 0 => n, short n when n >= 0 => n, int n when n >= 0 => n, long n when n >= 0 => n, _ => double.PositiveInfinity };
+        return count.KnownCount is { } known ? known : double.PositiveInfinity;
     }
 
     // The count was taken for the chosen access path, which can differ from the one in the plan.

@@ -19,8 +19,8 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSelectRetentionTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sql] - SELECT retention: DISTINCT hash failures preserve every base projection and predicate call (#1776)")]
-    public async Task ExecuteAsync_DistinctHashFailure_ShouldCompleteBaseEvaluation()
+    [Fact(DisplayName = "Cohesion Test [Sql] - SELECT retention: DISTINCT stops at the first hash failure (#1776)")]
+    public async Task ExecuteAsync_DistinctHashFailure_ShouldStopAtBadValue()
     {
         // Arrange: a fixed collation rejects the invalid scalar only when it hashes the result.
         var calls = new List<long>();
@@ -51,14 +51,21 @@ public sealed partial class SqlSelectRetentionTests
                 calls.Clear();
 
                 // Act
+                if (shape.Item1.EndsWith("LIMIT 0", StringComparison.Ordinal))
+                {
+                    (await Rows(session, shape.Item1)).ShouldBeEmpty();
+                    calls.ShouldBeEmpty();
+                    (await Rows(session, "SELECT nextval('s')")).ShouldBe([[1L]]);
+                    continue;
+                }
                 var failure = await Should.ThrowAsync<DatabaseException>(async () =>
                     await session.ExecuteAsync(shape.Item1, parameters, CancellationToken.None));
 
-                // Assert: hashing follows every projection at base, including LIMIT 0.
+                // The forced collector projects all rows before it hashes. Streaming hashes the first row immediately.
                 failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05060");
                 failure.InnerException.ShouldBeOfType<DatabaseTypeException>();
-                calls.ShouldBe([1L, 2L, 3L], shape.Item1);
-                (await Rows(session, "SELECT nextval('s')")).ShouldBe([[shape.Item2]]);
+                calls.ShouldBe(baseline ? [1L, 2L, 3L] : [1L], shape.Item1);
+                (await Rows(session, "SELECT nextval('s')")).ShouldBe([[baseline || shape.Item2 == 1 ? shape.Item2 : 2L]]);
             }
         }
     }
@@ -115,8 +122,8 @@ public sealed partial class SqlSelectRetentionTests
         (await Rows(session, "SELECT nextval('s')")).ShouldBe([[2L]]);
         await Execute(session, "ALTER SEQUENCE s RESTART WITH 1");
         (await Rows(session, "SELECT DISTINCT nextval('s') FROM t LIMIT 1")).ShouldBe([[1L]]);
-        (await Rows(session, "SELECT nextval('s')")).ShouldBe([[4L]]);
-        await Should.ThrowAsync<DatabaseException>(() => Rows(session, "SELECT DISTINCT 10/(k-2) FROM t LIMIT 1"));
+        (await Rows(session, "SELECT nextval('s')")).ShouldBe([[2L]]);
+        (await Rows(session, "SELECT DISTINCT 10/(k-2) FROM t LIMIT 1")).ShouldBe([[-10]]);
         await Execute(session, "CREATE TABLE duplicates(k INT,c1 INT)");
         await Execute(session, "INSERT INTO duplicates VALUES(1,5),(1,0),(2,3)");
         (await Rows(session, "SELECT DISTINCT k FROM duplicates ORDER BY c1 LIMIT 1")).ShouldBe([[1]]);
@@ -126,7 +133,6 @@ public sealed partial class SqlSelectRetentionTests
             database.Definitions.ForceSelectRetentionBasePath = baseline;
             await Execute(session, "ALTER SEQUENCE s RESTART WITH 1");
             (await Rows(session, "SELECT nextval('s') FROM t GROUP BY k ORDER BY (SELECT v FROM u WHERE t.k>0) LIMIT 0")).ShouldBeEmpty();
-            // At cc605c78d independent sequence outputs are deferred past the LIMIT 0 check.
             (await Rows(session, "SELECT nextval('s')")).ShouldBe([[1L]]);
         }
         database.Definitions.ForceSelectRetentionBasePath = false;
@@ -218,9 +224,10 @@ public sealed partial class SqlSelectRetentionTests
             ("COUNT", "SELECT COUNT(*) FROM t WHERE sample_memory(k)>0", "group-input", -1),
             ("GROUP", "SELECT k,COUNT(*) FROM t WHERE sample_memory(k)>0 GROUP BY k", "group-input", -1),
             ("DISTINCT", "SELECT DISTINCT k FROM t WHERE sample_memory(k)>0", "distinct", 4),
-            ("EXISTS", "SELECT EXISTS(SELECT sample_memory(k) FROM t OFFSET 0)", "subquery-body", 2),
+            // Skip to the last row so the heap sample still measures a complete input.
+            ("EXISTS", $"SELECT EXISTS(SELECT t.k FROM t CROSS JOIN one WHERE sample_memory(t.k)>0 OFFSET {count-1})", "join-matches", -1),
             ("scalar aggregate", "SELECT (SELECT SUM(k) FROM t WHERE sample_memory(k)>0)", "group-input", -1),
-            ("join LIMIT", "SELECT t.k FROM t CROSS JOIN one WHERE sample_memory(t.k)>0 LIMIT 10", "join-matches", -1),
+            ("join LIMIT", $"SELECT t.k FROM t CROSS JOIN one WHERE sample_memory(t.k)>0 LIMIT 10 OFFSET {count-10}", "join-matches", -1),
         })
         {
             // Act

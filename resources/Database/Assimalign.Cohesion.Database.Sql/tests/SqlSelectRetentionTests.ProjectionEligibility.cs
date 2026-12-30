@@ -96,8 +96,8 @@ public sealed partial class SqlSelectRetentionTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - SELECT retention: grouped correlated ordering at LIMIT zero evaluates every volatile group output (#1776)")]
-    public async Task ExecuteAsync_GroupedCorrelatedLimitZero_ShouldCallEachGroup()
+    [Fact(DisplayName = "Cohesion Test [Sql] - SELECT retention: grouped correlated ordering at LIMIT zero skips every volatile group output (#1776)")]
+    public async Task ExecuteAsync_GroupedCorrelatedLimitZero_ShouldSkipEveryGroup()
     {
         // Arrange
         var calls = new List<long>();
@@ -118,7 +118,7 @@ public sealed partial class SqlSelectRetentionTests
             // Act / Assert
             (await Rows(session, "SELECT record_call(k) FROM t GROUP BY k ORDER BY (SELECT v FROM u WHERE t.k>0) LIMIT 0"))
                 .ShouldBeEmpty();
-            calls.ShouldBe([1L, 2L, 3L]);
+            calls.ShouldBeEmpty();
         }
     }
 
@@ -158,11 +158,11 @@ public sealed partial class SqlSelectRetentionTests
         await Execute(session, "DROP TABLE d");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - SELECT retention: join consumer stack guards drain all base input work (#1776)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - SELECT retention: join consumers stop at the first stack guard (#1776)")]
     [InlineData("SELECT stack_guard(t.k) FROM t CROSS JOIN u WHERE nextval('s')>0", 4L, false)]
     [InlineData("SELECT stack_guard(t.k) FROM t CROSS JOIN u WHERE nextval('s')>0 ORDER BY t.k LIMIT 1", 4L, false)]
     [InlineData("SELECT a.k FROM t a RIGHT JOIN u b ON record_call(a.k)=b.k WHERE stack_guard(b.k)>0", 1L, true)]
-    public async Task ExecuteAsync_JoinConsumerStackFailure_ShouldDrainInput(string sql, long nextValue, bool observesOn)
+    public async Task ExecuteAsync_JoinConsumerStackFailure_ShouldStopInput(string sql, long nextValue, bool observesOn)
     {
         // Arrange: inject the exact stack-guard exception without platform-dependent stack exhaustion.
         var calls = new List<long>();
@@ -197,11 +197,11 @@ public sealed partial class SqlSelectRetentionTests
             var metrics = session.LastStatementMetrics!;
             reads ??= metrics.RecordsExamined;
             pairs ??= metrics.JoinCandidatePairs;
-            metrics.RecordsExamined.ShouldBe(reads.Value);
-            metrics.JoinCandidatePairs.ShouldBe(pairs.Value);
+            metrics.RecordsExamined.ShouldBe(!forceBase && !observesOn ? 2 : reads.Value);
+            metrics.JoinCandidatePairs.ShouldBe(!forceBase && !observesOn ? 1 : pairs.Value);
             if (!forceBase) { observed.ShouldContain(("join-matches", true)); }
             calls.ShouldBe(observesOn ? new[] { 1L, 2L, 3L } : Array.Empty<long>());
-            (await Rows(session, "SELECT nextval('s')")).ShouldBe([[nextValue]]);
+            (await Rows(session, "SELECT nextval('s')")).ShouldBe([[forceBase || observesOn ? nextValue : 2L]]);
         }
     }
 

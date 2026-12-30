@@ -92,6 +92,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 // Each invocation owns its counts, including a blocking child reopened by a recursive term.
                 plan = InitializeWindow(plan, cancellationToken);
+                if (RowCounts(plan).Limit?.Count == 0) { yield break; }
                 result = plan switch
                 {
                     SqlGroupPlan group => await (RecursiveConsumer == 0 ? ExecuteGroupAsync(group, statement, cancellationToken)

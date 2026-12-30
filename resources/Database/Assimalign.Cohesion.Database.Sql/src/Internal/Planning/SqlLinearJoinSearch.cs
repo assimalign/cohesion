@@ -55,8 +55,8 @@ internal static class SqlLinearJoinSearch
     private const double loopSpillCost = 15;
 
     // The estimates are the least certain where few rows are left, and a loop multiplies the mistake with its other side. So it
-    // counts at least this many rows on both sides, unless one of them is known to be small. A statement that stops early
-    // counts at least this part of the join, because it reads all of it when too few rows match.
+    // counts at least this many rows on both sides, unless one of them is known to be small. EXISTS counts at least this
+    // part of the join, because a missing match makes it read the whole input.
     private const double leastRows = 40;
     private const double leastFraction = 0.5;
 
@@ -73,20 +73,20 @@ internal static class SqlLinearJoinSearch
     /// <summary>
     /// Finds a cheap order for all tables of a join.
     /// </summary>
-    internal static SqlLinearJoinResult Find(SqlLinearJoinGraph graph, bool isGreedy, CancellationToken cancellationToken)
-        => isGreedy ? FindGreedy(graph, Fraction(graph), cancellationToken) : FindExact(graph, Fraction(graph), cancellationToken);
+    internal static SqlLinearJoinResult Find(SqlLinearJoinGraph graph, bool isGreedy, CancellationToken cancellationToken, bool exists = false)
+        => isGreedy ? FindGreedy(graph, Fraction(graph, exists), cancellationToken) : FindExact(graph, Fraction(graph, exists), cancellationToken);
 
     /// <summary>
     /// Gets the cost of an order that was not found by the search, with the same estimates.
     /// </summary>
-    internal static double Cost(SqlLinearJoinGraph graph, ReadOnlySpan<SqlLinearJoinStep> steps)
-        => Price(graph, steps, []);
+    internal static double Cost(SqlLinearJoinGraph graph, ReadOnlySpan<SqlLinearJoinStep> steps, bool exists = false)
+        => Price(graph, steps, [], exists);
 
     // Keep the methods of the searched prefix and choose them for the rest. With an
     // empty prefix this prices the written order, including its optional steps.
-    internal static double Price(SqlLinearJoinGraph graph, ReadOnlySpan<SqlLinearJoinStep> prefix, Span<SqlLinearJoinStep> rest)
+    internal static double Price(SqlLinearJoinGraph graph, ReadOnlySpan<SqlLinearJoinStep> prefix, Span<SqlLinearJoinStep> rest, bool exists)
     {
-        double fraction = Fraction(graph), cost = 0, log = 0, kept = 0, filled = 1, chance = 1;
+        double fraction = Fraction(graph, exists), cost = 0, log = 0, kept = 0, filled = 1, chance = 1;
         ulong set = 0;
         for (int i = 0; i < prefix.Length + rest.Length; i++)
         {
@@ -124,17 +124,19 @@ internal static class SqlLinearJoinSearch
     /// <summary>
     /// Gets the rows that all tables of a join give together.
     /// </summary>
-    internal static double JoinedRows(SqlLinearJoinGraph graph, ReadOnlySpan<SqlLinearJoinStep> steps)
+    internal static double JoinedRows(SqlLinearJoinGraph graph)
     {
-        double log = 0;
-        ulong set = 0;
-        foreach (var step in steps)
+        ulong all = ulong.MaxValue >> (64 - graph.Inputs.Length);
+        ulong set = graph.Optional == 0 ? all : graph.Group;
+        double log = LogRows(graph, set);
+        // The fixed steps follow the group in written order. As in Price, an
+        // optional step preserves every incoming row, even with an empty inner.
+        for (ulong rest = all & ~set; rest != 0; rest &= rest - 1)
         {
-            ulong before = set, bit = 1ul << step.Input;
+            ulong bit = rest & (~rest + 1);
+            double change = graph.Inputs[BitOperations.TrailingZeroCount(bit)].LogKept + LogChange(graph, set, set | bit);
+            log += (graph.Optional & bit) == 0 ? change : Math.Max(0, change);
             set |= bit;
-            double next = graph.Inputs[step.Input].LogKept;
-            if (before != 0) { next += log + LogChange(graph, before, set); }
-            log = (graph.Optional & bit) != 0 ? Math.Max(log, next) : next;
         }
         return Rows(log);
     }
@@ -449,8 +451,11 @@ internal static class SqlLinearJoinSearch
     }
 
     // The share of the join that the statement reads.
-    private static double Fraction(SqlLinearJoinGraph graph) => double.IsPositiveInfinity(graph.Limit) ? 1
-        : Math.Clamp(graph.Limit / Rows(LogRows(graph, ulong.MaxValue >> (64 - graph.Inputs.Length))), leastFraction, 1);
+    private static double Fraction(SqlLinearJoinGraph graph, bool exists)
+    {
+        if (double.IsPositiveInfinity(graph.Limit)) { return 1; }
+        return Math.Clamp(graph.Limit / JoinedRows(graph), exists ? leastFraction : 0, 1);
+    }
 
     // The chance that a row reaches the step after a set of tables. The join is empty when one of its tables is, however many
     // rows the others add.
