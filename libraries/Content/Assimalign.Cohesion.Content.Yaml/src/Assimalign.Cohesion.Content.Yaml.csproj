@@ -8,18 +8,18 @@
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionValueType Include="ValueObjects\YamlAnchorName.cs"
-			ObjectRuntimeType="String"
-			ObjectNamespace="Assimalign.Cohesion.Content.Yaml"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true"
-			ObjectHasIsValidMethod="true"
-			ObjectComparison="Ordinal" />
+			RuntimeType="String"
+			Namespace="Assimalign.Cohesion.Content.Yaml"
+			AccessModifier="public"
+			HasImplicitOperators="true"
+			HasIsValidMethod="true"
+			Comparison="Ordinal" />
 		<CohesionValueType Include="ValueObjects\YamlTag.cs"
-			ObjectRuntimeType="String"
-			ObjectNamespace="Assimalign.Cohesion.Content.Yaml"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true"
-			ObjectHasIsValidMethod="true"
-			ObjectComparison="Ordinal" />
+			RuntimeType="String"
+			Namespace="Assimalign.Cohesion.Content.Yaml"
+			AccessModifier="public"
+			HasImplicitOperators="true"
+			HasIsValidMethod="true"
+			Comparison="Ordinal" />
 	</ItemGroup>
 </Project>

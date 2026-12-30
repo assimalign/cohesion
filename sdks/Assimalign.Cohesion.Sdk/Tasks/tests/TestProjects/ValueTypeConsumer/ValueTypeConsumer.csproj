@@ -1,0 +1,24 @@
+<Project Sdk="Assimalign.Cohesion.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ValueTypeConsumer</RootNamespace>
+    <OutputType>Exe</OutputType>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ValueType Include="ValueObjects\Quantity.cs" RuntimeType="Int" Namespace="ValueTypeConsumer" />
+    <ValueType Include="ValueObjects\Revision.cs" RuntimeType="Short" Namespace="ValueTypeConsumer" />
+    <ValueType Include="ValueObjects\Sequence.cs" RuntimeType="Long" Namespace="ValueTypeConsumer" />
+    <ValueType Include="ValueObjects\Batch.cs" RuntimeType="UInt" Namespace="ValueTypeConsumer" />
+    <ValueType Include="ValueObjects\Port.cs" RuntimeType="UShort" Namespace="ValueTypeConsumer" />
+    <ValueType Include="ValueObjects\Offset.cs" RuntimeType="ULong" Namespace="ValueTypeConsumer" />
+    <ValueType Include="ValueObjects\Weight.cs" RuntimeType="Double" Namespace="ValueTypeConsumer" />
+    <ValueType Include="ValueObjects\Price.cs" RuntimeType="Decimal" Namespace="ValueTypeConsumer" />
+    <ValueType Include="ValueObjects\ProductId.cs" RuntimeType="Guid" Namespace="ValueTypeConsumer"
+               Kind="Struct" AccessModifier="Public" />
+    <ValueType Include="ValueObjects\ProductCode.cs" RuntimeType="String" Namespace="ValueTypeConsumer"
+               Kind="Class" AccessModifier="Internal" Comparison="OrdinalIgnoreCase"
+               HasIsValidMethod="true" HasCustomToString="true" HasImplicitOperators="true" />
+  </ItemGroup>
+</Project>

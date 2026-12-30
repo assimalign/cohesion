@@ -413,8 +413,8 @@ Three things the build cannot see, so a property that depends on them is not sto
   its assembly is not referenced. The build warns about it (`COHORM0007`), and refuses a listed model that has one
   (`COHORM0008`).
 - **Members that another source generator writes in the same project.** Generators do not see each other's
-  output, and nothing warns about these. The value types that a Cohesion project declares with
-  `CohesionValueType` are written before the compiler starts, so they work.
+  output, and nothing warns about these. MSBuild writes the SDK's `ValueType` items and the
+  repository's `CohesionValueType` items before compilation, so the ORM generator sees both.
 
 ## How `Build` works
 

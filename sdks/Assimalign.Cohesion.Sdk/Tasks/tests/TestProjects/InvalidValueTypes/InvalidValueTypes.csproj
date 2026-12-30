@@ -1,0 +1,12 @@
+<Project Sdk="Assimalign.Cohesion.Sdk">
+  <PropertyGroup>
+    <RootNamespace>InvalidValueTypes</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ValueType Include="OrderId.cs" RuntimeType="Ulid" Namespace="InvalidValueTypes" />
+    <ValueType Include="OrderName.cs" RuntimeType="String" Namespace="InvalidValueTypes" Kind="Record" />
+    <ValueType Include="..\Outside.cs" RuntimeType="Int" Namespace="InvalidValueTypes" />
+    <ValueType Include="$(MSBuildProjectDirectory)\Rooted.cs" RuntimeType="Int" Namespace="InvalidValueTypes" />
+  </ItemGroup>
+</Project>

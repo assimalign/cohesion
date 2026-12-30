@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:msb="http://schemas.microsoft.com/developer/msbuild/2003"
+           targetNamespace="http://schemas.microsoft.com/developer/msbuild/2003"
+           elementFormDefault="qualified">
+    <xs:element name="Project">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="ItemGroup" maxOccurs="unbounded">
+                    <xs:complexType>
+                        <xs:sequence>
+                            <xs:element ref="msb:Item" maxOccurs="unbounded" />
+                        </xs:sequence>
+                    </xs:complexType>
+                </xs:element>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="Item" type="msb:SimpleItemType" abstract="true" />
+    <xs:complexType name="SimpleItemType">
+        <xs:attribute name="Condition" type="xs:string" />
+        <xs:attribute name="Exclude" type="xs:string" />
+        <xs:attribute name="Remove" type="xs:string" />
+        <xs:attribute name="Update" type="xs:string" />
+        <xs:attribute name="Label" type="xs:string" />
+    </xs:complexType>
+
+    <xs:simpleType name="boolean">
+        <xs:restriction base="xs:string">
+            <xs:enumeration value="true" />
+            <xs:enumeration value="false" />
+        </xs:restriction>
+    </xs:simpleType>
+</xs:schema>

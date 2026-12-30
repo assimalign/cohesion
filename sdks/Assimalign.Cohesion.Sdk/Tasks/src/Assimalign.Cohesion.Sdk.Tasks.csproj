@@ -13,6 +13,13 @@
 		<EnablePreviewFeatures>false</EnablePreviewFeatures>
 	</PropertyGroup>
 
+	<!-- Deviates from the repo CohesionSharedSource rule per design decision: the project
+	     index covers libraries and resources only. The build tasks own this generator. -->
+	<ItemGroup>
+		<Compile Include="$(CohesionRepositoryDirectory)build\Tasks\shared\ValueTypes\ValueTypeGenerator.cs" Link="Internal\ValueTypeGenerator.cs" />
+		<Compile Include="$(CohesionRepositoryDirectory)build\Tasks\shared\ValueTypes\StringBuilderExtensions.cs" Link="Internal\StringBuilderExtensions.cs" />
+	</ItemGroup>
+
 	<!--
 		Microsoft.Build.* stay compile-time-only because this DLL loads inside
 		MSBuild's process. Bundling another copy of those assemblies causes a

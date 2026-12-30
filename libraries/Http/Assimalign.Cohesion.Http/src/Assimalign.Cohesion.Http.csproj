@@ -9,12 +9,12 @@
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionValueType Include="ValueObjects\HttpFieldName.cs"
-			ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Http"
-			ObjectAccessModifier="public" ObjectHasImplicitOperators="true"
-			ObjectHasIsValidMethod="true" ObjectComparison="OrdinalIgnoreCase" />
+			RuntimeType="String" Namespace="Assimalign.Cohesion.Http"
+			AccessModifier="public" HasImplicitOperators="true"
+			HasIsValidMethod="true" Comparison="OrdinalIgnoreCase" />
 		<CohesionValueType Include="ValueObjects\HttpFieldValue.cs"
-			ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Http"
-			ObjectAccessModifier="public" ObjectHasImplicitOperators="true"
-			ObjectHasIsValidMethod="true" ObjectComparison="Ordinal" />
+			RuntimeType="String" Namespace="Assimalign.Cohesion.Http"
+			AccessModifier="public" HasImplicitOperators="true"
+			HasIsValidMethod="true" Comparison="Ordinal" />
 	</ItemGroup>
 </Project>

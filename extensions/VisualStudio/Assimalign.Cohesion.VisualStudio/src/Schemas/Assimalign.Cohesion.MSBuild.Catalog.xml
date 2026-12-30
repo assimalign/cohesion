@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SchemaCatalog xmlns="http://schemas.microsoft.com/xsd/catalog">
+    <Association extension="csproj" schema="%InstallRoot%/xml/schemas/Assimalign.Cohesion.MSBuild.xsd"
+                 defaultNamespace="http://schemas.microsoft.com/developer/msbuild/2003" enableValidation="false" />
+    <Association extension="props" schema="%InstallRoot%/xml/schemas/Assimalign.Cohesion.MSBuild.xsd"
+                 defaultNamespace="http://schemas.microsoft.com/developer/msbuild/2003" enableValidation="false" />
+    <Association extension="targets" schema="%InstallRoot%/xml/schemas/Assimalign.Cohesion.MSBuild.xsd"
+                 defaultNamespace="http://schemas.microsoft.com/developer/msbuild/2003" enableValidation="false" />
+</SchemaCatalog>

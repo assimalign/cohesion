@@ -4,19 +4,18 @@
 
 The base SDK is the Cohesion equivalent of `Microsoft.NET.Sdk`: a general build
 foundation for plain libraries and executables. It owns defaults, framework
-registrations, strongly typed settings, name-only project references, and pin
+registrations, strongly typed settings, value types, name-only project references, and pin
 validation.
 
-The layered SDKs chain to the base:
+The Web SDK illustrates how each area SDK imports the base SDK.
 
 ```mermaid
 flowchart LR
-    Area["Assimalign.Cohesion.Sdk.<Area>"] --> Base["Assimalign.Cohesion.Sdk"]
+    Area["Assimalign.Cohesion.Sdk.Web"] --> Base["Assimalign.Cohesion.Sdk"]
     Base --> DotNet["Microsoft.NET.Sdk"]
 ```
 
-The arrows show import dependencies. Each layered SDK imports the base props first and
-the base targets last, then its own `Targets/` files.
+Each area SDK imports the base props and targets before its own `Targets/` files.
 
 ## Project defaults and evaluation
 
@@ -28,15 +27,14 @@ same file set `OutputType=Exe` before Microsoft defaults it; a consumer assignme
 in the project body still wins. Target-framework, language, nullable, implicit-
 using, and AOT defaults remain general base-SDK policy.
 
-The base target order is:
+`Sdk/Sdk.targets` sets `DisableTransitiveFrameworkReferenceDownloads` when empty.
+It defaults resource executables to self-contained for the host runtime identifier
+because the App frameworks ship only as runtime packs. It then imports these targets in order.
 
-1. set `DisableTransitiveFrameworkReferenceDownloads` when empty;
-2. import `Microsoft.NET.Sdk/Sdk.targets`;
-3. import pin validation, strongly typed settings, and name-only reference
-   targets.
-
-Before step 2, a resource-area executable defaults to self-contained for the host
-runtime identifier, because the App frameworks ship only as runtime packs.
+1. `Microsoft.NET.Sdk/Sdk.targets`
+2. Pin validation and framework extension filtering
+3. Strongly typed settings, then `Targets/Assimalign.Cohesion.Sdk.ValueType.targets`
+4. Name-only project references, program projects and program images
 
 ## Strongly typed settings contract
 
@@ -57,6 +55,52 @@ explicit `IConfiguration.GetEntry` calls; it does not use reflection, dynamic
 activation, or `ConfigurationBinder`. Missing values preserve property
 initializers. The target fingerprints the class, namespace, inputs, and task
 assembly and places outputs under the target-framework intermediate directory.
+
+## Value types
+
+`CreateValueTypesTask` handles `ValueType` items. The SDK links the generator and formatting
+helper from `build/Tasks/shared/ValueTypes/` with `Compile`. The repository's
+`CodeGenerationCreateValueTypeTask` compiles the same files for `CohesionValueType`.
+The two assemblies share defaults, validation, diagnostics and generated members without
+adding a task assembly or a package dependency. The repository task runs in process on
+`netstandard2.0`. The SDK registers its `net11.0` task with `Runtime="NET"` so Visual Studio's
+.NET Framework MSBuild can use the .NET task host.
+
+Each task passes its item name for diagnostics and the generated header, its task name for
+the header and whether it supports `Ulid`. `Assimalign.Cohesion.Core` defines `System.Ulid`.
+The base SDK makes no reference to Core, so its `RuntimeType` list excludes `Ulid`.
+Validation and the `COHVT001` message use the same ten names.
+
+The generator validates every item before it writes or deletes files. It checks the resolved
+`Include` against the project directory and the resolved source path against the output
+directory. A trailing separator on each directory keeps similarly named siblings out.
+It derives `Name`, `FilePath` and `RelativePath` from `Include`. Each source keeps the item's
+relative directory under `$(IntermediateOutputPath)Cohesion\ValueTypes\`. Orphan cleanup
+deletes `*.generated.cs` files only there, so settings in the parent directory survive.
+
+Each `ValueType` names a project path to display, while strongly typed settings come from
+configuration files and have no source path to show. During evaluation, the SDK sets
+`RelativePath` on each item and uses it as the `Link` on the generated `Compile` item.
+This preserves the directory from `Include` even though the source lives under `obj`.
+The outer build of a multi-targeted project skips these items because it has no
+framework-specific output directory.
+
+`_CohesionCreateValueTypes` runs before `CoreCompile` only when `@(ValueType)` has items.
+An `Inputs`/`Outputs` check could batch only changed items. Cleanup would mistake unchanged
+items for orphans. Passing the complete list also picks up metadata changes. The generator
+writes only changed content, so `CoreCompile` stays incremental. Design-time builds pass the
+same sources to the compiler. The converter works with a source-generated `JsonSerializerContext`
+because the compiler sees the value type as ordinary source.
+
+The target adds every returned file to `FileWrites`. This lets incremental clean remove the
+last source when the project drops its last `ValueType`. Design-time builds can leave files
+that MSBuild never records. The SDK adds `_CleanCohesionValueTypes` to `CleanDependsOn` to
+delete all `*.generated.cs` files under `ValueTypes\`, even when the item list is empty.
+
+Command-line `Clean` leaves those files deleted. Visual Studio does not start a design-time
+build after `Clean`. When `BuildingInsideVisualStudio` is `true`,
+`_RegenerateCohesionValueTypesAfterClean` restores the current sources for IntelliSense.
+In multi-targeted projects, only the inner builds regenerate sources.
 
 ## Name-only references
 
@@ -134,11 +178,17 @@ completion.
 | Code | Severity | Contract |
 | --- | --- | --- |
 | COHSDK002 | Error | All present recognized Cohesion SDK pins agree exactly and the pinned .NET SDK is valid and at least `11.0.100`. |
+| COHVT001 | Error | `RuntimeType` must be `Int`, `Short`, `Long`, `UInt`, `UShort`, `ULong`, `Double`, `Decimal`, `String` or `Guid`. |
+| COHVT002 | Error | `Namespace` must have a nonblank value. |
+| COHVT003 | Error | `Kind` must be `Struct` or `Class`. |
+| COHVT004 | Error | `AccessModifier` must be `Public`, `Internal` or `None`. |
+| COHVT005 | Error | `HasImplicitOperators`, `HasIsValidMethod` or `HasCustomToString` must be `true` or `false`. |
+| COHVT006 | Error | Only `String` accepts `Comparison`. Use `Ordinal` or `OrdinalIgnoreCase`. |
+| COHVT007 | Error | `Include` is rooted or escapes the project or output directory. |
 
-Package-boundary tests restore SDKs from `_out/packages`, exercise SDK resolution,
-and compile consumer fixtures. Visual Studio compatibility tests load shipped
-props and targets with .NET Framework MSBuild to reject APIs unavailable in that
-host.
+Package-boundary tests restore the packed SDK and build isolated consumer fixtures.
+`VisualStudioMsBuildCompatibilityTests` scans shipped props and targets for the
+two-argument `Path.GetFullPath` overload that .NET Framework MSBuild lacks.
 
 The shared consumer workspace derives Cohesion SDK pins from the repository's SDK families
 at the package version under test. Root `global.json` supplies only the .NET SDK settings.

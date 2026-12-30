@@ -30,7 +30,7 @@ nonblank text. The builder rejects `default`, and the
 runtime validates seed registrations through the same predicate before persistence. Logical
 seed paths are not file-system paths; they retain separators, spaces around nonblank text, and
 the `certs/` prefix. The seed protocol and durable repository use ordinal identity, so the
-generated value object uses `ObjectComparison="Ordinal"` and never normalizes spelling.
+generated value object uses `Comparison="Ordinal"` and never normalizes spelling.
 
 `ISecretStoreApplicationBuilder.AddSecret` accepts string arguments through the checked implicit
 conversion.

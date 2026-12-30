@@ -329,7 +329,7 @@ validating again. Constructors and implicit conversions continue to throw
 
 Equality, hashing, and ordering use ordinal string comparison. Names,
 values, paths, and extensions are case-sensitive. `HttpCookieDomain` declares
-`ObjectComparison="OrdinalIgnoreCase"`, because RFC 6265 §5.1.3 compares
+`Comparison="OrdinalIgnoreCase"`, because RFC 6265 §5.1.3 compares
 domain names without regard to case. This preserves the original spelling
 for serialization; it does not strip the optional leading dot or perform
 domain-suffix matching. `example.com` equals `EXAMPLE.COM`, while

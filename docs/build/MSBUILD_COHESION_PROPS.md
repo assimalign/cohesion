@@ -66,43 +66,47 @@ Items that trigger Cohesion’s MSBuild-driven code generation.
 
 #### Value Types
 
-`CohesionValueType` generates a partial value object around one supported runtime type. The
-item's filename supplies the type name; its relative directory is preserved under the intermediate
-`CodeGeneration` directory. Put handwritten partials under `ValueObjects/`. Generated sources are
-build output, not checked-in source.
+Repository projects use `CohesionValueType` to generate a partial value object. The filename
+supplies the type name. The generator preserves the relative directory under `CodeGeneration`.
+Put handwritten partials under `ValueObjects/`. Keep generated sources out of source control.
+
+The [base SDK](../../sdks/README.md#value-types) exposes `ValueType`. Both tasks compile the
+same generator from `build/Tasks/shared/ValueTypes/`. They share metadata, defaults and generated
+members. Only `CohesionValueType` supports `Ulid` because `Assimalign.Cohesion.Core` defines it.
 
 ```xml
 <ItemGroup>
   <CohesionValueType
       Include="ValueObjects\HostId.cs"
-      ObjectRuntimeType="Ulid"
-      ObjectNamespace="Assimalign.Cohesion.Hosting"
-      ObjectAccessModifier="public"
-      ObjectHasImplicitOperators="true" />
+      RuntimeType="Ulid"
+      Namespace="Assimalign.Cohesion.Hosting"
+      AccessModifier="public"
+      HasImplicitOperators="true" />
 </ItemGroup>
 ```
 
-Metadata:
+The generator reads the following metadata.
 
 | Name | Allowed values | Default |
 | --- | --- | --- |
 | `Include` | Project-relative partial source path, e.g. `ValueObjects\HostId.cs` | Required |
-| `ObjectRuntimeType` | `Int`, `Short`, `Long`, `UInt`, `UShort`, `ULong`, `Double`, `Decimal`, `String`, `Guid`, `Ulid` | Required |
-| `ObjectNamespace` | Non-empty C# namespace | Required |
-| `ObjectKind` | `Struct`, `Class` | `Struct` |
-| `ObjectAccessModifier` | `public`, `internal`, `None` | No modifier, the same as `None`; another partial may specify accessibility |
-| `ObjectHasImplicitOperators` | `true`, `false` | `false` |
-| `ObjectHasIsValidMethod` | `true`, `false` | `false` |
-| `ObjectHasCustomToString` | `true`, `false` | `false` |
-| `ObjectComparison` | `Ordinal`, `OrdinalIgnoreCase`; only valid for `String` | `Ordinal` |
+| `RuntimeType` | `Int`, `Short`, `Long`, `UInt`, `UShort`, `ULong`, `Double`, `Decimal`, `String`, `Guid`, `Ulid` | Required |
+| `Namespace` | Non-empty C# namespace | Required |
+| `Kind` | `Struct`, `Class` | `Struct` |
+| `AccessModifier` | `Public`, `Internal`, `None` | `None` |
+| `HasImplicitOperators` | `true`, `false` | `false` |
+| `HasIsValidMethod` | `true`, `false` | `false` |
+| `HasCustomToString` | `true`, `false` | `false` |
+| `Comparison` | `Ordinal` or `OrdinalIgnoreCase` for `String` only | `Ordinal` |
 
-Omitting `ObjectAccessModifier` or setting it to `None` emits no accessibility modifier. A
-handwritten `public` partial therefore determines public visibility; without an explicit modifier
-on any partial, C# uses internal visibility.
+Omitting `AccessModifier` or setting it to `None` emits no accessibility modifier.
+A handwritten `public` partial can set public visibility. If all partials omit the modifier,
+C# uses internal visibility.
 
-The target supplies `ObjectFilePath` and `ObjectRelativePath` for compilation and IDE links; these
-are derived metadata, not configuration knobs. The generated file has an auto-generated header,
-nullable annotations and XML documentation, without nullable-warning suppression.
+The generator derives `Name` from the filename, `FilePath` from the full output path and
+`RelativePath` from the path within the output directory. The repository target uses these
+paths for compilation and IDE links. The generated file has an auto-generated header, nullable
+annotations and XML documentation. It keeps nullable warnings enabled.
 
 **Generated documentation.** Every public member documents each parameter under its declared name
 and the exceptions it throws or propagates. `<inheritdoc/>` is used only where the generated
@@ -144,7 +148,7 @@ and `TryParse` overloads with or without a nullable provider. Parsing honors the
 formatting delegates to the runtime value. Numbers use `NumericFormat` syntax annotations, Guid
 uses `GuidFormat`, and Ulid has none. Guid and Ulid retain `New()` and `Empty`.
 
-**Custom display.** With `ObjectHasCustomToString="true"`, the generator emits neither the
+**Custom display.** With `HasCustomToString="true"`, the generator emits neither the
 parameterless `ToString()` override nor the `DebuggerDisplay` attribute. The handwritten partial
 supplies both, for example a credential value can always display `[redacted]`, including for
 `default`. The opt-out applies to both struct and class kinds and all runtime types. It does not
@@ -157,13 +161,15 @@ generated display. Core's `GeneratedRedactedString` fixture demonstrates the che
 [System.Diagnostics.DebuggerDisplay("[redacted]")]
 internal readonly partial struct GeneratedRedactedString
 {
-    /// <summary>Returns a redacted diagnostic representation.</summary>
+    /// <summary>
+    /// Returns a redacted diagnostic representation.
+    /// </summary>
     /// <returns>The redaction marker.</returns>
     public override string ToString() => "[redacted]";
 }
 ```
 
-**Validation.** With `ObjectHasIsValidMethod="true"`, supply this public static partial method
+**Validation.** With `HasIsValidMethod="true"`, supply this public static partial method
 in the handwritten partial (substitute the runtime type for `T`):
 
 ```csharp
@@ -206,27 +212,40 @@ across assemblies. Http.Cookies treats SYSLIB1220 and SYSLIB1030 as errors.
 `Ulid.Parse` throws `FormatException` for invalid length, alphabet or overflow. `Ulid.TryParse`
 returns false. The same rules apply to string, character-span, UTF-8 and provider overloads.
 
-**Build lifecycle.** `CohesionCreateValueType` runs before `CoreCompile` on every build containing
-`CohesionValueType` items. It has no timestamp-based `Inputs`/`Outputs` gate: changes in the task
-assembly or imported metadata are observed immediately. The task writes only missing or changed
-content, logging one Normal-importance message for each written file. Unchanged files keep their
-timestamps so `CoreCompile` stays incremental. It deletes orphaned `*.generated.cs` files only
-inside the code-generation output directory. Compile items, IDE `Link` metadata, and the Clean
-hook use the same paths. The task stays netstandard2.0 and runs in process under both Visual
-Studio's .NET Framework MSBuild and Core MSBuild, using `_CohesionBuildTasksAssembly` as the task
-assembly path.
+**Build lifecycle.** `CohesionCreateValueType` runs before `CoreCompile` when the project has
+`CohesionValueType` items. `_CohesionBuildTasksAssembly` points to the `netstandard2.0` task.
+It runs in process under Visual Studio's .NET Framework MSBuild and Core MSBuild.
+The SDK runs its `net11.0` task in the .NET host and reserves `Cohesion/ValueTypes/` under
+`$(IntermediateOutputPath)` for its output.
 
-**Metadata diagnostics.** All invalid items are reported before generation fails. Each error names
-the item, metadata and allowed values; error text lives in the build task.
+Both targets add `Compile` items during evaluation. Each `Link` keeps the directory from
+`Include` in the project tree. The SDK skips the outer build of a multi-targeted project.
+
+Both targets pass the full item list. An `Inputs`/`Outputs` check could pass only changed items.
+The generator would then delete unchanged items' files as orphans. The generator checks all
+items before it writes or deletes any file. It checks the resolved input and output paths
+against their respective directories, so `Nested/../Id.cs` works. It removes orphaned `*.generated.cs`
+files only in that directory. It writes and logs only missing or changed files. Unchanged
+timestamps keep `CoreCompile` incremental.
+
+Both targets extend `CleanDependsOn` to delete `*.generated.cs` files under their own output
+directory, including files from design-time builds. The SDK also records each source in
+`FileWrites` so incremental clean removes the last one when the item list becomes empty.
+Command-line `Clean` leaves the files deleted. In Visual Studio, the SDK regenerates the
+current items after `Clean` for IntelliSense.
+
+**Metadata diagnostics.** The shared generator reports every invalid item before generation
+fails. Each error names the item and the invalid input.
 
 | Code | Error |
 | --- | --- |
-| `COHVT001` | Missing or unknown `ObjectRuntimeType` |
-| `COHVT002` | Missing `ObjectNamespace` |
-| `COHVT003` | Invalid `ObjectKind` |
-| `COHVT004` | Invalid `ObjectAccessModifier`; allowed: `Public`, `Internal`, `None`, or omitted (None and omitted emit no modifier) |
-| `COHVT005` | Invalid boolean metadata, including `ObjectHasCustomToString` |
-| `COHVT006` | Invalid `ObjectComparison`, or comparison metadata on a non-string type |
+| `COHVT001` | Missing or unknown `RuntimeType` |
+| `COHVT002` | Missing or blank `Namespace` |
+| `COHVT003` | Invalid `Kind` |
+| `COHVT004` | `AccessModifier` has a value other than `Public`, `Internal` or `None` |
+| `COHVT005` | Invalid boolean in `HasImplicitOperators`, `HasIsValidMethod` or `HasCustomToString` |
+| `COHVT006` | Invalid `Comparison`, or comparison metadata on a non-string type |
+| `COHVT007` | `Include` is rooted or escapes the project or output directory |
 
 ---
 ## Related Docs

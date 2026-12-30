@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:msb="http://schemas.microsoft.com/developer/msbuild/2003"
+           targetNamespace="http://schemas.microsoft.com/developer/msbuild/2003"
+           elementFormDefault="qualified">
+
+    <xs:simpleType name="CohesionRuntimeType">
+        <xs:annotation>
+            <xs:documentation>The runtime type that the value object wraps.</xs:documentation>
+        </xs:annotation>
+        <xs:restriction base="xs:string">
+            <xs:enumeration value="Int" />
+            <xs:enumeration value="Short" />
+            <xs:enumeration value="Long" />
+            <xs:enumeration value="UInt" />
+            <xs:enumeration value="UShort" />
+            <xs:enumeration value="ULong" />
+            <xs:enumeration value="Double" />
+            <xs:enumeration value="Decimal" />
+            <xs:enumeration value="String" />
+            <xs:enumeration value="Guid" />
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="CohesionValueTypeKind">
+        <xs:annotation>
+            <xs:documentation>The C# declaration to generate. The default is Struct.</xs:documentation>
+        </xs:annotation>
+        <xs:restriction base="xs:string">
+            <xs:enumeration value="Struct" />
+            <xs:enumeration value="Class" />
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="CohesionAccessModifier">
+        <xs:annotation>
+            <xs:documentation>The accessibility of the generated type. The default, None, leaves it to another partial declaration.</xs:documentation>
+        </xs:annotation>
+        <xs:restriction base="xs:string">
+            <xs:enumeration value="Public" />
+            <xs:enumeration value="Internal" />
+            <xs:enumeration value="None" />
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="CohesionStringComparison">
+        <xs:annotation>
+            <xs:documentation>How to compare String values. The default is Ordinal.</xs:documentation>
+        </xs:annotation>
+        <xs:restriction base="xs:string">
+            <xs:enumeration value="Ordinal" />
+            <xs:enumeration value="OrdinalIgnoreCase" />
+        </xs:restriction>
+    </xs:simpleType>
+
+    <!-- Visual Studio loads Microsoft.Build.xsd for the current language through its own catalog. -->
+    <xs:element name="ValueType" substitutionGroup="msb:Item">
+        <xs:annotation>
+            <xs:documentation>Generates a C# value object that wraps one runtime type. Specify Include, RuntimeType and Namespace.</xs:documentation>
+        </xs:annotation>
+        <xs:complexType>
+            <xs:complexContent>
+                <xs:extension base="msb:SimpleItemType">
+                    <xs:choice minOccurs="0" maxOccurs="unbounded">
+                        <xs:element name="RuntimeType" type="msb:CohesionRuntimeType">
+                            <xs:annotation>
+                                <xs:documentation>Required. Choose the runtime type to wrap, such as Guid.</xs:documentation>
+                            </xs:annotation>
+                        </xs:element>
+                        <xs:element name="Namespace" type="xs:string">
+                            <xs:annotation>
+                                <xs:documentation>Required. Specify the C# namespace of the generated type.</xs:documentation>
+                            </xs:annotation>
+                        </xs:element>
+                        <xs:element name="Kind" type="msb:CohesionValueTypeKind">
+                            <xs:annotation>
+                                <xs:documentation>Generate a struct or a class. The default is Struct.</xs:documentation>
+                            </xs:annotation>
+                        </xs:element>
+                        <xs:element name="AccessModifier" type="msb:CohesionAccessModifier">
+                            <xs:annotation>
+                                <xs:documentation>Set the accessibility of the generated type. The default, None, leaves it to another partial declaration.</xs:documentation>
+                            </xs:annotation>
+                        </xs:element>
+                        <xs:element name="HasImplicitOperators" type="msb:boolean">
+                            <xs:annotation>
+                                <xs:documentation>Generate implicit conversions between the value object and its runtime type. The default is false.</xs:documentation>
+                            </xs:annotation>
+                        </xs:element>
+                        <xs:element name="HasIsValidMethod" type="msb:boolean">
+                            <xs:annotation>
+                                <xs:documentation>Set to true if your partial declaration supplies IsValid. The default is false.</xs:documentation>
+                            </xs:annotation>
+                        </xs:element>
+                        <xs:element name="HasCustomToString" type="msb:boolean">
+                            <xs:annotation>
+                                <xs:documentation>Set to true if your partial declaration supplies ToString(). The default is false.</xs:documentation>
+                            </xs:annotation>
+                        </xs:element>
+                        <xs:element name="Comparison" type="msb:CohesionStringComparison">
+                            <xs:annotation>
+                                <xs:documentation>Controls equality and ordering for String values only. The default is Ordinal.</xs:documentation>
+                            </xs:annotation>
+                        </xs:element>
+                    </xs:choice>
+
+                    <xs:attribute name="Include" type="xs:string" use="optional">
+                        <xs:annotation>
+                            <xs:documentation>Give the path to the partial file relative to the project, such as ValueObjects\OrderId.cs. The file name determines the type name.</xs:documentation>
+                        </xs:annotation>
+                    </xs:attribute>
+                    <xs:attribute name="RuntimeType" type="msb:CohesionRuntimeType">
+                        <xs:annotation>
+                            <xs:documentation>Required. Choose the runtime type to wrap, such as Guid.</xs:documentation>
+                        </xs:annotation>
+                    </xs:attribute>
+                    <xs:attribute name="Namespace" type="xs:string">
+                        <xs:annotation>
+                            <xs:documentation>Required. Specify the C# namespace of the generated type.</xs:documentation>
+                        </xs:annotation>
+                    </xs:attribute>
+                    <xs:attribute name="Kind" type="msb:CohesionValueTypeKind">
+                        <xs:annotation>
+                            <xs:documentation>Generate a struct or a class. The default is Struct.</xs:documentation>
+                        </xs:annotation>
+                    </xs:attribute>
+                    <xs:attribute name="AccessModifier" type="msb:CohesionAccessModifier">
+                        <xs:annotation>
+                            <xs:documentation>Set the accessibility of the generated type. The default, None, leaves it to another partial declaration.</xs:documentation>
+                        </xs:annotation>
+                    </xs:attribute>
+                    <xs:attribute name="HasImplicitOperators" type="msb:boolean">
+                        <xs:annotation>
+                            <xs:documentation>Generate implicit conversions between the value object and its runtime type. The default is false.</xs:documentation>
+                        </xs:annotation>
+                    </xs:attribute>
+                    <xs:attribute name="HasIsValidMethod" type="msb:boolean">
+                        <xs:annotation>
+                            <xs:documentation>Set to true if your partial declaration supplies IsValid. The default is false.</xs:documentation>
+                        </xs:annotation>
+                    </xs:attribute>
+                    <xs:attribute name="HasCustomToString" type="msb:boolean">
+                        <xs:annotation>
+                            <xs:documentation>Set to true if your partial declaration supplies ToString(). The default is false.</xs:documentation>
+                        </xs:annotation>
+                    </xs:attribute>
+                    <xs:attribute name="Comparison" type="msb:CohesionStringComparison">
+                        <xs:annotation>
+                            <xs:documentation>Controls equality and ordering for String values only. The default is Ordinal.</xs:documentation>
+                        </xs:annotation>
+                    </xs:attribute>
+                </xs:extension>
+            </xs:complexContent>
+        </xs:complexType>
+    </xs:element>
+</xs:schema>

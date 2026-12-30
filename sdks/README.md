@@ -84,10 +84,42 @@ each member explicitly without reflection. See the base
 SDK [overview](./Assimalign.Cohesion.Sdk/Tasks/docs/OVERVIEW.md) and
 [design](./Assimalign.Cohesion.Sdk/Tasks/docs/DESIGN.md).
 
+## Value types
+
+Use `ValueType` to wrap a .NET value without adding a framework reference. The filename
+sets the type name. Add a handwritten partial at that path only if you need one.
+
+```xml
+<ItemGroup>
+    <ValueType Include="ValueObjects\ProductCode.cs" RuntimeType="String"
+               Namespace="Catalog" AccessModifier="Public" Comparison="OrdinalIgnoreCase" />
+</ItemGroup>
+```
+
+| Metadata | Meaning or values | Default |
+| --- | --- | --- |
+| `Include` | Relative path inside the project | Required |
+| `RuntimeType` | `Int`, `Short`, `Long`, `UInt`, `UShort`, `ULong`, `Double`, `Decimal`, `String`, `Guid` | Required |
+| `Namespace` | C# namespace | Required |
+| `Kind` | `Struct` or `Class` | `Struct` |
+| `AccessModifier` | `Public`, `Internal` or `None` | `None` leaves visibility to the partial |
+| `HasImplicitOperators` | Set `true` for conversions in both directions | `false` |
+| `HasIsValidMethod` | Set `true` and implement `IsValid` to enable validation and `TryCreate` | `false` |
+| `HasCustomToString` | Set `true` to supply `ToString()` and `DebuggerDisplay` in the partial | `false` |
+| `Comparison` | `Ordinal` or `OrdinalIgnoreCase` for strings only | `Ordinal` |
+
+The SDK generates a readonly partial struct or sealed partial class with a constructor,
+`Value`, equality, ordering, `ToString()` and a JSON converter. Non-string types also
+support parsing and formatting. `Guid` wrappers add `New()` and `Empty`.
+
+The project tree shows the generated file in the folder from `Include`, here
+`ValueObjects\ProductCode.generated.cs`. Command-line `Clean` deletes the generated files,
+and Visual Studio regenerates the current ones after `Clean` for IntelliSense.
+
 ## Framework reference policy and the App hosting kernel
 
 The base SDK includes no framework reference by default. It is a library SDK with
-additional Cohesion build tooling: strongly typed settings, name-only references,
+additional Cohesion build tooling for strongly typed settings, value types, name-only references,
 pin validation, language/AOT defaults, and the complete framework registration
 table. A base-SDK executable opts into the hosting kernel explicitly:
 
@@ -181,3 +213,7 @@ Iteration shortcuts:
 The script prunes cached package extracts under `~/.nuget/packages/` for the
 same versions before packing, so same-version repacks always pick up fresh
 content. No need to manually clear NuGet caches between iterations.
+
+The SDK package tests need this feed. Set `COHESION_SDK_TEST_PACKAGE_VERSION` to the
+local version printed by the script. To test a separately packed SDK, point
+`COHESION_SDK_TEST_FEED` at its directory. Framework packs still come from `_out/packages/`.

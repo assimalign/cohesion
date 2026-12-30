@@ -9,57 +9,57 @@
 	<ItemGroup>
 		<CohesionValueType
 			Include="ValueObjects\Username.cs"
-			ObjectRuntimeType="String"
-			ObjectNamespace="Assimalign.Cohesion.IdentityHub.Models"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true" />
+			RuntimeType="String"
+			Namespace="Assimalign.Cohesion.IdentityHub.Models"
+			AccessModifier="public"
+			HasImplicitOperators="true" />
 		<CohesionValueType
 			Include="ValueObjects\Domain.cs"
-			ObjectRuntimeType="String"
-			ObjectNamespace="Assimalign.Cohesion.IdentityHub.Models"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true" />
+			RuntimeType="String"
+			Namespace="Assimalign.Cohesion.IdentityHub.Models"
+			AccessModifier="public"
+			HasImplicitOperators="true" />
 		<CohesionValueType
 			Include="ValueObjects\ObjectId.cs"
-			ObjectRuntimeType="Ulid"
-			ObjectNamespace="Assimalign.Cohesion.IdentityHub.Models"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true" />
+			RuntimeType="Ulid"
+			Namespace="Assimalign.Cohesion.IdentityHub.Models"
+			AccessModifier="public"
+			HasImplicitOperators="true" />
 		<CohesionValueType
 			Include="ValueObjects\TenantId.cs"
-			ObjectRuntimeType="Ulid"
-			ObjectNamespace="Assimalign.Cohesion.IdentityHub.Models"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true" />
+			RuntimeType="Ulid"
+			Namespace="Assimalign.Cohesion.IdentityHub.Models"
+			AccessModifier="public"
+			HasImplicitOperators="true" />
 		<CohesionValueType
 			Include="ValueObjects\UserId.cs"
-			ObjectRuntimeType="Ulid"
-			ObjectNamespace="Assimalign.Cohesion.IdentityHub.Models"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true" />
+			RuntimeType="Ulid"
+			Namespace="Assimalign.Cohesion.IdentityHub.Models"
+			AccessModifier="public"
+			HasImplicitOperators="true" />
 		<CohesionValueType
 			Include="ValueObjects\GroupId.cs"
-			ObjectRuntimeType="Ulid"
-			ObjectNamespace="Assimalign.Cohesion.IdentityHub.Models"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true" />
+			RuntimeType="Ulid"
+			Namespace="Assimalign.Cohesion.IdentityHub.Models"
+			AccessModifier="public"
+			HasImplicitOperators="true" />
 		<CohesionValueType
 			Include="ValueObjects\ApplicationId.cs"
-			ObjectRuntimeType="Ulid"
-			ObjectNamespace="Assimalign.Cohesion.IdentityHub.Models"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true" />
+			RuntimeType="Ulid"
+			Namespace="Assimalign.Cohesion.IdentityHub.Models"
+			AccessModifier="public"
+			HasImplicitOperators="true" />
 		<CohesionValueType
 			Include="ValueObjects\RoleId.cs"
-			ObjectRuntimeType="Ulid"
-			ObjectNamespace="Assimalign.Cohesion.IdentityHub.Models"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true" />
+			RuntimeType="Ulid"
+			Namespace="Assimalign.Cohesion.IdentityHub.Models"
+			AccessModifier="public"
+			HasImplicitOperators="true" />
 		<CohesionValueType
 			Include="ValueObjects\PermissionId.cs"
-			ObjectRuntimeType="Ulid"
-			ObjectNamespace="Assimalign.Cohesion.IdentityHub.Models"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true" />
+			RuntimeType="Ulid"
+			Namespace="Assimalign.Cohesion.IdentityHub.Models"
+			AccessModifier="public"
+			HasImplicitOperators="true" />
 	</ItemGroup>
 </Project>

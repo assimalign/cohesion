@@ -248,6 +248,22 @@ Describe 'Cohesion release policy wiring' {
         }
     }
 
+    It 'packages both MSBuild IntelliSense files at the Visual Studio schema root only in Release' {
+        $source = Join-Path $repositoryDirectory 'extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/src'
+        [xml] $project = Get-Content -LiteralPath "$source/Assimalign.Cohesion.VisualStudio.csproj" -Raw
+        $schemas = $project.SelectNodes('/Project/ItemGroup/Content[@InstallRoot="Schemas"]')
+        @($schemas.Link | Sort-Object) | Should -BeExactly @(
+            'Assimalign.Cohesion.MSBuild.Catalog.xml'
+            'Assimalign.Cohesion.MSBuild.xsd'
+        )
+        foreach ($schema in $schemas) {
+            $schema.ParentNode.Condition | Should -Be '''$(Configuration)'' == ''Release'''
+            $schema.Include | Should -BeExactly "Schemas\$($schema.Link)"
+            $schema.IncludeInVSIX | Should -Be 'true'
+            Test-Path -LiteralPath (Join-Path $source $schema.Include) -PathType Leaf | Should -BeTrue
+        }
+    }
+
     It 'tests the IDE host at the verified commit for releases and extension dispatches' {
         $testJob = Get-WorkflowJobBody $releaseWorkflow 'test-ide:'
         $testJob | Should -Match '(?m)^    needs: prepare\r?$'
@@ -277,6 +293,7 @@ Describe 'Cohesion release policy wiring' {
         }
         [regex]::Matches($releaseWorkflow, 'secrets\.VS_MARKETPLACE_TOKEN').Count | Should -Be 2
         $vs | Should -Match 'name: visual-studio-marketplace'
+        $vs | Should -Match '(?m)^\s*\./scripts/Test-CohesionVsix\.ps1 -Path \$env:VSIX_PATH -Version \$env:VSIX_VERSION\r?$'
         $vs | Should -Match 'VSSDK_BUILD_TOOLS_SHA256: [0-9A-F]{64}'
         $vs | Should -Match 'dotnet nuget verify \$package --all'
         $vs | Should -Match 'VsixPublisher\.exe'

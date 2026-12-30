@@ -33,10 +33,12 @@
     <ItemGroup>
         <CohesionValueType
             Update="@(CohesionValueType)"
-            ObjectFilePath="$(_CohesionCodeGenPath)%(RelativeDir)%(Filename).generated.cs"
-            ObjectRelativePath="%(RelativeDir)%(Filename).generated.cs" />
+            Name="%(Filename)"
+            FilePath="$(_CohesionCodeGenPath)%(RelativeDir)%(Filename).generated.cs"
+            RelativePath="%(RelativeDir)%(Filename).generated.cs" />
     </ItemGroup>
-    <!-- Always inspect content; the task preserves the timestamp of unchanged files. -->
+    <!-- Inputs/Outputs batching could hide unchanged items from orphan cleanup. Pass the
+         full set. The task writes only changed content so CoreCompile stays incremental. -->
     <Target Name="CohesionCreateValueType"
         BeforeTargets="CoreCompile"
         Condition="'@(CohesionValueType)' != ''">
@@ -45,7 +47,7 @@
         </CodeGenerationCreateValueTypeTask>
     </Target>
     <ItemGroup>
-        <Compile Include="@(CohesionValueType->'%(ObjectFilePath)')" Link="/%(ObjectRelativePath)" />
+        <Compile Include="@(CohesionValueType->'%(FilePath)')" Link="/%(RelativePath)" />
     </ItemGroup>
     <PropertyGroup>
         <CleanDependsOn>$(CleanDependsOn);CohesionCleanCodeGeneration</CleanDependsOn>

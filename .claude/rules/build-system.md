@@ -264,9 +264,15 @@ A library sometimes needs another library as an internal implementation detail w
 
 Privacy is enforced at the package boundary, not the type system — keep cross-library uses of the private dep `internal`, and expose proxy types publicly if hosts need to configure the underlying piece. Forgetting the `Private` variants either leaks the dep into the `.nupkg` (used `CohesionProjectReference`) or crashes the host at run time (missing `CohesionFrameworkPrivateAssembly`). A leak surfaces downstream as a `CS0012` for the consumer, because the private assembly isn't in their reference graph.
 
-Also available: `CohesionValueType` for generating strongly typed value objects. See
-[`MSBUILD_COHESION_PROPS.md`](../../docs/build/MSBUILD_COHESION_PROPS.md#value-types) for metadata,
-generated contracts, default-value semantics, diagnostics, and write-on-change generation.
+## Value types
+
+Use `CohesionValueType` in repository projects and `ValueType` in SDK consumers. Both require
+`RuntimeType` and `Namespace`. Only the repository item accepts `Ulid`, which Core defines.
+Both tasks compile the generator in `build/Tasks/shared/ValueTypes/`. The SDK links its files
+with `Compile` because the `CohesionSharedSource` index covers only libraries and resources.
+Keep each output directory private to the generator. It rejects paths outside it with
+`COHVT007` and needs the full item list to remove orphans. See the
+[metadata and generated contracts](../../docs/build/MSBUILD_COHESION_PROPS.md#value-types).
 
 ## Resource hosting-isolation guards
 
@@ -668,6 +674,7 @@ sdks/Assimalign.Cohesion.Sdk/Targets/      ← base SDK only
 ├── ...Sdk.Common.props                    ← shared consumer build logic
 ├── ...Sdk.NameOnly.ProjectReference.targets
 ├── ...Sdk.StronglyTypedSettings.props / .targets
+├── ...Sdk.ValueType.targets              ← generates partial value objects before CoreCompile
 ├── ...Sdk.Defaults.props                  ← SDK-owned consumer project defaults
 ├── ...Sdk.ProgramProject.targets          ← GetCohesionProgramProject: what fabric resource a project backs
 ├── ...Sdk.ProgramImage.targets            ← CohesionPublishProgramImage: publish one Linux program image

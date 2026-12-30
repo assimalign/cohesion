@@ -8,21 +8,36 @@ and command-line Core MSBuild. Generated application code remains compatible wit
 
 ## Value-type generation
 
-`CodeGenerationCreateValueTypeTask` reads every `CohesionValueType` item and validates metadata
-before writing any output. Each invalid value produces a `COHVT` diagnostic naming the item and
-metadata. Generation writes CRLF sources only when content changes, preserving incremental
-compilation, and removes orphaned generated sources inside its output directory.
+`CodeGenerationCreateValueTypeTask` handles `CohesionValueType` in the repository.
+The base SDK's `CreateValueTypesTask` handles `ValueType`. Each task supplies the item name
+for diagnostics and the header, the task name for the header and whether to allow `Ulid`.
+Only the repository item allows `Ulid` because `Assimalign.Cohesion.Core` defines it.
 
-Shared targets and compiled consumer partials depend on the generator and generated contract:
+Both assemblies compile the internal generator and its formatting helper from
+`build/Tasks/shared/ValueTypes/`. The SDK links those files with `Compile`. This keeps the
+repository task in process on both MSBuild runtimes and the SDK task on `net11.0` without
+adding a package dependency. The two targets depend on the same source through their tasks.
 
 ```mermaid
 flowchart LR
     Targets["Build.CodeGeneration.targets"] --> Task["CodeGenerationCreateValueTypeTask"]
-    Consumer["Consumer partial"] --> Generated["Generated value-type contract"]
-    Generated --> Task
+    Sdk["SDK ValueType.targets"] --> SdkTask["CreateValueTypesTask"]
+    Task --> Generator["ValueTypeGenerator"]
+    SdkTask --> Generator
 ```
 
-`ObjectHasCustomToString="true"` suppresses the parameterless `ToString()` override and
+The generator checks all metadata before writing files or deleting orphans. It resolves each
+`Include` against the project directory and each generated path against the output directory.
+It includes the trailing separator in each directory check to exclude siblings with a common
+prefix. A rooted `Include` or a path outside either directory reports `COHVT007`.
+Each output item carries `Name`, `FilePath` and `RelativePath`.
+
+Both targets pass all items before `CoreCompile`. An `Inputs`/`Outputs` check could pass only
+changed items, so cleanup would delete other items' sources. The generator removes orphaned
+`*.generated.cs` files under its own directory and writes CRLF sources only when content
+changes. Unchanged timestamps keep compilation incremental.
+
+`HasCustomToString="true"` suppresses the parameterless `ToString()` override and
 `DebuggerDisplay` together. A checked-in partial supplies both, allowing credential values to
 redact diagnostic display without replacing construction, validation, equality or JSON. One
 option keeps the two diagnostic surfaces coordinated. It defaults to false and uses the existing

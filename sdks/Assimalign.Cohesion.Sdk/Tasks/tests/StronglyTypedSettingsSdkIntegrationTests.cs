@@ -15,11 +15,11 @@ namespace Assimalign.Cohesion.Sdk.Tests;
 public sealed class StronglyTypedSettingsSdkIntegrationTests
 {
     /// <summary>
-    /// Verifies that a namespace alone does not enable settings generation.
+    /// Verifies that a namespace alone enables neither settings nor value types.
     /// </summary>
     /// <returns>A task that completes after checking the build outputs and compile items.</returns>
-    [Fact(DisplayName = "Cohesion Test [Sdk] - StronglyTypedSettings opt-out generates and compiles nothing")]
-    public async Task Build_WithoutCohesionAppConfigClass_GeneratesAndCompilesNothing()
+    [Fact(DisplayName = "Cohesion Test [Sdk] - Projects without CohesionAppConfigClass or ValueType compile no generated sources")]
+    public async Task Build_WithoutSettingsOrValueTypes_GeneratesAndCompilesNothing()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -65,11 +65,11 @@ public sealed class StronglyTypedSettingsSdkIntegrationTests
     }
 
     /// <summary>
-    /// Verifies the generated settings and binder before and after an appconfig.json change.
+    /// Verifies settings and value types coexist before and after an appconfig.json change.
     /// </summary>
     /// <returns>A task that completes after checking both builds.</returns>
-    [Fact(DisplayName = "Cohesion Test [Sdk] - StronglyTypedSettings opt-in generates a public AOT-safe Bind")]
-    public async Task Build_WithCohesionAppConfigClass_GeneratesPublicTypeAndAotSafeBind()
+    [Fact(DisplayName = "Cohesion Test [Sdk] - ValueType cleanup preserves strongly typed settings and their AOT-safe Bind")]
+    public async Task Build_WithSettingsAndValueType_PreservesBothSourcesAndAotSafeBind()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -90,6 +90,8 @@ public sealed class StronglyTypedSettingsSdkIntegrationTests
             .ShouldHaveSingleItem();
         Path.GetRelativePath(projectDirectory, generatedPath)
             .ShouldStartWith(Path.Combine("obj", "Debug", "net11.0", "Cohesion"));
+        string valueTypePath = Path.Combine(Path.GetDirectoryName(generatedPath)!, "ValueTypes", "ValueObjects", "CatalogId.generated.cs");
+        File.Exists(valueTypePath).ShouldBeTrue(result.Output);
         string source = File.ReadAllText(generatedPath);
 
         source.ShouldContain("#nullable enable");
@@ -135,6 +137,7 @@ public sealed class StronglyTypedSettingsSdkIntegrationTests
         rebuiltResult.ExitCode.ShouldBe(0, rebuiltResult.Output);
         rebuiltResult.Output.ShouldNotContain("warning CS");
         rebuiltResult.Output.ShouldNotContain("warning IL");
+        File.Exists(valueTypePath).ShouldBeTrue(rebuiltResult.Output);
         File.ReadAllText(generatedPath)
             .ShouldContain("public string? AddedAfterBuild { get; set; }");
     }

@@ -18,15 +18,15 @@
 	<ItemGroup>
 		<CohesionValueType
 			Include="ValueObjects\JobId.cs"
-			ObjectRuntimeType="Ulid"
-			ObjectNamespace="Assimalign.Cohesion.Scheduler"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true" />
+			RuntimeType="Ulid"
+			Namespace="Assimalign.Cohesion.Scheduler"
+			AccessModifier="public"
+			HasImplicitOperators="true" />
 		<CohesionValueType
 			Include="ValueObjects\ScheduleId.cs"
-			ObjectRuntimeType="Ulid"
-			ObjectNamespace="Assimalign.Cohesion.Scheduler"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true" />
+			RuntimeType="Ulid"
+			Namespace="Assimalign.Cohesion.Scheduler"
+			AccessModifier="public"
+			HasImplicitOperators="true" />
 	</ItemGroup>
 </Project>

@@ -86,10 +86,8 @@ Describe 'Marketplace VSIX checks' {
             finally { $archive.Dispose() }
             $path
         }
-    }
 
-    It 'requires the preview flag, three-component stamp and both Visual Studio hosts' {
-        $files = @{
+        $visualStudioFiles = @{
             'extension.vsixmanifest' = @'
 <PackageManifest xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
   <Metadata>
@@ -103,15 +101,37 @@ Describe 'Marketplace VSIX checks' {
 </PackageManifest>
 '@
             'host/win-x64/Assimalign.Cohesion.Ide.Host.exe' = 'x64'
+            'host/win-arm64/Assimalign.Cohesion.Ide.Host.exe' = 'arm64'
+            '$Schemas/Assimalign.Cohesion.MSBuild.xsd' = '<schema />'
+            '$Schemas/Assimalign.Cohesion.MSBuild.Catalog.xml' = '<SchemaCatalog />'
         }
-        { & $check -Path (New-TestVsix $files) -Version '11.0.3' } | Should -Throw '*IDE hosts*'
-        $files['host/win-arm64/Assimalign.Cohesion.Ide.Host.exe'] = 'arm64'
-        & $check -Path (New-TestVsix $files) -Version '11.0.3'
+    }
+
+    It 'requires the preview flag, three-component stamp and both Visual Studio hosts' {
+        & $check -Path (New-TestVsix $visualStudioFiles) -Version '11.0.3'
+        $files = $visualStudioFiles.Clone()
         $manifest = $files['extension.vsixmanifest']
         $files['extension.vsixmanifest'] = $manifest.Replace('11.0.3', '11.0.3.0')
         { & $check -Path (New-TestVsix $files) -Version '11.0.3' } | Should -Throw '*Expected VSIX version*'
         $files['extension.vsixmanifest'] = $manifest.Replace('true', 'false')
         { & $check -Path (New-TestVsix $files) -Version '11.0.3' } | Should -Throw '*preview*'
+        $files['extension.vsixmanifest'] = $manifest
+        $files.Remove('host/win-arm64/Assimalign.Cohesion.Ide.Host.exe')
+        { & $check -Path (New-TestVsix $files) -Version '11.0.3' } | Should -Throw '*IDE hosts*'
+    }
+
+    It 'requires a nonempty <Name> at the root of the Visual Studio schema folder' -ForEach @(
+        @{ Name = 'Assimalign.Cohesion.MSBuild.xsd' }
+        @{ Name = 'Assimalign.Cohesion.MSBuild.Catalog.xml' }
+    ) {
+        $files = $visualStudioFiles.Clone()
+        $path = '$Schemas/' + $Name
+        $files.Remove($path)
+        { & $check -Path (New-TestVsix $files) -Version '11.0.3' } | Should -Throw "*$path*"
+        $files['$Schemas/Schemas/' + $Name] = $visualStudioFiles[$path]
+        { & $check -Path (New-TestVsix $files) -Version '11.0.3' } | Should -Throw "*$path*"
+        $files[$path] = ''
+        { & $check -Path (New-TestVsix $files) -Version '11.0.3' } | Should -Throw "*$path*"
     }
 
     It 'checks the VS Code target and requires a pre-release property in addition to preview' {

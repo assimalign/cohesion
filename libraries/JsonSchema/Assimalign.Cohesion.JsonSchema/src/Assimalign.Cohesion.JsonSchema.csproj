@@ -7,12 +7,12 @@
 
 	<ItemGroup>
 		<CohesionValueType Include="ValueObjects\JsonPointer.cs"
-						   ObjectRuntimeType="String"
-						   ObjectNamespace="Assimalign.Cohesion.JsonSchema"
-						   ObjectAccessModifier="public"
-						   ObjectHasImplicitOperators="true"
-						   ObjectHasIsValidMethod="true"
-						   ObjectComparison="Ordinal" />
+						   RuntimeType="String"
+						   Namespace="Assimalign.Cohesion.JsonSchema"
+						   AccessModifier="public"
+						   HasImplicitOperators="true"
+						   HasIsValidMethod="true"
+						   Comparison="Ordinal" />
 	</ItemGroup>
 
 	<!-- The official meta-schemas, served by every registry without a network round trip

@@ -7,11 +7,11 @@
     </ItemGroup>
     <ItemGroup>
         <CohesionValueType Include="ValueObjects\KeyValueFunctionName.cs"
-                           ObjectRuntimeType="String"
-                           ObjectNamespace="Assimalign.Cohesion.Database.KeyValuePair.Protocol"
-                           ObjectAccessModifier="public"
-                           ObjectHasImplicitOperators="true"
-                           ObjectHasIsValidMethod="true"
-                           ObjectComparison="OrdinalIgnoreCase" />
+                           RuntimeType="String"
+                           Namespace="Assimalign.Cohesion.Database.KeyValuePair.Protocol"
+                           AccessModifier="public"
+                           HasImplicitOperators="true"
+                           HasIsValidMethod="true"
+                           Comparison="OrdinalIgnoreCase" />
     </ItemGroup>
 </Project>

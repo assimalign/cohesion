@@ -40,15 +40,16 @@ metadata. `GeneratedValueTypeTests` covers this contract; `GeneratedValueTypeReg
 keeps runtime regressions on the earlier generated surface so the same tests can run against the
 baseline generator. Compilation fixtures pin all accessibility modes (Public, Internal, None and
 omitted), including public handwritten partials for None and omitted metadata. Both None and an
-omitted `ObjectAccessModifier` emit no accessibility modifier, leaving the handwritten partial to
-specify it. Invalid-metadata task tests assert each `COHVT001` through `COHVT006` diagnostic, the
-item name and the metadata name, and verify that failure produces no generated output. Public
+omitted `AccessModifier` emit no accessibility modifier, leaving the handwritten partial to
+specify it. Task tests check `COHVT001` through `COHVT007`, the item name and the metadata name.
+Rooted paths and paths that escape the project or output directory fail before any write or
+deletion. A relative path may contain `..` if it stays within both directories. Public
 test method signatures assert public fixture accessibility at compile time, preserving existing
 behavior without runtime reflection. The conformance classes share a non-parallel collection
 because they temporarily change the current
 culture and count validation calls. Every culture change is restored in `finally`.
 
-`ObjectHasCustomToString="true"` lets a handwritten partial own its parameterless `ToString()`
+`HasCustomToString="true"` lets a handwritten partial own its parameterless `ToString()`
 and `DebuggerDisplay`. `GeneratedRedactedString` supplies both, so compiling the fixture catches
 duplicate generated members or attributes without reflection. Runtime tests cover redaction for
 populated and default values while preserving validation, equality and source-generated JSON.
@@ -56,7 +57,9 @@ Direct task tests cover struct/class and string/numeric generation, the unchange
 default, and `COHVT005` for invalid boolean metadata. The option changes diagnostic display only;
 explicit `Value` access and JSON still carry the underlying value.
 
-The build task remains outside the shipped Core assembly. See the
+The repository and base SDK tasks compile the same generator. Only `CohesionValueType`
+accepts `RuntimeType="Ulid"` because Core defines `System.Ulid`. The SDK's `ValueType`
+works without Core. See the
 [generator contract](../../../../docs/build/MSBUILD_COHESION_PROPS.md#value-types) for metadata,
 default-value semantics and JSON conversion. `GeneratedValueTypeJsonContext` is an
 ordinary source-generated context outside the value-object partials. Each value object declares

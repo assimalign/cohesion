@@ -1,0 +1,44 @@
+<Project>
+    <UsingTask
+        TaskName="Assimalign.Cohesion.Sdk.Tasks.CreateValueTypesTask"
+        AssemblyFile="..\Tasks\Assimalign.Cohesion.Sdk.Tasks.dll"
+        Runtime="NET" />
+
+    <PropertyGroup>
+        <_CohesionValueTypesDirectory>$(IntermediateOutputPath)Cohesion\ValueTypes\</_CohesionValueTypesDirectory>
+        <CleanDependsOn>$(CleanDependsOn);_CleanCohesionValueTypes</CleanDependsOn>
+    </PropertyGroup>
+
+    <!-- The outer build has no framework-specific output directory. -->
+    <ItemGroup Condition="'$(IsCrossTargetingBuild)' != 'true'">
+        <ValueType Update="@(ValueType)" RelativePath="%(RelativeDir)%(Filename).generated.cs" />
+        <Compile Include="@(ValueType->'$(_CohesionValueTypesDirectory)%(RelativePath)')" Link="%(RelativePath)" />
+    </ItemGroup>
+
+    <!-- Inputs/Outputs batching would hide unchanged items from orphan cleanup.
+         The task writes only changed content so CoreCompile stays incremental. -->
+    <Target Name="_CohesionCreateValueTypes"
+            BeforeTargets="CoreCompile"
+            Condition="'@(ValueType)' != ''">
+        <CreateValueTypesTask ValueTypes="@(ValueType)" CodeGenOutputPath="$(_CohesionValueTypesDirectory)">
+            <Output TaskParameter="ValueTypesCreated" ItemName="_CohesionGeneratedValueTypes" />
+        </CreateValueTypesTask>
+        <ItemGroup>
+            <FileWrites Include="@(_CohesionGeneratedValueTypes->'%(FilePath)')" />
+        </ItemGroup>
+    </Target>
+
+    <!-- Design-time builds can leave sources that MSBuild never recorded in FileWrites. -->
+    <Target Name="_CleanCohesionValueTypes">
+        <ItemGroup>
+            <_CohesionValueTypesToClean Include="$(_CohesionValueTypesDirectory)**\*.generated.cs" />
+        </ItemGroup>
+        <Delete Files="@(_CohesionValueTypesToClean)" />
+    </Target>
+
+    <!-- Visual Studio does not start a design-time build after Clean to restore IntelliSense. -->
+    <Target Name="_RegenerateCohesionValueTypesAfterClean"
+            AfterTargets="Clean"
+            DependsOnTargets="_CohesionCreateValueTypes"
+            Condition="'$(BuildingInsideVisualStudio)' == 'true' and '$(IsCrossTargetingBuild)' != 'true' and '@(ValueType)' != ''" />
+</Project>
