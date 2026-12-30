@@ -218,12 +218,21 @@ It runs in process under Visual Studio's .NET Framework MSBuild and Core MSBuild
 The SDK runs its `net11.0` task in the .NET host and reserves `Cohesion/ValueTypes/` under
 `$(IntermediateOutputPath)` for its output.
 
+Both targets add `Compile` items during evaluation. Each `Link` keeps the directory from
+`Include` in the project tree. The SDK skips the outer build of a multi-targeted project.
+
 Both targets pass the full item list. An `Inputs`/`Outputs` check could pass only changed items.
 The generator would then delete unchanged items' files as orphans. The generator checks all
 items before it writes or deletes any file. It checks the resolved input and output paths
 against their respective directories, so `Nested/../Id.cs` works. It removes orphaned `*.generated.cs`
 files only in that directory. It writes and logs only missing or changed files. Unchanged
 timestamps keep `CoreCompile` incremental.
+
+Both targets extend `CleanDependsOn` to delete `*.generated.cs` files under their own output
+directory, including files from design-time builds. The SDK also records each source in
+`FileWrites` so incremental clean removes the last one when the item list becomes empty.
+Command-line `Clean` leaves the files deleted. In Visual Studio, the SDK regenerates the
+current items after `Clean` for IntelliSense.
 
 **Metadata diagnostics.** The shared generator reports every invalid item before generation
 fails. Each error names the item and the invalid input.

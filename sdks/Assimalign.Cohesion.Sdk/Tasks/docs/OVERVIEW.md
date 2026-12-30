@@ -73,8 +73,13 @@ The three switches default to `false`.
 
 The SDK imports value types immediately after strongly typed settings. It generates sources
 under `$(IntermediateOutputPath)Cohesion\ValueTypes\` before `CoreCompile`, including
-design-time builds. `Clean` regenerates them for IntelliSense. Without `ValueType` items,
-the SDK generates and compiles no value types.
+design-time builds. Each `ValueType` supplies a project path for the SDK to link during
+evaluation, while strongly typed settings have no such path and stay hidden.
+For example, the project tree shows `OrderId.generated.cs` under `ValueObjects`.
+
+Command-line `Clean` deletes the generated value types, including files from design-time
+builds. Visual Studio regenerates the current items after `Clean` to keep IntelliSense
+working. Removing the last item also removes its source on the next build.
 
 ## Program images
 

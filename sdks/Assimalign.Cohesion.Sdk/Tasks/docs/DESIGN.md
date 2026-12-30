@@ -78,19 +78,29 @@ It derives `Name`, `FilePath` and `RelativePath` from `Include`. Each source kee
 relative directory under `$(IntermediateOutputPath)Cohesion\ValueTypes\`. Orphan cleanup
 deletes `*.generated.cs` files only there, so settings in the parent directory survive.
 
+Each `ValueType` names a project path to display, while strongly typed settings come from
+configuration files and have no source path to show. During evaluation, the SDK sets
+`RelativePath` on each item and uses it as the `Link` on the generated `Compile` item.
+This preserves the directory from `Include` even though the source lives under `obj`.
+The outer build of a multi-targeted project skips these items because it has no
+framework-specific output directory.
+
 `_CohesionCreateValueTypes` runs before `CoreCompile` only when `@(ValueType)` has items.
 An `Inputs`/`Outputs` check could batch only changed items. Cleanup would mistake unchanged
 items for orphans. Passing the complete list also picks up metadata changes. The generator
-writes only changed content, so `CoreCompile` stays incremental.
+writes only changed content, so `CoreCompile` stays incremental. Design-time builds pass the
+same sources to the compiler. The converter works with a source-generated `JsonSerializerContext`
+because the compiler sees the value type as ordinary source.
 
-The target adds the returned files, including unchanged ones, to `Compile` and `FileWrites`
-with `AutoGen="true"` and `DesignTime="true"`. This keeps generated files out of project
-evaluation. Design-time builds still pass them to the compiler, even when the editor requests
-only the command line. `_RegenerateCohesionValueTypesAfterClean` runs generation after `Clean`
-so IntelliSense keeps the types. In multi-targeted projects, only the inner builds regenerate
-sources because the outer build has no framework-specific output directory.
-The converter works with a source-generated
-`JsonSerializerContext` because the compiler sees the value type as ordinary source.
+The target adds every returned file to `FileWrites`. This lets incremental clean remove the
+last source when the project drops its last `ValueType`. Design-time builds can leave files
+that MSBuild never records. The SDK adds `_CleanCohesionValueTypes` to `CleanDependsOn` to
+delete all `*.generated.cs` files under `ValueTypes\`, even when the item list is empty.
+
+Command-line `Clean` leaves those files deleted. Visual Studio does not start a design-time
+build after `Clean`. When `BuildingInsideVisualStudio` is `true`,
+`_RegenerateCohesionValueTypesAfterClean` restores the current sources for IntelliSense.
+In multi-targeted projects, only the inner builds regenerate sources.
 
 ## Name-only references
 

@@ -112,6 +112,10 @@ The SDK generates a readonly partial struct or sealed partial class with a const
 `Value`, equality, ordering, `ToString()` and a JSON converter. Non-string types also
 support parsing and formatting. `Guid` wrappers add `New()` and `Empty`.
 
+The project tree shows the generated file in the folder from `Include`, here
+`ValueObjects\ProductCode.generated.cs`. Command-line `Clean` deletes the generated files,
+and Visual Studio regenerates the current ones after `Clean` for IntelliSense.
+
 ## Framework reference policy and the App hosting kernel
 
 The base SDK includes no framework reference by default. It is a library SDK with

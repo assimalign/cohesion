@@ -48,7 +48,7 @@ public sealed class ValueTypeSdkIntegrationTests
     /// Checks that the SDK reports all invalid items and lists the same runtime types and kinds as the editor.
     /// </summary>
     /// <returns>A task that completes after checking the diagnostics.</returns>
-    [Fact(DisplayName = "Cohesion Test [Sdk] - ValueType rejects Ulid, invalid Kind and paths outside the project")]
+    [Fact(DisplayName = "Cohesion Test [Sdk] - ValueType rejects Ulid, invalid Kind, rooted paths and paths outside the project")]
     public async Task Build_InvalidValueTypes_ReportsSdkItemAndMetadataNames()
     {
         // Arrange
@@ -73,35 +73,43 @@ public sealed class ValueTypeSdkIntegrationTests
             $"Allowed values: {AllowedValues("CohesionRuntimeType")}.", Case.Sensitive);
         result.Output.ShouldContain("COHVT003: ValueType 'OrderName.cs' has invalid or missing Kind 'Record'. " +
             $"Allowed values: {AllowedValues("CohesionValueTypeKind")}.", Case.Sensitive);
-        result.Output.ShouldContain("COHVT007: ValueType", Case.Sensitive);
+        string outside = Path.Combine("..", "Outside.cs");
+        string rooted = Path.Combine(workspace.ProjectDirectory(fixture), "Rooted.cs");
+        result.Output.ShouldContain($"COHVT007: ValueType '{outside}' has an invalid Include.", Case.Sensitive);
+        result.Output.ShouldContain($"COHVT007: ValueType '{rooted}' has an invalid Include.", Case.Sensitive);
         result.Output.ShouldNotContain("CohesionValueType");
         Directory.GetFiles(workspace.RootDirectory, "*.generated.cs", SearchOption.AllDirectories).ShouldBeEmpty();
     }
 
     /// <summary>
-    /// Checks that unchanged files keep their timestamps and that only the removed item disappears.
+    /// Checks the project links, compiler inputs and incremental cleanup through removal of the last item.
     /// </summary>
-    /// <returns>A task that completes after checking the build and clean outputs.</returns>
-    [Fact(DisplayName = "Cohesion Test [Sdk] - ValueType preserves timestamps, removes orphans and regenerates after Clean")]
-    public async Task Build_ChangedItemList_PreservesUnchangedSourcesAndRestoresThemAfterClean()
+    /// <returns>A task that completes after checking the successive builds.</returns>
+    [Fact(DisplayName = "Cohesion Test [Sdk] - ValueType links each source once, preserves timestamps and removes stale files")]
+    public async Task Build_ChangedItemList_LinksCurrentSourcesAndRemovesStaleFiles()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var workspace = ConsumerWorkspace.Create(lifecycle);
-        string obj = Path.Combine(workspace.ProjectDirectory(lifecycle), "obj");
+        string obj = Path.Combine(workspace.ProjectDirectory(lifecycle), "obj", "Debug", "net11.0");
         string directory = GeneratedDirectory(workspace, lifecycle);
         string order = Path.Combine(directory, "OrderId.generated.cs");
         string region = Path.Combine(directory, "Region.generated.cs");
+        string[] links =
+        [
+            $"{order}|{Path.Combine("ValueObjects", "OrderId.generated.cs")}",
+            $"{region}|{Path.Combine("ValueObjects", "Region.generated.cs")}"
+        ];
 
         // Act
         DotNetBuildResult first = await workspace.BuildAsync(lifecycle, timeout.Token);
 
         // Assert
         first.ExitCode.ShouldBe(0, first.Output);
-        File.ReadAllText(Path.Combine(obj, "evaluated.txt")).ShouldNotContain(".generated.cs");
-        string compileItems = File.ReadAllText(Path.Combine(obj, "compiled.txt"));
-        compileItems.ShouldContain("OrderId.generated.cs|true|true", Case.Sensitive);
-        compileItems.ShouldContain("Region.generated.cs|true|true", Case.Sensitive);
+        File.ReadAllLines(Path.Combine(obj, "evaluated.txt")).ShouldBe(links, ignoreOrder: true);
+        string[] compileItems = File.ReadAllLines(Path.Combine(obj, "compiled.txt"));
+        compileItems.Count(path => path == order).ShouldBe(1);
+        compileItems.Count(path => path == region).ShouldBe(1);
         string[] writes = File.ReadAllLines(Path.Combine(obj, "writes.txt"));
         writes.ShouldContain(order);
         writes.ShouldContain(region);
@@ -114,61 +122,81 @@ public sealed class ValueTypeSdkIntegrationTests
         DateTime regionTime = File.GetLastWriteTimeUtc(region);
         DotNetBuildResult unchanged = await workspace.BuildAsync(lifecycle, timeout.Token);
         unchanged.ExitCode.ShouldBe(0, unchanged.Output);
-        File.ReadAllText(Path.Combine(obj, "evaluated.txt")).ShouldNotContain(".generated.cs");
+        File.ReadAllLines(Path.Combine(obj, "evaluated.txt")).ShouldBe(links, ignoreOrder: true);
         File.GetLastWriteTimeUtc(order).ShouldBe(orderTime);
         File.GetLastWriteTimeUtc(region).ShouldBe(regionTime);
 
-        string[] properties = ["SkipRegion=true"];
-        DotNetBuildResult removed = await workspace.BuildAsync(lifecycle, properties, timeout.Token);
+        DotNetBuildResult removed = await workspace.BuildAsync(lifecycle, ["SkipRegion=true"], timeout.Token);
         removed.ExitCode.ShouldBe(0, removed.Output);
         File.Exists(region).ShouldBeFalse();
         File.GetLastWriteTimeUtc(order).ShouldBe(orderTime);
         File.ReadAllText(Path.Combine(obj, "compiled.txt")).ShouldNotContain("Region.generated.cs");
 
-        // A file that simply survived Clean would not prove that regeneration ran.
-        string source = File.ReadAllText(order);
-        File.Delete(order);
-        DotNetBuildResult clean = await workspace.GetTargetResultAsync(lifecycle, "Clean", properties, timeout.Token);
-        clean.ExitCode.ShouldBe(0, clean.Output);
-        File.ReadAllText(order).ShouldBe(source);
-        File.Exists(region).ShouldBeFalse();
+        // With no items the generator never runs, so incremental clean must remove the last file.
+        DotNetBuildResult empty = await workspace.BuildAsync(lifecycle, ["SkipValueTypes=true"], timeout.Token);
+        empty.ExitCode.ShouldBe(0, empty.Output);
+        File.Exists(order).ShouldBeFalse();
+        File.ReadAllText(Path.Combine(obj, "compiled.txt")).ShouldNotContain(".generated.cs");
     }
 
     /// <summary>
-    /// Verifies that Clean regenerates value types only in the two framework directories.
+    /// Checks that only the inner builds link sources and that only Visual Studio restores them after Clean.
     /// </summary>
     /// <returns>A task that completes after checking all generated paths.</returns>
-    [Fact(DisplayName = "Cohesion Test [Sdk] - Clean regenerates one value type per target framework only")]
-    public async Task Clean_MultipleTargetFrameworks_GeneratesOnlyFrameworkSpecificSources()
+    [Fact(DisplayName = "Cohesion Test [Sdk] - Clean removes all value types and only Visual Studio restores each framework's sources")]
+    public async Task Clean_MultipleTargetFrameworks_RegeneratesOnlyInVisualStudio()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var workspace = ConsumerWorkspace.Create(lifecycle);
+        string project = workspace.ProjectDirectory(lifecycle);
 
         // Run the inner builds serially so a reusable worker cannot hold the redirected output open.
-        DotNetBuildResult result = await workspace.GetTargetResultAsync(lifecycle, "Clean",
-            ["MultiTarget=true", "SkipRegion=true", "BuildInParallel=false"], timeout.Token);
+        string[] properties = ["MultiTarget=true", "SkipRegion=true", "BuildInParallel=false"];
+        string[] expected =
+        [
+            Path.Combine(GeneratedDirectory(workspace, lifecycle, "net11.0"), "OrderId.generated.cs"),
+            Path.Combine(GeneratedDirectory(workspace, lifecycle, "net10.0"), "OrderId.generated.cs")
+        ];
+        string[] Sources() => Directory.GetFiles(project, "*.generated.cs", SearchOption.AllDirectories);
+
+        // Act
+        DotNetBuildResult build = await workspace.BuildAsync(lifecycle, properties, timeout.Token);
 
         // Assert
-        result.ExitCode.ShouldBe(0, result.Output);
-        string[] files = Directory.GetFiles(workspace.ProjectDirectory(lifecycle), "*.generated.cs", SearchOption.AllDirectories);
-        files.Length.ShouldBe(2);
-        foreach (string framework in new[] { "net11.0", "net10.0" })
-        {
-            files.ShouldContain(Path.Combine(GeneratedDirectory(workspace, lifecycle, framework), "OrderId.generated.cs"));
-        }
+        build.ExitCode.ShouldBe(0, build.Output);
+        File.ReadAllText(Path.Combine(project, "obj", "Debug", "evaluated.txt")).ShouldNotContain(".generated.cs");
+        Sources().ShouldBe(expected, ignoreOrder: true);
+
+        DotNetBuildResult clean = await workspace.GetTargetResultAsync(lifecycle, "Clean", properties, timeout.Token);
+        clean.ExitCode.ShouldBe(0, clean.Output);
+        Sources().ShouldBeEmpty();
+
+        string directory = GeneratedDirectory(workspace, lifecycle);
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "Region.generated.cs"), "// orphan");
+        DotNetBuildResult visualStudio = await workspace.GetTargetResultAsync(lifecycle, "Clean",
+            [.. properties, "BuildingInsideVisualStudio=true"], timeout.Token);
+        visualStudio.ExitCode.ShouldBe(0, visualStudio.Output);
+        Sources().ShouldBe(expected, ignoreOrder: true);
     }
 
     /// <summary>
-    /// Verifies that a design-time compile passes the generated sources to the editor.
+    /// Checks the editor's compiler arguments and cleans sources that only a design-time build wrote.
     /// </summary>
-    /// <returns>A task that completes after inspecting the compiler arguments.</returns>
-    [Fact(DisplayName = "Cohesion Test [Sdk] - ValueType reaches the design-time compiler command line")]
-    public async Task CoreCompile_DesignTimeBuild_ReturnsGeneratedSources()
+    /// <returns>A task that completes after a fresh build restores the sources.</returns>
+    [Fact(DisplayName = "Cohesion Test [Sdk] - Clean deletes design-time value types without touching adjacent files")]
+    public async Task CoreCompile_DesignTimeBuild_CleansOnlyGeneratedValueTypes()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var workspace = ConsumerWorkspace.Create(lifecycle);
+        string project = workspace.ProjectDirectory(lifecycle);
+        string directory = GeneratedDirectory(workspace, lifecycle);
+        string order = Path.Combine(directory, "OrderId.generated.cs");
+        string region = Path.Combine(directory, "Region.generated.cs");
+        string sibling = Path.Combine(project, "obj", "Debug", "net11.0", "Cohesion", "Other.generated.cs");
+        string nonGenerated = Path.Combine(directory, "Other.cs");
 
         // Act
         DotNetBuildResult result = await workspace.GetTargetResultAsync(lifecycle, "CoreCompile",
@@ -176,12 +204,29 @@ public sealed class ValueTypeSdkIntegrationTests
 
         // Assert
         result.ExitCode.ShouldBe(0, result.Output);
-        string path = Path.Combine(GeneratedDirectory(workspace, lifecycle), "OrderId.generated.cs");
-        File.Exists(path).ShouldBeTrue(result.Output);
+        File.Exists(order).ShouldBeTrue(result.Output);
+        File.Exists(region).ShouldBeTrue(result.Output);
         using var document = JsonDocument.Parse(result.StandardOutput);
         document.RootElement.GetProperty("TargetResults").GetProperty("CoreCompile").GetProperty("Items")
             .EnumerateArray().Select(item => item.GetProperty("Identity").GetString()!.Trim('"'))
-            .ShouldContain(path);
+            .Where(path => path.EndsWith(".generated.cs", StringComparison.Ordinal))
+            .Select(path => Path.GetFullPath(path, project))
+            .ShouldBe([order, region], ignoreOrder: true);
+
+        File.WriteAllText(sibling, "// unrelated");
+        File.WriteAllText(nonGenerated, "// keep");
+        DotNetBuildResult clean = await workspace.GetTargetResultAsync(lifecycle, "Clean",
+            ["SkipValueTypes=true"], timeout.Token);
+        clean.ExitCode.ShouldBe(0, clean.Output);
+        File.Exists(order).ShouldBeFalse();
+        File.Exists(region).ShouldBeFalse();
+        File.ReadAllText(sibling).ShouldBe("// unrelated");
+        File.ReadAllText(nonGenerated).ShouldBe("// keep");
+
+        DotNetBuildResult build = await workspace.BuildAsync(lifecycle, timeout.Token);
+        build.ExitCode.ShouldBe(0, build.Output);
+        File.Exists(order).ShouldBeTrue();
+        File.Exists(region).ShouldBeTrue();
     }
 
     private static string GeneratedDirectory(ConsumerWorkspace workspace, string fixture, string framework = "net11.0") =>

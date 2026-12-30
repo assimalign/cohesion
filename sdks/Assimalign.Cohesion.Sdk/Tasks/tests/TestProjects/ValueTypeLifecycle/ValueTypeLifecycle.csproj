@@ -9,19 +9,19 @@
     <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
   </PropertyGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(SkipValueTypes)' != 'true'">
     <ValueType Include="ValueObjects\OrderId.cs" RuntimeType="Guid" Namespace="ValueTypeLifecycle" />
     <ValueType Include="ValueObjects\Region.cs" RuntimeType="String" Namespace="ValueTypeLifecycle"
                Condition="'$(SkipRegion)' != 'true'" />
   </ItemGroup>
 
-  <Target Name="CaptureEvaluatedCompileItems" BeforeTargets="PrepareForBuild">
-    <WriteLinesToFile File="$(BaseIntermediateOutputPath)evaluated.txt" Lines="@(Compile)" Overwrite="true" />
+  <Target Name="CaptureEvaluatedCompileItems" BeforeTargets="PrepareForBuild;Build">
+    <WriteLinesToFile File="$(IntermediateOutputPath)evaluated.txt"
+                      Lines="@(Compile->'%(FullPath)|%(Link)')" Overwrite="true" />
   </Target>
 
   <Target Name="CaptureGeneratedItems" AfterTargets="CoreCompile">
-    <WriteLinesToFile File="$(BaseIntermediateOutputPath)compiled.txt"
-                      Lines="@(Compile->'%(Filename)%(Extension)|%(AutoGen)|%(DesignTime)')" Overwrite="true" />
-    <WriteLinesToFile File="$(BaseIntermediateOutputPath)writes.txt" Lines="@(FileWrites)" Overwrite="true" />
+    <WriteLinesToFile File="$(IntermediateOutputPath)compiled.txt" Lines="@(Compile->'%(FullPath)')" Overwrite="true" />
+    <WriteLinesToFile File="$(IntermediateOutputPath)writes.txt" Lines="@(FileWrites)" Overwrite="true" />
   </Target>
 </Project>
