@@ -18,16 +18,16 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSortSpillConformanceTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sql] - UNION filters duplicate-heavy input within the default four-grant quota (#1789)")]
-    public async Task ExecuteAsync_UnionSeenFilter_ShouldKeepDefaultQuota()
+    [Fact(DisplayName = "Cohesion Test [Sql] - UNION filters duplicate-heavy input within a quota of four grants (#1789)")]
+    public async Task ExecuteAsync_UnionSeenFilter_ShouldKeepFourGrants()
     {
         // Arrange: both sources exceed ten grants in retained rows. The bounded
         // seen filter sends each duplicate batch's unseen keys to hash partitions.
         var builder = SqlDatabaseEngine.CreateBuilder("union-seen-quota");
         builder.Options.RootPath = Path.Combine(_root, "union-seen-quota");
         builder.Options.StatementMemoryBudget = 262144; builder.Options.CheckpointJournalSize = 65536;
+        builder.Options.StatementTempSpaceQuota = 1048576;
         await using var engine = await builder.BuildAsync();
-        engine.StatementTempSpaceQuota.ShouldBe(1048576);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync(); await Seed(session, 32768);
         // Act
         await using (var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT id%1200 AS id FROM t UNION SELECT id%1200 FROM t"))

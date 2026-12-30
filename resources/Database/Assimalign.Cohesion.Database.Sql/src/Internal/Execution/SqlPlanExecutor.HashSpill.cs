@@ -90,10 +90,10 @@ internal sealed partial class SqlPlanExecutor
         foreach (var key in plan.Keys)
         { if (!key.Collation.IsFixed) { return false; } }
         // Bound deferred exact sums against Decimal overflow. The root
-        // partition files coexist until input ends: even one byte per row is a conservative
-        // upper bound on a spilled group's cardinality. The quota is physical, including CRC
-        // pages and record framing. COUNT's cardinality cannot overflow Int64 either.
-        long rows = owner.Database.Engine.StatementTempSpaceQuota;
+        // partition files coexist until input ends, and a record starts with its length: five bytes
+        // per row are a conservative upper bound on a spilled group's cardinality. The quota is
+        // physical, including CRC pages. COUNT's cardinality cannot overflow Int64 either.
+        long rows = owner.Database.Engine.StatementTempSpaceQuota / (sizeof(int) + 1);
         decimal maximum = decimal.MaxValue / Math.Max(1, rows);
         bool floating = false;
         foreach (var aggregate in plan.Aggregates)

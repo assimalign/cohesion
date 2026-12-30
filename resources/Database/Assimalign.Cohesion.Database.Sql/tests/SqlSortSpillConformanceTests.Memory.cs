@@ -152,18 +152,19 @@ public sealed partial class SqlSortSpillConformanceTests
         collector.Add(row, [value], owner);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Spill capacity: default quota accepts ten ASCII grants and pins both sides for three-byte text (#1789)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Spill capacity: files of four grants accept ten ASCII grants and pin both sides for three-byte text (#1789)")]
     [InlineData(20, false, 10, true)]
     [InlineData(50, false, 10, true)]
     [InlineData(20, true, 6, true)]
     [InlineData(20, true, 7, false)]
-    public async Task ExecuteAsync_TenGrantCapacity_ShouldHonorDefaultQuota(int characters, bool threeByte, int multiple, bool succeeds)
+    public async Task ExecuteAsync_TenGrantCapacity_ShouldHonorQuotaOfFourGrants(int characters, bool threeByte, int multiple, bool succeeds)
     {
         // Arrange
         const int grant = 262144;
         var builder = SqlDatabaseEngine.CreateBuilder("ten-grants");
         builder.Options.RootPath = System.IO.Path.Combine(_root, "ten");
         builder.Options.StatementMemoryBudget = grant;
+        builder.Options.StatementTempSpaceQuota = 4 * grant;
         await using var engine = await builder.BuildAsync();
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE ten(id INT,note TEXT COLLATE binary)");

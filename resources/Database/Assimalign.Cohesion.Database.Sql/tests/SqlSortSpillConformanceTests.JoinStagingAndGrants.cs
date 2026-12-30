@@ -574,13 +574,13 @@ public sealed partial class SqlSortSpillConformanceTests
         finally { SqlRowCollector.ObserveSpill = null; SqlPlanExecutor.ObserveHashSpill = null; }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Incompressible builds seal under the default four-grant quota (#1851)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Incompressible builds seal under a quota of four grants (#1851)")]
     [InlineData(400)]
     [InlineData(1200)] // Previously CK05002 during seal after all 1,200 inputs.
     public async Task ExecuteAsync_JoinFix2TempCapacity_ShouldLocateAndRelease(int count)
     {
         // Arrange
-        await using var engine = await CreateFix2("capacity", 262144);
+        await using var engine = await CreateFix2("capacity", 262144, quota: 1048576);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await SeedFix2(session, count, 512, randomPayload: true);
         await using var reference = await CreateFix2("capacity-reference", long.MaxValue);

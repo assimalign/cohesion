@@ -47,6 +47,39 @@ public sealed partial class SqlSortSpillConformanceTests
         finally { SqlPlanExecutor.HashSpillPartitionHash = partitionHash; }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - Exact sums move to files while no number of rows in the default quota can overflow them")]
+    [InlineData("BIGINT", true)]
+    [InlineData("DECIMAL(20,0)", true)]
+    [InlineData("DECIMAL(21,0)", false)]
+    public async Task ExecuteAsync_WideSumUnderDefaultQuota_ShouldSpillWhereItsTotalFits(string type, bool spills)
+    {
+        // Arrange: a quarter of 10 GiB holds at most 2^29 records of five bytes.
+        var builder = SqlDatabaseEngine.CreateBuilder("wide-sum");
+        builder.Options.StatementMemoryBudget = 262144;
+        builder.Options.TempDirectory = Path.Combine(_root, "wide-sum");
+        builder.Options.TempSpaceQuota = 10L * 1024 * 1024 * 1024;
+        await using var engine = await builder.BuildAsync();
+        await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        await Seed(session, 8000);
+        string sql = $"SELECT id,SUM(CAST(id AS {type})) FROM t GROUP BY id";
+
+        // Act
+        if (!spills)
+        {
+            var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql));
+            failure.Diagnostics[0].Code.ShouldBe("CS05067");
+            return;
+        }
+        RowValues[] rows;
+        await using (var result = (DatabaseResultSet)await session.ExecuteAsync(sql)) { rows = await Rows(result); }
+
+        // Assert
+        rows.Length.ShouldBe(8000);
+        for (int i = 0; i < rows.Length; i++) { Convert.ToInt64(rows[i].Cells[1], System.Globalization.CultureInfo.InvariantCulture).ShouldBe(i); }
+        SqlHashSpillMetrics.For(session.LastStatementMetrics!).ShouldNotBeNull().Runs.ShouldBeGreaterThan(0);
+        TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Hash cleanup: close failures preserve the initiating projection error and release the shared owner (#1789)")]
     [InlineData(false)]
     [InlineData(true)]

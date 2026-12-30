@@ -329,7 +329,8 @@ Deferral lasts while any spilled FULL still owes its unmatched grant. Buffer spi
 create that debt. Seal releases consumed pages as the packed index grows. For an index
 of P pages and C chunks, allow P + 48 + ceil(52 × C / 8,160) pages, plus any other live
 inputs of the statement. Prefix handoff, arena consolidation and FULL unmatched sorting
-can set the statement peak separately. The default statement quota remains four grants.
+can set the statement peak separately. The default statement quota is a quarter of the engine's
+quota and at least four grants.
 
 EXPLAIN ANALYZE reports spilled_bytes (largest physical snapshot), spill_peak_bytes (owner
 high-water mark), spill_runs (sorter runs written, including a consolidated prefix after the arena gives way), spill_merge_passes (sum of merge depths)
@@ -364,7 +365,7 @@ LIMIT/OFFSET also stops projection and sequences at the fitting boundary.
 | Row/state shape | Capacity |
 | --- | --- |
 | Scalar key + COUNT(*) | 352 B per live group; 8,000 groups exceed ten 262,144 B grants and complete with default quotas |
-| Native COUNT, floating SUM/AVG, exact SUM/AVG with a proved bound, fixed-width MIN/MAX (numeric, temporal, boolean, UUID), BOOL_AND/BOOL_OR/EVERY | Spillable; fixed state stays charged. Text/CHAR and binary MIN/MAX states and inputs retain CS05067; fitting states can spool their unordered output. COUNT(x) partitions nullness only. Exact SUM/AVG require argument magnitude times physical statement temp quota to fit Decimal. Floating SUM/AVG replay typed inputs in scan order and require a fixed input family and nonvolatile input, grouping keys, arguments and filters |
+| Native COUNT, floating SUM/AVG, exact SUM/AVG with a proved bound, fixed-width MIN/MAX (numeric, temporal, boolean, UUID), BOOL_AND/BOOL_OR/EVERY | Spillable; fixed state stays charged. Text/CHAR and binary MIN/MAX states and inputs retain CS05067; fitting states can spool their unordered output. COUNT(x) partitions nullness only. Exact SUM/AVG require argument magnitude times a fifth of the physical statement temp quota to fit Decimal. Floating SUM/AVG replay typed inputs in scan order and require a fixed input family and nonvolatile input, grouping keys, arguments and filters |
 | Stored integer columns, declared integer calls, sequences, stored bounded NUMERIC columns/casts, numeric constants | Can establish the exact SUM/AVG magnitude proof. Pseudo-type calls, derived/Null-typed columns, unbounded NUMERIC and unproven compound inputs retain CS05067 |
 | Encoded row | Logical records may span fragments. The partition reader and ordinal merge share the grant, including a page and the largest logical record per active read head. |
 | Input-order output spool | The projection, encoding and decoded overlap must fit the remaining grant. |
@@ -440,7 +441,8 @@ CS05067 names the encoded row size and budget when one row cannot fit.
 Once a chain is admitted, insufficient statement temp quota reports CK05002.
 The limit on durable rows still applies to a CREATE TABLE AS destination.
 
-The default physical statement quota remains four grants. Ten grants of 20- and
+The default physical statement quota is a quarter of the engine's quota and at least four
+grants. At a quota of four grants, ten grants of 20- and
 50-character ASCII rows complete; session and declared-script CTAS also complete ten grants
 of 20-character ASCII input. Twenty three-byte characters fit six grants but seven
 refuse CK05002 (6.66 grants of payload before rounding). Width, framing, run tails and

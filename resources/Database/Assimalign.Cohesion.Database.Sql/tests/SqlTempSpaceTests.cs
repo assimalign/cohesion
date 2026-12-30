@@ -38,12 +38,34 @@ public sealed class SqlTempSpaceTests : IDisposable
 
         // Assert
         disabled.TempSpace.ShouldBeNull();
-        enabled.StatementTempSpaceQuota.ShouldBe(4 * 123456);
+        enabled.StatementTempSpaceQuota.ShouldBe(Math.Max(4 * 123456, enabled.TempSpace.EngineQuota / 4));
         using var reader = run.OpenReader(8192);
         byte[] bytes = new byte[3]; reader.TryRead(bytes, out int length).ShouldBeTrue();
         length.ShouldBe(3); bytes.ShouldBe([1, 2, 3]);
         await enabled.DisposeAsync();
         Directory.GetFiles(_root).ShouldBeEmpty();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Temp space: a statement may use a quarter of the engine's quota, and at least four times its memory")]
+    [InlineData(10737418240L, 67108864L, 2684354560L)]
+    [InlineData(4194308L, 262144L, 1048577L)]
+    [InlineData(4194304L, 262144L, 1048576L)]
+    [InlineData(65536L, 262144L, 1048576L)]
+    [InlineData(0L, 262144L, 1048576L)]
+    [InlineData(4194308L, long.MaxValue, long.MaxValue)]
+    public async Task Create_NoStatementQuota_ShouldFollowTheEngineQuota(long engineQuota, long memory, long expected)
+    {
+        // Arrange
+        var options = new SqlDatabaseEngineOptions { TempDirectory = _root, TempSpaceQuota = engineQuota, StatementMemoryBudget = memory };
+
+        // Act
+        await using var engine = SqlDatabaseEngine.Create("files", options);
+        options.TempDirectory = null;
+        await using var memoryOnly = SqlDatabaseEngine.Create("memory", options);
+
+        // Assert
+        engine.StatementTempSpaceQuota.ShouldBe(expected);
+        memoryOnly.StatementTempSpaceQuota.ShouldBe(memory == long.MaxValue ? memory : 4 * memory);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Temp space: defaults, snapshots, directory restriction and startup sweep")]
