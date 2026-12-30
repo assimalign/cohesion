@@ -4,7 +4,8 @@
 		<!-- dotnet/runtime#134724: a background collection can leave the unused rest of a thread's
 		     allocation context in that thread's byte counter, up to one context of 8 KB for each
 		     collection. The tests of this area pin allocated bytes, so their hosts collect without
-		     a background thread. Each engine's tests verify the setting (AllocationCounterTests). -->
+		     a background thread. A process with a limited heap collects with one (HeapProcess). Each
+		     engine's tests verify both settings (AllocationCounterTests). -->
 		<ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
 	</PropertyGroup>
 </Project>
