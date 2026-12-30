@@ -9,9 +9,9 @@ internal sealed class OrmEntity : IOrmEntity
 {
     private const string suffix = "Entity";
 
-    private readonly IReadOnlyList<OrmEntityMember> _members;
+    private readonly IReadOnlyList<OrmMemberInfo> _members;
 
-    public OrmEntity(Type type, IReadOnlyList<OrmEntityMember> members, IReadOnlyList<string> navigationNames)
+    public OrmEntity(Type type, IReadOnlyList<OrmMemberInfo> members, IReadOnlyList<string> navigationNames)
     {
         _members = members;
         Type = type;

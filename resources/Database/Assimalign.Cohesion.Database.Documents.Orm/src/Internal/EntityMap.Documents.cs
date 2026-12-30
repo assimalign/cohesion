@@ -111,7 +111,7 @@ internal sealed partial class EntityMap
         List<EntitySlot> slots = [.. entity.Values.Select((value, i) =>
         {
             DocumentOrmField field = entity.Fields[i];
-            OrmEntityMember member = accessor.Values[i];
+            OrmMemberInfo member = accessor.Values[i];
             StoredType stored = (field.Navigation is null ? StoredType.Find(member.StoredType!)
                 : StoredType.FindReference(GetKey(field.Navigation.Target), member.StoredType)) ?? throw NotStored(entity, member);
             return CreateSlot(field, value.Name, ValueMapping.Create(member, stored), value.IsRequired);
@@ -148,11 +148,11 @@ internal sealed partial class EntityMap
                 return StoredType.FindReference(GetKey(reference.Target));
             }
 
-            OrmEntityMember member = accessors[owner.Type].Values[owner.Values.Index().First(value => value.Item == part).Index];
+            OrmMemberInfo member = accessors[owner.Type].Values[owner.Values.Index().First(value => value.Item == part).Index];
             return StoredType.Find(member.StoredType!) ?? throw NotStored(owner, member);
         })]);
     }
 
-    private static InvalidOperationException NotStored(IOrmEntity entity, OrmEntityMember member) => new(string.Format(CultureInfo.CurrentCulture,
+    private static InvalidOperationException NotStored(IOrmEntity entity, OrmMemberInfo member) => new(string.Format(CultureInfo.CurrentCulture,
         ErrorMessages.TypeNotStored, entity.Type.Name, member.Path, member.StoredType!.Name));
 }

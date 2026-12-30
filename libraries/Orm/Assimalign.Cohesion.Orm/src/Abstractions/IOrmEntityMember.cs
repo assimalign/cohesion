@@ -5,9 +5,6 @@ namespace Assimalign.Cohesion.Orm;
 /// <summary>
 /// Describes a member of an entity class: a stored value or a navigation.
 /// </summary>
-/// <remarks>
-/// <see cref="OrmEntityMember"/> is what the build writes about a value of the class. It does not implement this interface.
-/// </remarks>
 public interface IOrmEntityMember
 {
     /// <summary>

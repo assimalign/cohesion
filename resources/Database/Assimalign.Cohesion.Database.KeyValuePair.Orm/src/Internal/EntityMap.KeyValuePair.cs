@@ -163,7 +163,7 @@ internal sealed partial class EntityMap
         // The values of the class come first, in the order of its members.
         List<EntitySlot> slots = [.. entity.Entry.Properties.Select((property, i) =>
         {
-            OrmEntityMember member = accessor.Values[i];
+            OrmMemberInfo member = accessor.Values[i];
             StoredType stored = StoredType.Find(member.StoredType!) ?? throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.TypeNotStored, type.Name, member.Path, member.StoredType!.Name));
             return new EntitySlot(type, property.Member.Name, ValueMapping.Create(member, stored), property.Member.IsRequired)

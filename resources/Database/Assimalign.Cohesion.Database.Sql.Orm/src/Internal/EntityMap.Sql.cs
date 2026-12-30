@@ -97,7 +97,7 @@ internal sealed partial class EntityMap
 
     private static ValueMapping CreateMapping(SqlOrmEntity owner, IOrmEntityMember value, SqlOrmColumn column, IReadOnlyDictionary<Type, EntityAccessor> accessors)
     {
-        OrmEntityMember member = accessors[owner.Type].Values[owner.Values.Index().First(item => item.Item == value).Index];
+        OrmMemberInfo member = accessors[owner.Type].Values[owner.Values.Index().First(item => item.Item == value).Index];
         return ValueMapping.Create(member, StoredType.Find(member.StoredType!, column.Type)
             ?? throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.TypeNotStored,
                 owner.Type.Name, value.Name, member.StoredType!.Name)));

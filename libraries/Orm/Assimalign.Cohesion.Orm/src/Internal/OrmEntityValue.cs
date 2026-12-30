@@ -4,7 +4,7 @@ namespace Assimalign.Cohesion.Orm.Internal;
 
 internal sealed class OrmEntityValue : IOrmEntityMember
 {
-    public OrmEntityValue(OrmEntityMember member, bool isRequired)
+    public OrmEntityValue(OrmMemberInfo member, bool isRequired)
     {
         Name = member.Path;
         Type = member.Type;

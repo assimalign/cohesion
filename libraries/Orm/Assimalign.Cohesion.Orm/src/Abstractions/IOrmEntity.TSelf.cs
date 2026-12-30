@@ -18,7 +18,7 @@ public interface IOrmEntity<TSelf> where TSelf : class, IOrmEntity<TSelf>
     /// Gets the members in class order. A value object with several stored values is followed by its members,
     /// each path starting with the value object's path.
     /// </summary>
-    static abstract IReadOnlyList<OrmEntityMember> Members { get; }
+    static abstract IReadOnlyList<OrmMemberInfo> Members { get; }
 
     /// <summary>
     /// Gets the names of the properties that lead to other entities, in class order.

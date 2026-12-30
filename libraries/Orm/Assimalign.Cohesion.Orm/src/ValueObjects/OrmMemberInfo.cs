@@ -16,7 +16,7 @@ namespace Assimalign.Cohesion.Orm;
 /// Whether the member itself is required, independently of any containing value object.
 /// A single-value wrapper is required only when every step inside it is required.
 /// </param>
-public readonly record struct OrmEntityMember(string Path, Type Type, Type? StoredType, bool IsRequired)
+public readonly record struct OrmMemberInfo(string Path, Type Type, Type? StoredType, bool IsRequired)
 {
     /// <summary>
     /// Gets the path from a wrapper to the value it holds, such as <c>Value</c> for a <c>UserId</c> that wraps a

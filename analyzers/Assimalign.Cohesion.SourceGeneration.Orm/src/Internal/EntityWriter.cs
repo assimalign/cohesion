@@ -121,7 +121,7 @@ internal static class EntityWriter
         if (description is not null)
         {
             access!.WriteMark(Line);
-            WriteList($"{orm}.OrmEntityMember", "Members", access.GetRows());
+            WriteList($"{orm}.OrmMemberInfo", "Members", access.GetRows());
             Line("");
             WriteList("string", "Navigations", description.Navigations.Select(static property => SymbolDisplay.FormatLiteral(property.Name, quote: true)));
             access.Write(Line);

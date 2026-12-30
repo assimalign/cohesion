@@ -368,7 +368,7 @@ await db.SaveChangesAsync();
 | --- | --- |
 | `OrmEntityAttribute` | Marks a class that a database stores, or names the model it is written from |
 | `IOrmEntity<TSelf>` | What the build writes for every entity: its values and relationships, and how one is created, read and changed |
-| `OrmEntityMember` | One of these values: its path, its type, whether it is required, what it is stored as and the conversions |
+| `OrmMemberInfo` | One of these values: its path, its type, whether it is required, what it is stored as and the conversions |
 | `IOrmImplicitModelOperators<T, TEntity>` | The casts between a model and the entity that is written from it, for generic code |
 | `OrmModelBuilder` | The base of every database's builder: the shared checks, the neutral model and `Build` |
 | `OrmEntityBuilder<TEntity, TRelationship>` | What every database can declare about an entity: `HasKey`, `HasVersion`, `Member`, `HasOne`, `HasMany` |

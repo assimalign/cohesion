@@ -34,7 +34,7 @@ it writes `Shop.Data.UserEntity.g.cs`, shown here without its first lines and th
 ```csharp
 partial class UserEntity : IOrmEntity<UserEntity>
 {
-    static IReadOnlyList<OrmEntityMember> IOrmEntity<UserEntity>.Members =>
+    static IReadOnlyList<OrmMemberInfo> IOrmEntity<UserEntity>.Members =>
     [
         new("Id", typeof(UserId), typeof(Guid), true)
         {
