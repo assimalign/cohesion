@@ -35,20 +35,30 @@ internal sealed partial class SqlPlanExecutor
                 targets.AddWhole(row);
                 return;
             }
-            StartBatches(targets, statement, cancellationToken);
+            StartBatches(targets, plan, statement, cancellationToken);
             targets.Clear();
             targets.Capacity = 0;
         }
-        targets.Batches!.Places.Add(row.Row, cancellationToken);
+        AddPlace(targets.Batches!.Places, plan, row.Row, row.Values, cancellationToken);
     }
 
-    private void StartBatches(SqlDmlTargets targets, SqlStatementContext statement, CancellationToken cancellationToken)
+    private static SqlCatalogTable TargetTable(SqlPlan plan)
+        => plan is SqlUpdatePlan update ? update.Table : ((SqlDeletePlan)plan).Table;
+
+    private void AddPlace(SqlRowPlaces places, SqlPlan plan, SqlRowId row, object?[] values, CancellationToken token)
+    {
+        var table = TargetTable(plan);
+        places.Add(row, token, table.ClusteredIndex is null ? default : RowKey(table, values).Encoded.Span);
+    }
+
+    private void StartBatches(SqlDmlTargets targets, SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
     {
         var owner = statement.ExecutionSession;
-        targets.Batches = new SqlDmlBatches(statement.Metrics, _definitions.StatementMemoryBudget, owner?.Database.Engine.TempSpace is null ? null : owner);
-        foreach (var (rowId, _) in targets)
+        targets.Batches = new SqlDmlBatches(statement.Metrics, _definitions.StatementMemoryBudget, owner?.Database.Engine.TempSpace is null ? null : owner,
+            TargetTable(plan).ClusteredIndex is not null);
+        foreach (var (rowId, values) in targets)
         {
-            targets.Batches.Places.Add(rowId, cancellationToken);
+            AddPlace(targets.Batches.Places, plan, rowId, values, cancellationToken);
         }
     }
 
@@ -122,7 +132,7 @@ internal sealed partial class SqlPlanExecutor
 
             savepoint = await statement.Coordinator.CreateSavepointAsync(statement.Transaction, cancellationToken).ConfigureAwait(false);
             if (plan is SqlUpdatePlan update) { SelectLateIndexes(update, batches, statement); }
-            while (ReadBatch(table, targets, cancellationToken))
+            while (ReadBatch(table, targets, statement, cancellationToken))
             {
                 if (plan is SqlUpdatePlan setting) { await UpdateRowsAsync(setting, targets, evaluator, statement, cancellationToken).ConfigureAwait(false); }
                 else { await DeleteRowsAsync((SqlDeletePlan)plan, targets, evaluator, statement, cancellationToken).ConfigureAwait(false); }
@@ -132,7 +142,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 added.Complete(cancellationToken);
                 batches.ReadNewPlaces();
-                while (ReadBatch(table, targets, cancellationToken))
+                while (ReadBatch(table, targets, statement, cancellationToken))
                 {
                     await InsertLateEntriesAsync(table, targets, statement, cancellationToken).ConfigureAwait(false);
                     await CompleteBatchAsync().ConfigureAwait(false);
@@ -170,6 +180,11 @@ internal sealed partial class SqlPlanExecutor
         await AcquirePreparationLockAsync(statement, LockResource.Object(table.ObjectId), LockMode.IntentExclusive, cascade, cancellationToken).ConfigureAwait(false);
 
         int size = (int)Math.Clamp(_definitions.StatementMemoryBudget / 512, 1, maximumSortedPlaces);
+        if (table.ClusteredIndex is not null)
+        {
+            await AcquireClusteredPlacesAsync(table, places, statement, size, cascade, cancellationToken).ConfigureAwait(false);
+            return;
+        }
         var part = new List<SqlRowId>((int)Math.Min(places.Count, size));
         using var reader = places.Read();
         bool more = true;
@@ -190,8 +205,38 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
+    // Keep each part within the limit even if the next key is the maximum length.
+    private async ValueTask AcquireClusteredPlacesAsync(SqlCatalogTable table, SqlRowPlaces places, SqlStatementContext statement,
+        int size, bool cascade, CancellationToken token)
+    {
+        long limit = _definitions.StatementMemoryBudget / 8;
+        long bytes = 0;
+        var part = new List<(SqlRowId Row, byte[] Key)>();
+        using var reader = places.Read();
+        bool more;
+        do
+        {
+            more = reader.TryReadClustered(out var row, out var key, token);
+            if (more)
+            {
+                bytes += 64 + key.Length;
+                part.Add((row, key));
+                if (bytes + 64 + BTreeIndex.MaxKeyLength <= limit && part.Count < size) { continue; }
+            }
+            part.Sort(static (x, y) => x.Row.CompareTo(y.Row));
+            foreach (var place in part)
+            {
+                await AcquirePreparationLockAsync(statement, SqlRowVersions.Lock(table, place.Row),
+                    LockMode.Exclusive, cascade, token).ConfigureAwait(false);
+                CheckSnapshotVersion(table, place.Row, place.Key, statement);
+            }
+            part.Clear();
+            bytes = 0;
+        } while (more);
+    }
+
     // Reads the rows of the next batch by their places. A locked row stays as the search met it.
-    private bool ReadBatch(SqlCatalogTable table, SqlDmlTargets targets, CancellationToken cancellationToken)
+    private bool ReadBatch(SqlCatalogTable table, SqlDmlTargets targets, SqlStatementContext statement, CancellationToken cancellationToken)
     {
         // Large new values can end a batch before its last row.
         if (targets.Count != 0) { return true; }
@@ -206,10 +251,27 @@ internal sealed partial class SqlPlanExecutor
             targets.TryAdd(pending, budget);
             batches.Pending = null;
         }
-        while (batches.Reader.TryRead(out SqlRowId place, cancellationToken))
+        byte[] key = [];
+        var main = table.ClusteredIndex;
+        while (main is null
+            ? batches.Reader.TryRead(out var place, cancellationToken)
+            : batches.Reader.TryReadClustered(out place, out key, cancellationToken))
         {
-            var record = SqlRowVersions.Read(_storage, table, place);
-            var row = (place, DecodeRow(record, place, table, defaults, out _, out _));
+            object?[] values;
+            if (main is not null)
+            {
+                if (!MainTree(table, main).TryReadLive(key, place.Number, out var live))
+                { throw SqlRowVersions.MissingLiveRow(table, place); }
+                KeepChecked(statement, table, place, live);
+                values = DecodeClustered(table, _definitions.Get(table).GetIndex(main), place, key, live.Payload.Span,
+                    null, cancellationToken);
+            }
+            else
+            {
+                var record = SqlRowVersions.Read(_storage, table, place);
+                values = DecodeRow(record, place, table, defaults, out _, out _);
+            }
+            var row = (place, values);
             if (!targets.TryAdd(row, budget))
             {
                 batches.Pending = row;
@@ -226,13 +288,19 @@ internal sealed partial class SqlPlanExecutor
     {
         foreach (var index in GetLiveIndexes(plan.Table, statement))
         {
-            if (index.Metadata.IsUnique && (index.Metadata.Predicate is not null || MovesKey(plan, index.KeyOrdinals))) { (batches.LateIndexes ??= []).Add(index); }
-            else { (batches.Indexes ??= []).Add(index); }
+            if (index.Metadata.IsUnique && (index.Metadata.Predicate is not null || MovesKey(plan, index.KeyOrdinals)))
+            {
+                (batches.LateIndexes ??= []).Add(index);
+                if (!index.Metadata.IsClustered) { continue; }
+            }
+            (batches.Indexes ??= []).Add(index);
         }
         if (batches.LateIndexes is not null)
         {
             batches.Indexes ??= [];
-            batches.NewPlaces = new SqlRowPlaces(statement.Metrics, _definitions.StatementMemoryBudget, batches.Owner);
+            bool clustered = plan.Table.ClusteredIndex is not null;
+            batches.NewPlaces = new SqlRowPlaces(statement.Metrics, _definitions.StatementMemoryBudget, batches.Owner, clustered);
+            if (clustered) { statement.References.CheckedRows.Late = batches.LateIndexes; }
         }
     }
 
@@ -262,7 +330,13 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var (rowId, values) in targets)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    await InsertEntriesAsync(statement, bracket, indexes, table, values, rowId, cancellationToken).ConfigureAwait(false);
+                    if (table.ClusteredIndex is null)
+                    { await InsertEntriesAsync(statement, bracket, indexes, table, values, rowId, cancellationToken).ConfigureAwait(false); }
+                    else
+                    {
+                        await AddClusteredAsync(statement, bracket, indexes, table, values, rowId, cancellationToken,
+                            null, default, null).ConfigureAwait(false);
+                    }
                 }
                 return true;
             }, durable: false, cancellationToken).ConfigureAwait(false);

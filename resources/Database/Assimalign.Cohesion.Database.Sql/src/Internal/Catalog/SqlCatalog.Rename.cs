@@ -86,7 +86,7 @@ internal sealed partial class SqlCatalog
                 var columns = own ? rewrittenColumns : table.Columns;
                 var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, own && columnName is null ? newName : table.Name,
                     columns, own ? table.PrimaryKeyColumns.Select(RenameColumn).ToArray() : table.PrimaryKeyColumns,
-                    table.Owner, table.OwningSchema, constraints, table.DroppedColumnOrdinals);
+                    table.Owner, table.OwningSchema, constraints, table.DroppedColumnOrdinals) { ClusteredIndex = table.ClusteredIndex };
                 ValidateColumns(replacement.Schema, replacement.Name, replacement.Columns, replacement.PrimaryKeyColumns);
                 ValidateConstraints(replacement);
                 tables.Add((slot, replacement, EncodeTable(replacement)));
@@ -101,9 +101,12 @@ internal sealed partial class SqlCatalog
                         index.IsUnique, index.Owner, index.OwningSchema, index.IsPrimaryKey,
                         index.Predicate is null ? null : checkExpressions[index.Name], index.PredicateColumns.Select(RenameColumn).ToArray(), index.PredicateFunctionCalls, index.KeyOrders)
                     {
+                        IsClustered = index.IsClustered,
                         Posting = index.Posting,
                         IncludedColumns = index.IncludedColumns.Count == 0 ? [] : index.IncludedColumns.Select(RenameColumn).ToArray()
                     };
+                    if (replacement.IsClustered)
+                    { tables.Single(item => item.Table.ObjectId == index.TableObjectId).Table.ClusteredIndex = replacement; }
                     indexes.Add((slot, replacement, EncodeIndex(replacement)));
                 }
             }

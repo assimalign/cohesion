@@ -36,6 +36,7 @@ internal sealed partial class SqlPlanExecutor
                 direct.Add(row);
             }
             var pending = await CollectReferentialUpdatesAsync([], [], statement, cancellationToken, rows, validateUpdates: true).ConfigureAwait(false);
+            ReservePlanned(table, insertion, cancellationToken, rows);
             var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
             var returned = returning is null ? null : new List<object?[]>(direct.Count);
             if (returned is not null)

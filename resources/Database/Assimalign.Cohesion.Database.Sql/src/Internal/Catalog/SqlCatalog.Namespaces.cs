@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
 
@@ -36,10 +37,12 @@ internal sealed partial class SqlCatalog
         => _tables.Values.Where(slot => slot.Table.Schema.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
 
     internal ValueTask DropSchemaAsync(string name, bool cascade = false,
-        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null)
-        => WriteAsync(() => DropSchemaAttempt(name, cascade, publication, cancellationToken), cancellationToken);
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null,
+        IReadOnlyDictionary<ulong, BTreeIndex>? mainTrees = null)
+        => WriteAsync(() => DropSchemaAttempt(name, cascade, publication, mainTrees, cancellationToken), cancellationToken);
 
-    private void DropSchemaAttempt(string name, bool cascade, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+    private void DropSchemaAttempt(string name, bool cascade, SqlCatalogScriptPublication? publication,
+        IReadOnlyDictionary<ulong, BTreeIndex>? mainTrees, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         cancellationToken.ThrowIfCancellationRequested();
@@ -80,14 +83,15 @@ internal sealed partial class SqlCatalog
             {
                 var table = slot.Table;
                 var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, table.Columns, table.PrimaryKeyColumns,
-                    table.Owner, table.OwningSchema, table.Constraints.Where(constraint => !ReferencesDropped(constraint)).ToArray(), table.DroppedColumnOrdinals);
+                    table.Owner, table.OwningSchema, table.Constraints.Where(constraint => !ReferencesDropped(constraint)).ToArray(), table.DroppedColumnOrdinals) { ClusteredIndex = table.ClusteredIndex };
                 replacements.Add((slot, replacement, EncodeTable(replacement)));
             }
             var indexes = identities.SelectMany(IndexSlots).ToArray();
             Write(0, cancellationToken, transaction =>
             {
                 var pending = new Dictionary<ulong, (PageId PageId, int SlotIndex)>();
-                var publishRegistrations = StageRegistrations(transaction, indexes, [], objects.Length);
+                var publishRegistrations = StageRegistrations(transaction, indexes, [], additionalOwners: objects.Length);
+                var publishMainTrees = StageRetiredMainTrees(mainTrees);
                 foreach (var slot in objects)
                 {
                     var table = slot.Table;
@@ -113,6 +117,7 @@ internal sealed partial class SqlCatalog
                     }
                     _namespaces.Remove(name);
                     _namespaceCapture = null;
+                    publishMainTrees();
                     foreach (var slot in objects)
                     {
                         _tables.Remove((slot.Table.Schema, slot.Table.Name));

@@ -506,11 +506,13 @@ internal sealed partial class SqlPlanner
         void Index(string name, int parent, SqlRelationSource source, SqlCatalogIndex? index,
             string detail, long? estimated = null, long? actual = null, SqlCoveredIndexPath? leaf = null)
         {
+            bool bounded = leaf is null ? index is not null : !leaf.Seek.Keys.IsAll;
             leaf ??= executor?.FindCoveredAccess(source, index is null ? null : new SqlIndexSeekPath(index, SqlKeySet.All), default);
             if (leaf is not null)
             {
                 var work = metrics?.Analysis(source.Reads!);
-                name = leaf.FetchHeap || work?.BaseRowsFetched > 0 ? "IndexScanWithHeapFetch" : "IndexOnlyScan";
+                name = leaf.Seek.Index.IsClustered ? bounded ? "ClusteredIndexSeek" : "ClusteredIndexScan"
+                    : leaf.FetchHeap || work?.BaseRowsFetched > 0 ? "IndexScanWithHeapFetch" : "IndexOnlyScan";
                 if (metrics is not null)
                 { detail += $"; index_entries_read={work?.IndexEntriesRead ?? 0}; base_rows_fetched={work?.BaseRowsFetched ?? 0}"; }
                 index = leaf.Seek.Index;

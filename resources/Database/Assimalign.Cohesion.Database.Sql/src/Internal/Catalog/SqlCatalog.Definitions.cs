@@ -137,7 +137,7 @@ internal sealed partial class SqlCatalog
                     var columns = table.Columns.Select(column => column.Enum == previous.Enum
                         ? column.WithEnum(replacement.Enum!) : column).ToArray();
                     var updated = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, columns, table.PrimaryKeyColumns,
-                        table.Owner, table.OwningSchema, table.Constraints, table.DroppedColumnOrdinals);
+                        table.Owner, table.OwningSchema, table.Constraints, table.DroppedColumnOrdinals) { ClusteredIndex = table.ClusteredIndex };
                     tables.Add(entry with { Table = updated });
                 }
             }

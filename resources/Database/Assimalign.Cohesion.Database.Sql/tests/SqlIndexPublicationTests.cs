@@ -357,6 +357,7 @@ public sealed class SqlIndexPublicationTests
             _ = reader.ReadString(out _);
             _ = reader.ReadInt8();
             _ = reader.ReadBoolean();
+            _ = reader.ReadBoolean();
             records.Add(reader.ReadInt64(), (unit.PageId, unit.SlotIndex));
         }
         return records;

@@ -17,14 +17,17 @@ public static partial class SqlExpressionRenderer
         return RenderConstraint(constraint, inline: false);
     }
 
+    private static string Clustering(bool? clustered)
+        => clustered switch { true => " CLUSTERED", false => " NONCLUSTERED", null => "" };
+
     private static string RenderConstraint(SqlConstraintDefinition constraint, bool inline)
     {
         string prefix = constraint.Name is { } name ? "CONSTRAINT " + Identifier(name) + " " : "";
         string columns = inline ? "" : " (" + string.Join(", ", constraint.Columns.Select(Identifier)) + ")";
         return prefix + (constraint.Kind switch
         {
-            SqlConstraintKind.PrimaryKey => "PRIMARY KEY" + columns,
-            SqlConstraintKind.Unique => "UNIQUE" + columns,
+            SqlConstraintKind.PrimaryKey => "PRIMARY KEY" + Clustering(constraint.IsClustered) + columns,
+            SqlConstraintKind.Unique => "UNIQUE" + Clustering(constraint.IsClustered) + columns,
             SqlConstraintKind.Check => "CHECK (" + Render(constraint.CheckExpression!) + ")",
             SqlConstraintKind.ForeignKey => (inline ? "REFERENCES " : "FOREIGN KEY" + columns + " REFERENCES ") +
                 SequenceName(constraint.ReferencedTable!) + " (" + string.Join(", ", constraint.ReferencedColumns.Select(Identifier)) +

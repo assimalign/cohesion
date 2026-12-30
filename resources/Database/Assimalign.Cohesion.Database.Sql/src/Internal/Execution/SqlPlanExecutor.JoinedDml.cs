@@ -66,7 +66,7 @@ internal sealed partial class SqlPlanExecutor
             var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
             memory.Retain(updated);
             memory.Reserve(384L + 32L * plan.Assignments.Count); // replacements and final-state constraint maps
-            var version = SqlRowCodec.Encode(plan.Table, updated, statement.Transaction.Sequence);
+            var version = EncodeVersion(plan.Table, updated, statement);
             memory.Retain(version);
             replacements.Add((rowId, values, updated, version));
         }

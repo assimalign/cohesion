@@ -282,6 +282,8 @@ internal sealed partial class SqlPlanExecutor
         }
         finally
         {
+            if (statementRoot && _isDml && statement.Metrics.References is { } references)
+            { references.ForgetCheckedRows(); }
             if (statementRoot && _materializedRelations is { } relations) { ReleaseRelations(relations); }
             if (statementRoot && _subqueryValues is null) { statement.Metrics.Spill?.Kept?.Dispose(); }
         }
@@ -1010,7 +1012,7 @@ internal sealed partial class SqlPlanExecutor
             ?? new List<(SqlRowId Row, object?[] OldValues, object?[] NewValues, byte[] NewVersion)>(targets.Count);
         var bound = _definitions.Get(plan.Table, cancellationToken);
         long largeBytes = 0;
-        foreach (var replacement in replacements) { largeBytes += LargeImageBytes(replacement.NewVersion); }
+        foreach (var replacement in replacements) { largeBytes += LargeImageBytes(plan.Table, replacement.NewVersion); }
         // A new row that moves large values is charged three times its size.
         long largeLimit = batches is null ? _definitions.StatementMemoryBudget / 12 : LargeBatchBytes;
 
@@ -1026,7 +1028,7 @@ internal sealed partial class SqlPlanExecutor
                 else
                 {
                     // Few rows grew too large for one bracket. Those computed so far are the first batch.
-                    StartBatches(targets, statement, cancellationToken);
+                    StartBatches(targets, plan, statement, cancellationToken);
                     targets.Batches!.Computed = replacements;
                     targets.Batches.HasReadRows = true;
                     return await WriteBatchesAsync(plan, plan.Table, targets, evaluator, statement, cancellationToken).ConfigureAwait(false);
@@ -1059,8 +1061,8 @@ internal sealed partial class SqlPlanExecutor
                 CheckDomains(bound, updated, evaluator, assigned);
             }
 
-            byte[] image = ReserveStagedRow(statement, SqlRowCodec.Encode(plan.Table, updated, statement.Transaction.Sequence));
-            largeBytes += LargeImageBytes(image);
+            byte[] image = ReserveVersion(plan.Table, updated, statement);
+            largeBytes += LargeImageBytes(plan.Table, image);
             replacements.Add((rowId, values, updated, image));
         }
 
@@ -1128,7 +1130,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     var place = await AddVersionAsync(statement, bracket, plan.Table, newVersion, newValues, cancellationToken,
                         (rowId, oldValues), batches?.Indexes ?? indexes, checkCancellation: (applied++ & 63) == 0).ConfigureAwait(false);
-                    batches?.NewPlaces?.Add(place, cancellationToken);
+                    batches?.NewPlaces?.AddPrepared(plan.Table, place, newVersion, cancellationToken);
                     if (returned is not null && !HasSequenceProjection(plan.Returning)) { returned.Add(ProjectReturning(newValues, plan.Returning!, evaluator, cancellationToken)); }
                 }
 
@@ -1139,7 +1141,7 @@ internal sealed partial class SqlPlanExecutor
             if (batches is not null)
             {
                 batches.Written += replacements.Count;
-                if (largeBytes != 0) { foreach (var replacement in replacements) { ReleaseStagedRow(statement, replacement.NewVersion); } }
+                if (largeBytes != 0) { foreach (var replacement in replacements) { ReleaseStagedRow(statement, plan.Table, replacement.NewVersion); } }
                 targets.Complete(replacements.Count);
             }
             return result;
@@ -1160,7 +1162,7 @@ internal sealed partial class SqlPlanExecutor
         foreach (var (row, oldValues, newValues, newVersion) in replacements)
         {
             if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
-            EnsureLatestVersion(table, row, statement.Transaction.Sequence);
+            EnsureWriteVersion(table, row, oldValues, statement);
             await RemoveVersionAsync(statement, bracket, table, row, oldValues, cancellationToken,
                 (newVersion, newValues), indexes).ConfigureAwait(false);
         }
@@ -1266,13 +1268,13 @@ internal sealed partial class SqlPlanExecutor
                         foreach (var update in updates.Values)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            EnsureLatestVersion(update.Table, update.Row, statement.Transaction.Sequence);
+                            EnsureWriteVersion(update.Table, update.Row, update.OldValues, statement);
                         }
                         int applied = 0;
                         foreach (var deletion in deletions.Values)
                         {
                             if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
-                            EnsureLatestVersion(deletion.Table, deletion.Row, statement.Transaction.Sequence);
+                            EnsureWriteVersion(deletion.Table, deletion.Row, deletion.Values, statement);
                             await RemoveVersionAsync(statement, bracket, deletion.Table, deletion.Row, deletion.Values,
                                 cancellationToken).ConfigureAwait(false);
                             if (returned is not null && !HasSequenceProjection(plan.Returning) && deletion.Table.ObjectId == plan.Table.ObjectId &&
@@ -1364,7 +1366,7 @@ internal sealed partial class SqlPlanExecutor
             foreach (var (rowId, values) in targets)
             {
                 if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
-                EnsureLatestVersion(table, rowId, statement.Transaction.Sequence);
+                EnsureWriteVersion(table, rowId, values, statement);
                 await RemoveVersionAsync(statement, bracket, table, rowId, values, cancellationToken, indexes: indexes).ConfigureAwait(false);
                 if (returned is not null && !HasSequenceProjection(plan.Returning)) { returned.Add(ProjectReturning(values, plan.Returning!, evaluator, cancellationToken)); }
             }
@@ -1396,7 +1398,7 @@ internal sealed partial class SqlPlanExecutor
                     IncomingSnapshot(incoming[i], statement), HeldSnapshot(incoming[i], statement))))
                 {
                     // The children of a row that another transaction replaced can belong to the new version.
-                    EnsureLatestVersion(table, rowId, statement.Transaction.Sequence);
+                    EnsureWriteVersion(table, rowId, values, statement);
                     throw Violation(child, constraint, keys);
                 }
             }
@@ -1496,6 +1498,7 @@ internal sealed partial class SqlPlanExecutor
         var cached = statement.References.LiveIndexes;
         if (cached.TryGetValue(table, out var found)) { return found; }
         statement.Metrics.LiveIndexBuilds++;
+        if (table.ClusteredIndex is { } main) { _ = MainTree(table, main); }
         var metadataList = _catalog.GetIndexes(table.ObjectId);
 
         var result = new List<SqlLiveIndex>(metadataList.Count);
@@ -1518,7 +1521,8 @@ internal sealed partial class SqlPlanExecutor
 
             if (metadata.Predicate is not null && _definitions.GetIndexPredicate(table, metadata) is SqlBoundFailure unresolved)
             { unresolved.Raise(); }
-            result.Add(new SqlLiveIndex(metadata, index, ordinals));
+            result.Add(new SqlLiveIndex(metadata, index, ordinals, table.ClusteredIndex is null
+                ? BTreeRecordVersionIndex.Create(index) : BTreeEntryUndo.Create(index)));
         }
 
         cached.Add(table, result);
@@ -1590,10 +1594,40 @@ internal sealed partial class SqlPlanExecutor
         return key;
     }
 
+    private IndexKey ClusteringKey(SqlCatalogTable table, SqlIndexColumns layout, object?[] values)
+        => BuildIndexKey(table, layout.Keys, values, layout.Index.KeyOrders);
+
+    private byte[] EncodeVersion(SqlCatalogTable table, object?[] values, SqlStatementContext statement)
+    {
+        if (table.ClusteredIndex is not { } main) { return SqlRowCodec.Encode(table, values, statement.Transaction.Sequence); }
+        var layout = _definitions.Get(table).GetIndex(main);
+        return SqlRowCodec.Encode(table, values, statement.Transaction.Sequence, layout, ClusteringKey(table, layout, values));
+    }
+
+    private byte[] PrepareInsert(SqlCatalogTable table, SqlBoundTable bound, object?[] values,
+        SqlStatementContext statement, SqlInsertBatch? batch)
+    {
+        if (table.ClusteredIndex is not { } main)
+        { return ReserveStagedRow(statement, SqlRowCodec.Encode(table, values, statement.Transaction.Sequence), batch); }
+        var layout = bound.GetIndex(main);
+        var image = SqlRowCodec.Encode(table, values, statement.Transaction.Sequence, layout, ClusteringKey(table, layout, values));
+        return ReserveStagedRow(statement, image, batch, staged: SqlRowVersions.IsStaged(image));
+    }
+
+    private ReadOnlyMemory<byte> EntryPayload(SqlCatalogTable table, SqlCatalogIndex? index, object?[] values,
+        int keyBytes, byte[]? prepared = null)
+    {
+        if (table.ClusteredIndex is not { } main) { return BuildIndexPayload(table, index, values, keyBytes); }
+        var key = prepared is null ? ClusteringKey(table, _definitions.Get(table).GetIndex(main), values)
+            : SqlRowVersions.ClusteringKey(prepared);
+        return SqlRowVersions.SecondaryPayload(table, keyBytes, key,
+            BuildIndexPayload(table, index, values, keyBytes, sizeof(ushort) + key.Length));
+    }
+
     // The ordered column vector and its types live in the SQL catalog. Each component
     // uses the row representation, including original CHAR padding, collation-sensitive
     // spelling and temporal offset. MVCC stamps and row reference live in the leaf.
-    private ReadOnlyMemory<byte> BuildIndexPayload(SqlCatalogTable table, SqlCatalogIndex? index, object?[] values, int keyBytes)
+    private ReadOnlyMemory<byte> BuildIndexPayload(SqlCatalogTable table, SqlCatalogIndex? index, object?[] values, int keyBytes, int prefix = 0)
     {
         if (index is null || index.IncludedColumns.Count == 0) { return ReadOnlyMemory<byte>.Empty; }
         var writer = new DatabaseKeyWriter();
@@ -1615,7 +1649,7 @@ internal sealed partial class SqlPlanExecutor
         foreach (int ordinal in layout.Originals)
         {
             SqlRowCodec.AppendValue(writer, table.Columns[ordinal].Type.Type, values[ordinal]);
-            if (writer.Length > BTreeIndex.MaxPayloadLength(keyBytes))
+            if (writer.Length + prefix > BTreeIndex.MaxPayloadLength(keyBytes))
             {
                 var result = new byte[namedBytes + 1];
                 writer.WrittenSpan[..namedBytes].CopyTo(result);
@@ -1694,6 +1728,12 @@ internal sealed partial class SqlPlanExecutor
         (byte[] Record, object?[] Values)? replacement = null, List<SqlLiveIndex>? indexes = null)
     {
         statement.Metrics.RecordRowRead();
+        if (table.ClusteredIndex is not null)
+        {
+            statement.Metrics.Spill?.Kept?.Forget();
+            return RemoveClusteredAsync(statement, bracket, table, row, values, indexes ?? GetLiveIndexes(table, statement),
+                replacement, cancellationToken);
+        }
         SqlRowVersions.End(_storage, table, row, bracket, statement.Transaction.Sequence,
             statement.Coordinator.VersionStore, replacement?.Record);
         statement.Metrics.Spill?.Kept?.Forget();
@@ -1710,14 +1750,19 @@ internal sealed partial class SqlPlanExecutor
     {
         statement.Metrics.Spill?.Kept?.Forget();
         if (checkCancellation) { cancellationToken.ThrowIfCancellationRequested(); }
-        var row = SqlRowVersions.Insert(_storage, table, bracket, record, statement.Coordinator.VersionStore, previous?.Row);
-        writtenRows?.AddWrittenRow(row);
+        ReadOnlyMemory<byte> payload = default;
+        var row = table.ClusteredIndex is null
+            ? SqlRowVersions.Insert(_storage, table, bracket, record, statement.Coordinator.VersionStore, previous?.Row)
+            : SqlRowVersions.PrepareClustered(_storage, table, bracket, record, statement, out payload);
+        writtenRows?.AddWrittenRow(row, table.ClusteredIndex is not null);
         indexes ??= GetLiveIndexes(table, statement);
         if (table.HasDeferrableForeignKeys)
         {
             RecordDeferredReferences(statement, table, values, row, cancellationToken);
         }
-        return InsertEntriesAsync(statement, bracket, indexes, table, values, row, cancellationToken);
+        return table.ClusteredIndex is null
+            ? InsertEntriesAsync(statement, bracket, indexes, table, values, row, cancellationToken)
+            : AddClusteredAsync(statement, bracket, indexes, table, values, row, cancellationToken, record, payload, previous?.Values);
     }
 
     private async ValueTask<SqlRowId> InsertEntriesAsync(
@@ -1738,6 +1783,7 @@ internal sealed partial class SqlPlanExecutor
             }
             if (!MatchesIndex(table, liveIndex.Metadata, values, prepared: true)) { continue; }
             var key = BuildIndexKey(table, liveIndex.KeyOrdinals, values, liveIndex.Metadata.KeyOrders);
+            var payload = BuildIndexPayload(table, liveIndex.Metadata, values, key.Length);
             try
             {
                 // SQL NULL keys are distinct within a partial unique index. The
@@ -1746,12 +1792,12 @@ internal sealed partial class SqlPlanExecutor
                 if (PartialNullKey(liveIndex.Metadata, liveIndex.KeyOrdinals, values))
                 {
                     await liveIndex.Index.InsertVersionAsync(bracket, key, row.Number, statement.Transaction.Sequence,
-                        TransactionSequence.None, BuildIndexPayload(table, liveIndex.Metadata, values, key.Length), cancellationToken).ConfigureAwait(false);
+                        TransactionSequence.None, payload, cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
                     await liveIndex.Index.InsertAsync(statement.Transaction, key, row.Number,
-                        BuildIndexPayload(table, liveIndex.Metadata, values, key.Length), statement.HeldSnapshot, cancellationToken).ConfigureAwait(false);
+                        payload, statement.HeldSnapshot, cancellationToken).ConfigureAwait(false);
                 }
             }
             // The key is free, but the transaction still reads the row that held it: first-updater-wins, as for an
@@ -1861,10 +1907,7 @@ internal sealed partial class SqlPlanExecutor
 
         if (deleter != TransactionSequence.None && deleter != self)
         {
-            var conflict = new SqlWriteConflictException(
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorExecutorEnsureLatestVersionFailure, table.Schema, table.Name, deleter),
-                (table, rowId), mode);
-            throw codeSerialization ? SqlExecutionException.SerializationFailure(conflict) : conflict;
+            throw VersionConflict(table, rowId, deleter, codeSerialization, mode);
         }
     }
 
@@ -2071,7 +2114,8 @@ internal sealed partial class SqlPlanExecutor
         // second, all under the exclusive lock so no writer maintains a ghost.
         var droppedIndexes = _catalog.GetIndexes(table.ObjectId);
 
-        await SelfCommitAsync(statement, _catalog.DropTableAsync(plan.Schema, plan.Name, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
+        await SelfCommitAsync(statement, _catalog.DropTableAsync(plan.Schema, plan.Name, cancellationToken,
+            statement.ScriptReceipt, FindMainTrees([table]))).ConfigureAwait(false);
 
         await RemoveDroppedIndexesAsync(statement, droppedIndexes, cancellationToken: CancellationToken.None).ConfigureAwait(false);
 
@@ -2175,6 +2219,7 @@ internal sealed partial class SqlPlanExecutor
             statement.ProvisioningSchema, predicate: plan.PartialIndex?.Predicate,
             predicateColumns: plan.PartialIndex?.PredicateColumns, predicateFunctionCalls: plan.PartialIndex?.PredicateFunctionCalls, keyOrders: plan.KeyOrders)
         {
+            IsClustered = plan.IsClustered,
             Posting = plan.Posting,
             IncludedColumns = plan.IncludedColumns,
         };
@@ -2202,6 +2247,14 @@ internal sealed partial class SqlPlanExecutor
             SqlCatalog.CheckScriptReceipt(receipt, SqlObjectIdentity.Index(table.Schema, table.Name, metadata.Name),
                 generationAdvance: 1, createsObject: true);
         }
+        if (metadata.IsClustered)
+        {
+            await ChangeClusteringAsync(table, table, [metadata], null, "CREATE CLUSTERED INDEX",
+                statement, cancellationToken, createIndex: true).ConfigureAwait(false);
+            return new SqlQueryResult(DatabaseResultStatus.Success, 0);
+        }
+        if (metadata.Posting is not null && table.ClusteredIndex is not null)
+        { throw StorageChange(table, metadata.Spatial is null ? "CREATE INDEX USING FULLTEXT" : "CREATE INDEX USING SPATIAL", false); }
         var definition = new IndexDefinition(plan.IndexName, metadata.Kind, plan.IsUnique);
         bool registered = false;
         int commitsBeforePublication = statement.Metrics.SelfCommits;
@@ -2243,7 +2296,8 @@ internal sealed partial class SqlPlanExecutor
     /// directory. The reclamation worker frees its pages. The pruning queue
     /// skips a retiring owner even before the live directory detaches it.
     /// </summary>
-    private async Task<DatabaseResult> ExecuteDropIndexAsync(SqlDropIndexPlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
+    private async Task<DatabaseResult> ExecuteDropIndexAsync(SqlDropIndexPlan plan, SqlStatementContext statement, CancellationToken cancellationToken,
+        string operation = "DROP INDEX")
     {
         if (!_catalog.TryGetIndex(plan.Table.ObjectId, plan.IndexName, out var metadata))
         {
@@ -2283,6 +2337,13 @@ internal sealed partial class SqlPlanExecutor
         EnsureCanChange(metadata.Owner, metadata.Name, metadata.OwningSchema, "DROP INDEX", statement);
         EnsureCanDropIndex(currentTable, metadata);
         EnsureSameIdentity(plan.Table, currentTable);
+
+        if (metadata.IsClustered)
+        {
+            await ChangeClusteringAsync(currentTable, currentTable, null, metadata, operation,
+                statement, cancellationToken).ConfigureAwait(false);
+            return new SqlQueryResult(DatabaseResultStatus.Success, 0);
+        }
 
         // DROP uses the current catalog slot under _writer.
         await SelfCommitAsync(statement, _catalog.DropIndexAsync(plan.Table.ObjectId, metadata.Name, [],
@@ -2444,7 +2505,7 @@ internal sealed partial class SqlPlanExecutor
         {
             cancellationToken.ThrowIfCancellationRequested();
             int position = seek is SqlOrderedIndexPath { Reverse: true } ? seek.Keys.Count - 1 - i : i;
-            if (seek.Keys.UniquePoint(seek.Index, position))
+            if (table.ClusteredIndex is null && seek.Keys.UniquePoint(seek.Index, position))
             {
                 var key = seek.Keys.Ranges is { } points ? points[position].Start.Bytes! : EncodeUniqueKey(table, seek, indexOrdinals);
                 if (!index.TryFindVisible(snapshotOverride, key, out ulong entry, out bool hasOthers)) { continue; }
@@ -2458,12 +2519,29 @@ internal sealed partial class SqlPlanExecutor
             }
             var range = BuildSeekRange(table, seek, indexOrdinals, position);
             var cursor = index.OpenCursor(snapshotOverride, range, seek is SqlOrderedIndexPath { Reverse: true },
+                versions: typeof(TShape) == typeof(TargetRow) && seek.Index.IsClustered,
                 cancellationToken: cancellationToken);
             try
             {
                 // No tree latch spans residual evaluation or a row lock wait.
                 while (cursor.MoveNextAsync(cancellationToken).GetAwaiter().GetResult())
                 {
+                    if (table.ClusteredIndex is { } main)
+                    {
+                        var id = new SqlRowId(cursor.CurrentEntryReference);
+                        if (seek.Index.IsClustered)
+                        {
+                            statement.Metrics.RecordsExamined++;
+                            yield return (id, DecodeClustered(table, _definitions.Get(table, cancellationToken).GetIndex(main),
+                                id, cursor.CurrentKey.Encoded.Span, cursor.CurrentPayload.Span, source.Reads, cancellationToken,
+                                typeof(TShape) == typeof(TargetRow) ? cursor.CurrentVersion.Writer : null));
+                        }
+                        else if (FetchClustered(table, source.Reads, id, SqlRowVersions.ReadClusteringKey(cursor.CurrentPayload.Span),
+                            snapshotOverride, statement, ReferenceEquals(snapshotOverride, statement.Snapshot), cancellationToken,
+                            typeof(TShape) == typeof(TargetRow)) is { } fetched)
+                        { yield return fetched; }
+                        continue;
+                    }
                     if (TryReadSeekRow(table, source.Reads, new SqlRowId(cursor.CurrentEntryReference), snapshotOverride, statement, defaults, typeof(TShape) == typeof(TargetRow), out var row))
                     { yield return row; }
                 }
@@ -2513,9 +2591,19 @@ internal sealed partial class SqlPlanExecutor
         CancellationToken cancellationToken,
         TransactionSnapshot? snapshotOverride = null, bool target = false)
     {
+        if (target && source.Table?.ClusteredIndex is { } clustered)
+        {
+            return SeekRowsCore<TargetRow>(source, new SqlIndexSeekPath(clustered, SqlKeySet.All), MainTree(source.Table, clustered),
+                statement, cancellationToken, snapshotOverride, source.Table.ShownClusteringOrdinals);
+        }
         if (target) { return ScanCore<TargetRow>(source, statement, cancellationToken, snapshotOverride); }
         if (snapshotOverride is null && FindCoveredAccess(source, null, cancellationToken) is { } leaf)
         { return ReadCoveredAccess(source, leaf, statement, cancellationToken); }
+        if (source.Table?.ClusteredIndex is { } main)
+        {
+            return SeekRowsCore<DataRow>(source, new SqlIndexSeekPath(main, SqlKeySet.All), MainTree(source.Table, main),
+                statement, cancellationToken, snapshotOverride, source.Table.ShownClusteringOrdinals);
+        }
         return ScanCore<DataRow>(source, statement, cancellationToken, snapshotOverride);
     }
 
@@ -2556,12 +2644,33 @@ internal sealed partial class SqlPlanExecutor
     /// version the snapshot hides is told by that prefix and its stamps, and its values are
     /// not decoded (<see cref="OpenVisibleVersions"/>).
     /// </summary>
-    private IEnumerable<(SqlRowId Row, object?[] Values, TransactionSequence Writer, TransactionSequence Deleter)> ScanVersions(
+    private IEnumerable<(SqlRowId Row, object?[] Values, TransactionSequence Writer, TransactionSequence Deleter, uint Step)> ScanVersions(
         SqlCatalogTable table,
         CancellationToken cancellationToken,
         SqlStatementMetrics? metrics = null,
         TransactionSnapshot? snapshot = null)
     {
+        if (table.ClusteredIndex is { } main)
+        {
+            var tree = MainTree(table, main);
+            var layout = _definitions.Get(table, cancellationToken).GetIndex(main);
+            var cursor = snapshot is null ? tree.OpenVersionCursor(IndexKeyRange.All, cancellationToken: cancellationToken)
+                : tree.OpenCursor(snapshot, IndexKeyRange.All, versions: true, cancellationToken: cancellationToken);
+            try
+            {
+                while (cursor.MoveNextAsync(cancellationToken).GetAwaiter().GetResult())
+                {
+                    var id = new SqlRowId(cursor.CurrentEntryReference);
+                    var version = cursor.CurrentVersion;
+                    var cells = DecodeClustered(table, layout, id, cursor.CurrentKey.Encoded.Span,
+                        cursor.CurrentPayload.Span, null, cancellationToken);
+                    if (metrics is not null) { metrics.RecordsExamined++; }
+                    yield return (id, cells, version.Writer, cursor.CurrentDeleter, version.Step);
+                }
+            }
+            finally { cursor.DisposeAsync().GetAwaiter().GetResult(); }
+            yield break;
+        }
         var defaults = _definitions.Get(table, cancellationToken).MissingValues;
         using var iterator = snapshot is null
             ? SqlRowVersions.Scan(_storage, table)
@@ -2580,7 +2689,7 @@ internal sealed partial class SqlPlanExecutor
                 metrics.RecordsExamined++;
             }
 
-            yield return (unit.Row, values, writer, deleter);
+            yield return (unit.Row, values, writer, deleter, 0);
         }
     }
 

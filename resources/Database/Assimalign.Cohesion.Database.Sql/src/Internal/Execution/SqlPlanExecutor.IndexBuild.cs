@@ -22,7 +22,7 @@ internal sealed partial class SqlPlanExecutor
     internal static Action<StorageTransaction>? IndexBuildBracketOpened { get; set; }
 
     private async Task BuildIndexAsync(SqlCatalogTable table, IndexDefinition definition,
-        int[] ordinals, SqlStatementContext statement, Action created, CancellationToken cancellationToken, SqlCatalogIndex? metadata = null)
+        int[] ordinals, SqlStatementContext statement, Action created, CancellationToken cancellationToken, SqlCatalogIndex? metadata = null, bool empty = false)
     {
         ulong eventOwner = await _catalog.ReserveIndexTreeOwnerAsync(table.ObjectId, cancellationToken).ConfigureAwait(false);
         bool registered = false;
@@ -31,7 +31,7 @@ internal sealed partial class SqlPlanExecutor
             _catalog.BeginIndexBuild(eventOwner);
             IndexBuildBoundary?.Invoke("owner-reserved", 0, _storage.JournalLength);
             // Only progress consumers need a second scan. It counts the versions and decodes none.
-            long total = statement.ProvisioningProgress is null ? 0 : CountVersions(table, cancellationToken);
+            long total = empty || statement.ProvisioningProgress is null ? 0 : CountVersions(table, cancellationToken);
             statement.ProvisioningProgress?.Invoke(0, total);
             // Publication confirms the root and every build bracket in journal order.
             // The reservation covers an abandoned tree until that commit.
@@ -56,6 +56,7 @@ internal sealed partial class SqlPlanExecutor
                 durable: false, cancellationToken).ConfigureAwait(false);
             _storage.ConfirmPendingCommits();
             IndexBuildBoundary?.Invoke("root-committed", 0, _storage.JournalLength);
+            if (empty) { statement.ProvisioningProgress?.Invoke(0, 0); return; }
             if (posting is not null)
             {
                 await BuildPostingsAsync(table, metadata!, posting, ordinals, statement, cancellationToken).ConfigureAwait(false);
@@ -94,7 +95,14 @@ internal sealed partial class SqlPlanExecutor
                 && TryBuildIndexEntry(table, ordinals, metadata, version.Values, version.Deleter, statement.Coordinator, out var key, out var payload))
             {
                 ulong reference = version.Row.Number;
-                if (!run.TryAdd(key, reference, version.Writer, version.Deleter, payload))
+                // The shared sorted run stores step zero. A repeated write by the same
+                // transaction needs the full identity, including its step.
+                if (version.Step != 0)
+                {
+                    await InsertSteppedEntryAsync(index, key, reference, version.Writer, version.Deleter,
+                        version.Step, payload, statement, cancellationToken).ConfigureAwait(false);
+                }
+                else if (!run.TryAdd(key, reference, version.Writer, version.Deleter, payload))
                 {
                     await InsertRunAsync(index, run, statement, inserted, read, total, cancellationToken).ConfigureAwait(false);
                     inserted = read;
@@ -105,6 +113,18 @@ internal sealed partial class SqlPlanExecutor
         }
         await InsertRunAsync(index, run, statement, inserted, read, total, cancellationToken).ConfigureAwait(false);
         return read;
+    }
+
+    private async Task InsertSteppedEntryAsync(BTreeIndex index, IndexKey key, ulong reference,
+        TransactionSequence writer, TransactionSequence deleter, uint step, ReadOnlyMemory<byte> payload,
+        SqlStatementContext statement, CancellationToken token)
+    {
+        await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
+        {
+            await index.InsertVersionAsync(bracket, key, reference, writer, deleter, step, payload, token).ConfigureAwait(false);
+            return true;
+        }, durable: false, token).ConfigureAwait(false);
+        _storage.ConfirmPendingCommits();
     }
 
     // Each bracket is bounded; no table-sized storage gate prevents another table
@@ -142,6 +162,16 @@ internal sealed partial class SqlPlanExecutor
     private long CountVersions(SqlCatalogTable table, CancellationToken cancellationToken)
     {
         long count = 0;
+        if (table.ClusteredIndex is { } main)
+        {
+            var cursor = MainTree(table, main).OpenVersionCursor(IndexKeyRange.All, cancellationToken: cancellationToken);
+            try
+            {
+                while (cursor.MoveNextAsync(cancellationToken).GetAwaiter().GetResult()) { count++; }
+                return count;
+            }
+            finally { cursor.DisposeAsync().GetAwaiter().GetResult(); }
+        }
         using var iterator = SqlRowVersions.Scan(_storage, table);
         while (iterator.MoveNext())
         {
@@ -170,7 +200,7 @@ internal sealed partial class SqlPlanExecutor
         try
         {
             key = BuildIndexKey(table, ordinals, values, index?.KeyOrders);
-            payload = BuildIndexPayload(table, index, values, key.Length);
+            payload = EntryPayload(table, index, values, key.Length);
             return true;
         }
         catch (StorageCorruptionException) when (IsPurgeable(deleter, coordinator))
@@ -205,7 +235,14 @@ internal sealed partial class SqlPlanExecutor
                     // Preserve CREATE INDEX's safe scalar diagnostic without retaining
                     // the build's rows or decoding any row on the successful path.
                     var rowId = new SqlRowId(cursor.CurrentEntryReference);
-                    if (SqlRowVersions.TryRead(_storage, table, rowId, out var record))
+                    if (table.ClusteredIndex is not null)
+                    {
+                        var found = FetchClustered(table, null, rowId, SqlRowVersions.ReadClusteringKey(cursor.CurrentPayload.Span),
+                            ConstraintCurrentSnapshot(statement), statement, pinned: true, cancellationToken)!.Value;
+                        if (nullsDistinct && valueOrdinals.Exists(ordinal => found.Values[ordinal] is null)) { continue; }
+                        value = SafeValue(valueOrdinals.MapToArray(ordinal => found.Values[ordinal]));
+                    }
+                    else if (SqlRowVersions.TryRead(_storage, table, rowId, out var record))
                     {
                         var values = DecodeRow(record, rowId, table,
                             _definitions.Get(table, cancellationToken).MissingValues, out _, out _);

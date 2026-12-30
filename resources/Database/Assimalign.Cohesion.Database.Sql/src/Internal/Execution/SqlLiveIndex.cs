@@ -1,14 +1,17 @@
 using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>A statement's registered index, live tree, and bound key ordinals.</summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlLiveIndex")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlLiveIndex.DebugView))]
-internal readonly record struct SqlLiveIndex(SqlCatalogIndex Metadata, object Handle, int[] KeyOrdinals)
+internal readonly record struct SqlLiveIndex(SqlCatalogIndex Metadata, object Handle, int[] KeyOrdinals, RecordVersionIndex Versions)
 {
     internal BTreeIndex Index => (BTreeIndex)Handle;
-    internal BTreeRecordVersionIndex Versions { get; } = Handle is BTreeIndex tree ? BTreeRecordVersionIndex.Create(tree) : null!;
+
+    internal SqlLiveIndex(SqlCatalogIndex metadata, object handle, int[] keyOrdinals)
+        : this(metadata, handle, keyOrdinals, handle is BTreeIndex tree ? BTreeRecordVersionIndex.Create(tree) : null!) { }
 
     private sealed class DebugView
     {

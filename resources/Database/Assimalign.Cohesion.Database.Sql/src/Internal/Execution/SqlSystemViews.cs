@@ -43,7 +43,7 @@ internal static class SqlSystemViews
         Cohesion("USERS", Text("USER_NAME"), Text("ROLE"), Text("LOGIN_KIND"), Text("ISSUER", true),
             Text("SUBJECT", true), Text("GROUP_ID", true), Text("IS_DECLARED")),
         Cohesion("INDEXES", Text("TABLE_CATALOG"), Text("TABLE_SCHEMA"), Text("TABLE_NAME"), Text("INDEX_NAME"),
-            Text("COLUMN_NAME"), Number("ORDINAL_POSITION"), Text("IS_UNIQUE"), Text("IS_PRIMARY_KEY"), Text("PREDICATE", true), Text("DIRECTION", true), Text("NULL_PLACEMENT", true)),
+            Text("COLUMN_NAME"), Number("ORDINAL_POSITION"), Text("IS_UNIQUE"), Text("IS_PRIMARY_KEY"), Text("PREDICATE", true), Text("DIRECTION", true), Text("NULL_PLACEMENT", true), Text("IS_CLUSTERED")),
         Cohesion("OBJECT_OWNERSHIP", Text("TABLE_CATALOG"), Text("TABLE_SCHEMA", true), Text("TABLE_NAME", true),
             Text("OBJECT_TYPE"), Text("OBJECT_NAME"), Text("OWNER"), Text("OWNING_SCHEMA", true)),
         // Native overloads, database-local SQL overloads, then the special forms.

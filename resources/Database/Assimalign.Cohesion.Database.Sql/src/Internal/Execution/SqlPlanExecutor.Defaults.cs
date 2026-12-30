@@ -53,6 +53,16 @@ internal sealed partial class SqlPlanExecutor
         var values = SqlRowCodec.DecodeStored(record.Span, rowId, table,
             out writer, out deleter, out int storedColumnCount, this, target, reads);
 
+        if (storedColumnCount < (reads?.End ?? table.Columns.Count) || table.HasVirtualColumns)
+        { CompleteRow(table, values, defaults, storedColumnCount, reads); }
+        if (target) { rowId.Write(values, table.Columns.Count, writer); }
+        RowDecoded?.Invoke(values);
+        return values;
+    }
+
+    private void CompleteRow(SqlCatalogTable table, object?[] values, IReadOnlyList<SqlBoundExpression?> defaults,
+        int storedColumnCount, SqlReadColumns? reads)
+    {
         int end = reads?.End ?? table.Columns.Count;
         for (int ordinal = storedColumnCount; ordinal < end; ordinal++)
         {
@@ -72,9 +82,6 @@ internal sealed partial class SqlPlanExecutor
                 if (table.Columns[ordinal].IsVirtual && (reads is null || reads.Contains(ordinal))) { values[ordinal] = _virtualRowPresent; }
             }
         }
-        if (target) { rowId.Write(values, table.Columns.Count, writer); }
-        RowDecoded?.Invoke(values);
-        return values;
     }
 
     /// <summary>

@@ -35,7 +35,7 @@ internal static class SqlPartialIndexPredicate
         }
         return new SqlCatalogIndex(table.ObjectId, index.Name, index.ColumnNames, index.IsUnique, index.Owner, index.OwningSchema,
             predicate: binding.Predicate, predicateColumns: binding.PredicateColumns, predicateFunctionCalls: binding.PredicateFunctionCalls,
-            keyOrders: index.KeyOrders) { IncludedColumns = index.IncludedColumns };
+            keyOrders: index.KeyOrders) { IsClustered = index.IsClustered, IncludedColumns = index.IncludedColumns };
     }
 
     private static SqlCatalogIndex Declare(SqlCatalogTable table, string name, IReadOnlyList<string> keys, bool unique,

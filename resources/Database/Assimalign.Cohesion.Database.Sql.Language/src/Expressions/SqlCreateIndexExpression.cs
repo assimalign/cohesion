@@ -72,6 +72,11 @@ public sealed class SqlCreateIndexExpression : SqlQueryExpression
     public IReadOnlyList<SqlIndexKeyOrder> KeyOrders => _keyOrders;
 
     /// <summary>
+    /// Gets true for CLUSTERED, false for NONCLUSTERED and null when both are omitted.
+    /// </summary>
+    public bool? IsClustered { get; internal init; }
+
+    /// <summary>
     /// Gets whether the index enforces key uniqueness.
     /// </summary>
     public bool IsUnique { get; }

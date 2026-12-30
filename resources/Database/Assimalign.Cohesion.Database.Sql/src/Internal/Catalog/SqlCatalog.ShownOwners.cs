@@ -189,7 +189,24 @@ internal sealed partial class SqlCatalog
         var sources = new Dictionary<SqlCatalogIndex, SqlCatalogIndex>(ReferenceEqualityComparer.Instance);
         foreach (var index in retiredIndexes)
         {
-            if (ShowIndex(index, names) is not { } shownIndex) { continue; }
+            if (ShowIndex(index, names) is not { } shownIndex)
+            {
+                if (index.IsClustered)
+                {
+                    // Keep the tree as storage only. The missing key makes it ineligible
+                    // for a planned seek, but its other columns still supply values.
+                    shownTable.ClusteredIndex = index;
+                    var ordinals = new int[index.ColumnNames.Count];
+                    for (int i = 0; i < ordinals.Length; i++)
+                    {
+                        ordinals[i] = names.TryGetValue(index.ColumnNames[i], out var name)
+                            ? ColumnOrdinal(shownTable, name) : -1;
+                    }
+                    shownTable.ShownClusteringOrdinals = ordinals;
+                }
+                continue;
+            }
+            if (shownIndex.IsClustered) { shownTable.ClusteredIndex = shownIndex; }
             indexes.Add(shownIndex);
             if (!ReferenceEquals(shownIndex, index)) { sources.Add(shownIndex, index); }
         }
@@ -221,6 +238,7 @@ internal sealed partial class SqlCatalog
             index.IsPrimaryKey, index.Predicate, index.PredicateColumns, index.PredicateFunctionCalls, index.KeyOrders)
         {
             IncludedColumns = included,
+            IsClustered = index.IsClustered,
             Posting = index.Posting,
         };
     }

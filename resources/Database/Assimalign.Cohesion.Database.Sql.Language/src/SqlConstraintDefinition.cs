@@ -42,6 +42,11 @@ public sealed class SqlConstraintDefinition
     /// <summary>Gets the explicit constraint name, or null for a generated name.</summary>
     public string? Name { get; }
 
+    /// <summary>
+    /// Gets true for CLUSTERED, false for NONCLUSTERED and null when both are omitted.
+    /// </summary>
+    public bool? IsClustered { get; internal init; }
+
     /// <summary>Gets the constraint kind.</summary>
     public SqlConstraintKind Kind { get; }
 

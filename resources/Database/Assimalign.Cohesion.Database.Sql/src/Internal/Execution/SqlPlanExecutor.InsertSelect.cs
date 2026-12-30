@@ -251,7 +251,7 @@ internal sealed partial class SqlPlanExecutor
         }
         foreach (var values in generated)
         {
-            rows.Add((ReserveStagedRow(statement, SqlRowCodec.Encode(table, values, statement.Transaction.Sequence), sourceRows as SqlInsertBatch), values));
+            rows.Add((PrepareInsert(table, bound, values, statement, sourceRows as SqlInsertBatch), values));
         }
 
         IEnumerable<object?[]> BuildRows()
@@ -328,6 +328,7 @@ internal sealed partial class SqlPlanExecutor
             ValidateIndexKeysAndCollectUniqueHashes(indexes, table, values, uniqueKeyHashes, cancellationToken);
         }
         await AcquireUniqueKeyLocksAsync(statement, table.ObjectId, uniqueKeyHashes, cancellationToken).ConfigureAwait(false);
+        SqlRowVersions.Reserve(_catalog, table, rows, cancellationToken);
         var returned = ReturnedRows(batch, returning, rows.Count);
         var returningEvaluator = returning is null ? null : ExecutionEvaluator(_subqueryValues, cancellationToken);
         if (HasSequenceProjection(returning))

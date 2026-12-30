@@ -334,8 +334,8 @@ internal sealed partial class SqlPlanExecutor
                             {
                                 added = true;
                                 await AcquireRowWriteLocksAsync(statement, child, [match.Row], cancellationToken, cascade: true).ConfigureAwait(false);
-                                EnsureSnapshotSeesCascadeRow(child, match.Row, statement,
-                                    constraint.OnDelete == SqlCatalogReferentialAction.SetNull ? "SET NULL" : "SET DEFAULT");
+                                CheckCascadeRow(reference, match.Row, match.Values, statement,
+                                    constraint.OnDelete == SqlCatalogReferentialAction.SetNull ? "SET NULL" : "SET DEFAULT", keys: keys);
                                 if (scannedTables.Add(child.ObjectId))
                                 {
                                     EnsureCurrentDefinition(child);
@@ -459,7 +459,7 @@ internal sealed partial class SqlPlanExecutor
                     ValidateParentUpdate(table, update.OldValues, update.NewValues, statement, cancellationToken, deletions, indexed);
                     stored.Add(update.OldValues);
                 }
-                update.NewVersion = SqlRowCodec.Encode(table, update.NewValues, statement.Transaction.Sequence);
+                update.NewVersion = EncodeVersion(table, update.NewValues, statement);
                 statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)?.Retain(update.NewVersion);
             }
             // PostgreSQL ri_triggers.c:2800-2822 uses a fresh regular (committed)

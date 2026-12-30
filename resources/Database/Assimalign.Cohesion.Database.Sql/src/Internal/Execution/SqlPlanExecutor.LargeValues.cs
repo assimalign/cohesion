@@ -116,13 +116,20 @@ internal sealed partial class SqlPlanExecutor
         return bytes;
     }
 
+    private byte[] ReserveVersion(SqlCatalogTable table, object?[] values, SqlStatementContext statement,
+        SqlInsertBatch? batch = null, bool isUpdate = false)
+    {
+        var image = EncodeVersion(table, values, statement);
+        return ReserveStagedRow(statement, image, batch, isUpdate, table.ClusteredIndex is not null && SqlRowVersions.IsStaged(image));
+    }
+
     // An encoded row that moves values is as large as they are, and nothing else bounds it.
     // The statement's own memory object takes the charge when it has one, so that an attempt
     // that starts over gives it back. A batch has charged the values of the rows it inserts, not
     // those an update of ON CONFLICT computed.
-    private byte[] ReserveStagedRow(SqlStatementContext statement, byte[] image, SqlInsertBatch? batch = null, bool isUpdate = false)
+    private byte[] ReserveStagedRow(SqlStatementContext statement, byte[] image, SqlInsertBatch? batch = null, bool isUpdate = false, bool staged = false)
     {
-        if (image.Length <= SlottedPage.MaxRecordSize) { return image; }
+        if (!staged && image.Length <= SlottedPage.MaxRecordSize) { return image; }
         long budget = _definitions.StatementMemoryBudget;
         if (batch is not null) { batch.ReserveStaged(isUpdate ? StagedRowBytes(image) : image.Length); }
         else if (statement.Metrics.DmlMemory(budget) is { } memory) { memory.Reserve(StagedRowBytes(image)); }
@@ -131,11 +138,12 @@ internal sealed partial class SqlPlanExecutor
     }
 
     // Zero for a row that is stored as it is.
-    private static long LargeImageBytes(byte[] image) => image.Length <= SlottedPage.MaxRecordSize ? 0 : image.Length;
+    private static long LargeImageBytes(SqlCatalogTable table, byte[] image)
+        => (table.ClusteredIndex is null ? image.Length > SlottedPage.MaxRecordSize : SqlRowVersions.IsStaged(image)) ? image.Length : 0;
 
-    private void ReleaseStagedRow(SqlStatementContext statement, byte[] image)
+    private void ReleaseStagedRow(SqlStatementContext statement, SqlCatalogTable table, byte[] image)
     {
-        if (image.Length <= SlottedPage.MaxRecordSize) { return; }
+        if (LargeImageBytes(table, image) == 0) { return; }
         if (statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget) is { } memory) { memory.Release(StagedRowBytes(image)); }
         else { statement.Metrics.ReleaseHashMemory(StagedRowBytes(image)); }
     }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
@@ -33,16 +34,23 @@ internal static class SqlStorageExtensions
             ReadOnlySpan<byte> record = image;
             if (image.Length > SlottedPage.MaxRecordSize)
             {
-                var staged = new SqlStagedRow(image);
-                record = staged.Record;
-                for (int index = 0; index < staged.Count; index++)
-                {
-                    staged.SetLocation(index, storage.InsertLargeValue(transaction, tableObjectId, staged.GetValue(index), staged.GetChecksum(index), writer, versions));
-                }
+                record = image.AsSpan(0, storage.StoreLargeValues(transaction, tableObjectId, image, writer, versions));
             }
             var location = storage.InsertRow(transaction, tableObjectId, record);
             versions?.RecordCreated(writer, location.PageId, location.SlotIndex);
             return SqlRowId.Stored(location.PageId, location.SlotIndex);
+        }
+
+        internal int StoreLargeValues(StorageTransaction transaction, ulong tableObjectId, byte[] image,
+            TransactionSequence writer, RecordSpaceVersionStore? versions)
+        {
+            var staged = new SqlStagedRow(image);
+            for (int index = 0; index < staged.Count; index++)
+            {
+                staged.SetLocation(index, storage.InsertLargeValue(transaction, tableObjectId, staged.GetValue(index),
+                    staged.GetChecksum(index), writer, versions));
+            }
+            return staged.Record.Length;
         }
 
         /// <summary>
@@ -60,7 +68,22 @@ internal static class SqlStorageExtensions
         {
             // Constant time for a table whose rows all fit.
             if (!storage.HasOwnerPages(SqlStorage.LargeValueOwner(tableObjectId)) || SqlRowCodec.ReadPointers(record) is not { } pointers) { return; }
-            var kept = replacement is null ? null : SqlRowCodec.ReadPointers(SqlStagedRow.GetRecord(replacement));
+            storage.TombstoneLargeValues(transaction, tableObjectId, pointers,
+                replacement is null ? null : SqlRowCodec.ReadPointers(SqlStagedRow.GetRecord(replacement)), deleter, versions);
+        }
+
+        /// <summary>
+        /// Stamps the deleter on the values that one row version points to and the next one does not.
+        /// </summary>
+        /// <param name="transaction">The statement's storage bracket.</param>
+        /// <param name="tableObjectId">The table the row belongs to.</param>
+        /// <param name="pointers">The pointers of the version that ends.</param>
+        /// <param name="kept">The pointers of the version that takes its place, or null without one.</param>
+        /// <param name="deleter">The deleting transaction.</param>
+        /// <param name="versions">The ledger that undoes the stamps.</param>
+        internal void TombstoneLargeValues(StorageTransaction transaction, ulong tableObjectId, List<SqlLargeValuePointer> pointers,
+            List<SqlLargeValuePointer>? kept, TransactionSequence deleter, RecordSpaceVersionStore versions)
+        {
             foreach (var pointer in pointers)
             {
                 if (kept?.Exists(candidate => candidate.Location == pointer.Location) == true) { continue; }

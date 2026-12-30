@@ -7,7 +7,7 @@ using Assimalign.Cohesion.Database.Indexing;
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
-/// The catalog's description of one secondary index: name, owning table, ordered
+/// The catalog's description of one index: name, owning table, ordered
 /// key columns, uniqueness and optional row predicate. The physical tree identity (root page id) is not
 /// part of this description — it lives in the index-registration record the index
 /// manager exports (<see cref="SqlCatalog.CreateIndexAsync"/>), because
@@ -75,6 +75,7 @@ internal sealed class SqlCatalogIndex
 
     public IReadOnlyList<string> ColumnNames { get; }
 
+    internal bool IsClustered { get; init; }
     internal SqlPostingOptions? Posting { get; init; }
     internal SqlCatalogAnalyzer? Analyzer => Posting as SqlCatalogAnalyzer;
     internal SqlCatalogSpatial? Spatial => Posting as SqlCatalogSpatial;
@@ -116,7 +117,7 @@ internal sealed class SqlCatalogIndex
 
     internal SqlCatalogIndex WithTableObjectId(ulong tableObjectId)
         => new SqlCatalogIndex(tableObjectId, Name, ColumnNames, IsUnique, Owner, OwningSchema, IsPrimaryKey,
-            Predicate, PredicateColumns, PredicateFunctionCalls, KeyOrders) { IncludedColumns = IncludedColumns, Posting = Posting };
+            Predicate, PredicateColumns, PredicateFunctionCalls, KeyOrders) { IsClustered = IsClustered, IncludedColumns = IncludedColumns, Posting = Posting };
 
     internal bool RetiresOnColumnDrop(string columnName)
         => IncludedColumns.Count != 0 && IncludedColumns.Contains(columnName, StringComparer.OrdinalIgnoreCase) ||

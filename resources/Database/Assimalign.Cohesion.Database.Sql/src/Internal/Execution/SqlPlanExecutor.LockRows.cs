@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -35,7 +36,10 @@ internal sealed partial class SqlPlanExecutor
         var owner = statement.Transaction.Sequence;
         var intent = plan.Clause.IsUpdate ? LockMode.IntentExclusive : LockMode.IntentShared;
         var tables = new List<SqlCatalogTable>(plan.Targets.Count);
-        foreach (var target in plan.Targets) { tables.Add(target.Table); }
+        foreach (var target in plan.Targets)
+        {
+            tables.Add(target.Table);
+        }
         foreach (var table in SortForLocking(tables))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -85,7 +89,7 @@ internal sealed partial class SqlPlanExecutor
         SqlSelectMemory retained = default;
         try
         {
-            var acquired = new Dictionary<(ulong ObjectId, SqlRowId Row), (SqlCatalogTable Table, TransactionSequence Writer)>();
+            var acquired = new Dictionary<(ulong ObjectId, SqlRowId Row), (object Place, TransactionSequence Writer)>();
             var keysToReturn = new List<object?[]>();
             await foreach (var candidate in CandidatesAsync().ConfigureAwait(false))
             {
@@ -108,7 +112,9 @@ internal sealed partial class SqlPlanExecutor
                     var target = plan.Targets[i].Table;
                     var mark = LockTarget(plan, i, candidate);
                     var key = (target.ObjectId, mark.Row);
-                    if (acquired.TryAdd(key, (target, mark.Writer)))
+                    if (target.ClusteredIndex is not null && acquired.ContainsKey(key)) { continue; }
+                    var place = LockPlace(plan, i, candidate, ref bytes);
+                    if (acquired.TryAdd(key, (place, mark.Writer)))
                     {
                         if (skip)
                         {
@@ -116,7 +122,7 @@ internal sealed partial class SqlPlanExecutor
                             // row and the successful nonwaiting grant protects this version.
                             using var gate = TransactionCheckpointInterlock.ForStorage(_storage).Enter("LockRows",
                                 unchecked((long)owner.Value), cancellationToken);
-                            RevalidateLockedRow(plan.Clause, owner, target, mark.Row, mark.Writer);
+                            RevalidateLockedRow(plan.Clause, owner, place, mark.Row, mark.Writer);
                         }
                         if (RecursiveState is { } state) { state.Memory.Reserve(160); }
                         else { ReserveSelectMemory(ref bytes, 160); }
@@ -262,8 +268,21 @@ internal sealed partial class SqlPlanExecutor
         finally { ReleaseSelectMemory(ref bytes); }
     }
 
+    // The dictionary slot is one reference in either layout. A clustered
+    // lock needs the key for the recheck after the input buffers are gone.
+    private object LockPlace(SqlLockRowsPlan plan, int i, object?[] candidate, ref long bytes)
+    {
+        var target = plan.Targets[i].Table;
+        if (target.ClusteredIndex is null) { return target; }
+        int offset = plan.Input is SqlJoinPlan join ? join.Bindings[plan.Targets[i].Binding].Offset : 0;
+        var key = RowKey(target, offset == 0 ? candidate : candidate[offset..(offset + target.Columns.Count)]);
+        if (RecursiveState is { } state) { state.Memory.Reserve(64 + key.Length); }
+        else { ReserveSelectMemory(ref bytes, 64 + key.Length); }
+        return (target, key);
+    }
+
     private static void CheckLockCount(SqlLockRowsPlan plan, object?[] row,
-        Dictionary<(ulong ObjectId, SqlRowId Row), (SqlCatalogTable Table, TransactionSequence Writer)> acquired)
+        Dictionary<(ulong ObjectId, SqlRowId Row), (object Place, TransactionSequence Writer)> acquired)
     {
         var additional = new HashSet<(ulong ObjectId, SqlRowId Row)>();
         for (int i = 0; i < plan.Targets.Count; i++)
@@ -290,7 +309,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private static async ValueTask<bool> LockCandidateAsync(SqlLockRowsPlan plan, object?[] candidate,
-        Dictionary<(ulong ObjectId, SqlRowId Row), (SqlCatalogTable Table, TransactionSequence Writer)> acquired, SqlStatementContext statement,
+        Dictionary<(ulong ObjectId, SqlRowId Row), (object Place, TransactionSequence Writer)> acquired, SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
         var context = statement.Transaction;
@@ -329,9 +348,22 @@ internal sealed partial class SqlPlanExecutor
         => new("CS04077", string.Format(CultureInfo.CurrentCulture, ErrorMessages.LockRowsUnavailable, table.Schema, table.Name));
 
     private void RevalidateLockedRow(SqlLockingClause clause, TransactionSequence owner,
-        SqlCatalogTable table, SqlRowId rowId, TransactionSequence expected)
+        object place, SqlRowId rowId, TransactionSequence expected)
     {
-        var (writer, deleter) = ReadVersionStamps(table, rowId);
+        TransactionSequence writer, deleter;
+        SqlCatalogTable table;
+        if (place is SqlCatalogTable heap)
+        {
+            table = heap;
+            (writer, deleter) = ReadVersionStamps(table, rowId);
+        }
+        else
+        {
+            (table, var key) = ((SqlCatalogTable, IndexKey))place;
+            writer = MainTree(table, table.ClusteredIndex!).TryReadLive(key.Encoded.Span, rowId.Number, out var entry)
+                ? entry.Version.Writer : TransactionSequence.None;
+            deleter = TransactionSequence.None;
+        }
         if (writer != expected || deleter != TransactionSequence.None && deleter != owner)
         {
             // NOWAIT and SKIP LOCKED never wait, so the statement begins again without the row.

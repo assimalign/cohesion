@@ -187,7 +187,7 @@ public sealed partial class SqlDatabaseSession
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 // Under the lock the deleter is final. Without a link the row is gone.
-                next = SqlRowVersions.TryRead(storage, table, row, out var record)
+                next = table.ClusteredIndex is null && SqlRowVersions.TryRead(storage, table, row, out var record)
                     && SqlRowCodec.TryReadStamps(record.Span, table.ObjectId, out _, out var deleter) && deleter != TransactionSequence.None
                     && SqlRowVersions.TryGetSuccessor(storage, table, row, deleter, out var successor) ? (table, successor) : null;
             }

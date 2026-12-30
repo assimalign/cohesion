@@ -374,9 +374,9 @@ public sealed class SqlSystemViewTests
             .ShouldBeAssignableTo<DatabaseResultSet>();
         result.Columns.Select(column => column.Name).ShouldBe([
             "TABLE_CATALOG", "TABLE_SCHEMA", "TABLE_NAME", "INDEX_NAME", "COLUMN_NAME", "ORDINAL_POSITION",
-            "IS_UNIQUE", "IS_PRIMARY_KEY", "PREDICATE", "DIRECTION", "NULL_PLACEMENT"]);
+            "IS_UNIQUE", "IS_PRIMARY_KEY", "PREDICATE", "DIRECTION", "NULL_PLACEMENT", "IS_CLUSTERED"]);
         (await ReadRowsAsync(result)).ShouldHaveSingleItem().ShouldBe(
-            ["app", "dbo", "orders", "pk_orders", "id", 1L, "YES", "YES", null, null, null]);
+            ["app", "dbo", "orders", "pk_orders", "id", 1L, "YES", "YES", null, null, null, "NO"]);
 
         var rows = await RowsAsync(session,
             "SELECT INDEX_NAME, COLUMN_NAME, ORDINAL_POSITION, IS_UNIQUE, IS_PRIMARY_KEY FROM COHESION_SCHEMA.INDEXES WHERE TABLE_NAME = 'orders' ORDER BY INDEX_NAME, ORDINAL_POSITION");

@@ -75,6 +75,7 @@ internal sealed partial class SqlCatalog
     private const int tableExtensionVersion = 10;
     private const int indexExtensionVersion = 4;
     private const int fullTextExtensionVersion = 5;
+    private const int clusteredExtensionVersion = 7;
     private const int spatialExtensionVersion = 6;
 
     private static string SizeRefusal(string format)
@@ -179,6 +180,7 @@ internal sealed partial class SqlCatalog
                     _pendingReclamations.Remove(objectId);
                     _truncateRetirementsPublishing.Remove(objectId);
                     _preparedTruncateOwners.Remove(objectId);
+                    _retiredMainTrees.Remove(objectId);
                     Volatile.Write(ref _retiringIndexOwners, retiringOwners);
                     if (_truncatedTables.Remove(objectId, out var retired))
                     {
@@ -295,16 +297,19 @@ internal sealed partial class SqlCatalog
         return false;
     }
 
-    // A script can certify absence without advancing the generation.
+    // A script can certify absence without advancing the generation. A clustered table's
+    // main tree stays readable for running statements until the owner is reclaimed.
     internal ValueTask DropTableAsync(string schema, string name,
-        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null)
-        => WriteAsync(() => DropTableAttempt(schema, name, cancellationToken, publication), cancellationToken);
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null,
+        IReadOnlyDictionary<ulong, BTreeIndex>? mainTrees = null)
+        => WriteAsync(() => DropTableAttempt(schema, name, cancellationToken, publication, mainTrees), cancellationToken);
 
     private void DropTableAttempt(
         string schema,
         string name,
         CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication)
+        SqlCatalogScriptPublication? publication,
+        IReadOnlyDictionary<ulong, BTreeIndex>? mainTrees)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -343,10 +348,11 @@ internal sealed partial class SqlCatalog
                 // the record in journal order after the last free.
                 var reclamationLocation = _storage.WriteCatalogRecord(transaction, null,
                     SqlReclamationRecord.Encode(slot.Table.ObjectId, slot.Table.Schema, slot.Table.Name));
-                var publishRegistrations = StageRegistrations(transaction, droppedIndexes, [], 1);
+                var publishRegistrations = StageRegistrations(transaction, droppedIndexes, [], additionalOwners: 1);
                 _storage.DeleteCatalogRecord(transaction, slot.Location.PageId, slot.Location.SlotIndex);
                 ulong next = _nextObjectId;
                 var owned = StageOwnedSequences(transaction, slot.Table, null, ref next);
+                var publishMainTrees = StageRetiredMainTrees(mainTrees);
 
                 foreach (var indexSlot in droppedIndexes)
                 {
@@ -360,6 +366,7 @@ internal sealed partial class SqlCatalog
                     publishRegistrations();
                     owned();
                     _pendingReclamations.Add(slot.Table.ObjectId, new SqlReclamationIntent(reclamationLocation.PageId, reclamationLocation.SlotIndex));
+                    publishMainTrees();
                     _tables.Remove((schema, name));
                     _tableNames.Remove(slot.Table.ObjectId);
                     RemoveTableIndexes(slot.Table.ObjectId);
@@ -589,7 +596,7 @@ internal sealed partial class SqlCatalog
             Write(unchecked((long)index.TableObjectId), cancellationToken, transaction =>
             {
                 var location = _storage.WriteCatalogRecord(transaction, null, EncodeIndex(index));
-                var publishRegistrations = StageRegistrations(transaction, [], published);
+                var publishRegistrations = StageRegistrations(transaction, [], published, [index]);
                 var publishTrees = StageTreePublications(transaction, published, out completedOwners);
                 var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Index(table.Schema, table.Name, index.Name), createsObject: true);
                 return () =>
@@ -827,6 +834,16 @@ internal sealed partial class SqlCatalog
                         _counterLocation = (unit.PageId, unit.SlotIndex);
                         break;
 
+                    case rowCounterRecordKind:
+                        _lastRow = _reservedRow = (ulong)reader.ReadInt64();
+                        if (_reservedRow is 0 or > long.MaxValue || (_reservedRow != long.MaxValue && _reservedRow % rowReservationSize != 0) ||
+                            !reader.IsAtEnd || _rowCounterLocation is not null)
+                        {
+                            throw new SqlCatalogException("CS06059", ErrorMessages.SqlCatalogLoadSqlCatalog2);
+                        }
+                        _rowCounterLocation = (unit.PageId, unit.SlotIndex);
+                        break;
+
                     case indexRegistrationKind:
                         LoadRegistration(ref reader, (unit.PageId, unit.SlotIndex));
                         break;
@@ -949,6 +966,7 @@ internal sealed partial class SqlCatalog
 
     private void ReplaceTable(TableSlot slot, SqlCatalogTable updated, SqlCatalogScriptPublication? publication, IReadOnlyList<IndexSlot>? droppedIndexes = null, string? actualObject = null, CancellationToken cancellationToken = default)
     {
+        updated.ClusteredIndex = slot.Table.ClusteredIndex;
         ValidateColumns(updated.Schema, updated.Name, updated.Columns, updated.PrimaryKeyColumns);
         byte[] record = EncodeTable(updated);
 
@@ -1519,7 +1537,7 @@ internal sealed partial class SqlCatalog
         {
             SqlCatalogSpatial => spatialExtensionVersion,
             SqlCatalogAnalyzer => fullTextExtensionVersion,
-            _ => indexExtensionVersion,
+            _ => index.IsClustered ? clusteredExtensionVersion : indexExtensionVersion,
         }).AppendBoolean(index.IsPrimaryKey);
         AppendOptionalString(ref writer, index.Predicate);
         writer.AppendInt32(index.PredicateColumns.Count);
@@ -1566,11 +1584,12 @@ internal sealed partial class SqlCatalog
 
         var (owner, owningSchema) = ReadOwnership(ref reader);
         int version = reader.ReadInt32();
-        if (version is not (indexExtensionVersion or fullTextExtensionVersion or spatialExtensionVersion))
+        if (version is not (indexExtensionVersion or fullTextExtensionVersion or spatialExtensionVersion or clusteredExtensionVersion))
         {
             throw new SqlCatalogException("CS06060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeIndexSqlCatalog, version));
         }
         bool isPrimaryKey = reader.ReadBoolean();
+        bool clustered = version == clusteredExtensionVersion;
         string? predicate = ReadOptionalString(ref reader);
         int dependencies = reader.ReadInt32();
         var predicateColumns = new List<string>();
@@ -1609,6 +1628,7 @@ internal sealed partial class SqlCatalog
             for (int i = 0; i < count; i++) { includedColumns[i] = reader.ReadString(out _); }
         }
         if (keyOrders.Any(order => (uint)order > 3 || isPrimaryKey && order != SqlCatalogIndexKeyOrder.AscendingNullsFirst) ||
+            clustered && (posting is not null || predicate is not null || includedColumns.Length != 0) ||
             !reader.IsAtEnd || dependencies < 0 || calls < 0 || (isPrimaryKey && (!isUnique || predicate is not null)) ||
             predicate is null && (dependencies != 0 || calls != 0) || predicate is not null && string.IsNullOrWhiteSpace(predicate))
         {
@@ -1617,7 +1637,7 @@ internal sealed partial class SqlCatalog
         try
         {
             return new SqlCatalogIndex(tableObjectId, name, columns, isUnique, owner, owningSchema, isPrimaryKey,
-                predicate, predicateColumns, functionCalls, keyOrders) { IncludedColumns = includedColumns, Posting = posting };
+                predicate, predicateColumns, functionCalls, keyOrders) { IsClustered = clustered, IncludedColumns = includedColumns, Posting = posting };
         }
         catch (SqlCatalogException failure) when (failure.Diagnostics.Any(diagnostic => diagnostic.Code == "CS03086"))
         {
@@ -1847,12 +1867,13 @@ internal sealed partial class SqlCatalog
                     throw new SqlCatalogException("CS05060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.PublishTableCoreAsyncSqlCatalog4, index.Name, table.Schema, table.Name));
                 }
             }
+            table.ClusteredIndex = existing?.Table.ClusteredIndex ?? indexes.SingleOrDefault(index => index.IsClustered);
             var published = PublishedTrees(registrations, indexes);
             Write(unchecked((long)table.ObjectId), cancellationToken, transaction =>
             {
                 var tableLocation = _storage.WriteCatalogRecord(transaction, existing?.Location, EncodeTable(table));
                 var slots = indexes.Select(index => new IndexSlot(index, _storage.WriteCatalogRecord(transaction, null, EncodeIndex(index)))).ToArray();
-                var publishRegistrations = StageRegistrations(transaction, [], published);
+                var publishRegistrations = StageRegistrations(transaction, [], published, indexes);
                 // CTAS's unreachable owner stays reclaimable until this same catalog commit
                 // publishes its complete definition. Format 26 already understands kind 14.
                 bool prepared = !replaceExisting && _preparedTruncateOwners.Contains(table.ObjectId);
