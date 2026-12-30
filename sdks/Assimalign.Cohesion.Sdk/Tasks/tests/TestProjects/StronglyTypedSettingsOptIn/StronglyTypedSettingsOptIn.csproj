@@ -10,4 +10,8 @@
     <FrameworkReference Include="Assimalign.Cohesion.App" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ValueType Include="ValueObjects\CatalogId.cs" RuntimeType="Guid" Namespace="StronglyTypedSettingsOptIn" />
+  </ItemGroup>
+
 </Project>

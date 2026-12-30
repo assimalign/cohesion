@@ -1,0 +1,30 @@
+<Project>
+    <UsingTask
+        TaskName="Assimalign.Cohesion.Sdk.Tasks.CreateValueTypesTask"
+        AssemblyFile="..\Tasks\Assimalign.Cohesion.Sdk.Tasks.dll"
+        Runtime="NET" />
+
+    <!-- Inputs/Outputs batching could hide unchanged items from orphan cleanup. Pass the
+         full set. The task writes only changed content so CoreCompile stays incremental. -->
+    <Target Name="_CohesionCreateValueTypes"
+            BeforeTargets="CoreCompile"
+            Condition="'@(ValueType)' != ''">
+        <!-- Keep orphan cleanup below the directory that holds generated settings. -->
+        <CreateValueTypesTask ValueTypes="@(ValueType)"
+                              CodeGenOutputPath="$(IntermediateOutputPath)Cohesion\ValueTypes\">
+            <Output TaskParameter="ValueTypesCreated" ItemName="_CohesionGeneratedValueTypes" />
+        </CreateValueTypesTask>
+        <ItemGroup>
+            <Compile Include="@(_CohesionGeneratedValueTypes->'%(FilePath)')" AutoGen="true" DesignTime="true" />
+        </ItemGroup>
+        <ItemGroup>
+            <FileWrites Include="@(_CohesionGeneratedValueTypes->'%(FilePath)')" AutoGen="true" DesignTime="true" />
+        </ItemGroup>
+    </Target>
+
+    <!-- Each inner build restores the types for IntelliSense. The outer build has no framework-specific output path. -->
+    <Target Name="_RegenerateCohesionValueTypesAfterClean"
+            AfterTargets="Clean"
+            DependsOnTargets="_CohesionCreateValueTypes"
+            Condition="'$(IsCrossTargetingBuild)' != 'true' and '@(ValueType)' != ''" />
+</Project>

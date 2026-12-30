@@ -1,0 +1,27 @@
+<Project Sdk="Assimalign.Cohesion.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ValueTypeLifecycle</RootNamespace>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(MultiTarget)' == 'true'">
+    <!-- Clear the base SDK's single-framework default so MSBuild runs the outer build. -->
+    <TargetFramework />
+    <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ValueType Include="ValueObjects\OrderId.cs" RuntimeType="Guid" Namespace="ValueTypeLifecycle" />
+    <ValueType Include="ValueObjects\Region.cs" RuntimeType="String" Namespace="ValueTypeLifecycle"
+               Condition="'$(SkipRegion)' != 'true'" />
+  </ItemGroup>
+
+  <Target Name="CaptureEvaluatedCompileItems" BeforeTargets="PrepareForBuild">
+    <WriteLinesToFile File="$(BaseIntermediateOutputPath)evaluated.txt" Lines="@(Compile)" Overwrite="true" />
+  </Target>
+
+  <Target Name="CaptureGeneratedItems" AfterTargets="CoreCompile">
+    <WriteLinesToFile File="$(BaseIntermediateOutputPath)compiled.txt"
+                      Lines="@(Compile->'%(Filename)%(Extension)|%(AutoGen)|%(DesignTime)')" Overwrite="true" />
+    <WriteLinesToFile File="$(BaseIntermediateOutputPath)writes.txt" Lines="@(FileWrites)" Overwrite="true" />
+  </Target>
+</Project>

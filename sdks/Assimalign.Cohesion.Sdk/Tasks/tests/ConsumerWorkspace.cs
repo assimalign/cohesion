@@ -109,6 +109,13 @@ internal sealed class ConsumerWorkspace : IDisposable
         return RunDotNetAsync("build", fixtureName, [], cancellationToken);
     }
 
+    public Task<DotNetBuildResult> RunAsync(
+        string fixtureName,
+        CancellationToken cancellationToken = default)
+    {
+        return RunDotNetAsync("run", fixtureName, [], cancellationToken);
+    }
+
     public Task<DotNetBuildResult> RestoreAsync(
         string fixtureName,
         CancellationToken cancellationToken = default)
@@ -221,6 +228,10 @@ internal sealed class ConsumerWorkspace : IDisposable
             UseShellExecute = false
         };
         startInfo.ArgumentList.Add(command);
+        if (command == "run")
+        {
+            startInfo.ArgumentList.Add("--project");
+        }
         startInfo.ArgumentList.Add(ProjectFile(fixtureName));
         if (!string.Equals(command, "restore", StringComparison.Ordinal) && command != "msbuild")
         {
@@ -232,7 +243,10 @@ internal sealed class ConsumerWorkspace : IDisposable
             startInfo.ArgumentList.Add("--output");
             startInfo.ArgumentList.Add(LocalPackageFeedDirectory);
         }
-        startInfo.ArgumentList.Add("--nologo");
+        if (command != "run")
+        {
+            startInfo.ArgumentList.Add("--nologo");
+        }
         startInfo.ArgumentList.Add("--verbosity:minimal");
         if (target is not null)
         {
