@@ -586,9 +586,12 @@ Admin start/stop/disposal exceptions are recorded and rethrown unchanged, except
 failures gain structured CK07102 while retaining the original cause chain; expected cancellation is
 silent. Disabled lifecycle and admin hooks allocate zero bytes and read no timestamp.
 
-No counters: the attempts are on the health contribution. The engine's own events (a worker's failures, the database it took offline) are on the root's `Assimalign.Cohesion.Database` source. `DatabaseHostingEventSourceTests` checks the name, strict manifest, real reopen and application transitions, disposal and admin bind failure, exact payloads, and disabled-write allocations. The test project disables
-tiered compilation in Debug and Release so paired measurements use one JIT tier under
-CPU pressure; time-based warmup cannot ensure the background compiler has finished.
+No counters: the attempts are on the health contribution. The engine's own events (a worker's
+failures, the database it took offline) are on the root's `Assimalign.Cohesion.Database` source.
+`DatabaseHostingEventSourceTests` checks the name, strict manifest, real reopen and application
+transitions, disposal and admin bind failure, exact payloads, and disabled-write allocations. The
+area's test projects disable tiered compilation in Debug and Release so paired measurements use one
+JIT tier under CPU pressure; time-based warmup cannot ensure the background compiler has finished.
 
 The public static `CreateBuilder(name)` on each model engine provides deferred standalone composition and the bridge for hosting-aware engine factories that also need nested servers. It returns the model's sealed engine builder (`SqlDatabaseEngineBuilder`, …), whose `AddServer` and `AddWorker` factories receive the model's engine typed, since phase 4 of the concrete-types plan, and whose `Options` and `AddDatabase` are the same on every model since B3. Configuration and service reads still occur in the hosting callback, outside the model package.
 

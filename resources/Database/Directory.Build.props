@@ -4,8 +4,13 @@
 		<!-- dotnet/runtime#134724: a background collection can leave the unused rest of a thread's
 		     allocation context in that thread's byte counter, up to one context of 8 KB for each
 		     collection. The tests of this area pin allocated bytes, so their hosts collect without
-		     a background thread. A process with a limited heap collects with one (HeapProcess). Each
-		     engine's tests verify both settings (AllocationCounterTests). -->
+		     a background thread. A process with a limited heap collects with one (HeapProcess). -->
 		<ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+		<!-- Each method is compiled optimized at its first call, as NativeAOT compiles it. Code that is
+		     not optimized yet leaves boxes on the heap and has larger stack frames, so a pinned number
+		     of bytes or a compared nesting depth (SqlExpressionDepthExecutionTests) would depend on
+		     the tests that ran before it. Each engine's tests verify these settings
+		     (AllocationCounterTests). -->
+		<TieredCompilation>false</TieredCompilation>
 	</PropertyGroup>
 </Project>
