@@ -2,7 +2,7 @@ using Assimalign.Cohesion.Database.KeyValuePair.Client;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Orm.Tests;
 
-internal sealed class ProjectContext : KeyValueContext
+internal sealed class ProjectContext : KeyValueOrmContext
 {
     public const string Entries = """
         {
@@ -23,11 +23,11 @@ internal sealed class ProjectContext : KeyValueContext
     {
     }
 
-    public KeyValueSet<ProjectEntity> Projects => Set<ProjectEntity>();
+    public KeyValueOrmEntitySet<ProjectEntity> Projects => Set<ProjectEntity>();
 
-    public KeyValueSet<BoardEntity> Boards => Set<BoardEntity>();
+    public KeyValueOrmEntitySet<BoardEntity> Boards => Set<BoardEntity>();
 
-    public KeyValueSet<CardEntity> Cards => Set<CardEntity>();
+    public KeyValueOrmEntitySet<CardEntity> Cards => Set<CardEntity>();
 
     protected override void ConfigureModel(KeyValueModelBuilder model)
     {

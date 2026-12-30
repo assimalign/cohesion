@@ -112,7 +112,7 @@ public class KeyValueKeyTests
         model.Entry<SampleEntity>(sample => sample.HasKey(key));
     }).Maps[typeof(SampleEntity)];
 
-    private sealed class NewsContext : KeyValueContext
+    private sealed class NewsContext : KeyValueOrmContext
     {
         public NewsContext(KeyValueClient client)
             : base(client)

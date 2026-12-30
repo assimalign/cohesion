@@ -106,14 +106,14 @@ public sealed class DocumentSaveVersionTests : SaveVersionTests<SaveFixture>
         return new AssetContext(Database.Client);
     }
 
-    private sealed class AssetContext : DocumentContext
+    private sealed class AssetContext : DocumentOrmContext
     {
         public AssetContext(DocumentClient client)
             : base(client)
         {
         }
 
-        public IOrmQuerySet<AssetEntity> Assets => Set<AssetEntity>();
+        public IOrmNavigationEntitySet<AssetEntity> Assets => Set<AssetEntity>();
 
         protected override void ConfigureModel(DocumentModelBuilder model)
         {

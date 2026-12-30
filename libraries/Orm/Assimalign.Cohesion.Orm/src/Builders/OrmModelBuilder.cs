@@ -96,7 +96,7 @@ public abstract class OrmModelBuilder
     /// <summary>
     /// Gets the name of the place where the entity is stored.
     /// </summary>
-    /// <param name="entity">The declared entity.</param>
+    /// <param name="entity">An entity of the model that <see cref="CreateModel"/> receives.</param>
     /// <param name="convention">Forms the default name from the name of the topmost class stored with the entity.</param>
     /// <returns>The name chosen for that class, or its default name.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
@@ -111,7 +111,7 @@ public abstract class OrmModelBuilder
     /// <summary>
     /// Gets the storage name chosen for a value or either side of a relationship.
     /// </summary>
-    /// <param name="member">The stored value or navigation.</param>
+    /// <param name="member">A stored value or a navigation of the model that <see cref="CreateModel"/> receives.</param>
     /// <returns>The chosen name, or <see langword="null"/> to use the database convention.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="member"/> is null.</exception>
     protected string? GetName(IOrmTypeMember member)
@@ -147,8 +147,11 @@ public abstract class OrmModelBuilder
     /// <param name="comparer">The database's comparison for names.</param>
     /// <exception cref="ArgumentNullException">An argument or a storage name is null.</exception>
     /// <exception cref="InvalidOperationException">Two values have the same storage name.</exception>
-    protected static void EnsureUniqueNames(IOrmEntityType entity, IEnumerable<IOrmTypeMember> members,
-        Func<IOrmTypeMember, string> getName, StringComparer comparer)
+    protected static void EnsureUniqueNames(
+        IOrmEntityType entity,
+        IEnumerable<IOrmTypeMember> members,
+        Func<IOrmTypeMember, string> getName,
+        StringComparer comparer)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(members);

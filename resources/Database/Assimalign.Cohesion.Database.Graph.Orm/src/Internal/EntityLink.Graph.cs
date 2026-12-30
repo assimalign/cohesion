@@ -1,3 +1,4 @@
+using Assimalign.Cohesion.Database.Graph.Orm;
 using Assimalign.Cohesion.Database.Graph.Orm.Internal;
 
 // Deviates from the repo RootNamespace rule per design decision: this completes a type of the shared Context module, which
@@ -16,7 +17,7 @@ internal sealed partial class EntityLink
     /// </summary>
     public bool IsForward { get; private set; }
 
-    public void SetEdge(GraphEdge edge)
+    public void SetEdge(GraphOrmEdge edge)
     {
         EdgeType = edge.Name;
         IsForward = Navigation == edge.To || Navigation == edge.From.Inverse;

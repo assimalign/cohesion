@@ -163,6 +163,29 @@ public abstract class ShopIncludeTests
         page.Select(c => $"{c.Name}: {ShopData.Name(c.Orders!)}").ShouldBe(["Grace: Order 12", "Ada: Order 10, Order 11"]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm] - Include: Should send the same query from every place in it")]
+    public async Task Include_AtAnyPlace_SendsTheSameQuery()
+    {
+        await using IOrmContext shop = _shop.CreateShop();
+        IQueryable<CustomerEntity>[] queries =
+        [
+            shop.Customers.Include(c => c.Orders).ThenInclude(o => o.Lines).Where(c => c.Name != "Linus").OrderByDescending(c => c.Id).Skip(1).Take(3),
+            shop.Customers.Where(c => c.Name != "Linus").Include(c => c.Orders).ThenInclude(o => o.Lines).OrderByDescending(c => c.Id).Skip(1).Take(3),
+            shop.Customers.Where(c => c.Name != "Linus").OrderByDescending(c => c.Id).Include(c => c.Orders).ThenInclude(o => o.Lines).Skip(1).Take(3),
+            shop.Customers.Where(c => c.Name != "Linus").OrderByDescending(c => c.Id).Skip(1).Take(3).Include(c => c.Orders).ThenInclude(o => o.Lines)
+        ];
+        Statements.Clear();
+
+        foreach (IQueryable<CustomerEntity> query in queries)
+        {
+            List<CustomerEntity> customers = await query.ToListAsync();
+            customers.Select(c => $"{c.Name}: {string.Join(", ", c.Orders!.Select(o => o.Lines!.Count))}").ShouldBe([" alan : 0, 0", "Grace: 1", "Ada: 2, 1"]);
+        }
+
+        Statements.Count.ShouldBe(4);
+        Statements.Distinct().ShouldHaveSingleItem();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Include: Should load a relationship once when two others follow it")]
     public async Task Include_SameRelationshipTwice_LoadsItOnce()
     {
@@ -204,7 +227,7 @@ public abstract class ShopIncludeTests
         int count = -1;
         string[] roles = [];
         await using IOrmContext shop = _shop.CreateShop();
-        IOrmNavigationQuery<CustomerEntity> query = shop.Customers.Where(c => c.Name == "Ada")
+        IQueryable<CustomerEntity> query = shop.Customers.Where(c => c.Name == "Ada")
             .Include(c => c.Orders!.Where(o => o.Total > minimum || roles.Contains("admin")).OrderBy(o => o.Id).Skip(-1).Take(count));
 
         minimum = 1;
@@ -231,7 +254,9 @@ public abstract class ShopIncludeTests
         ids.ShouldBe([10, 11, 12, 13, 20, 21]);
         Statements[0].ShouldNotContain("Customer", Case.Insensitive);
         orders.Select(x => x.Order.Customer?.Name).ShouldBe(["Ada", "Ada", "Grace", null, " alan ", " alan "]);
-        shop.Orders.Select(o => o.Customer!).ShouldNotBeAssignableTo<IOrmNavigationQuery<CustomerEntity>>("no relationship can be included after Select");
+        Should.Throw<NotSupportedException>(() => shop.Orders.Select(o => o.Customer!).Include(c => c.Orders));
+        Should.Throw<NotSupportedException>(() => shop.Customers.Select(c => c.Referrer!).Include(c => c.Orders));
+        Should.Throw<NotSupportedException>(() => shop.Customers.Select(c => c.Referrer!).Where(c => c.Name == "Ada").Include(c => c.Orders));
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Include: Should refuse an invalid declaration before anything is sent")]
@@ -242,6 +267,7 @@ public abstract class ShopIncludeTests
 
         Refuse(() => shop.Orders.Include(o => o),
             "o cannot be included. Name a relationship of OrderEntity, and call nothing but Where, OrderBy, ThenBy, Skip and Take on a list.");
+        Refuse(() => shop.Orders.Where(o => o.Total > 1).Include(o => o), "o cannot be included.");
         Refuse(() => shop.Customers.Include(c => c.Orders!.Where(o => o.Total > 1).ToList()),
             "c.Orders.Where(o => (o.Total > 1)).ToList() cannot be included. Name a relationship of CustomerEntity, and call nothing but");
         Refuse(() => shop.Customers.Include(c => c.Orders!.Distinct().Take(1)), "c.Orders.Distinct().Take(1) cannot be included.");

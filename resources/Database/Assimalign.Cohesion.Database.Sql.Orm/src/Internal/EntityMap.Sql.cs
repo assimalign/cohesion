@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 
+using Assimalign.Cohesion.Database.Sql.Orm;
 using Assimalign.Cohesion.Database.Sql.Orm.Internal;
 
 // Deviates from the repo RootNamespace rule per design decision: this completes a type of the shared Context module, which
@@ -14,14 +15,14 @@ internal sealed partial class EntityMap
     /// <summary>
     /// Gets the entity's own table, which has its key and its foreign keys.
     /// </summary>
-    public required SqlTable Table { get; init; }
+    public required SqlOrmTable Table { get; init; }
 
-    public required IReadOnlyList<SqlTable> SecondTables { get; init; }
+    public required IReadOnlyList<SqlOrmTable> SplitTables { get; init; }
 
     /// <summary>
     /// Gets whether the row belongs to another entity, which has this one as a part.
     /// </summary>
-    public bool IsPart => Table.SharedKey is not null;
+    public required bool IsPart { get; init; }
 
     public partial string Place => Table.Name;
 
@@ -29,19 +30,16 @@ internal sealed partial class EntityMap
     /// Creates the maps for the entities of a model.
     /// </summary>
     /// <param name="model">The model.</param>
-    /// <param name="tables">Its tables.</param>
     /// <param name="accessors">The access to the objects of each class.</param>
     /// <returns>The maps by their class.</returns>
     /// <exception cref="InvalidOperationException">SQL has no type for a stored value.</exception>
-    public static IReadOnlyDictionary<Type, EntityMap> Create(IOrmModel model, IReadOnlyList<SqlTable> tables,
-        IReadOnlyDictionary<Type, EntityAccessor> accessors)
+    public static IReadOnlyDictionary<Type, EntityMap> Create(SqlOrmModel model, IReadOnlyDictionary<Type, EntityAccessor> accessors)
     {
-        var maps = tables.Where(table => table.Entity is not null && !table.IsSecond)
-            .ToDictionary(table => table.Entity!.Type, table => Create(table, tables, accessors));
+        var maps = model.Entities.ToDictionary(entity => entity.Type, entity => Create(entity, accessors));
         Connect(model, maps);
         foreach (EntityLink link in maps.Values.SelectMany(map => map.Links).Where(link => link.IsPair))
         {
-            link.SetJoin(tables.First(table => table.Entity is null && table.ForeignKeys.Exists(key => key.Navigation == link.Navigation)));
+            link.SetJoin(((SqlOrmNavigation)link.Navigation).JoinTable!);
         }
 
         return maps;
@@ -56,7 +54,7 @@ internal sealed partial class EntityMap
     /// <returns>The condition, or <see langword="null"/> when every row has the entity.</returns>
     public string? GetPresence(Func<int, string> getColumn)
     {
-        int[] own = IsPart ? [.. Enumerable.Range(0, Slots.Count).Where(slot => Slots[slot].Table == Table && !Key.Contains(slot))] : [];
+        int[] own = IsPart ? [.. Enumerable.Range(0, Slots.Count).Where(slot => Slots[slot].Column.Table == Table && !Key.Contains(slot))] : [];
         // A required value is enough to tell. Without one, the entity is there as soon as it has any value.
         int[] telling = [.. own.Where(slot => Slots[slot].IsRequired).Take(1)];
         string[] conditions = [.. (telling.Length > 0 ? telling : own).Select(slot => $"{getColumn(slot)} IS NOT NULL")];
@@ -65,42 +63,43 @@ internal sealed partial class EntityMap
 
     public override string ToString() => $"{Accessor.Type.Name} in {Table.Name}";
 
-    private static EntityMap Create(SqlTable table, IReadOnlyList<SqlTable> tables, IReadOnlyDictionary<Type, EntityAccessor> accessors)
+    private static EntityMap Create(SqlOrmEntityType entity, IReadOnlyDictionary<Type, EntityAccessor> accessors)
     {
-        IOrmEntityType entity = table.Entity!;
-        SqlTable[] secondTables = [.. tables.Where(other => other.Entity == entity && other != table)];
+        ILookup<SqlOrmColumn, SqlOrmNavigation> references = entity.ForeignKeys.ToLookup(key => key.Column, key => key.Navigation);
         List<EntitySlot> slots = [];
-        foreach (IOrmTypeMember value in entity.Values)
+        foreach (var (value, column) in entity.Values.Zip(entity.Columns))
         {
-            SqlTable place = secondTables.Prepend(table).First(other => other.Values.Any(column => column.Value == value));
-            SqlColumn column = place.GetColumn(value);
-            slots.Add(new EntitySlot(entity.Type, value.Name, CreateMapping(entity, column, accessors), value.IsRequired)
+            slots.Add(new EntitySlot(entity.Type, value.Name, CreateMapping(entity, value, column, accessors), value.IsRequired)
             {
-                Table = place,
-                Column = column.Name,
-                Reference = place == table ? table.ForeignKeys.Find(key => key.Column.Equals(column.Name, StringComparison.OrdinalIgnoreCase))?.Navigation : null
+                Column = column,
+                Reference = references[column].FirstOrDefault()
             });
         }
 
-        foreach (SqlForeignKey key in table.ForeignKeys.Where(key => table.FindColumn(key.Column) is null))
+        foreach (SqlOrmForeignKey key in entity.ForeignKeys.Where(key => !entity.Columns.Contains(key.Column)))
         {
-            slots.Add(new EntitySlot(entity.Type, key.Navigation.Name, CreateMapping(key.Navigation.Target, key.TargetColumn, accessors),
+            SqlOrmEntityType target = key.Navigation.Target;
+            slots.Add(new EntitySlot(entity.Type, key.Navigation.Name, CreateMapping(target, target.Key[0], key.TargetColumn, accessors),
                 entity.Key.Contains(key.Navigation))
             {
-                Table = table,
                 Column = key.Column,
                 Reference = key.Navigation
             });
         }
 
-        return new EntityMap(entity, accessors[entity.Type], slots.AsReadOnly()) { Table = table, SecondTables = secondTables };
+        return new EntityMap(entity, accessors[entity.Type], slots.AsReadOnly())
+        {
+            Table = entity.Table,
+            SplitTables = entity.SplitTables,
+            IsPart = entity.SharedKey is not null
+        };
     }
 
-    private static ValueMapping CreateMapping(IOrmEntityType owner, SqlColumn column, IReadOnlyDictionary<Type, EntityAccessor> accessors)
+    private static ValueMapping CreateMapping(SqlOrmEntityType owner, IOrmTypeMember value, SqlOrmColumn column, IReadOnlyDictionary<Type, EntityAccessor> accessors)
     {
-        OrmEntityMember member = accessors[owner.Type].Values[owner.Values.Index().First(value => value.Item == column.Value).Index];
+        OrmEntityMember member = accessors[owner.Type].Values[owner.Values.Index().First(item => item.Item == value).Index];
         return ValueMapping.Create(member, StoredType.Find(member.StoredType!, column.Type)
             ?? throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.TypeNotStored,
-                owner.Type.Name, column.Value.Name, member.StoredType!.Name)));
+                owner.Type.Name, value.Name, member.StoredType!.Name)));
     }
 }

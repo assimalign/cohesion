@@ -5,7 +5,7 @@ using Assimalign.Cohesion.Orm;
 
 namespace Assimalign.Cohesion.Database.Graph.Orm.AotSample;
 
-internal sealed class ShopContext : GraphContext
+internal sealed class ShopContext : GraphOrmContext
 {
     public ShopContext(GraphClient client)
         : base(client)
@@ -24,13 +24,13 @@ internal sealed class ShopContext : GraphContext
         "CREATE INDEX FOR (n:Category) ON (n.id)"
     ];
 
-    public IOrmQuerySet<CustomerEntity> Customers => Set<CustomerEntity>();
+    public GraphOrmEntitySet<CustomerEntity> Customers => Set<CustomerEntity>();
 
-    public IOrmQuerySet<OrderEntity> Orders => Set<OrderEntity>();
+    public GraphOrmEntitySet<OrderEntity> Orders => Set<OrderEntity>();
 
-    public IOrmQuerySet<ProductEntity> Products => Set<ProductEntity>();
+    public GraphOrmEntitySet<ProductEntity> Products => Set<ProductEntity>();
 
-    public IOrmQuerySet<CategoryEntity> Categories => Set<CategoryEntity>();
+    public GraphOrmEntitySet<CategoryEntity> Categories => Set<CategoryEntity>();
 
     /// <inheritdoc />
     protected override void ConfigureModel(GraphModelBuilder model)

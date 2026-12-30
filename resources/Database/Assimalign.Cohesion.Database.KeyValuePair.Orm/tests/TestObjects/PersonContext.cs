@@ -3,7 +3,7 @@ using Assimalign.Cohesion.Orm.Tests.Shop;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Orm.Tests;
 
-internal sealed class PersonContext : KeyValueContext
+internal sealed class PersonContext : KeyValueOrmContext
 {
     public const string Entries = """
         {

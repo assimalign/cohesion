@@ -3,7 +3,7 @@
 ## Summary
 
 Reads and saves the entities of an application in a Cohesion Graph database. The application derives a context from
-`GraphContext`. The context declares which label each entity maps to. A relationship is an edge, and an edge that
+`GraphOrmContext`. The context declares which label each entity maps to. A relationship is an edge, and an edge that
 carries data has a class of its own.
 
 The model describes a database that exists. A context creates neither an index nor a graph type.
@@ -14,16 +14,16 @@ With the entities from the [overview of the base
 package](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/OVERVIEW.md):
 
 ```csharp
-public sealed class UserContext : GraphContext
+public sealed class UserContext : GraphOrmContext
 {
     public UserContext(GraphClient client)
         : base(client)
     {
     }
 
-    public IOrmQuerySet<UserEntity> Users => Set<UserEntity>();
+    public GraphOrmEntitySet<UserEntity> Users => Set<UserEntity>();
 
-    public IOrmQuerySet<UserNotificationEntity> Notifications => Set<UserNotificationEntity>();
+    public GraphOrmEntitySet<UserNotificationEntity> Notifications => Set<UserNotificationEntity>();
 
     protected override void ConfigureModel(GraphModelBuilder model)
     {
@@ -59,6 +59,28 @@ CREATE INDEX FOR (n:UserNotification) ON (n.id)
 **The context keeps a key unique, and not the database.** A save looks for the key in the same statement that adds the
 node, so two contexts cannot add one user twice. A program that writes GQL of its own does the same with `MERGE` instead
 of `INSERT`.
+
+### The model
+
+`db.Model` is a `GraphOrmModel`: the nodes and the edges, and for each entity which of them it is. The queries and saves
+work with the same objects. An application can read them too, for example to find the property of a node:
+
+```csharp
+GraphOrmEntityType user = db.Model.Entities.Single(entity => entity.Type == typeof(UserEntity));
+
+string label = user.Node!.Label; // User
+GraphOrmProperty surname = user.Node.Properties.Single(stored => stored.Member.Name == "Info.Surname"); // infoSurname
+GraphOrmEdge edge = user.Navigations.Single().Edge; // NOTIFICATIONS
+```
+
+| Class | What it adds to the [neutral model](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#the-neutral-model) |
+| --- | --- |
+| `GraphOrmModel` | `Nodes` and `Edges` |
+| `GraphOrmEntityType` | The `Node` of the entity, or the `Edge` when it is [an edge with data](#an-edge-with-data) |
+| `GraphOrmNavigation` | The `Edge` that it follows |
+| `GraphOrmNode` | `Label` and `Properties`, and the `Entity` |
+| `GraphOrmEdge` | `Name`, and the two ends `From` and `To`. When it carries data, also the `Entity` and its `Properties` |
+| `GraphOrmProperty` | `Name`, and the `Member` of the entity |
 
 ### How values are stored
 

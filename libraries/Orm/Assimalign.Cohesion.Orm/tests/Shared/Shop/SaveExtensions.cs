@@ -5,11 +5,11 @@ internal static class SaveExtensions
 {
     extension(IOrmContext context)
     {
-        public IOrmQuerySet<CrewEntity> Crews => context.Query<CrewEntity>();
+        public IOrmNavigationEntitySet<CrewEntity> Crews => context.Query<CrewEntity>();
 
-        public IOrmQuerySet<MemberEntity> Members => context.Query<MemberEntity>();
+        public IOrmNavigationEntitySet<MemberEntity> Members => context.Query<MemberEntity>();
 
-        public IOrmQuerySet<BadgeEntity> Badges => context.Query<BadgeEntity>();
+        public IOrmNavigationEntitySet<BadgeEntity> Badges => context.Query<BadgeEntity>();
 
         // Every database has these.
         public IOrmEntitySet<PersonEntity> People => context.Set<PersonEntity>();

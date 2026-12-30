@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 
+using Assimalign.Cohesion.Database.Documents.Orm;
 using Assimalign.Cohesion.Database.Documents.Orm.Internal;
 
 // Deviates from the repo RootNamespace rule per design decision: this completes a type of the shared Context module, which
@@ -12,7 +13,9 @@ namespace Assimalign.Cohesion.Orm.Internal;
 
 internal sealed partial class EntityMap
 {
-    public required DocumentCollection Collection { get; init; }
+    public required string Collection { get; init; }
+
+    public required IReadOnlyList<DocumentOrmField> Fields { get; init; }
 
     /// <summary>
     /// Gets how the key becomes the id of a document.
@@ -24,26 +27,22 @@ internal sealed partial class EntityMap
     /// </summary>
     public (EntitySlot Slot, object Value)? Kind { get; init; }
 
-    public partial string Place => Collection.Name;
+    public partial string Place => Collection;
 
     /// <summary>
     /// Creates the maps for the entities of a model.
     /// </summary>
     /// <param name="model">The model.</param>
-    /// <param name="collections">Its collections.</param>
     /// <param name="accessors">The access to the objects of each class.</param>
     /// <returns>The maps by their class.</returns>
     /// <exception cref="InvalidOperationException">A document cannot have a value.</exception>
-    public static IReadOnlyDictionary<Type, EntityMap> Create(IOrmModel model, IReadOnlyList<DocumentCollection> collections,
-        IReadOnlyDictionary<Type, EntityAccessor> accessors)
+    public static IReadOnlyDictionary<Type, EntityMap> Create(DocumentOrmModel model, IReadOnlyDictionary<Type, EntityAccessor> accessors)
     {
-        Dictionary<Type, EntityMap> maps = collections.ToDictionary(collection => collection.Entity.Type, collection => Create(collection, accessors));
+        Dictionary<Type, EntityMap> maps = model.Entities.ToDictionary(entity => entity.Type, entity => Create(entity, accessors));
         Connect(model, maps);
         foreach (EntityLink link in maps.Values.SelectMany(map => map.Links).Where(link => link.IsPair))
         {
-            EntityMap owner = link.IsDeclared ? link.Source : link.Target;
-            IOrmEntityNavigation declared = link.IsDeclared ? link.Navigation : link.Navigation.Inverse;
-            link.SetField(owner.Collection.Fields.First(field => field.Reference == declared).Name);
+            link.SetField(((DocumentOrmNavigation)link.Navigation).Field.Name);
         }
 
         return maps;
@@ -92,7 +91,7 @@ internal sealed partial class EntityMap
         return row;
     }
 
-    public override string ToString() => $"{Accessor.Type.Name} in {Collection.Name}";
+    public override string ToString() => $"{Accessor.Type.Name} in {Collection}";
 
     // A new entity does not have it yet, and what is stored depends on the class alone.
     partial void SetKind(object entity, object?[] row)
@@ -105,40 +104,46 @@ internal sealed partial class EntityMap
         }
     }
 
-    private static EntityMap Create(DocumentCollection collection, IReadOnlyDictionary<Type, EntityAccessor> accessors)
+    private static EntityMap Create(DocumentOrmEntityType entity, IReadOnlyDictionary<Type, EntityAccessor> accessors)
     {
-        IOrmEntityType entity = collection.Entity;
         EntityAccessor accessor = accessors[entity.Type];
         // The values of the class come first, in the order of its members.
         List<EntitySlot> slots = [.. entity.Values.Select((value, i) =>
         {
-            DocumentField field = collection.Fields.First(field => field.Member == value);
+            DocumentOrmField field = entity.Fields[i];
             OrmEntityMember member = accessor.Values[i];
-            StoredType stored = (field.Reference is null ? StoredType.Find(member.StoredType!)
-                : StoredType.FindReference(GetKey(field.Reference.Target), member.StoredType)) ?? throw NotStored(entity, member);
+            StoredType stored = (field.Navigation is null ? StoredType.Find(member.StoredType!)
+                : StoredType.FindReference(GetKey(field.Navigation.Target), member.StoredType)) ?? throw NotStored(entity, member);
             return CreateSlot(field, value.Name, ValueMapping.Create(member, stored), value.IsRequired);
         })];
-        slots.AddRange(collection.Fields.Where(field => field.Member is IOrmEntityNavigation { IsCollection: false }).Select(field =>
+        slots.AddRange(entity.Fields.Where(field => field.Member is DocumentOrmNavigation { IsCollection: false }).Select(field =>
         {
-            StoredType stored = StoredType.FindReference(GetKey(field.Reference!.Target));
-            return CreateSlot(field, field.Reference.Name, new ValueMapping(stored.Type, stored), entity.Key.Contains(field.Reference));
+            StoredType stored = StoredType.FindReference(GetKey(field.Navigation!.Target));
+            return CreateSlot(field, field.Navigation.Name, new ValueMapping(stored.Type, stored), entity.Key.Contains(field.Navigation));
         }));
 
         (EntitySlot, object)? kind = null;
-        if (collection.Discriminator is { DiscriminatorValue: { } value } discriminator)
+        if (entity.Discriminator is { } discriminator)
         {
+            object value = entity.DiscriminatorValue!;
             ValueMapping mapping = ValueMapping.Find(value.GetType())!;
             kind = (slots.Find(slot => slot.Field == discriminator.Name) ?? CreateSlot(discriminator, discriminator.Name, mapping, isRequired: true), value);
         }
 
-        return new EntityMap(entity, accessor, slots.AsReadOnly()) { Collection = collection, Id = GetKey(entity), Kind = kind };
-
-        EntitySlot CreateSlot(DocumentField field, string path, ValueMapping mapping, bool isRequired)
-            => new(entity.Type, path, mapping, isRequired) { Collection = collection.Name, Field = field.Name, Reference = field.Reference };
-
-        DocumentKey GetKey(IOrmEntityType type) => new([.. type.Key.Select(part =>
+        return new EntityMap(entity, accessor, slots.AsReadOnly())
         {
-            if (part is IOrmEntityNavigation reference)
+            Collection = entity.Collection.Name,
+            Fields = entity.Fields,
+            Id = GetKey(entity),
+            Kind = kind
+        };
+
+        EntitySlot CreateSlot(DocumentOrmField field, string path, ValueMapping mapping, bool isRequired)
+            => new(entity.Type, path, mapping, isRequired) { Collection = entity.Collection.Name, Field = field.Name, Reference = field.Navigation };
+
+        DocumentKey GetKey(DocumentOrmEntityType type) => new([.. type.Key.Select(part =>
+        {
+            if (part is DocumentOrmNavigation reference)
             {
                 return StoredType.FindReference(GetKey(reference.Target));
             }

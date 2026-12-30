@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Assimalign.Cohesion.Database.Sql.Orm;
 using Assimalign.Cohesion.Database.Sql.Orm.Internal;
 
 // Deviates from the repo RootNamespace rule per design decision: this completes a type of the shared Context module, which
@@ -39,7 +40,7 @@ internal sealed partial class EntitySource
     /// <returns>The rows of the entity.</returns>
     public static EntitySource Join(QuerySelect select, EntityMap map, string join, IReadOnlyList<(int Slot, string Value)> values)
     {
-        Dictionary<SqlTable, string> names = [];
+        Dictionary<SqlOrmTable, string> names = [];
         bool isFirst = select.Sources.Count == 0;
         names[map.Table] = select.AddSource(QueryStatement.Quote(map.Table.Name), join, name =>
         {
@@ -54,16 +55,16 @@ internal sealed partial class EntitySource
 
         return source;
 
-        string Column(string name, int slot) => $"{name}.{QueryStatement.Quote(map.Slots[slot].Column)}";
+        string Column(string name, int slot) => $"{name}.{QueryStatement.Quote(map.Slots[slot].Column.Name)}";
 
         string GetColumn(int slot)
         {
-            SqlTable table = map.Slots[slot].Table;
+            SqlOrmTable table = map.Slots[slot].Column.Table;
             if (!names.TryGetValue(table, out string? name))
             {
-                // The key of a second table has the parts in the same order.
+                // The key of a split table has the parts in the same order.
                 name = select.AddSource(QueryStatement.Quote(table.Name), "LEFT JOIN", other => string.Join(" AND ",
-                    table.Key.Zip(map.Key, (column, key) => $"{other}.{QueryStatement.Quote(column)} = {GetColumn(key)}")));
+                    table.Key.Zip(map.Key, (column, key) => $"{other}.{QueryStatement.Quote(column.Name)} = {GetColumn(key)}")));
                 names.Add(table, name);
             }
 

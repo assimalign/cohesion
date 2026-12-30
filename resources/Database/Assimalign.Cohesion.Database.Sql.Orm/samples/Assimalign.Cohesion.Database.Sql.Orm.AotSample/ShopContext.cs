@@ -3,7 +3,7 @@ using Assimalign.Cohesion.Orm;
 
 namespace Assimalign.Cohesion.Database.Sql.Orm.AotSample;
 
-internal sealed class ShopContext : SqlContext
+internal sealed class ShopContext : SqlOrmContext
 {
     /// <summary>
     /// The statements that create the tables.
@@ -27,13 +27,13 @@ internal sealed class ShopContext : SqlContext
     {
     }
 
-    public IOrmQuerySet<CustomerEntity> Customers => Set<CustomerEntity>();
+    public SqlOrmEntitySet<CustomerEntity> Customers => Set<CustomerEntity>();
 
-    public IOrmQuerySet<OrderEntity> Orders => Set<OrderEntity>();
+    public SqlOrmEntitySet<OrderEntity> Orders => Set<OrderEntity>();
 
-    public IOrmQuerySet<ProductEntity> Products => Set<ProductEntity>();
+    public SqlOrmEntitySet<ProductEntity> Products => Set<ProductEntity>();
 
-    public IOrmQuerySet<CategoryEntity> Categories => Set<CategoryEntity>();
+    public SqlOrmEntitySet<CategoryEntity> Categories => Set<CategoryEntity>();
 
     /// <inheritdoc />
     protected override void ConfigureModel(SqlModelBuilder model)

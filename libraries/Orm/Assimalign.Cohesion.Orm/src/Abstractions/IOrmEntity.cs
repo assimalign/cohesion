@@ -12,8 +12,7 @@ namespace Assimalign.Cohesion.Orm;
 /// that type. A relationship has the index of its name in <see cref="Navigations"/>.
 /// </remarks>
 /// <typeparam name="TSelf">The marked class.</typeparam>
-public interface IOrmEntity<TSelf>
-    where TSelf : class, IOrmEntity<TSelf>
+public interface IOrmEntity<TSelf> where TSelf : class, IOrmEntity<TSelf>
 {
     /// <summary>
     /// Gets the members in class order. A value object with several stored values is followed by its members,

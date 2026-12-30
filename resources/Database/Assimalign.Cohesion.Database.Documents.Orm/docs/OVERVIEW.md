@@ -3,7 +3,7 @@
 ## Summary
 
 Reads and saves the entities of an application in a Cohesion Documents database. The application derives a context
-from `DocumentContext`. The context declares which collection each entity maps to. A value object is an object inside
+from `DocumentOrmContext`. The context declares which collection each entity maps to. A value object is an object inside
 the document, and a relationship is a field with the id of the related document.
 
 The model describes a database that exists. A context creates neither a collection nor an index.
@@ -14,16 +14,16 @@ With the entities from the [overview of the base
 package](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/OVERVIEW.md):
 
 ```csharp
-public sealed class UserContext : DocumentContext
+public sealed class UserContext : DocumentOrmContext
 {
     public UserContext(DocumentClient client)
         : base(client)
     {
     }
 
-    public IOrmQuerySet<UserEntity> Users => Set<UserEntity>();
+    public DocumentOrmEntitySet<UserEntity> Users => Set<UserEntity>();
 
-    public IOrmQuerySet<UserNotificationEntity> Notifications => Set<UserNotificationEntity>();
+    public DocumentOrmEntitySet<UserNotificationEntity> Notifications => Set<UserNotificationEntity>();
 
     protected override void ConfigureModel(DocumentModelBuilder model)
     {
@@ -73,6 +73,27 @@ it, and without them the database does not use it:
 ```sql
 CREATE INDEX bySurname ON users (info.surname INCLUDE MISSING)
 ```
+
+### The model
+
+`db.Model` is a `DocumentOrmModel`: the collections, and for each entity the fields of its documents. The queries and
+saves work with the same objects. An application can read them too, for example to find the field of a property:
+
+```csharp
+DocumentOrmEntityType user = db.Model.Entities.Single(entity => entity.Type == typeof(UserEntity));
+
+string collection = user.Collection.Name; // users
+DocumentOrmField surname = user.Fields.Single(field => field.Member?.Name == "Info.Surname"); // info.surname
+DocumentOrmField reference = user.Navigations.Single().Field; // userId of a notification
+```
+
+| Class | What it adds to the [neutral model](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#the-neutral-model) |
+| --- | --- |
+| `DocumentOrmModel` | `Collections` |
+| `DocumentOrmEntityType` | The `Collection`, the `Fields`, and the `Discriminator` with its `DiscriminatorValue` when [several classes share the collection](#several-classes-in-one-collection) |
+| `DocumentOrmNavigation` | The `Field` with the key of the related document, or with an array of keys |
+| `DocumentOrmCollection` | `Name`, and the `Entities` that are in it |
+| `DocumentOrmField` | `Name`, which is the path in the document, and the `Member` of the entity |
 
 ### How values are stored
 

@@ -29,7 +29,7 @@ public abstract class SaveData : PersonData
     /// <param name="query">The query.</param>
     /// <param name="describe">Finds what to compare of an entity.</param>
     /// <returns>The result for each entity.</returns>
-    internal static async Task<TResult[]> ReadAsync<T, TResult>(IOrmContext context, Func<IOrmContext, IOrmQuery<T>> query, Func<T, TResult> describe)
+    internal static async Task<TResult[]> ReadAsync<T, TResult>(IOrmContext context, Func<IOrmContext, IQueryable<T>> query, Func<T, TResult> describe)
     {
         await using (context)
         {

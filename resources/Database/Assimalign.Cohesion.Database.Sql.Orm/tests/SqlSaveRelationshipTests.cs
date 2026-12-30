@@ -6,6 +6,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Orm.Tests.Shop;
+using Assimalign.Cohesion.Orm;
 
 namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 

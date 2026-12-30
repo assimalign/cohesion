@@ -119,13 +119,13 @@ can have a field of the same name with different types, because a document has n
 
 ## The context
 
-`DocumentContext` has the members of `SqlContext`, and for the same reasons: it is [an abstract
+`DocumentOrmContext` has the members of `SqlOrmContext`, and for the same reasons: it is [an abstract
 class](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#an-abstract-class-as-in-entity-framework), it needs [no
 factory and no pool](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#no-factory-and-no-pool-of-contexts)
 because `DocumentClient` keeps the connections, and it [remembers what it
 loaded](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#the-context-remembers-what-it-loaded). Most of the
 code behind it is [source that the packages
-share](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the-contexts-share-is-source-and-not-a-base-class).
+share](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the-contexts-share-is-mostly-source).
 
 ## Queries
 

@@ -34,7 +34,7 @@
   <data name="RequiredValueNotStored" xml:space="preserve"><value>{0} does not allow null, but a document has no value for {1}. Make the property nullable, or add the value to the documents.</value></data>
   <data name="StoredValueInvalid" xml:space="preserve"><value>{0} is stored as {1}, but a document has another value for it: {2}. Change the type of the property, or correct the document.</value></data>
   <data name="RelatedRowRepeated" xml:space="preserve"><value>{0} leads to one entity, but {2} has {1} documents for it.</value></data>
-  <data name="OrderMissing" xml:space="preserve"><value>ThenBy needs an order to continue. Start with OrderBy.</value></data>
+  <data name="QueryBlocks" xml:space="preserve"><value>This would block the thread until the database answers. Use ToListAsync, FirstOrDefaultAsync, CountAsync, AnyAsync or AsAsyncEnumerable instead.</value></data>
   <data name="IncludeNotSupported" xml:space="preserve"><value>{0} cannot be included. Name a relationship of {1}, and call nothing but Where, OrderBy, ThenBy, Skip and Take on a list.</value></data>
   <data name="IncludeFilterUsesEntity" xml:space="preserve"><value>{0} uses {1} in the filter. A filter can only use the items of the list, and what their properties lead to.</value></data>
   <data name="IncludeFilterRepeated" xml:space="preserve"><value>{0} already has a filter, and a list is loaded only once. Filter it in one Include, and name the property alone in the others.</value></data>

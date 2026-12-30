@@ -104,8 +104,9 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
                 many.Source.Type.Name, many.Target.Type.Name));
         }
 
-        List<KeyValueEntry> entries = [];
-        foreach (IOrmEntityType entity in model.Entities)
+        KeyValueOrmModel built = new(model);
+        Dictionary<KeyValueOrmEntityType, string> prefixes = [];
+        foreach (KeyValueOrmEntityType entity in built.Entities)
         {
             // Only now are all parent keys known, including those declared after their children.
             if (GetParent(entity) is { } parent)
@@ -119,23 +120,27 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
                 }
             }
 
-            string prefix = GetPrefix(entity);
+            prefixes.Add(entity, GetPrefix(entity.Declaration));
             EnsureUniqueNames(entity, entity.Values, StoredName, StringComparer.Ordinal);
             IOrmTypeMember? repeated = FindParentKey(entity);
-            entries.Add(new KeyValueEntry(entity, GetSegment(entity), prefix, GetPath(entity, prefix),
-                [.. entity.Values.Select(member => new KeyValueProperty(member, StoredName(member))
-                {
-                    Reference = member == repeated ? GetParent(entity) : null
-                })]));
+            entity.Segment = GetSegment(entity.Declaration);
+            entity.KeyPattern = GetPath(entity.Declaration, prefixes[entity]);
+            entity.Properties = [.. entity.Values.Select(member => new KeyValueOrmProperty(StoredName(member), member,
+                member == repeated ? (KeyValueOrmNavigation?)GetParent(entity) : null))];
         }
 
-        foreach (var place in entries.GroupBy(entry => entry.GetPlace()))
+        foreach (var place in prefixes.GroupBy(entry => GetPlace(entry.Value)))
         {
-            EnsureOneEntity(place.First().Prefix, place.Select(entry => entry.Entity));
+            EnsureOneEntity(place.First().Value, place.Select(entry => entry.Key));
         }
 
-        return new KeyValueModel(model, entries.AsReadOnly(), EntityMap.Create(model, entries, _accessors));
+        built.Maps = EntityMap.Create(built, _accessors);
+        return built;
     }
+
+    // Placeholder names do not distinguish keys, even when they share a segment with literal text.
+    private static string GetPlace(string prefix)
+        => string.Join("{}", prefix.Split('{').Select(static (part, index) => index == 0 ? part : part[(part.IndexOf('}') + 1)..]));
 
     private static IOrmEntityNavigation? GetParent(IOrmEntityType entity)
     {

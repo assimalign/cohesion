@@ -4,7 +4,7 @@ using Assimalign.Cohesion.Orm.Tests.Shop;
 
 namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 
-internal sealed class SampleContext : SqlContext
+internal sealed class SampleContext : SqlOrmContext
 {
     public const string Script = """
         CREATE TYPE "Level" AS ENUM ('Basic', 'Silver', 'Gold');
@@ -26,7 +26,7 @@ internal sealed class SampleContext : SqlContext
     {
     }
 
-    public IOrmQuerySet<SampleEntity> Samples => Set<SampleEntity>();
+    public IOrmNavigationEntitySet<SampleEntity> Samples => Set<SampleEntity>();
 
     protected override void ConfigureModel(SqlModelBuilder model) => model.Table<SampleEntity>(sample =>
     {

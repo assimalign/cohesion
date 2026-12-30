@@ -1,15 +1,16 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Orm;
 
+
 /// <summary>
 /// Finds entities by key and notes changes for the context to save.
 /// </summary>
 /// <typeparam name="T">The entity class.</typeparam>
-public interface IOrmEntitySet<T>
-    where T : class, IOrmEntity<T>
+public interface IOrmEntitySet<T> where T : class, IOrmEntity<T>
 {
     /// <summary>
     /// Finds an entity by key without loading its relationships.

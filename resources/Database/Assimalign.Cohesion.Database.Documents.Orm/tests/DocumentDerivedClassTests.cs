@@ -247,7 +247,7 @@ public class DocumentDerivedClassTests : IAsyncLifetime
     private static string Describe(AlertEntity alert)
         => $"{alert.Id} {alert.GetType().Name} {(alert is MailAlertEntity mail ? mail.Address : ((TextAlertEntity)alert).Phone)}";
 
-    private sealed class CounterContext : DocumentContext
+    private sealed class CounterContext : DocumentOrmContext
     {
         public CounterContext(DocumentClient client)
             : base(client)
@@ -261,7 +261,7 @@ public class DocumentDerivedClassTests : IAsyncLifetime
         }
     }
 
-    private sealed class PetContext : DocumentContext
+    private sealed class PetContext : DocumentOrmContext
     {
         public PetContext(DocumentClient client)
             : base(client)

@@ -13,8 +13,7 @@ namespace Assimalign.Cohesion.Orm;
 /// </remarks>
 /// <typeparam name="T">The model class.</typeparam>
 /// <typeparam name="TEntity">The entity generated for the model.</typeparam>
-public interface IOrmImplicitModelOperators<T, TEntity>
-    where TEntity : class, IOrmImplicitModelOperators<T, TEntity>, IOrmEntity<TEntity>
+public interface IOrmImplicitModelOperators<T, TEntity> where TEntity : class, IOrmImplicitModelOperators<T, TEntity>, IOrmEntity<TEntity>
 {
     /// <summary>
     /// Creates a model from an entity.

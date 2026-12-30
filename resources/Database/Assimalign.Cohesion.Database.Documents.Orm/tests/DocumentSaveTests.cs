@@ -219,7 +219,7 @@ public class DocumentSaveTests : IAsyncLifetime
     private async Task<string> ReadAsync(string collection, string id)
         => (await _database.ExecuteAsync($"SELECT RAW d FROM {collection} AS d WHERE META(d).id = '{id}'")).ShouldHaveSingleItem();
 
-    private sealed class ReaderContext : DocumentContext
+    private sealed class ReaderContext : DocumentOrmContext
     {
         public ReaderContext(DocumentClient client)
             : base(client)

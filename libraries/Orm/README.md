@@ -32,11 +32,11 @@ an analyzer.
 
 | Project | Holds | An entity becomes | A relationship becomes |
 | --- | --- | --- | --- |
-| [`Assimalign.Cohesion.Orm`](./Assimalign.Cohesion.Orm/) | `[OrmEntity]`, the neutral model `IOrmModel`, the base of every model builder, and the contracts `IOrmContext`, `IOrmEntitySet<T>` and `IOrmQuery<T>` | | |
-| [`Assimalign.Cohesion.Database.Sql.Orm`](../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/) | `SqlModelBuilder`, and `SqlContext`, which reads and saves | a table, or several | a foreign key, or a join table |
-| [`Assimalign.Cohesion.Database.Graph.Orm`](../../resources/Database/Assimalign.Cohesion.Database.Graph.Orm/) | `GraphModelBuilder`, and `GraphContext`, which reads and saves | a node, or an edge that carries data | an edge |
-| [`Assimalign.Cohesion.Database.Documents.Orm`](../../resources/Database/Assimalign.Cohesion.Database.Documents.Orm/) | `DocumentModelBuilder`, and `DocumentContext`, which reads and saves | a collection | a field with the id of the related document |
-| [`Assimalign.Cohesion.Database.KeyValuePair.Orm`](../../resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Orm/) | `KeyValueModelBuilder` | an entry | a key under the key of the parent |
+| [`Assimalign.Cohesion.Orm`](./Assimalign.Cohesion.Orm/) | `[OrmEntity]`, the neutral model `IOrmModel`, the base classes of every model builder and context, and the contracts `IOrmContext` and `IOrmEntitySet<T>` with its forms for LINQ and `Include` | | |
+| [`Assimalign.Cohesion.Database.Sql.Orm`](../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/) | `SqlModelBuilder` and `SqlOrmModel`, and `SqlOrmContext`, which reads and saves | a table, or several | a foreign key, or a join table |
+| [`Assimalign.Cohesion.Database.Graph.Orm`](../../resources/Database/Assimalign.Cohesion.Database.Graph.Orm/) | `GraphModelBuilder` and `GraphOrmModel`, and `GraphOrmContext`, which reads and saves | a node, or an edge that carries data | an edge |
+| [`Assimalign.Cohesion.Database.Documents.Orm`](../../resources/Database/Assimalign.Cohesion.Database.Documents.Orm/) | `DocumentModelBuilder` and `DocumentOrmModel`, and `DocumentOrmContext`, which reads and saves | a collection | a field with the id of the related document |
+| [`Assimalign.Cohesion.Database.KeyValuePair.Orm`](../../resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Orm/) | `KeyValueModelBuilder` and `KeyValueOrmModel`, and `KeyValueOrmContext`, which reads and saves | an entry | a key under the key of the parent |
 
 The Blob and Cache databases have no package, because neither stores entities.
 

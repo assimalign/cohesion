@@ -38,9 +38,9 @@ internal sealed class SqlRowPlan
         foreach (EntityChange change in changes.OrderBy(change => !change.Map.IsPart ? 0 : change.State == EntityState.Removed ? 1 : 2))
         {
             plan.AddMainRow(change);
-            foreach (SqlTable table in change.Map.SecondTables)
+            foreach (SqlOrmTable table in change.Map.SplitTables)
             {
-                plan.AddSecondRow(change, table);
+                plan.AddSplitRow(change, table);
             }
         }
 
@@ -60,7 +60,7 @@ internal sealed class SqlRowPlan
         return plan.Sort();
     }
 
-    private SqlRowChange GetRow(SqlRowAction action, SqlTable table, EntityKey key, IEnumerable<(string Column, object? Value)> columns,
+    private SqlRowChange GetRow(SqlRowAction action, SqlOrmTable table, EntityKey key, IEnumerable<(string Column, object? Value)> columns,
         string subject, bool isExpected = true)
     {
         if (!Keys.TryGetValue((action, table.Place, key), out SqlRowChange? row))
@@ -73,14 +73,14 @@ internal sealed class SqlRowPlan
         return row;
     }
 
-    private SqlRowChange GetRow(SqlRowAction action, SqlTable table, EntityChange change, bool isExpected = true)
-        => GetRow(action, table, change.Key, table.Key.Zip(change.Map.Key, (column, slot) => (column, change.GetSent(slot))),
+    private SqlRowChange GetRow(SqlRowAction action, SqlOrmTable table, EntityChange change, bool isExpected = true)
+        => GetRow(action, table, change.Key, table.Key.Zip(change.Map.Key, (column, slot) => (column.Name, change.GetSent(slot))),
             change.Map.Accessor.Type.Name, isExpected);
 
     private void AddMainRow(EntityChange change)
     {
         EntityMap map = change.Map;
-        IEnumerable<int> slots = Enumerable.Range(0, map.Slots.Count).Where(slot => map.Slots[slot].Table == map.Table && !map.Key.Contains(slot));
+        IEnumerable<int> slots = Enumerable.Range(0, map.Slots.Count).Where(slot => map.Slots[slot].Column.Table == map.Table && !map.Key.Contains(slot));
         if (change.State == EntityState.Removed)
         {
             if (change.Entry.Key is not null)
@@ -90,7 +90,7 @@ internal sealed class SqlRowPlan
                     : Keys.GetValueOrDefault((SqlRowAction.Delete, map.Table.Place, change.Key)) ?? GetRow(SqlRowAction.Update, map.Table, change);
                 foreach (int slot in slots)
                 {
-                    change.MainRow.Values[map.Slots[slot].Column] = null;
+                    change.MainRow.Values[map.Slots[slot].Column.Name] = null;
                 }
 
                 AddVersion(change);
@@ -108,7 +108,7 @@ internal sealed class SqlRowPlan
             change.MainRow ??= GetRow(SqlRowAction.Update, map.Table, change);
             foreach (int slot in written)
             {
-                change.MainRow.Values[map.Slots[slot].Column] = change.GetSent(slot);
+                change.MainRow.Values[map.Slots[slot].Column.Name] = change.GetSent(slot);
             }
 
             AddVersion(change);
@@ -120,15 +120,15 @@ internal sealed class SqlRowPlan
         if (change.Map.Version is { } version && change.State != EntityState.Added)
         {
             EntitySlot slot = change.Map.Slots[version];
-            change.MainRow!.Versions.Add((slot.Column, slot.Mapping.Stored.ToSent(change.ExpectedVersion)));
+            change.MainRow!.Versions.Add((slot.Column.Name, slot.Mapping.Stored.ToSent(change.ExpectedVersion)));
         }
     }
 
-    // A second table has a row only for an entity with a value in it.
-    private void AddSecondRow(EntityChange change, SqlTable table)
+    // A split table has a row only for an entity with a value in it.
+    private void AddSplitRow(EntityChange change, SqlOrmTable table)
     {
         EntityMap map = change.Map;
-        int[] slots = [.. Enumerable.Range(0, map.Slots.Count).Where(slot => map.Slots[slot].Table == table)];
+        int[] slots = [.. Enumerable.Range(0, map.Slots.Count).Where(slot => map.Slots[slot].Column.Table == table)];
         int[] written = [.. slots.Intersect(change.Written)];
         if (change.State == EntityState.Removed ? change.Entry.Key is null : written.Length == 0)
         {
@@ -151,7 +151,7 @@ internal sealed class SqlRowPlan
             SqlRowChange row = GetRow(kind, table, change, isExpected: hasValue);
             foreach (int slot in kind == SqlRowAction.Delete ? [] : written)
             {
-                row.Values[map.Slots[slot].Column] = change.GetSent(slot);
+                row.Values[map.Slots[slot].Column.Name] = change.GetSent(slot);
             }
 
             if (kind == SqlRowAction.Delete)

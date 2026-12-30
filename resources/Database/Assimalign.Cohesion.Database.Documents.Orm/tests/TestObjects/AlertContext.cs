@@ -5,22 +5,22 @@ using Assimalign.Cohesion.Orm.Tests;
 namespace Assimalign.Cohesion.Database.Documents.Orm.Tests;
 
 // The document tells whether an alert is sent by mail or as a text.
-internal sealed class AlertContext : DocumentContext
+internal sealed class AlertContext : DocumentOrmContext
 {
     public AlertContext(DocumentClient client)
         : base(client)
     {
     }
 
-    public IOrmQuerySet<InboxEntity> Inboxes => Set<InboxEntity>();
+    public IOrmNavigationEntitySet<InboxEntity> Inboxes => Set<InboxEntity>();
 
-    public IOrmQuerySet<AlertEntity> Alerts => Set<AlertEntity>();
+    public IOrmNavigationEntitySet<AlertEntity> Alerts => Set<AlertEntity>();
 
-    public IOrmQuerySet<MailAlertEntity> Mails => Set<MailAlertEntity>();
+    public IOrmNavigationEntitySet<MailAlertEntity> Mails => Set<MailAlertEntity>();
 
-    public IOrmQuerySet<TextAlertEntity> Texts => Set<TextAlertEntity>();
+    public IOrmNavigationEntitySet<TextAlertEntity> Texts => Set<TextAlertEntity>();
 
-    public IOrmQuerySet<ReceiptEntity> Receipts => Set<ReceiptEntity>();
+    public IOrmNavigationEntitySet<ReceiptEntity> Receipts => Set<ReceiptEntity>();
 
     protected override void ConfigureModel(DocumentModelBuilder model)
     {

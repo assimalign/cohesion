@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 
 using Assimalign.Cohesion.Database.KeyValuePair.Client;
+using Assimalign.Cohesion.Database.KeyValuePair.Orm;
 using Assimalign.Cohesion.Database.KeyValuePair.Orm.Internal;
 
 // Deviates from the repo RootNamespace rule per design decision: this completes a type of the shared Context module, which
@@ -15,9 +16,17 @@ internal sealed partial class EntityMap
 {
     private const char separator = '/';
 
-    public required KeyValueEntry Entry { get; init; }
+    /// <summary>
+    /// Gets how the key of an entry is written, such as <c>carts/{id}/items/{sku}</c>.
+    /// </summary>
+    public required string Entry { get; init; }
 
-    public partial string Place => Entry.Key;
+    /// <summary>
+    /// Gets the name of the entries, which follows the key of the parent if there is one.
+    /// </summary>
+    public required string Segment { get; init; }
+
+    public partial string Place => Entry;
 
     /// <summary>
     /// Gets the relationship to the entity that this one is stored under.
@@ -33,14 +42,12 @@ internal sealed partial class EntityMap
     /// Creates the maps for the entities of a model.
     /// </summary>
     /// <param name="model">The model.</param>
-    /// <param name="entries">Its entries.</param>
     /// <param name="accessors">The access to the objects of each class.</param>
     /// <returns>The maps by their class.</returns>
     /// <exception cref="InvalidOperationException">An entry cannot have a value.</exception>
-    public static IReadOnlyDictionary<Type, EntityMap> Create(IOrmModel model, IReadOnlyList<KeyValueEntry> entries,
-        IReadOnlyDictionary<Type, EntityAccessor> accessors)
+    public static IReadOnlyDictionary<Type, EntityMap> Create(KeyValueOrmModel model, IReadOnlyDictionary<Type, EntityAccessor> accessors)
     {
-        Dictionary<Type, EntityMap> maps = entries.ToDictionary(entry => entry.Entity.Type, entry => Create(entry, accessors[entry.Entity.Type]));
+        Dictionary<Type, EntityMap> maps = model.Entities.ToDictionary(entity => entity.Type, entity => Create(entity, accessors[entity.Type]));
         Connect(model, maps);
         foreach (EntityMap map in maps.Values)
         {
@@ -62,7 +69,7 @@ internal sealed partial class EntityMap
     public string WriteKey(EntityKey key)
     {
         IEnumerable<string> parts = Key.Zip(key.Parts).Where(part => part.First != Parent?.SourceSlots[0]).Select(part => WritePart(part.First, part.Second));
-        string start = Parent is null ? Entry.Segment : $"{Parent.Target.WriteKey(GetParentKey(key))}{separator}{Entry.Segment}";
+        string start = Parent is null ? Segment : $"{Parent.Target.WriteKey(GetParentKey(key))}{separator}{Segment}";
         return string.Join(separator, parts.Prepend(start));
     }
 
@@ -86,7 +93,7 @@ internal sealed partial class EntityMap
         string[] all = text.Split(separator);
         parts = all.Length >= Key.Count ? all[^(Key.Count - 1)..] : [];
         string start = text[..^parts.Sum(part => part.Length + 1)];
-        string segment = $"{separator}{Entry.Segment}";
+        string segment = $"{separator}{Segment}";
         return parts.Length == Key.Count - 1 && start.EndsWith(segment, StringComparison.Ordinal) ? start[..^segment.Length] : null;
     }
 
@@ -150,30 +157,30 @@ internal sealed partial class EntityMap
 
     public override string ToString() => $"{Accessor.Type.Name} in {Place}";
 
-    private static EntityMap Create(KeyValueEntry entry, EntityAccessor accessor)
+    private static EntityMap Create(KeyValueOrmEntityType entity, EntityAccessor accessor)
     {
-        Type type = entry.Entity.Type;
+        Type type = entity.Type;
         // The values of the class come first, in the order of its members.
-        List<EntitySlot> slots = [.. entry.Properties.Select((property, i) =>
+        List<EntitySlot> slots = [.. entity.Properties.Select((property, i) =>
         {
             OrmEntityMember member = accessor.Values[i];
             StoredType stored = StoredType.Find(member.StoredType!) ?? throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.TypeNotStored, type.Name, member.Path, member.StoredType!.Name));
-            return new EntitySlot(type, property.Value.Name, ValueMapping.Create(member, stored), property.Value.IsRequired)
+            return new EntitySlot(type, property.Member.Name, ValueMapping.Create(member, stored), property.Member.IsRequired)
             {
-                Entry = entry.Key,
+                Entry = entity.KeyPattern,
                 Property = property.Name,
-                Reference = property.Reference
+                Reference = property.Navigation
             };
         })];
-        if (entry.Entity.Navigations.FirstOrDefault(navigation => navigation.IsOnDependent) is { } parent && slots.All(slot => slot.Reference is null))
+        if (entity.Navigations.FirstOrDefault(navigation => navigation.IsOnDependent) is { } parent && slots.All(slot => slot.Reference is null))
         {
             // The map of the parent reads and writes this part of the key.
             StoredType text = StoredType.Find(typeof(string))!;
-            slots.Add(new EntitySlot(type, parent.Name, new ValueMapping(text.Type, text), IsRequired: true) { Entry = entry.Key, Reference = parent });
+            slots.Add(new EntitySlot(type, parent.Name, new ValueMapping(text.Type, text), IsRequired: true) { Entry = entity.KeyPattern, Reference = parent });
         }
 
-        return new EntityMap(entry.Entity, accessor, slots.AsReadOnly()) { Entry = entry };
+        return new EntityMap(entity, accessor, slots.AsReadOnly()) { Entry = entity.KeyPattern, Segment = entity.Segment };
     }
 
     // A slash separates the parts, so one inside a part has to look different, as in a JSON Pointer (RFC 6901).

@@ -73,6 +73,23 @@ public abstract class ShopSetTests
         Statements.ShouldBeEmpty();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm] - Set: Should find an entity among the results of a query, with what it includes")]
+    public async Task FindAsync_OnQuery_LooksInItsResults()
+    {
+        await using IOrmContext shop = _shop.CreateShop();
+        IOrmEntitySet<OrderEntity> high = shop.Orders.Where(o => o.Total > 5).Include(o => o.Customer);
+        IOrmEntitySet<OrderEntity> page = shop.Orders.OrderBy(o => o.Id).Take(2).Include(o => o.Lines);
+        OrderEntity known = (await shop.Orders.FindAsync([10]))!;
+
+        OrderEntity? found = await high.FindAsync([10]);
+
+        found.ShouldBeSameAs(known);
+        found!.Customer!.Name.ShouldBe("Ada");
+        (await high.FindAsync([11])).ShouldBeNull("its total is lower");
+        (await page.FindAsync([11]))!.Lines!.Count.ShouldBe(_shop.Orders.Single(o => o.Id == 11).Lines!.Count);
+        (await page.FindAsync([12])).ShouldBeNull("the page ends before it");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Set: Should refuse a key of the wrong shape before anything is sent")]
     public async Task FindAsync_WrongKey_Throws()
     {
