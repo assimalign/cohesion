@@ -16,8 +16,8 @@ namespace Assimalign.Cohesion.Database.Graph.Orm;
 /// </summary>
 /// <remarks>
 /// <para>
-/// An application derives a class from it, declares the nodes and edges in
-/// <see cref="OrmContext{TModel, TBuilder}.ConfigureModel"/>, and offers its sets as properties:
+/// An application derives a class from it, declares the nodes and edges in <see cref="ConfigureModel"/>, and offers its
+/// sets as properties:
 /// <c>public GraphOrmEntitySet&lt;UserEntity&gt; Users =&gt; Set&lt;UserEntity&gt;();</c>.
 /// </para>
 /// <para>
@@ -29,7 +29,7 @@ namespace Assimalign.Cohesion.Database.Graph.Orm;
 /// A node or an edge is the same object in every result of a context, and an entity that is loaded again keeps its values.
 /// </para>
 /// </remarks>
-public abstract class GraphOrmContext : OrmContext<GraphOrmModel, GraphModelBuilder>
+public abstract class GraphOrmContext : OrmContext
 {
     private readonly UnitOfWork _work;
 
@@ -45,6 +45,9 @@ public abstract class GraphOrmContext : OrmContext<GraphOrmModel, GraphModelBuil
     }
 
     /// <inheritdoc />
+    public sealed override GraphOrmModel Model => (GraphOrmModel)base.Model;
+
+    /// <inheritdoc />
     public sealed override GraphOrmEntitySet<T> Set<T>()
     {
         return Model.Maps.TryGetValue(typeof(T), out EntityMap? map) ? new GraphOrmEntitySet<T>(_work, map)
@@ -55,6 +58,24 @@ public abstract class GraphOrmContext : OrmContext<GraphOrmModel, GraphModelBuil
     public sealed override ValueTask<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         return _work.SaveAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Declares the nodes and edges that store the entities.
+    /// </summary>
+    /// <remarks>
+    /// It runs once for each class of context, and all its objects share the model. So the declarations cannot depend
+    /// on the object.
+    /// </remarks>
+    /// <param name="model">The builder for the model.</param>
+    protected abstract void ConfigureModel(GraphModelBuilder model);
+
+    /// <inheritdoc />
+    protected sealed override IOrmModel BuildModel()
+    {
+        GraphModelBuilder model = new();
+        ConfigureModel(model);
+        return model.Build();
     }
 
     /// <inheritdoc />

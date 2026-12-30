@@ -25,9 +25,10 @@ public sealed class KeyValueOrmContextTests : IAsyncLifetime
         await using CountingContext first = new(_database.Client);
         await using CountingContext second = new(_database.Client);
 
-        IOrmModel model = first.Model;
+        KeyValueOrmModel model = first.Model;
 
         second.Model.ShouldBeSameAs(model);
+        ((IOrmContext)second).Model.ShouldBeSameAs(model);
         second.Set<SimpleEntity>().ShouldNotBeNull();
         CountingContext.Count.ShouldBe(1);
         model.Entities.Select(entity => entity.Type).ShouldBe([typeof(SimpleEntity)]);

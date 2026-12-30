@@ -16,8 +16,8 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Orm;
 /// </summary>
 /// <remarks>
 /// <para>
-/// An application derives a class from it, declares the entries in
-/// <see cref="OrmContext{TModel, TBuilder}.ConfigureModel"/>, and offers its sets as properties:
+/// An application derives a class from it, declares the entries in <see cref="ConfigureModel"/>, and offers its
+/// sets as properties:
 /// <c>public KeyValueOrmEntitySet&lt;CartEntity&gt; Carts =&gt; Set&lt;CartEntity&gt;();</c>.
 /// </para>
 /// <para>
@@ -29,7 +29,7 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Orm;
 /// An entry is the same object in every result of a context, and an entity that is loaded again keeps its values.
 /// </para>
 /// </remarks>
-public abstract class KeyValueOrmContext : OrmContext<KeyValueOrmModel, KeyValueModelBuilder>
+public abstract class KeyValueOrmContext : OrmContext
 {
     private readonly UnitOfWork _work;
 
@@ -45,6 +45,9 @@ public abstract class KeyValueOrmContext : OrmContext<KeyValueOrmModel, KeyValue
     }
 
     /// <inheritdoc />
+    public sealed override KeyValueOrmModel Model => (KeyValueOrmModel)base.Model;
+
+    /// <inheritdoc />
     public sealed override KeyValueOrmEntitySet<T> Set<T>()
     {
         return Model.Maps.TryGetValue(typeof(T), out EntityMap? map) ? new KeyValueOrmEntitySet<T>(_work, map)
@@ -55,6 +58,24 @@ public abstract class KeyValueOrmContext : OrmContext<KeyValueOrmModel, KeyValue
     public sealed override ValueTask<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         return _work.SaveAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Declares the entries that store the entities.
+    /// </summary>
+    /// <remarks>
+    /// It runs once for each class of context, and all its objects share the model. So the declarations cannot depend
+    /// on the object.
+    /// </remarks>
+    /// <param name="model">The builder for the model.</param>
+    protected abstract void ConfigureModel(KeyValueModelBuilder model);
+
+    /// <inheritdoc />
+    protected sealed override IOrmModel BuildModel()
+    {
+        KeyValueModelBuilder model = new();
+        ConfigureModel(model);
+        return model.Build();
     }
 
     /// <inheritdoc />

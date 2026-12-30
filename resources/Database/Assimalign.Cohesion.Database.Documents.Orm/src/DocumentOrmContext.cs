@@ -16,8 +16,8 @@ namespace Assimalign.Cohesion.Database.Documents.Orm;
 /// </summary>
 /// <remarks>
 /// <para>
-/// An application derives a class from it, declares the collections in
-/// <see cref="OrmContext{TModel, TBuilder}.ConfigureModel"/>, and offers its sets as properties:
+/// An application derives a class from it, declares the collections in <see cref="ConfigureModel"/>, and offers its
+/// sets as properties:
 /// <c>public DocumentOrmEntitySet&lt;UserEntity&gt; Users =&gt; Set&lt;UserEntity&gt;();</c>.
 /// </para>
 /// <para>
@@ -29,7 +29,7 @@ namespace Assimalign.Cohesion.Database.Documents.Orm;
 /// A document is the same object in every result of a context, and an entity that is loaded again keeps its values.
 /// </para>
 /// </remarks>
-public abstract class DocumentOrmContext : OrmContext<DocumentOrmModel, DocumentModelBuilder>
+public abstract class DocumentOrmContext : OrmContext
 {
     private readonly UnitOfWork _work;
 
@@ -45,6 +45,9 @@ public abstract class DocumentOrmContext : OrmContext<DocumentOrmModel, Document
     }
 
     /// <inheritdoc />
+    public sealed override DocumentOrmModel Model => (DocumentOrmModel)base.Model;
+
+    /// <inheritdoc />
     public sealed override DocumentOrmEntitySet<T> Set<T>()
     {
         return Model.Maps.TryGetValue(typeof(T), out EntityMap? map) ? new DocumentOrmEntitySet<T>(_work, map)
@@ -55,6 +58,24 @@ public abstract class DocumentOrmContext : OrmContext<DocumentOrmModel, Document
     public sealed override ValueTask<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         return _work.SaveAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Declares the collections that store the entities.
+    /// </summary>
+    /// <remarks>
+    /// It runs once for each class of context, and all its objects share the model. So the declarations cannot depend
+    /// on the object.
+    /// </remarks>
+    /// <param name="model">The builder for the model.</param>
+    protected abstract void ConfigureModel(DocumentModelBuilder model);
+
+    /// <inheritdoc />
+    protected sealed override IOrmModel BuildModel()
+    {
+        DocumentModelBuilder model = new();
+        ConfigureModel(model);
+        return model.Build();
     }
 
     /// <inheritdoc />

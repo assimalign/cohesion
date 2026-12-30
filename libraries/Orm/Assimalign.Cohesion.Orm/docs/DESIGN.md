@@ -76,9 +76,9 @@ is that one configuration cannot serve two databases, although the entity classe
 
 `OrmModelBuilder` and `OrmEntityBuilder<TEntity, TRelationship>` depart from the repository's interface-first rule. A
 database supplies a few verbs and names. The order of `Build`, the checks and the declarations are the same everywhere,
-and an interface would leave every database to repeat them. The same is true of `OrmContext<TModel, TBuilder>`, which
-builds the model once. The classes of a model are the exception, for the reason above. Code for every database uses the
-interfaces: `IOrmModel`, `IOrmContext` and those of the sets.
+and an interface would leave every database to repeat them. The same is true of `OrmContext`, which builds the model
+once. The classes of a model are the exception, for the reason above. Code for every database uses the interfaces:
+`IOrmModel`, `IOrmContext` and those of the sets.
 
 ### The build describes an entity, and not reflection
 
@@ -353,8 +353,9 @@ Every context remembers its entities, compares them with what is stored, and set
 both sides. None of that depends on the database. It is in `shared/Context` of this project, and the package of each
 database compiles these files into its own assembly.
 
-- **The base class has only what an application sees.** `OrmContext<TModel, TBuilder>` builds the model once for each
-  class of context and returns it in the type of the database (decided 2026-12-29).
+- **The base class has only what an application sees.** `OrmContext` builds the model once for each class of context. It
+  has no type arguments, so the context of a database names its own types: it overrides `Model` with the type of its
+  model, and gives its builder to the application in `ConfigureModel` (decided 2026-12-30).
 - **Why the rest is not in it.** Everything behind a context would have to be public as well, because another assembly
   calls it, and no application needs it.
 - **The classes are partial.** `EntityMap` knows the values of an entity, and the part in the package of a database knows
@@ -529,8 +530,9 @@ model to its entity and back. A database with a context has a sample of its own,
    reference beside the values links `shared/References`, which finds the stored property that is the reference.
 3. Refuse there what the database cannot hold, with a message that says what to do.
 4. Let `ToString()` write one line for each thing the database stores. The tests compare it.
-5. For a context, derive a class from `OrmContext<TModel, TBuilder>`, and let its `Set<T>()` return a set with the
-   interface that fits the database. Link `shared/Context` and complete its partial classes in `src/Internal`. Link
+5. For a context, derive a class from `OrmContext`. Override `Model` with the type of your model, declare
+   `ConfigureModel` with your builder, and let `BuildModel` call it and build the model. Let `Set<T>()` return a set with
+   the interface that fits the database. Link `shared/Context` and complete its partial classes in `src/Internal`. Link
    `shared/Queries` as well when the database has a query language, `shared/Select` when its queries are `SELECT`
    statements, `shared/Texts` when it has no types for dates and GUIDs, and `shared/Json` when it stores JSON. The texts
    of the errors come from the `ErrorMessages.resx` of the package.

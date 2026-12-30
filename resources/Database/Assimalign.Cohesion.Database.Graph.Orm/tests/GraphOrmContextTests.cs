@@ -28,9 +28,10 @@ public class GraphOrmContextTests : ShopContextTests, IClassFixture<ShopFixture>
         await using CountingContext first = new(_shop.Database.Client);
         await using CountingContext second = new(_shop.Database.Client);
 
-        IOrmModel model = first.Model;
+        GraphOrmModel model = first.Model;
 
         second.Model.ShouldBeSameAs(model);
+        ((IOrmContext)second).Model.ShouldBeSameAs(model);
         second.Set<SimpleEntity>().ShouldNotBeNull();
         CountingContext.Count.ShouldBe(1);
         model.Entities.Select(entity => entity.Type).ShouldBe([typeof(SimpleEntity)]);

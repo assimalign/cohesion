@@ -16,8 +16,8 @@ namespace Assimalign.Cohesion.Database.Sql.Orm;
 /// </summary>
 /// <remarks>
 /// <para>
-/// An application derives a class from it, declares the tables in
-/// <see cref="OrmContext{TModel, TBuilder}.ConfigureModel"/>, and offers its sets as properties:
+/// An application derives a class from it, declares the tables in <see cref="ConfigureModel"/>, and offers its
+/// sets as properties:
 /// <c>public SqlOrmEntitySet&lt;UserEntity&gt; Users =&gt; Set&lt;UserEntity&gt;();</c>.
 /// </para>
 /// <para>
@@ -29,7 +29,7 @@ namespace Assimalign.Cohesion.Database.Sql.Orm;
 /// A row is the same object in every result of a context, and an entity that is loaded again keeps its values.
 /// </para>
 /// </remarks>
-public abstract class SqlOrmContext : OrmContext<SqlOrmModel, SqlModelBuilder>
+public abstract class SqlOrmContext : OrmContext
 {
     private readonly UnitOfWork _work;
 
@@ -45,6 +45,9 @@ public abstract class SqlOrmContext : OrmContext<SqlOrmModel, SqlModelBuilder>
     }
 
     /// <inheritdoc />
+    public sealed override SqlOrmModel Model => (SqlOrmModel)base.Model;
+
+    /// <inheritdoc />
     public sealed override SqlOrmEntitySet<T> Set<T>()
     {
         return Model.Maps.TryGetValue(typeof(T), out EntityMap? map) ? new SqlOrmEntitySet<T>(_work, map)
@@ -55,6 +58,24 @@ public abstract class SqlOrmContext : OrmContext<SqlOrmModel, SqlModelBuilder>
     public sealed override ValueTask<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         return _work.SaveAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Declares the tables that store the entities.
+    /// </summary>
+    /// <remarks>
+    /// It runs once for each class of context, and all its objects share the model. So the declarations cannot depend
+    /// on the object.
+    /// </remarks>
+    /// <param name="model">The builder for the model.</param>
+    protected abstract void ConfigureModel(SqlModelBuilder model);
+
+    /// <inheritdoc />
+    protected sealed override IOrmModel BuildModel()
+    {
+        SqlModelBuilder model = new();
+        ConfigureModel(model);
+        return model.Build();
     }
 
     /// <inheritdoc />

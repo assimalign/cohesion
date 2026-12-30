@@ -352,7 +352,7 @@ await db.SaveChangesAsync();
 | `IOrmType`, `IOrmScalarType`, `IOrmComplexType`, `IOrmEntityType` | A type of the model: a single value, a value object, or an entity |
 | `IOrmTypeMember`, `IOrmEntityNavigation` | A value of a type, and one direction of a relationship |
 | `IOrmContext` | A unit of work: the sets of one database, and one save for all of them |
-| `OrmContext<TModel, TBuilder>` | The base of every database's context, which builds its model once |
+| `OrmContext` | The base of every database's context, which builds its model once |
 | `IOrmEntitySet<T>` | Finds an entity by its key, and notes what to add, update and remove |
 | `IOrmQueryableEntitySet<T>` | A set that LINQ can query, for a database with a query language |
 | `IOrmNavigationEntitySet<T>` | A set that can also load what its entities relate to: `Include` |
