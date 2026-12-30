@@ -26,66 +26,62 @@ internal static class KeyComponentEncoding
     /// </summary>
     internal static void WriteEscaped(DatabaseKeyWriter writer, ReadOnlySpan<byte> payload)
     {
-        foreach (byte value in payload)
+        int zero;
+        while ((zero = payload.IndexOf(Escape)) >= 0)
         {
-            if (value == Escape)
-            {
-                writer.WriteByte(Escape);
-                writer.WriteByte(EscapedZero);
-            }
-            else
-            {
-                writer.WriteByte(value);
-            }
+            writer.WriteBytes(payload[..(zero + 1)]);
+            writer.WriteByte(EscapedZero);
+            payload = payload[(zero + 1)..];
         }
 
+        writer.WriteBytes(payload);
         writer.WriteByte(Escape);
         writer.WriteByte(Terminator);
     }
 
-    /// <summary>
-    /// Reads an escaped, terminated byte payload, returning the unescaped bytes and
-    /// advancing <paramref name="position"/> past the terminator.
-    /// </summary>
-    internal static byte[] ReadEscaped(ReadOnlySpan<byte> source, ref int position)
+    // Typed reads must diagnose malformed framing before attempting UTF-8 decoding.
+    // Count the escapes first so a binary result needs exactly one allocation.
+    internal static ReadOnlySpan<byte> ReadEscaped(ReadOnlySpan<byte> source, ref int position, out int zeros)
     {
-        var buffer = new System.Collections.Generic.List<byte>();
-
+        int start = position;
+        zeros = 0;
         while (true)
         {
-            if (position >= source.Length)
+            int run = source[position..].IndexOf(Escape);
+            if (run < 0)
             {
+                position = source.Length;
                 throw new DatabaseTypeException(ErrorMessages.EncodingReadEscapedDatabaseType);
             }
-
-            byte value = source[position++];
-
-            if (value != Escape)
-            {
-                buffer.Add(value);
-                continue;
-            }
-
-            if (position >= source.Length)
+            position += run + 1;
+            if (position == source.Length)
             {
                 throw new DatabaseTypeException(ErrorMessages.EncodingReadEscapedDatabaseType2);
             }
-
             byte marker = source[position++];
-
-            if (marker == EscapedZero)
-            {
-                buffer.Add(Escape);
-            }
-            else if (marker == Terminator)
-            {
-                return buffer.ToArray();
-            }
-            else
+            if (marker == Terminator) { return source[start..(position - 2)]; }
+            if (marker != EscapedZero)
             {
                 throw new DatabaseTypeException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EncodingReadEscapedDatabaseType3, marker));
             }
+            zeros++;
         }
+    }
+
+    // Every call returns an array of its own, also an empty one: a caller may account for a value by its reference.
+    internal static byte[] Unescape(ReadOnlySpan<byte> payload, int zeros)
+    {
+        var result = new byte[payload.Length - zeros];
+        int written = 0;
+        while (zeros-- > 0)
+        {
+            int length = payload.IndexOf(Escape) + 1;
+            payload[..length].CopyTo(result.AsSpan(written));
+            written += length;
+            payload = payload[(length + 1)..];
+        }
+        payload.CopyTo(result.AsSpan(written));
+        return result;
     }
 
     /// <summary>

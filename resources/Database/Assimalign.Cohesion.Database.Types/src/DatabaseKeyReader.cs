@@ -279,7 +279,12 @@ public ref struct DatabaseKeyReader
     private string ReadStringPayload(out Collation collation)
     {
         collation = Collation.FromId(Take());
-        byte[] bytes = KeyComponentEncoding.ReadEscaped(_source, ref _position);
+        var bytes = KeyComponentEncoding.ReadEscaped(_source, ref _position, out int zeros);
+        if (zeros != 0) { bytes = KeyComponentEncoding.Unescape(bytes, zeros); }
+        if (Ascii.IsValid(bytes))
+        {
+            return string.Create(bytes.Length, bytes, static (chars, input) => Ascii.ToUtf16(input, chars, out _));
+        }
         try
         {
             return _strictUtf8.GetString(bytes);
@@ -302,7 +307,8 @@ public ref struct DatabaseKeyReader
 
     private byte[] ReadBinaryPayload()
     {
-        return KeyComponentEncoding.ReadEscaped(_source, ref _position);
+        var payload = KeyComponentEncoding.ReadEscaped(_source, ref _position, out int zeros);
+        return KeyComponentEncoding.Unescape(payload, zeros);
     }
 
     /// <summary>

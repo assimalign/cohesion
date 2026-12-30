@@ -233,40 +233,53 @@ references makes cross-model ordering a compile-time fact rather than a conventi
   decodability without a schema in hand (debugging, generic tooling, replication),
   and loud failures on type mismatch. Schema-directed tagless encoding is a
   measured-need optimization that can arrive later behind the same writer surface.
-- **Sealed `Collation` set instead of pluggable collations.**
-  A collation is a *persistence contract* — its id is inside every encoded key on
-  disk. Runtime-registered collations would make file portability depend on process
-  configuration. Adding one is deliberately a kernel change here. `Binary` compares
-  by Unicode code point (equals UTF-8 byte order), *not* `string.CompareOrdinal` —
-  UTF-16 code-unit order disagrees with code-point order for supplementary-plane
-  characters, and the byte encoding is the ground truth.
-- **Three deterministic index-backed collations (#1025).** `Binary` (id 0) keeps
-  UTF-8 unchanged; `CaseInsensitive` (id 2) applies Unicode default simple case
-  folding; `CaseAccentInsensitive` (id 3) applies canonical decomposition, removes
-  all `Mn`/`Mc`/`Me` marks, then applies the same fold. Canonical decomposition
-  includes Hangul and excludes compatibility decomposition. Simple folding uses
-  the `C` and `S` mappings, excludes Turkic tailoring, and does not expand sharp S
-  into `ss`. Combining marks remain significant under `CaseInsensitive`.
-- **Unicode 17.0 data is pinned in source.** Neither the three byte transforms nor
-  their comparisons and hashes use runtime normalization, casing, or `CompareInfo`.
-  They work identically under invariant globalization and across ICU upgrades.
-  [The generator](../../../../scripts/resources/Database/Generate-CollationUnicodeData.ps1) verifies SHA-256 hashes
-  of the official [CaseFolding.txt](https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt)
-  and [UnicodeData.txt](https://www.unicode.org/Public/17.0.0/ucd/UnicodeData.txt) inputs;
-  [Unicode License v3](UNICODE_LICENSE.txt) covers the generated tables. Updating
-  Unicode behavior requires a new persisted collation identity, never replacing
-  the mappings of an existing id.
-- **Folded keys contain only canonical bytes.** Layout is the existing type tag,
-  stable collation id, and escaped/terminated transformed UTF-8. There is no original
-  spelling tie-breaker: equal strings must have identical keys and unique-lock
-  hashes. The reader returns the canonical comparison value for folding collations;
-  row/value storage retains original spelling. Binary keys keep their prior bytes.
-- **Collation identifiers.** Only 0, 2 and 3 are valid. Reading or skipping a key validates its identifier.
-- **Strict UTF-8.** A string component in a key, value or array must contain complete,
-  well-formed UTF-8 after zero unescaping. Invalid bytes raise `DatabaseTypeException`
-  with `CK02016`. An encoded U+FFFD is valid. `Skip` checks each run between escaped
-  zeros in place, since U+0000 can only occur between complete scalars. Binary
-  components and bytewise index bounds have no UTF-8 requirement.
+- **A collation defines persisted order.** Files store the identifier of a sealed, built-in
+  rule. A reader can resolve it without process configuration. `Binary` (id 0) orders Unicode
+  scalars by code point, which gives the same order as comparing their unsigned UTF-8 bytes.
+  `CaseInsensitive` (id 2) applies Unicode default simple case folding. `CaseAccentInsensitive`
+  (id 3) first decomposes each scalar canonically and removes all `Mn`/`Mc`/`Me` marks. Both
+  folding rules then use the same scalar order. Decomposition includes Hangul and excludes
+  compatibility mappings. Simple folding uses `C` and `S` mappings, excludes Turkic tailoring,
+  and keeps sharp S distinct from `ss`. Marks remain significant under `CaseInsensitive`.
+- **Unicode 17.0 data is pinned in source.** Comparison, normalization, hashing and key encoding
+  use the same mappings regardless of culture, ICU version or invariant globalization.
+  [The generator](../../../../scripts/resources/Database/Generate-CollationUnicodeData.ps1)
+  verifies SHA-256 hashes of the official
+  [CaseFolding.txt](https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt) and
+  [UnicodeData.txt](https://www.unicode.org/Public/17.0.0/ucd/UnicodeData.txt) inputs.
+  [Unicode License v3](UNICODE_LICENSE.txt) covers the generated tables. A change to Unicode
+  behavior requires a new persisted collation identity.
+- **All text must be well-formed UTF-16.** ASCII is valid by construction. A vectorized range
+  search finds surrogates in other input. Each high surrogate must have a matching low surrogate.
+  An unpaired unit raises `DatabaseTypeException` even after a decisive difference in either
+  operand. `AppendString` validates before changing the key.
+- **Comparison stops at the first unequal scalar.** Binary ASCII uses an ordinal span comparison.
+  Otherwise a common-prefix search finds the first different unit. A high surrogate there starts
+  a scalar above every BMP character. Two differing low surrogates share a high surrogate, so
+  their natural order suffices. Folding skips only complete equal scalars and compares successive
+  outputs, including expansions and any surviving suffix after marks disappear. In ASCII only
+  `A` through `Z` change, by setting bit 5. No ASCII scalar decomposes or is a mark. `Normalize`
+  reuses the input when unchanged and allocates one string for a changed result.
+- **The hash covers canonical UTF-16.** Binary and already folded ASCII can feed it directly.
+  Other folds use a bounded stack buffer. Four parallel accumulators each take a little-endian
+  eight-byte word by XOR, rotation and multiplication. Incomplete groups carry into the next
+  buffer. The hash combines the accumulators, the tail and the total code-unit count once, then
+  applies the SplitMix64 finalizer. Its low 32 bits supply table slots and successive three-bit
+  spill partitions. Fixed constants, explicit byte order and pinned mappings make the result
+  independent of process seeds and machine byte order. The hash is separate from persisted key
+  bytes.
+- **A string key contains the type tag, collation id and canonical UTF-8.** Only ids 0, 2 and 3
+  are valid. ASCII converts directly, folding letters where required. Other text encodes as
+  complete scalars. `GetSortKey` sizes and fills its result array. `AppendString` writes into
+  the reusable writer, reserving room for each `00` to become `00 FF`. Both string and binary
+  components end in `00 00`. Equal strings have identical keys. The reader returns canonical
+  text and row storage keeps the original spelling.
+- **Strict UTF-8.** Typed reads check framing before decoding. Without escaped zeros the reader
+  decodes the source span directly. Otherwise it reconstructs the payload before decoding.
+  Invalid UTF-8 in a string key, value or array raises `DatabaseTypeException` with `CK02016`.
+  An encoded U+FFFD is valid. `Skip` checks each run between zeros in place, since U+0000 can
+  only occur between complete scalars. Binary components and bytewise bounds accept arbitrary
+  bytes.
 - **A decimal key is normalized scientific notation** (sign byte, biased base-10 exponent,
   significant digits `+1`, terminator; negatives stored complemented) rather than
   scaled-integer bit tricks. `System.Decimal`'s 96-bit mantissa + scale
@@ -352,14 +365,13 @@ the shape of such a component and leaves its range to the typed read.
 
 ## AOT posture
 
-No reflection; the index-backed collations use immutable span-based Unicode tables
-with no globalization dependency. `DatabaseKeyReader` is a `ref struct`,
-`DatabaseKeyWriter` is reusable via `Reset()`. `Collation.GetSortKey(string)` materializes
-canonical text and its UTF-8 payload. Types and SQL compile the stateless
-`shared/Collation` module so bounded spill writers can use the same mappings with
-`Rune.EncodeToUtf8` and caller-owned storage. A Unicode 17 scalar yields at most
-three surviving scalars after decomposition and mark removal. U+16D6A reaches
-the 12-byte bound.
+The collations need no reflection or runtime globalization tables. Types and SQL compile the
+stateless `shared/Collation` module. SQL window keys encode a scalar into caller-owned storage.
+A Unicode 17 scalar yields at most three surviving scalars after decomposition and mark removal.
+U+16D6A reaches the 12-byte UTF-8 bound. Types derives small lookup tables on first use for
+non-ASCII text below U+0500 and for pages with no mappings. `DatabaseKeyReader` is a `ref struct`.
+`DatabaseKeyWriter.Reset()` retains its buffer. Stack buffers have fixed bounds even for large
+values.
 
 ## Non-goals
 
