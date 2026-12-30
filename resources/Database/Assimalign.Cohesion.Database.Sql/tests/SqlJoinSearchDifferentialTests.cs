@@ -1,9 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -24,7 +21,7 @@ public sealed class SqlJoinSearchDifferentialTests
 
     public SqlJoinSearchDifferentialTests(ITestOutputHelper output) { _output = output; }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Join search: exact corpus preserves f7a6f3da1 order, cost and counters (#1629)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Join search: ON and WHERE give the same order, methods and cost (#1629)")]
     public async Task Cost_ExactGeneratedCorpus_ShouldPreservePlans()
     {
         // Arrange: powers-of-two minus one make index work exact on every platform.
@@ -42,7 +39,6 @@ public sealed class SqlJoinSearchDifferentialTests
         {
             var executor = new SqlPlanExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions);
             var context = new SqlStatementContext(transaction, database.Coordinator);
-            var fingerprints = new StringBuilder();
             int cases = 0;
 
             // Act
@@ -52,8 +48,7 @@ public sealed class SqlJoinSearchDifferentialTests
                 {
                     foreach (string physical in new[] { "loop", "hash", "index" })
                     {
-                        // Uniform loop inputs isolate allocation changes from the
-                        // corrected buffer tie-break. Hash/index paths mix estimates.
+                        // Include ties on uniform inputs as well as mixed sizes.
                         bool uniform = physical == "loop" || count == 3 && shape == "disconnected";
                         string Table(int i) => uniform ? $"t0 t{i}" : $"t{i}";
                         string key = physical == "index" ? "id" : "k";
@@ -66,33 +61,30 @@ public sealed class SqlJoinSearchDifferentialTests
                             { for (int left = 0; left < right; left++) { crossing.Add($"t{left}.{key}=t{right}.{key}"); } }
                             else if (shape != "disconnected" || right != count / 2)
                             { crossing.Add($"t{(shape == "star" ? 0 : right - 1)}.{key}=t{right}.{key}"); }
-                            terms.AddRange(physical == "loop" ? crossing : []);
-                            bool isLast = right == count - 1 && terms.Count != 0;
+                            terms.AddRange(crossing);
+                            bool isLast = physical == "loop" && right == count - 1 && terms.Count != 0;
                             if (physical != "loop" && crossing.Count != 0) { from += $" JOIN {Table(right)} ON " + string.Join(" AND ", crossing); }
                             else { from += isLast ? $" JOIN {Table(right)} ON " + string.Join(" AND ", terms) : $" CROSS JOIN {Table(right)}"; }
                         }
                         string query = "SELECT t0.id FROM " + from;
                         var written = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql(query).Statement.SqlExpression);
                         var selected = executor.Cost(written, context, CancellationToken.None).ShouldBeAssignableTo<SqlJoinPlan>();
-                        string record = $"{count}/{shape}/{physical}|";
-                        if (selected is SqlSearchedJoinPlan searched)
-                        {
-                            record += $"{searched.ChosenOrder}|{searched.SearchCost.ToString("R", CultureInfo.InvariantCulture)}|{searched.States}|{searched.Partitions}|{searched.Reordered}";
-                        }
-                        else { record += $"bound:{selected.FirstBinding}:" + string.Join(',', selected.Steps.Select(step => step.Binding)); }
-                        record += "|" + string.Join(',', selected.Steps.Select(step => step.Hash != null ? "H" : step.Access != null ? "I" : "L"));
-                        _output.WriteLine(record);
-                        fingerprints.Append(record).Append('\n');
+                        string comma = "SELECT t0.id FROM " + string.Join(',', Enumerable.Range(0, count).Select(Table)) +
+                            (terms.Count == 0 ? "" : " WHERE " + string.Join(" AND ", terms));
+                        var other = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql(comma).Statement.SqlExpression);
+                        var expected = executor.Cost(other, context, CancellationToken.None).ShouldBeAssignableTo<SqlJoinPlan>();
+
+                        // Assert
+                        _output.WriteLine(query);
+                        selected.FirstBinding.ShouldBe(expected.FirstBinding);
+                        selected.Steps.Select(step => (step.Binding, step.Hash != null, step.Access?.Index.Name))
+                            .ShouldBe(expected.Steps.Select(step => (step.Binding, step.Hash != null, step.Access?.Index.Name)));
+                        ((selected as SqlSearchedJoinPlan)?.SearchCost).ShouldBe((expected as SqlSearchedJoinPlan)?.SearchCost);
                         cases++;
                     }
                 }
             }
-            string digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprints.ToString())));
-            _output.WriteLine($"cases={cases}; fingerprint={digest}");
-
-            // Assert: recorded against unmodified f7a6f3da1. The conditions stand in ON, because those of a WHERE have a search of their own.
             cases.ShouldBe(84);
-            digest.ShouldBe("FAD6E63D8D35EA11872F4A54EAA297D00DD252148CA61C0493C7F9B7CF84373D");
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }

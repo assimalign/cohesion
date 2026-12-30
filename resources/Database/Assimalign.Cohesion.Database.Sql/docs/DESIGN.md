@@ -1422,7 +1422,7 @@ No durable data, catalog, journal, record-space or wire format changes.
 
 An eligible root hash build hands off on its original CS05067 reservation boundary,
 including exhaustion of the grant remaining after other operators. Fitting tables retain
-all ten fields, arrays and charges. The filtered RIGHT/FULL iterator and suspending root
+their fields, arrays and charges. The filtered RIGHT/FULL iterator and suspending root
 state machine retain their base layouts. Explicit spill permission travels through the
 existing statement-context identity slot; independent nested SELECT bodies inherit statement permission. Fitting rows
 perform no join-spill sidecar lookup. One StorageTempStatement coordinates joins, staged
@@ -1434,6 +1434,12 @@ adoption fails and the root disposes the statement. Every other root outcome als
 it. Draining a producer preserves the first error.
 Every failure releases
 its reservations and temporary owner.
+
+The rows of one key leave a hash join in the order in which its build side was read, in memory
+and from files. In memory the first probe links all entries at once and begins with the last one,
+so each chain keeps that order. In files the index stands by hash and build ordinal, and a probe
+reads it forward. A later run of a subquery that finds these rows among the kept rows of its
+statement gives them in the same order. SQL promises no order without ORDER BY.
 
 Each input evaluates its computed equality operands once at build or probe time.
 The build stores the typed results before attempting the reservation. The resident
@@ -1498,9 +1504,9 @@ The engine sweeps abandoned temp files on reopen.
 
 ### Probing and verification
 
-Binary search locates the last chunk whose first hash is at most the probe hash.
-Overlapping chunks and their entries stream backwards, preserving descending build
-ordinal for ties. A directory slot points directly at its resident chunk. An intrusive
+Binary search locates the first chunk whose last hash is at least the probe hash.
+Overlapping chunks and their entries stream forward, in ascending build ordinal for
+ties. A directory slot points directly at its resident chunk. An intrusive
 doubly linked list promotes hits and removes its least recently used tail in constant
 time per operation. A load seeks one reusable reader to the saved run position and
 copies records through one reusable destination. The cache keeps packed bytes with
@@ -3517,14 +3523,14 @@ WHERE children receive the combined correlation scope. CTE reachability, functio
 provisioning admission visit sources, and EXPLAIN descends into the association plan.
 
 Execution drains the join under one statement snapshot before evaluating SET or writing.
-The target participates in join order search alongside its sources. Singleton filters,
-index probes, hash builds, kept rows and temporary files follow the rules of SELECT.
+The target participates in join order search alongside its sources (#1629, SQ-Z2).
+Singleton filters, index probes, hash builds, kept rows and temporary files follow the
+rules of SELECT.
 A small source can drive an index probe into the target. Every target read fetches the
 stored version, even when an index supplies all SQL columns. The decoder fills defaults
 and virtual columns in the SQL part of the same array. On the added side of an outer join
 the two cells are NULL.
-[Joins whose conditions stand in WHERE](#joins-whose-conditions-stand-in-where) describes
-where the planner places each term. The complete WHERE remains a residual.
+[The order of a join](#the-order-of-a-join) describes where each term is checked.
 
 The collector keys a dictionary by row name. Each entry keeps the original writer,
 target values and matched frame. Unmatched targets require no entry. Internal counters
@@ -3900,8 +3906,8 @@ lifecycle, recoverable populated-table backfill and lock order are described abo
 Merged USING/NATURAL names retain their bound expressions and qualified names retain their physical
 column ordinals. The binder records the lexical scope and the ordinals it reads in `SqlLateralRelation`.
 Each written join that supplies columns to its right subtree becomes a `SqlLateralLoopStep`.
-A right group can receive columns at several such steps. Both exact and greedy search keep the
-containing join tree in bound order. Eligible joins inside the body have their own plans. An
+A right group can receive columns at several such steps. The containing join tree keeps its bound
+order. Eligible joins inside the body have their own plans. An
 independent LATERAL body uses ordinary derived binding, costing and statement materialization.
 
 For each left row, `SqlPlanExecutor` installs its values in a named correlation frame, links the
@@ -4052,12 +4058,13 @@ PostgreSQL src/backend/parser/parse_clause.c:1731-1751 supplies the RIGHT repres
 src/backend/optimizer/prep/prepjointree.c:3668-3686 performs the corresponding child swap.
 
 An optional internal tree preserves mixed chains, comma precedence and parenthesized groups.
-Ordinary flat INNER/LEFT/CROSS queries retain their executor and costing path. Normalized
-trees use an explicit postorder work stack, retain each child only through consumption by
+Groups of INNER and CROSS joins flatten into steps in binding order. A tree containing
+an outer join keeps its boundaries. Normalized trees use an explicit postorder work stack,
+retain each child only through consumption by
 its parent, and run complete ON/WHERE residuals. They conservatively retain input predicates
 at their written level and never reorder the first pair. A safe WHERE term over several inputs
 goes to the INNER or CROSS node that joins them
-([Joins whose conditions stand in WHERE](#joins-whose-conditions-stand-in-where)).
+([The order of a join](#the-order-of-a-join)).
 A two-leaf RIGHT may seek into its
 written left input; proven safe mandatory equalities use the existing budgeted hash table,
 including composite inner subtrees. Hash-bound subtree output feeds the table as it is produced, so budget exhaustion stops production before a complete intermediate is retained; nested builds share and unwind the live statement grant. Unsupported hash conditions use buffered nested loops.
@@ -4224,18 +4231,13 @@ above the step also rejects that NULL row. A test such as `q.id IS NULL` can the
 find unmatched rows even if every stored id is non-NULL. The same proof runs with the
 values of independent subqueries when they are available.
 
-The bound fallback executes left-deep in written order; only its first INNER pair may swap
-for an index. #1629's exact DP search may replace eligible three-to-eight relation INNER/CROSS
-graphs with a certified plan after costing left-deep and bushy candidates (see the costing
-section below). A join with a condition in its WHERE has a search of its own, for two tables and
-more ([Joins whose conditions stand in WHERE](#joins-whose-conditions-stand-in-where)). Fallback
-later steps seek into the added input, and LEFT always preserves its left side. Each LEFT
-step tests its own residual before deciding whether to extend an unmatched row with NULL.
-Proven non-throwing single-binding WHERE conjuncts also filter inputs before pair allocation and
-choose equality/range access through the SELECT selector (#1521). WHERE restrictions on a
-LEFT step's nullable binding remain above the join; right-only ON restrictions may filter
-that input. The former can still lead to the rows that the first table has to give
-([The way from a restricted row](#the-way-from-a-restricted-row)).
+A flat plan reads a first table and adds one table at each step. The executor fills the
+original column slots regardless of the order chosen by
+[the join search](#the-order-of-a-join). A LEFT step tests its entire ON before counting a
+match. Without a match it adds one row of NULLs. Its own ON may filter the added input,
+including the proof for a partial index. A WHERE term about this input waits for the joined
+row unless the planner can prove that the step requires a match.
+
 Pushdown admits comparisons, IS [NOT] NULL, BETWEEN, IN and LIKE over
 columns, constants and supplied parameters only when every operand and operation is
 proven unable to raise an evaluation error. Comparisons require compatible types and a
@@ -4248,13 +4250,11 @@ application casts do not. The only admitted calls are text LENGTH/CHAR_LENGTH/
 CHARACTER_LENGTH and the six captured transaction-clock forms. Volatility metadata alone
 never proves error safety. Arithmetic, other calls, row-dependent LIKE patterns/escapes,
 lazy scalar forms without a safety proof, subqueries, outer references and deferred
-failures stay at their original level, preserving short-circuit errors even for rows
-discarded by another input or join key. Bound fallback retains complete ON and WHERE residuals;
-searched plans place each proven-safe conjunct at its lowest available subtree. Compatible mandatory
+failures cannot serve as input filters. The search places each movable condition as soon
+as its inputs are available. Compatible mandatory
 equijoin equalities propagate exact constants transitively across INNER inputs, and only
 from preserved to nullable inputs across LEFT. Floating keys and incompatible text
-collations/types never infer constants. A full unique WHERE seek takes priority when
-choosing the first INNER pair's driver. Each input filter uses one scratch ordinal frame,
+collations/types never infer constants. Each input filter uses one scratch ordinal frame,
 without the correlated-expression cache. Both constant and correlated seeks verify the
 planned catalog index identity; a detached or same-name replacement tree scans instead.
 EXPLAIN includes the driving input's IndexSeek and bounds. This follows PostgreSQL's
@@ -4791,7 +4791,7 @@ where it is defined. A correlated subquery is no read because its outer row come
 | Statement | Plan and executor |
 | --- | --- |
 | Its main query reads no recursive query | Those of the statement without the WITH: restrictions, index seeks, hash joins, join order search, spills. EXPLAIN shows the same operators below `With`. |
-| It reads one | The pull executor. Each stored input has its restrictions and its cheapest index path, and an index that delivers the order of a query replaces its sort. Joins stay nested loops in the written order: a hash join or another order could read an input to its end before the first row leaves. A join with an index on the joined column seeks it for each row of the other input, also by a condition of the WHERE, and no join starts at the keys that a restricted table leads to. |
+| It reads one | The pull executor. Each stored input has its restrictions and its cheapest index path, and an index that delivers the order of a query replaces its sort. Joins stay nested loops in the written order: a hash join or another order could read an input to its end before the first row leaves. A join with an index on the joined column seeks it for each row of the other input, also by a condition of the WHERE. |
 
 A view, a derived table or an entry that reads no recursion can still be an input of a statement
 that reads one. The pull executor then runs its query too, so its joins are nested loops as well.
@@ -4801,7 +4801,9 @@ to the front when a complete unique key or a key of an enclosing row leaves it f
 only if neither of the two inputs reads a recursion. As the repeated input a recursion has to keep
 its rows, and an endless one never reaches the second row of the other input, so a `LIMIT` that ends
 the written order would not end the other one. An index on the joined column of the first input is
-the one exception: `SELECT ... FROM t JOIN r ON t.id = r.n` reads `r` once and seeks `t`.
+the one exception: `SELECT ... FROM t JOIN r ON t.id = r.n` reads `r` once and seeks `t`. A query
+level that chooses its access paths again when its subqueries have run keeps this order too, because
+the readers of each common table are counted for it before the statement starts.
 
 **Costs apply to all of a statement or to none.** Costing copies the relations of a WITH list, and a
 query that must keep its bound plan, because an index changed between binding and costing, names the
@@ -5002,26 +5004,15 @@ complete WHERE stays the residual predicate, as it does for a seek on constants.
 | A key that fails, or text with half of a surrogate pair | The run uses the path of the constants alone. The residual predicate then reports the failure, if a row reaches it. |
 | An index that was dropped or replaced | The run scans. |
 
-Ranges, IN lists, OR, joins with a tree (RIGHT, FULL, LATERAL and parenthesized joins) and the
+Ranges, IN lists, OR, joins with a tree and the
 bodies of views do not use a key of an enclosing row. The rows of such a seek have no usable order,
 so ORDER BY in the subquery sorts them.
 
-Join costing cannot probe a value that it does not have. It assumes one row for a complete unique
-key and 16 rows for any other key. The search for a join with conditions in its WHERE takes fewer
-than 16 for a table that has few rows for each value
-([Joins whose conditions stand in WHERE](#joins-whose-conditions-stand-in-where)). EXPLAIN prints
-the key without an estimate, except the one row of a unique key. A key can have many more rows than
-16, so a join does not depend on the assumption where a wrong one would cost memory:
-
-- The input with the key is read first if the other input then has an index for the join.
-- A few rows of known number start the join instead: the other input has a seek on constants with up
-  to 16 entries, and each of its rows leads to one row of the input with the key by a unique index.
-- If only the join in the other direction has an index, that index stays, and the input with the key
-  is looked up by it. A complete unique key is read once instead: its one row is kept, and the other
-  input streams past it.
-- A hash is built on the other input when its size is known and small, not on the rows of the key.
-- A join that starts at such a key takes no way from a restricted table (`KeyListSeek`). A way finds
-  its rows once for the statement, and the key names those of one enclosing row.
+A value of an enclosing row is unknown during costing. A complete unique point gives at most
+one row. For another key the join search estimates the rows per value from the size of the
+table and the number of distinct values, up to 16 rows. This limit applies to one lookup.
+The size of the table still counts when comparing a scan with repeated lookups. EXPLAIN
+prints the key without an estimate except for the unique point.
 
 ### Rows kept by a key of an enclosing row
 
@@ -5061,9 +5052,8 @@ rows:
 
 An input that has a key of an enclosing row itself is never kept whole: each run finds its few rows
 by that key. The two kept inputs follow the same rules: the first run works as any join does, and
-rows that do not fit leave the join as it is. A join with a tree (RIGHT, FULL, LATERAL and
-parenthesized joins), a join with a lock clause, the target of an UPDATE or DELETE and an equality
-between expressions keep no rows.
+rows that do not fit leave the join as it is. A join with a tree or a lock clause, the target of
+an UPDATE or DELETE and an equality between expressions keep no rows.
 
 EXPLAIN prints `KeyedTableScan` or `KeyedIndexSeek` with the keys, any constant ranges and
 `keeps_rows=from_second_run`. EXPLAIN ANALYZE adds
@@ -5164,7 +5154,6 @@ SQL's combined operators, not a shared or independently executable algebra:
 | `IndexScanWithHeapFetch` | The heap oracle follows the same ranges and fetches their rows. ANALYZE also uses this name for an entry that requires a stored original too large for its leaf. |
 | `NestedLoopJoin`, `HashJoin`, `JoinStep` | N-way join. Its JoinSteps stand in the order in which they run. Each one describes its kind and has its own scan or correlated index seek child |
 | `WrittenOrder` | ANALYZE only. The written order of a join that started again because the order that the search had found did not fit in memory. Its reads and JoinSteps are below it, and `runs=` counts the new starts. |
-| `KeyListSeek` | The rows that a join reads from its first table because a restricted table leads to them. There is one for each table on the way, and the `IndexSeek` of the restricted table is below the last. The first one shows the number of keys and how many rows have them. |
 | `Group` | Group keys, aggregates, HAVING and result modifiers above the actual input plan |
 | `With` | Reachable CTE materializations in declaration order, followed by the enclosing input |
 | `Materialize` | One named CTE's complete definition plan, evaluated once per statement |
@@ -13877,7 +13866,7 @@ The following decisions run for each use of the stored input binding.
 | Current LIMIT and OFFSET | `BindCount` supplies fresh expressions. Ordered costing reads known integer windows. `SqlRowCount.Initialize` validates counts at execution, including NULL and negative values. |
 | Comparand, column range, collation, direction and key order | `SqlKeySetBuilder` projects the bound condition using the current values, collation and key directions. The complete residual remains in force. |
 | Original local restrictions and partial predicates | Re-run `ProvePartialIndex` and `PlanPartialJoinAccess`. The current implication rules exclude parameters and parameter-derived constants as literal witnesses. A separate literal can prove membership while a parameter changes the usable range. |
-| ON, WHERE, nullable sides, coercibility and equality edges | `BindStoredSteps` binds each ON in its comma item's visibility prefix. `PushJoinPredicates` rebuilds local filters, transitive equalities, input seeks, unique first-driver choices and the ways from restricted rows. LEFT keeps the preserved side and its null-extension boundary. |
+| ON, WHERE, nullable sides, coercibility and equality edges | `BindStoredSteps` binds each ON in its comma item's visibility prefix. `PushJoinPredicates` rebuilds local filters, transitive equalities, input seeks, the initial driver and the proof that a LEFT step needs a partner. |
 | Ordering keys, equality prefixes, NULL placement, alternatives and coverage | `SelectOrderedAccessPath` rebuilds ordered candidates. `Cost` resolves coverage and the session's heap override. `Choose` and `ChooseOrdered` probe current candidates and totals, recompute residual selectivity, top-N and sort work, and choose the index or scan again. |
 | Input probes, unique bounds, comparison safety, cardinalities and memory | `CostJoin` reconsiders driver, probe and hash paths. Exact or greedy search runs again when eligible, including retention checks. A different value can produce a different physical order on a hit. |
 
@@ -13952,251 +13941,118 @@ Release uses the minimum of three warmed samples, clearing before each cold
 sample. Bytes below are for .NET 11 Linux x64. The limits of the test are the same
 or a little higher.
 
-| Graph | Conditions in | Cold bytes | Warm bytes | Probes per execution | Warm search states | Warm partitions or cost evaluations |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Eight-way chain | ON | 945,216 | 464 | 8 | 0 | 0 |
-| Eight-way chain | WHERE | 52,648 | 464 | 8 | 0 | 0 |
-| Eight-way clique | ON | 2,194,688 | 464 | 8 | 0 | 0 |
-| Eight-way clique | WHERE | 107,144 | 464 | 8 | 0 | 0 |
-| 64-way clique | ON | 5,778,472 | 3,152 | 64 | 0 | 0 |
-| 64-way clique | WHERE | 5,527,480 | 3,152 | 64 | 0 | 0 |
-| Eight-way chain with `r0.id=@id` | ON | 949,032 | 936,440 | 7 | 255 | 6,050 |
-| Eight-way chain with `r0.id=@id` | WHERE | 57,416 | 44,352 | 7 | 255 | 1,016 |
+| Graph | Conditions in | Cold bytes | Warm bytes | Probes per execution |
+| --- | --- | ---: | ---: | ---: |
+| Eight-way chain | ON | 40,888 | 464 | 8 |
+| Eight-way chain | WHERE | 49,824 | 464 | 8 |
+| Eight-way clique | ON | 82,320 | 464 | 8 |
+| Eight-way clique | WHERE | 98,464 | 464 | 8 |
+| 64-way clique | ON | 4,046,344 | 3,152 | 64 |
+| 64-way clique | WHERE | 4,915,200 | 3,152 | 64 |
+| Eight-way chain with `r0.id=@id` | ON | 43,904 | 31,432 | 7 |
+| Eight-way chain with `r0.id=@id` | WHERE | 52,800 | 42,256 | 7 |
 
-The last two cases have one complete unique lookup. The remaining seven inputs are
-probed. Their parameter-dependent search dominates the warm allocation. The search
-for conditions in WHERE compares numbers and builds only the plan that it takes.
+The first six cases reuse the searched plan after checking the counts. The last two have
+one complete unique lookup. The remaining seven inputs are probed and the search runs
+with the current parameter value.
 
-### Exact join-order search (#1629, SQ-Z1)
+### The order of a join
 
-This search and the next one take joins with all their conditions in ON. A join with a
-condition between tables in its WHERE has
-[another one](#joins-whose-conditions-stand-in-where).
+`SqlPlanExecutor.SearchFlatJoin` builds a graph for `SqlLinearJoinSearch`. An inner equality
+in ON, USING or WHERE supplies the same key. The search covers two to 64 inputs, including
+the steps whose positions relative to one another are fixed. It also orders the rows that
+supply a write or a locking read. The row name and stored version of a target travel with
+its columns. Only ORDER BY promises an order to the caller.
 
-Three through eight eligible stored-table relations use subset dynamic programming over
-all ordered binary partitions, including bushy trees and Cartesian partitions. Each subset
-keeps one minimum-cost tree; its cardinality depends only on the relation set and mandatory
-predicates, so child costs are reusable. The default exact limit is eight relations. One/two
-relations retain the previous costing/allocation path. Larger graphs use the bounded heuristic
-below. Search allocates no persistent statistics or public API,
-changes no format or wire contract, and introduces no diagnostic identity.
+**Which rows require a partner**
 
-The legal graph deliberately implements a conservative subset of PostgreSQL's outer-join
-identities: every outer join is a barrier, including RIGHT's existing physical normalization
-and FULL's preserved sides. An entire SELECT containing such a boundary retains bound order.
-Derived/view/system inputs (including LATERAL), semi/anti subquery predicates, correlated slots, application
-calls and expressions lacking the existing non-throwing restriction proof also prevent search.
-Only INNER/CROSS nodes with proven-safe ON/WHERE conjuncts commute/associate. Each conjunct
-is attached at the lowest subtree containing all its references; singleton restrictions use
-input filters. Normalized seeks apply their local filter in the joined ordinal frame when
-the probe bypasses the input reader; scan fallback uses the input reader's filter instead.
-Reference-identity deduplication prevents repeating bound local conjuncts during graph assembly.
-Volatile and set-returning expressions are never moved into a different evaluation level.
-UPDATE FROM, DELETE USING, MERGE and locking reads use the same legality rules and count
-the target among the relations. Costs include the hidden width in retained rows and the
-heap fetch for a target. A write needs every match. The first-row discount for EXISTS
-does not apply. Outer joins preserve their required side and their ON level.
+`PushJoinPredicates` visits the steps backwards before distributing WHERE terms. A LEFT step
+becomes INNER when `RequiresPartner` proves that its row of NULLs cannot satisfy WHERE or a
+later INNER condition. The ON of each such step can require an earlier partner in the same
+pass. For example, in `a LEFT JOIN b ON a.k=b.k LEFT JOIN c ON b.k=c.k WHERE c.id=1`,
+both joins require matches. With `WHERE c.id IS NULL` either join can supply a missing row.
+MERGE needs its unmatched source rows for its actions. Locking restrictions use the
+nullability of the written inputs.
 
-Input access-path estimates are reused or probed once per search input with the existing
-32-page/512-entry bounded snapshot probe and definition-invalidation fallback.
-All bound table definitions are rechecked after search so a change during a later input's
-probe also discards earlier memoized choices. Unknown inputs
-retain the 4096 estimate; incomplete counts retain max(1024, 2*observed). Unique complete
-constant seeks need no probe. Output estimates multiply input estimates and apply a heuristic
-1/max(input cardinalities) per column equality or 1/3 per other crossing predicate, capped
-at 1e100 rows per subset; singleton scan filters have no extra selectivity assumption.
-Loop, index lookup and hash work reuse
-the existing product, outer*(1+log2(inner+1)), and 4*(outer+inner) costs. A unique complete
-probe takes preference over an unindexed product estimate; hash work can still win.
-Proven partial indexes remain eligible only with a
-binding proof. No persisted distribution or distinct-count claim is implied.
+**Which tables can change places**
 
-Costs within a relative tolerance of 1e-12 compare estimated retained bytes before ascending leaf
-ordinals and the
-deterministic subset enumeration. The estimate includes row width, padded full ordinal
-frames, bucket-array growth, nested-loop inner lists and simultaneously retained builds; it is not a
-memory proof. Flat loop lists include decoded row widths and reference-array growth. An
-unknown/incomplete driver count never permits moving that streamed input into a retained buffer.
-SELECT lists retain their existing budget-free execution; these estimates only restrict optional
-rewrites.
-PostgreSQL costsize.c:4364-4400 and nodeHash.c:683-720 likewise distinguish build work and
-tuple width. A separate conservative certificate permits zero additional retained bytes
-against the pre-search costed plan: streaming hash builds retain the same input, NULL-key
-population, local row width and activation prefix, and every old hash/index path survives.
-Unproven candidates, including bushy full-width materialization, keep the old costed plan;
-an incomplete cardinality probe or heuristic fanout never proves a byte bound. This can
-decline a cheaper estimated plan deliberately. Exact enumeration and its optimum remain
-available independently of this execution admission check. EXPLAIN
-reports the parenthesized chosen_order, reordered (including association changes), exact_dp
-or bound, collapse_limit, search_scope and memo state/partition counts. Searched plan evidence
-uses an internal derived record. Left-deep winners use the flat executor. Expression
-hash keys support noncontiguous binding sets and full-frame evaluation. MERGE limits
-each source ON to its own namespace at binding. The normalized executor copies each
-right relation's physical slots separately for noncontiguous subsets. Index
-seek fallback still applies the residual. Joins keep their sort (SQ-K3 remains single-table).
+A parenthesized tree of INNER and CROSS joins becomes a list in binding order. A safe
+condition goes to the first step with all its inputs. A condition that can raise an error
+waits for its group of parentheses to be complete. Trees with outer joins or observable
+ON expressions retain their structure. LATERAL loops, recursive reads and execution with
+a fixed order keep their own execution rules.
 
-Deterministic tests assert 3/15/63/255 states and 2/50/602/6050 ordered partitions at
-2/4/6/8 inputs (2 exercises the search kernel; production retains its old two-input path).
-An exhaustive four-input binary-tree oracle verifies the bushy optimum. Finalized subset summaries
-memoize peak/output bytes, width, left-deep shape, expression keys and flat retention. Partition
-memory is computed in O(1) only on cost ties; losing partitions allocate no tree or step.
-Nonnegative child costs prune physical path construction without changing partition counters. Empty
-crossings skip index/hash extraction, and hashes that cannot win skip key extraction. Generated data
-compares selected plans with forced bound plans for duplicates, NULLs, multi-column and
-non-equi joins, grouped/CROSS joins, outer barriers, EXISTS/NOT EXISTS and DML sources.
-A later selective third input reduces tested pairs from 12,800 to 160, and target-parameterized
-DML retains three examined rows at 16/500/2000-row sources rather than materializing
-33/1001/4001 rows. These are work counters, not duration thresholds. PostgreSQL reference anchors
-(local clone):
-src/backend/optimizer/README:199-285 (identities, strictness, semi/anti and FULL barriers),
-src/backend/optimizer/path/joinrels.c:355-676 (legality and LATERAL constraints), and
-src/backend/optimizer/plan/initsplan.c:2018-2110 (make_outerjoininfo and FULL's fixed sets).
-src/backend/utils/misc/guc_parameters.dat:1107-1114,1186-1192,1537-1544 keeps the collapse
-defaults of eight and GEQO's distinct threshold of twelve as separate policies.
+The first input starts the group. When it is a stored table, each INNER or CROSS step
+adding a stored table can join the group if its ON reads only that table and the group.
+The other steps follow in their relative order. They include LEFT steps, derived inputs,
+views, functions and the steps that depend on them. For example, in
+`a LEFT JOIN b ON a.id=b.id JOIN c ON a.id=c.id`, the group consists of a and c. If the
+first input is derived, it alone forms the group. Its plan supplies the number of its rows,
+and it has no index. If it projects a key directly, its values come from the whole key of that
+source table. The search uses the size of that key where no index on the other side of the join
+shows how many values there are.
 
-### Bounded large-join search (#1629, SQ-Z2)
-
-From nine through 64 eligible relations, `greedy_connected` compares every ordered seed pair,
-then repeatedly adds one remaining relation to the chosen component. Connected extensions
-precede Cartesian extensions; work, estimated retained memory and ascending binding ordinals
-settle ties, in that order. This is greedy operator ordering with a left-deep pruning rule:
-there are no bushy alternatives, exact refinement windows, random seeds or restart rounds.
-Left-deep pruning avoids spending search on new materialized trees that SQ-Z1's physical
-memory certificate cannot admit. Physical alternatives are likewise pruned to the bound
-plan's existing index/hash paths when their outer keys are available. New hash builds and
-new index paths are not proposed. The common work function retains the exact search's loop,
-index and hash formulas. An identity-order pushdown candidate always preserves the bound paths,
-builds and buffers and is admissible on equal work. The cheaper certified candidate survives, with
-cost tolerance, memory and binding ordinal settling ties. Every candidate must have no greater total
-estimated work or retention and pass SQ-Z1's physical retention certificate, extended to all
-nested-loop buffers;
-otherwise the original costed plan survives, including expression hash keys, activation
-prefixes, partial-index proofs and multiple-match refusals. Existing hash builds restrict
-the choice to identity pushdown. Normalized baselines retain their bound order.
-Bound work observes real ON
-placement from its own step and WHERE placement after the final product. Bound, identity and greedy
-costs share physical work and interleaved row/work summation.
-
-Both search sizes enter through the same legality proof, including whole-SELECT outer-join,
-derived/view/system, subquery and unsafe-expression barriers. The heuristic
-uses ordinal-indexed component arrays and sorted predicate-reference arrays. Its heuristic limit is
-64 relations: larger graphs keep ordinary bound costing/execution, report join_search=bound, and
-perform no search work or search probes. This is an availability policy, never a statement refusal.
-The eight-input DP keeps its `int` masks and four-bit order representation.
-Tests exercise search at 64 and executable bound fallback at 65. Cardinalities implement the same
-product/selectivity model in logarithms
-to avoid intermediate overflow and NaN when an empty input follows a huge product;
-the 1e100 cap and the existing unknown/incomplete/input-selectivity defaults are unchanged.
-
-For n inputs, seed/extension comparisons are exactly
-`n*(n-1) + (n-2)*(n-1)/2 = (n-1)*(3*n-2)/2`. Total join cost evaluations add
-`2*(n-1)` for real bound costing and identity pushdown. Greedy winner materialization reuses the
-kernel cost and does not evaluate work again. State count is `2*n-1`
-(n inputs and n-1 selected prefixes). With R total predicate references and C physical
-columns, graph search takes `O(n*n*(n+R))` work after the common safety proof/input costing.
-It allocates no candidate object per comparison: working and resulting storage is
-`O(n+P+R+C+L)`, where P is conjunct count and L is the emitted order's character count.
-Input access costing retains its existing bounded probes and catalog-index enumeration.
-All counters use 64-bit integers where quadratic growth requires it; cancellation is checked
-at every candidate. No new planning refusal or diagnostic identity is needed.
-
-EXPLAIN reports `join_search=greedy_connected` for an admitted candidate, including identity
-pushdown; rejected candidates report `join_search=bound`. Both carry `collapse_limit=8`,
-`chosen_order`,
-`reordered`, `search_method=greedy_connected`, `search_states`, `search_pairs`,
-`search_cost_evaluations` and the existing source/target scope. Evidence lives in a separate
-internal derived plan so neither ordinary nor exact-plan allocation sizes grow.
-
-Physical planning measurements surround Cost (snapshot probes included, parse/binding/setup
-excluded), taking minimum current-thread allocation over three warmed rounds. No duration decides an
-outcome. Chain, star, clique and disconnected shapes cover 2/8/16/64 relations and bound fallback at
-65. Eight-relation planning stays below 1 MB for chain/star/disconnected and 2.3 MB for clique; tests
-assert each configuration/shape's three-warmed-round minimum as a ceiling, allowing other platforms
-to allocate less. Larger search fixtures retain the existing polynomial ceilings. The generated differential corpus
-records b6224ec66 chosen order, cost and all counters across 2–8 relation chains, stars, cliques and
-disconnected graphs, including mixed estimates and existing hash/index paths. Separate regressions
-cover the corrected buffer tie-break and memory admission.
-Identity pushdown reduces the 16-relation singleton/40-row-tail fixture from 1,653 to 93 candidate
-pairs and the greedy trap from 2,782,220 to 320, while retaining written order. Legality, output
-columns, volatile/sequence counts, DML multiple-match policy, ordinary allocation guards, formats
-and error identities remain unchanged.
-
-PostgreSQL reference anchors in `C:/Source/repos/postgres/postgres`:
-`src/backend/optimizer/path/allpaths.c:3830-3908` (`make_rel_from_joinlist`, nested sublists
-and the separate GEQO threshold), `:3913-3992` (`standard_join_search` and level DP),
-`src/backend/optimizer/plan/initsplan.c:1396-1413,1538-1563,1741-1756`
-(`deconstruct_jointree`, FROM/JOIN collapse limits and FULL boundaries), and
-`src/backend/optimizer/geqo/geqo_main.c:111-128` plus `geqo_random.c:19-43`
-(seeded random initialization and genetic search). Collapse-limit decomposition was not
-chosen because written sublists can conceal the selective relation; GEQO was not chosen
-because it uses seeded pseudorandom genetic search. This run requires no randomness and
-a fixed bound on comparisons in binding-ordinal order.
-The collapse default of eight remains distinct from PostgreSQL's GEQO default of twelve.
-
-### Joins whose conditions stand in WHERE
-
-`FROM orders o, customers c WHERE o.customer = c.id` says which tables take part, not in which
-order they are read. CROSS JOIN and `ON TRUE` say the same. The planner gives such a condition to a
-step of the join (`SqlPlanner.AddWhereConditions`, `SqlWhereJoinStep`), and a search of its own
-finds the order of the tables (`SqlPlanExecutor.SearchWhereOrder`, `SqlLinearJoinSearch`).
+An equality of a LEFT step supplies a key only for that step. It can pass a value to the
+added table. It cannot pass a value back to the preserved side. Each step after the group
+keeps its ON and any applicable WHERE conditions from `AddWhereConditions`, including the
+[check for derived text](#text-of-derived-inputs). Its incoming rows are the output of the
+preceding step. LEFT returns at least that many rows. A counted empty range can end the
+join early only for a required input, after a check in the reader's snapshot.
 
 **Which step gets a condition**
 
-The step that first has all tables of the condition gets it. The step can then find its rows by an
-index or a hash, and it hands fewer rows to the next one. The WHERE keeps all of its terms and is
-checked for each joined row, so a step may also run as it was written.
+The first step with all the inputs of a safe group condition checks it. A single-input
+term can filter the scan. Other WHERE terms stay on the joined rows. A condition below OR
+cannot give a key by itself. An array equality needs the same element type on both sides.
+When a WHERE term goes to a step outside the group, the final check remains as well.
 
-| Part of the statement | What goes to a step |
-| --- | --- |
-| Terms of the WHERE | An AND term that reads two or more tables and cannot fail (`JoinRestrictionColumns`). An equality such as `UPPER(a.x) = UPPER(b.y)` is not proven safe. It stays in the WHERE and the join compares every pair, although the same equality is a hash key as the only condition of an ON. |
-| INNER and CROSS steps | Each of them takes such terms, also inside a group. A step whose own ON can fail takes none, because that ON sees every pair. |
-| LEFT, RIGHT and FULL steps | None. A term never enters the side that an outer join fills with NULL. |
-| The last step | Only a term that gives a key. The WHERE follows at once, so any other term saves nothing there. |
-| Arrays | Only an equality of two columns with the same type of elements. Arrays with different types do not compare. |
-| Text of a derived table | The term counts while all of that text is valid ([Text of derived inputs](#text-of-derived-inputs)). A LATERAL step and JSON_TABLE leave it to the WHERE. |
-| UPDATE and DELETE | The same terms, including equalities that probe the target. |
+An INNER conjunct that can fail waits until all tables of its written prefix that can
+discard rows have joined. A preceding INNER step outside the group keeps this step outside
+too. Earlier conjuncts must be TRUE before the executor tries the failing term. A fallible
+equality between tables, a volatile call, a sequence or a subquery in ON keeps the written
+join. A row the result does not need may escape an error. Reordering must never introduce
+an error on a row that could not reach the expression in the written join.
 
-**Which joins are searched**
+The search skips a scalar SELECT or a short list of unique points followed by unique probes.
+It also keeps a two-table probe when the driver has at most sixteen rows for certain and
+the other table has no independent restriction. The driver can be a stored table or a derived
+input, for example VALUES or a function with fixed arguments. For two tiny scans the search
+can compare the probes with one hash build.
 
-The search takes a join of 2 to 64 stored tables whose steps are all INNER or CROSS when a
-term of the WHERE went to one of them. Each table keeps the access path that its own
-conditions choose. The row count belongs to that choice, including a scan selected over
-a wide range. A two-table ON join compares directions and can read a short counted
-range once to build a hash table or to start probes into the other input. Larger ON
-joins use the join order search for their bound steps. When a required input with an
-exact count of zero would come late in a flat join, execution checks the range in the
-reader's snapshot before reading the earlier inputs. A count alone cannot prove a result.
-The body of a view or a derived table is a
-join of its own and is searched like any other.
-
-Other ON joins go through the two searches above. A join with an outer join, a
-parenthesized group, a derived table or a read of a recursive query keeps its written
-order, in which only the first two tables may change places. These rules also cover
-joins below LockRows and joins that supply rows to a write.
-
-A join starting with up to sixteen complete unique points keeps its order when every step
-finds at most one row by a unique key. A two-table join also keeps its order when it starts
-at one row and only the join finds rows of the second table by an index.
+A longer join that starts at one row of a unique key keeps its written order too, as long as
+an index leads to each next table and at most sixteen rows reach the last one for certain, for
+example the lines of the orders of one customer. The value of the key passes on to the orders,
+so their number is counted. The search still runs when a table that can give several rows has a
+condition of its own, when more than one index leads to the last table and when a condition
+compares a table with an enclosing row, because only the search checks such a condition at the
+step of its table.
 
 **How the order is found**
 
-A linear join reads one table first and then adds one table after the other. It finds the rows of
-an added table in one of three ways:
+A linear join reads the driver and adds one table at a time. Each step can find its rows
+in one of three ways.
 
 - **By an index** whose first columns have to equal columns of the tables before it.
 - **By a hash** of the rows that the table's own conditions keep. It needs an equality with a table
   before it.
-- **By a loop** over these rows. The search looks at it only without such an equality, or when one
-  side is known to be small: the table itself or each table before it has at most four rows.
+- **By a loop** over these rows. With a hash key the search considers a loop only when the
+  added table or all preceding tables are known to have at most four rows each.
 
-Up to eight tables are compared in every order. For each set of tables the search keeps the
-cheapest way to join it, which makes 255 sets for eight tables. The rows of a set depend on the set
-alone, so no order looks better for its estimate.
+For up to eight tables, dynamic programming considers every nonempty subset of the group.
+Eight tables give 255 subsets. Each subset has the same estimated row count in every order,
+so the search can keep the cheapest way to join it when memory permits.
 
-For more tables the search starts at six of them: the first one of the statement, the one with the
-most rows and those with the fewest. From each it follows two rules. One takes the table after which
-the least work is left, the other one the table that adds the fewest rows for its own work. Then
-single tables of the cheapest order move to another place while that saves work. Nothing is random.
+For a larger group the search tries six starts. It takes the first table of the statement,
+the largest remaining table and the four smallest of the others. From each start it tries
+two rules. One picks the next table that leaves the least work. The other picks the table
+that adds the fewest rows per unit of work. The search then moves individual tables in the
+cheapest order while that saves work.
+
+The search prices the whole join, including the steps after the group. It compares the
+result with the written order and, for an initial INNER or CROSS pair, that order with the
+first two inputs swapped. `StepCost` compares the indexes supplied by the step's equalities,
+a hash including eligible computed keys, and a loop. The cheaper written candidate wins a
+tie.
 
 **What the search knows about the rows**
 
@@ -14208,38 +14064,54 @@ where the set leaves them to the residual. No statistics are stored.
 | --- | --- |
 | Rows of a table | The count of the probe when it saw the whole table, else the range estimate of a whole index (`BTreeIndex.EstimateRange`), else 4,096. |
 | Rows that its own conditions keep | The sum over the ranges of the chosen index. Every other term keeps a part: an equality one of the values of its column, a comparison 1/3, BETWEEN 1/9, LIKE 1/20, a BOOLEAN 1/2. |
-| Values of a column | One for each row of a key, two for a BOOLEAN. A column that has to equal a key has the values of that key. Any other column has the square root of its rows, but at least 32, or 200 as the first column of an index. No column has more values than rows. |
+| Values of a column | One for each row of a key, two for a BOOLEAN. The first column of an index is measured, see below. A column that has to equal a key has the values of that key. Any other column has the square root of its rows, but at least 32. No column has more values than rows. |
+| Rows that one probe finds | The index is measured for the first columns that the join supplies, see below. A complete unique key finds one row. |
+| Rows of a derived input | The rows that its plan is expected to give. VALUES and a function with fixed arguments have their exact number, another function has 1,000 rows and a system view 100. DISTINCT and GROUP BY give no more rows than the values of their columns can combine to. LIMIT and OFFSET cut the rows. A recursive query has ten times the rows of its first part. |
 | Rows of a join | The product of the rows, divided by the values of all equal columns but the one with the fewest. Columns that equalities connect, directly or over other columns, count together. |
 | A key of several columns | A table that gives all of them finds one row. |
 
+An index of a table with more than 32 rows shows how often its values occur. The search reads
+five keys at places that lie evenly in the entries of the index (`BTreeIndex.TrySampleKey`).
+For each of them `BTreeIndex.EstimateRange` counts the entries with the same first columns. The
+geometric mean of the five counts is the number of rows that one probe finds. The number of all
+entries divided by it is the number of values. The mean lies between the group of an average
+row and the group of an average value, so neither a rare value nor a frequent one decides
+alone. Entries with NULL in the first column do not count, because no equality finds them. A
+partial index counts its own entries.
+
+One look at an index costs about five microseconds and serves 64 searches. A search looks again
+earlier when the table has grown or shrunk by an eighth. The plan cache keeps a plan while the
+size of a table stays about the same, so a change in how often the values occur does not cost
+the statement again.
+
 **What the work costs**
 
-A cost is a number of tenths of a microsecond, measured over tables of 10,000 rows: 5 for each row
-of a scan, 11 for a seek and 13 for each row that it fetches, 3.5 for a compared pair, 6 to put a
-row into a hash, 4 to look one up and 5 for each joined row. A row of the first table costs 1,
-because it is passed on as it was read. So of two tables the hash keeps the smaller one.
+Costs are in tenths of a microsecond, measured on tables of 10,000 rows. A scan costs 5
+per row. A seek costs 11 plus 13 per fetched row. A comparison costs 3.5 per pair. A hash
+costs 6 per inserted row and 4 per lookup. Passing on a row costs 1 for the first table
+and 5 for a joined row. These prices favor building the hash on the smaller input.
 
-The written order stays when no other one costs less. A few rules bring in what the numbers of rows
-alone do not tell:
+The search also accounts for the amount of work each step can avoid.
 
 - A step does nothing when no row reaches it. It does not even read its table for a hash. So one
   half of its work counts with the chance that the tables before it give a row. For *n* expected
-  rows that is 1 - e^-n, and one table without a row is enough to end the join. The other half
-  always counts, because the numbers are estimates. This lets a join start at a key that may be
-  missing instead of at a large table.
+  rows that is 1 - e^-n. A missing required input can end the join. The other half always
+  counts because the numbers are estimates. This lets a join start at a key that may be
+  missing instead of scanning a large table.
 - A loop counts at least 40 rows on each side unless one side is known to be small.
 - EXISTS ends a join at its first row. The search still counts half of the join at least, because a
   join without a match is read to its end. A LIMIT does not end a join, so it changes nothing.
 - A join that runs for each enclosing row keeps its hashes
   ([Rows kept by a key of an enclosing row](#rows-kept-by-a-key-of-an-enclosing-row)), so one run
-  pays a tenth of a build. A seek by a value of the enclosing row finds between 1 and 16 rows.
+  pays a tenth of a build. A seek by a value of the enclosing row finds as many rows as the
+  index shows for one key. When the index shows none, it counts between 1 and 16 rows.
 
 **Memory**
 
-A join keeps the rows of every table that it finds by a hash or a loop. The first table and the
-tables behind an index are only read. The search charges 24 bytes per row, eight bytes for
-each cell, 32 more for each column read and the arrays of the hash. It does not know how long
-a text is.
+A join keeps the rows of every table that it finds by a hash or a loop, including on the
+right of a LEFT join. The first table and the tables behind an index are only read. The
+search charges 24 bytes per row, eight per cell, 32 more per column read and the cost of
+the hash arrays. It does not know how long a text is.
 
 | The join | What the search asks for |
 | --- | --- |
@@ -14262,141 +14134,59 @@ The body of a SQL table function counts like a derived table in the place of the
 
 **When the memory does not last**
 
-An estimate can be wrong, and a hash that does not fit must not end a statement that a loop can
-answer. So the plan brings others along (`SqlSearchedJoinPlan.Fallback`), and a join that is refused
-with CS05067 before its first row starts again (`EnumerateJoinRowsWithRestartAsync`):
+If a join raises CS05067 before returning a row, `EnumerateJoinRowsWithRestartAsync` can
+retry it using `SqlSearchedJoinPlan.Fallback`. It tries the distinct plans in this order.
 
 1. The order that the search found.
 2. The written order as it was costed. The terms that the found order had taken out of the WHERE are
    checked for each joined row.
-3. If that one starts at the second table and keeps the first: the same join from its first table,
-   with a loop there. The hashes of the later steps stay.
+3. If that plan starts at the second table and keeps the first, start at the first table
+   and use a loop for the second. Keep the hashes of the later steps.
 4. A loop at every step. If this does not fit either, the statement is refused.
 
 Every hash is complete before the first row, so no row is given twice.
 
 **What else to know**
 
-- A comparison with a value of an enclosing row is checked as soon as its tables are joined, not
-  only behind the last step. Two steps leave it to a later one: a hash of computed values, and the
-  first step when the join keeps the rows of its first table for the next enclosing row.
-- A join that was searched follows none of the
-  [ways from a restricted row](#the-way-from-a-restricted-row). The search has compared a start at
-  the restricted table.
+- A step can check a comparison with an enclosing row as soon as its tables are joined.
+  A hash of computed values leaves the check to a later step. So does the first step when
+  the join keeps its first table for the next enclosing row.
 - EXPLAIN prints `join_search=exact_dp` or `greedy_connected`, and `bound` when the greedy search
   kept the written order. `chosen_order=(((a,b),c),d)` names the tables as they are read,
   `search_states` counts the sets of tables, and `search_partitions` or `search_cost_evaluations`
   the compared steps. After a new start EXPLAIN ANALYZE shows the written order below the join as
   `WrittenOrder` with `runs=` and `reason=memory`.
-- An equality inside an OR is no key. The search never joins two joins with each other. Beside an
-  outer join no table changes its place.
 
-`SqlWhereJoinTests`, `SqlWhereJoinOrderTests` and `SqlWhereJoinMemoryTests` compare the rows with
-those of PostgreSQL 16 and count the compared pairs. `SqlLinearJoinSearchTests` compares found
-orders with every possible one.
+**Probes and the plan cache**
 
-### The way from a restricted row
-
-A reference is joined by the key of the other table, as in
-`orders o LEFT JOIN customers c ON c.id = o.customer`. With `WHERE c.name = @name` the written order
-reads every order and looks its customer up, although one index finds the customer and another one
-the orders. The same is true over several tables, such as the lines of these orders, for an INNER
-JOIN whose first pair uses the unique key, and in the other direction: the customer of one order in
-`customers c LEFT JOIN orders o ON o.customer = c.id WHERE o.id = 7`.
-
-Planning adds the ways that are possible to such a join (`AddRoutes`, `SqlRoutedJoinPlan`), and
-costing follows them (`FollowRoutes`). It reads the rows that the index finds in the restricted
-table, collects the distinct values that join, goes on with them to the next table, and ends at the
-table that the join starts at. The join reads that table by these keys (`SqlJoinKeysPath`). Nothing
-else changes: each step, the complete ON and the complete WHERE run as before, only for fewer rows.
-
-**Why no row is lost or doubled**
-
-- A comparison with a value is not TRUE for the missing row of a LEFT JOIN. So each result has a row
-  of the restricted table. A term that can be TRUE for the missing row starts no way.
-- A way goes back over the equality that joins two tables. That is TRUE only for values that are not
-  NULL, so each result also has a row of the table before.
-- Several rows can have one key, as the orders of one customer do. The keys of a step are distinct
-  in the collation of the index, so their ranges do not overlap, and no row is read twice.
-- The keys come from the snapshot of the statement, and each execution finds its own. A cached plan
-  has the ways but no keys.
-- On the way only restrictions are evaluated that cannot fail (`JoinRestrictionColumns`). The error
-  of another term is never new. It disappears with a row that no result needs.
-
-**What a way may cost**
-
-- It competes with the path that the first table has without it, a scan or an index of another
-  restriction. A row that an index fetches weighs as much as four rows of a scan, as everywhere in
-  costing. The rows on the way weigh the same, because they are read in vain when the way is given
-  up. That happens as soon as it costs more than the other path.
-- The restricted table with the fewest rows is followed first, and the way with the lowest cost is
-  taken. What an earlier way has read is spent, so a later one has to cost less than the rows that
-  the earlier one leaves to read.
-- A route may start at any number of ranges. Costing compares the alternative indexes
-  of the starting table and extends an incomplete count across every range before
-  following it. A first table with a single range of at most 16 rows follows no way.
-  In a many-to-many pair a later seek can lead to the restricted member of the pair.
-  When independent subqueries supply keys, costing also compares routes from those keys.
-- The keys are outside the grant of the statement, as all of costing is. Each step may hold 1 MiB of
-  them.
-- The number of rows is exact, so costing chooses between lookups and hash tables with it.
-
-**Where the join starts**
-
-A join that uses a way keeps its written order and starts at its first table. When the first pair is
-an INNER JOIN and its second table refers to the first one, it starts at the second. An INNER JOIN
-of three tables or more is costed without its ways before. When it starts at another table then and
-finds the rows of this one by an index, it stays like that: a way competes with the rows that the
-join reads here, and it reads only a part of them.
-
-Both tables of the first pair can have many rows for one of the other, such as two orders of one
-customer. Costing chooses which of them starts an INNER JOIN. When the other one has a restriction,
-the join has no ways. They would find few rows of that table, and for each row at the start the join
-would then read all that go with it, also those that the restriction rejects.
-
-There are no ways in RIGHT, FULL, grouped and lateral joins, in statements that read a
-recursive query and where restrictions stay at
-their written level. A join that was searched for the conditions of its WHERE follows none either.
-A start needs one range of an unconditional index. A literal LIKE prefix can provide that
-range. A list of ranges stays on its own table. `SqlJoinKeysTests` compares results with the
-written join for random tables and conditions and in an old snapshot.
-
-### Existing costing contract
-
-Binding keeps the entire WHERE/ON residual. Competing seeks use transient snapshot-visible
-B+Tree counts and range estimates. Each initial probe visits at most 32 pages and
-examines at most 512 physical entries, including invisible entries and the stopping key.
+Competing seeks use transient snapshot-visible B+Tree counts and range estimates.
+Each initial probe visits at most 32 pages and examines at most 512 physical entries,
+including invisible entries and the stopping key.
 Exact exhaustion and incomplete lower bounds are distinct. Probes use CountRange's tree read
 latch, with table/index identity validation around the count. DROP detaches indexes without
-reclaiming their pages (BTreeIndexManager.DropIndexAsync); table reclamation waits for active
+reclaiming their pages (BTreeIndexManager.DropIndexAsync). Table reclamation waits for active
 statement/snapshot fences. A retained tree and immutable key shape need no transaction object
 lock. A changed table definition discards optional costing for that plan, including earlier
 seek counts, join direction and hash selection, retaining the original bound access path (#1740).
 Readers keep the shape they bound. Mutation execution rechecks definitions and can replan.
-A detached or replaced index yields an unknown estimate. Costing does not enter the database-wide lock
-manager or add grants to an MVCC reader.
-A cached scan-input join retains its count vector solely for comparison with fresh probes
-(#1780). Complete unique points without NULL need no count. Up to sixteen ranges with at
-most sixteen candidates skip the base-table probe. A broad range uses the estimate of its
-span. Longer lists scale a sample across the set. Join estimates reuse these observations.
-An incomplete scan in the bound fallback counts at least 1024 rows or twice its visible
-count. Unknown inputs count as 4096. An exact small inner input of at most sixteen rows and
-a unique complete probe keep their index nested loop.
+A detached or replaced index yields an unknown estimate. Costing does not enter the
+database-wide lock manager or add grants to an MVCC reader.
 
-In the bound fallback, a safe mandatory equality compares hash build plus probe work with nested work.
-An unindexed loop costs the input product; an index loop costs outer rows times
-(1 + log2(inner rows + 1)). Loops remain when that work is at most four times the input sum.
-Unknown outer cardinality conservatively retains an available index probe. When both first-pair
-inputs have count estimates, compatible indexed directions use the same lookup cost, rather
-than index name, to choose the driver. Later indexed steps retain their bound direction. Only the first INNER pair may
-reverse to build the smaller estimated input. LEFT always preserves its written outer input.
-Each later join step can build its own table once. NULL keys have no matches.
+Complete unique points without NULL need no count. Up to sixteen ranges with at most sixteen
+candidates skip the base-table probe. A broad range uses the estimate of its span. Longer
+lists scale a sample across the set. `TableSize` gives both the search and the written plan
+the size of a scan. A count that did not reach the end gives only a lower bound.
+
+A cached searched join retains the observed counts and `InputSizes`. `MatchesStatistics`
+compares the observations with fresh probes. Even if two incomplete counts agree, a table
+whose estimated size has doubled or halved requires a new plan.
+
 Column keys retain the full ON check for all hash candidates. Computed keys use the
 stored comparison and residual checks described under SQ-L3b. Numeric, temporal,
 binary and collated string hashes use SqlValueComparer equality classes. A CHAR value
 compares and hashes as its text without trailing spaces, so CHAR and TEXT can be keys of
 one another. Unproven compound conditions retain the existing loop/probe path. Rewritten
-CTE definitions and references share one identity map; cached view plans are never mutated.
+CTE definitions and references share one identity map. Cached view plans are never mutated.
 
 #### Text of derived inputs
 
@@ -14433,9 +14223,9 @@ A nested loop needs less memory than a hash where the hash cannot spill: it stag
 rows, or reads the rows of a function again. So a join with a hash on derived text or CHAR
 that refuses with CS05067 before its first row starts again, with these steps as nested
 loops (`EnumerateJoinRowsWithRestartAsync`). Every hash is complete before the first row, so no row
-is given twice. A join with conditions of the WHERE at its steps does the same, whatever its
-columns are, and has further plans before the loops
-([Joins whose conditions stand in WHERE](#joins-whose-conditions-stand-in-where)).
+is given twice. A flat join does this at every hash step, whatever its columns are. So does a join
+tree with a condition of the WHERE at one of its steps. A FULL step keeps its hash. A searched join
+can also retry a written plan before the loops ([The order of a join](#the-order-of-a-join)).
 
 A hash join evaluates no key without a row on the other side. A key that can fail, such as
 `CAST(a.s AS INT) = b.id`, does not fail when the other input is empty. FULL evaluates the

@@ -150,15 +150,15 @@ public sealed class SqlJoinKeySetTests
         await Execute(session, "CREATE INDEX bx ON b(x)");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - A route compares a list with an empty range")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - A list or an empty range can rule out a required partner")]
     [InlineData("b.id IN (1,2,3) AND b.x>5000")]
     [InlineData("b.id IN (SELECT id FROM a WHERE id<=3) AND b.x>5000")]
     [InlineData("b.x IN (1002,1004,1006)")]
     [InlineData("b.x IN (SELECT id+1000 FROM a WHERE id<=3)")]
-    public async Task ExecuteAsync_RouteWithList_ShouldAvoidThePreservedTable(string term)
+    public async Task ExecuteAsync_RequiredList_ShouldAvoidThePreservedTable(string term)
     {
         // Arrange
-        await using var engine = SqlDatabaseEngine.Create("route", new());
+        await using var engine = SqlDatabaseEngine.Create("required-list", new());
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await LargePair(session);
@@ -336,7 +336,7 @@ public sealed class SqlJoinKeySetTests
         session.LastStatementMetrics!.JoinAccessPaths.ShouldBe(["join-seek:bx"]);
         session.LastStatementMetrics.RecordsExamined.ShouldBe(502);
         var plan = await Rows(session, "EXPLAIN " + sql);
-        plan.ShouldContain(row => row[5] != null && row[5]!.ToString()!.Contains("join_search=bound"));
+        plan.ShouldContain(row => row[5] != null && row[5]!.ToString()!.Contains("join_search=exact_dp"));
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - A sparse exclusion on a descending key leaves a wide scan")]

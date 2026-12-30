@@ -348,12 +348,14 @@ internal sealed class SqlHashJoinSpill : IDisposable
             while (low < high)
             {
                 int middle = low + (high - low) / 2;
-                if (_directory[middle].FirstHash <= hash) { low = middle + 1; } else { high = middle; }
+                if (_directory[middle].LastHash < hash) { low = middle + 1; } else { high = middle; }
             }
-            for (int chunk = low - 1; chunk >= 0 && _directory[chunk].LastHash >= hash; chunk--)
+            // The records stand by hash and then by ordinal. Reading forward gives the rows of
+            // one key in the order in which they were added, as the table in memory does.
+            for (int chunk = low; chunk < _chunks && _directory[chunk].FirstHash <= hash; chunk++)
             {
                 Load(chunk, token);
-                for (int i = _directory[chunk].Count - 1; i >= 0; i--)
+                for (int i = 0; i < _directory[chunk].Count; i++)
                 {
                     token.ThrowIfCancellationRequested();
                     var cached = _directory[chunk].Cached ?? Load(chunk, token);

@@ -287,6 +287,7 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
         await session.ExecuteAsync("CREATE INDEX ix_id ON s (id)");
         await session.ExecuteAsync("INSERT INTO s (id, v) VALUES " + string.Join(", ", Enumerable.Range(0, 100).Select(id => $"({Number(id)}, {Number(id)})")));
         await session.ExecuteAsync("CREATE TABLE r (k INT)");
+        await session.ExecuteAsync("CREATE INDEX count_r ON r (k)");
         await session.ExecuteAsync("INSERT INTO r VALUES (42), (7)");
         string terms = Chain("v >= 0", " AND ", 2_000);
 

@@ -221,8 +221,8 @@ public sealed class SqlKeyedScanTests
     [InlineData("SELECT COUNT(*) FROM o WHERE NOT EXISTS (SELECT 1 FROM i WHERE i.unknown = o.k)", "kept_rows=0")]
     [InlineData("SELECT COUNT(*) FROM o WHERE NOT EXISTS (SELECT 1 FROM i JOIN i AS j ON j.id = i.id WHERE i.k = o.k + 1000)", "kept_rows=500")]
     [InlineData("SELECT COUNT(*) FROM o WHERE EXISTS (SELECT 1 FROM i JOIN i AS j ON j.id = i.id WHERE i.k = o.k)", "kept_inner_rows=500")]
-    [InlineData("SELECT COUNT(*) FROM o WHERE EXISTS (SELECT 1 FROM i AS j JOIN i ON j.id = i.id WHERE i.k = o.k)", "kept_first_rows=500")]
-    [InlineData("SELECT COUNT(*) FROM o WHERE EXISTS (SELECT 1 FROM i AS j JOIN o AS p ON j.id = p.id WHERE p.k = o.k)", "kept_first_rows=500")]
+    [InlineData("SELECT COUNT(*) FROM o WHERE EXISTS (SELECT 1 FROM i AS j JOIN i ON j.id = i.id WHERE i.k = o.k)", "kept_inner_rows=500")]
+    [InlineData("SELECT COUNT(*) FROM o WHERE EXISTS (SELECT 1 FROM i AS j JOIN o AS p ON j.id = p.id WHERE p.k = o.k)", "kept_inner_rows=500")]
     [InlineData("SELECT COUNT(*) FROM o WHERE EXISTS (SELECT 1 FROM i JOIN i AS j ON j.id = i.id WHERE i.k = o.k AND j.id > 400)", "kept_inner_rows=100")]
     [InlineData("SELECT COUNT(*) FROM counts WHERE n = 5", "kept_rows=500")]
     public async Task ExplainAnalyze_KeyedScan_ShouldPrintTheKeptRows(string sql, string expected)
@@ -250,7 +250,7 @@ public sealed class SqlKeyedScanTests
     [InlineData("SELECT COUNT(*) FROM o WHERE id <= 90 AND EXISTS (SELECT 1 FROM i WHERE i.k = o.k)", 65536, "kept_status=did_not_fit", "90")]
     [InlineData("SELECT COUNT(*) FROM o WHERE id <= 20 AND EXISTS (SELECT 1 FROM i WHERE i.k = o.k)", 1048576, "kept_rows=20", "20")]
     [InlineData("SELECT MIN(n), MAX(n) FROM (SELECT (SELECT COUNT(*) FROM i WHERE i.k = o.k) AS n FROM o WHERE id <= 20) AS q", 65536, "kept_status=did_not_fit", "5,5")]
-    [InlineData("SELECT COUNT(*) FROM o WHERE id <= 20 AND EXISTS (SELECT 1 FROM i JOIN i AS j ON j.id = i.id WHERE i.k = o.k AND i.id > 400)", 262144, "kept_inner_status=did_not_fit", "20")]
+    [InlineData("SELECT COUNT(*) FROM o WHERE id <= 20 AND EXISTS (SELECT 1 FROM i JOIN i AS j ON j.id = i.id WHERE i.k = o.k AND i.id > 400)", 262144, "kept_first_status=did_not_fit", "20")]
     [InlineData("SELECT COUNT(*) FROM o WHERE id <= 20 AND EXISTS (SELECT 1 FROM i AS j JOIN i ON j.id = i.id WHERE i.k = o.k AND i.id > 400)", 262144, "kept_first_status=did_not_fit", "20")]
     [InlineData("SELECT (SELECT COUNT(DISTINCT i.wide) + COUNT(DISTINCT i.id) FROM i WHERE i.one = o.one) FROM o WHERE id < 4", 524288, "kept_status=did_not_fit", "1000;1000;1000")]
     [InlineData("SELECT MIN(n), MAX(n) FROM (SELECT (SELECT COUNT(*) FROM i WHERE i.k = o.k AND i.id > 1) AS n FROM o WHERE id <= 20) AS q", 65536, "kept_status=did_not_fit", "4,5")]
@@ -350,7 +350,7 @@ public sealed class SqlKeyedScanTests
 
         // Assert
         rows.ShouldBe("1,1830;2,9150");
-        session.LastStatementMetrics.ShouldNotBeNull().JoinCandidatePairs.ShouldBe(185);
+        session.LastStatementMetrics.ShouldNotBeNull().JoinCandidatePairs.ShouldBe(183);
     }
 
     /// <summary>

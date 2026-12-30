@@ -62,7 +62,7 @@ public sealed class SqlHashJoinDifferentialTests
             var context = new SqlStatementContext(transaction, database.Coordinator);
             var executor = new SqlPlanExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions);
             var plan = new SqlPlanner(database.Catalog, null, database.Definitions.Functions).Plan(request.Statement.SqlExpression).ShouldBeOfType<SqlJoinPlan>();
-            var hash = executor.Cost(plan, context, CancellationToken.None).ShouldBeOfType<SqlJoinPlan>();
+            var hash = executor.Cost(plan, context, CancellationToken.None).ShouldBeAssignableTo<SqlJoinPlan>();
             hash.Steps[0].Hash.ShouldNotBeNull();
             var nested = hash with { Steps = hash.Steps.Select(step => step with { Hash = null }).ToArray() };
 

@@ -9,10 +9,35 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanner
 {
+    // Used by the differential tests to run the bound tree without any join rewrites.
+    internal bool KeepWrittenJoinForTest { get; init; }
+
     /// <summary>Attaches proven non-throwing singleton restrictions without changing ON/WHERE residuals.</summary>
-    private SqlJoinPlan PushJoinPredicates(SqlJoinPlan plan)
+    private SqlJoinPlan PushJoinPredicates(SqlJoinPlan plan, SqlJoinStep? merge = null)
     {
-        plan = AddWhereConditions(plan.Tree is null ? SimplifyNullRejectingOuterJoin(plan) : plan);
+        if (KeepWrittenJoinForTest)
+        {
+            return plan with
+            {
+                Inputs = plan.Bindings.MapToArray(_ => new SqlJoinInput(SqlScanPath.Instance, null)),
+                Steps = plan.Steps.MapToArray(step => step with { Access = null, Hash = null }),
+            };
+        }
+        if (plan.Tree is not null) { plan = FlattenInnerJoin(plan); }
+        if (plan.Tree is null)
+        {
+            // Only later INNER steps can require a partner. Walking backwards sees every
+            // such step in its final form, including the ones this pass makes INNER.
+            SqlJoinStep[]? changed = null;
+            for (int i = plan.Steps.Count - 1; i >= 0; i--)
+            {
+                var step = plan.Steps[i];
+                if (step.Kind != SqlJoinType.LeftOuter || ReferenceEquals(step, merge) || !RequiresPartner(plan, step.Binding)) { continue; }
+                if (changed is null) { plan = plan with { Steps = changed = plan.Steps.CopyToArray() }; }
+                changed[i] = step with { Kind = SqlJoinType.Inner };
+            }
+        }
+        plan = AddWhereConditions(plan);
         if (plan.Tree is not null)
         {
             // Restrictions retain their written level across grouped and swapped boundaries.
@@ -24,11 +49,9 @@ internal sealed partial class SqlPlanner
         var nullable = new bool[plan.Bindings.Count];
         foreach (var step in plan.Steps) { nullable[step.Binding] = step.Kind == SqlJoinType.LeftOuter; }
         var edges = new List<(int From, int To, Collation Collation)>();
-        List<(int Binding, SqlBoundExpression Term)>? demanded = null;
         foreach (var term in SqlPredicateImplication.Conjuncts(plan.Where))
         {
-            // The WHERE cannot restrict the added table of an outer join below the join. But every result satisfies it.
-            if (AddFilter(term, null) is int binding) { (demanded ??= []).Add((binding, term)); }
+            AddFilter(term, null);
             AddEqualities(term, null);
         }
         foreach (var step in plan.Steps)
@@ -70,11 +93,10 @@ internal sealed partial class SqlPlanner
             foreach (var edge in edges)
             {
                 if (edge.From != constant.Ordinal || known.Contains(edge.To)) { continue; }
-                int target = BindingOf(edge.To);
                 if (!TryExact(edge.To, constant.Value, edge.Collation, out var converted)) { continue; }
                 known.Add(edge.To);
                 object value = converted!;
-                filters[target].Add(new SqlBoundBinary(SqlBinaryOperator.Equal, new SqlBoundColumn(edge.To),
+                filters[BindingOf(edge.To)].Add(new SqlBoundBinary(SqlBinaryOperator.Equal, new SqlBoundColumn(edge.To),
                     new SqlBoundConstant(value), new SqlBoundCollation(edge.Collation)));
                 pending.Enqueue((edge.To, value));
             }
@@ -112,26 +134,6 @@ internal sealed partial class SqlPlanner
             else if (HasOuterAccessScope) { first = SelectOuterDriver(plan, inputs, steps, first); }
         }
         plan = plan with { Inputs = inputs, Steps = steps, FirstBinding = first };
-        // A join that starts at one row needs no way to it. A way finds its rows once for the statement, so it would give up the
-        // key that an outer row supplies to each run.
-        if (steps.Length > 0 && inputs[first].Access is not (SqlIndexSeekPath { IsUniqueEquality: true } or SqlOuterSeekPath or SqlKeyedRowsPath))
-        {
-            if (demanded is not null)
-            {
-                foreach (var (binding, term) in demanded)
-                {
-                    filters[binding].Add(term);
-                    // A comparison with a constant also says that a result has a row of that table.
-                    var relation = plan.Bindings[binding];
-                    for (int column = 0; column < relation.Source.Columns.Count; column++)
-                    {
-                        if (SqlPredicateImplication.RejectsNull(term, relation.Offset + column))
-                        { nullable[binding] = false; break; }
-                    }
-                }
-            }
-            plan = AddRoutes(plan, filters, nullable, useInputs: demanded is null);
-        }
         return WithoutEmptyProbes(PlanPartialJoinAccess(plan));
 
         bool ReadsRecursiveQuery(int binding) => plan.Bindings[binding].Source.Derived is { ReadsRecursiveQuery: true };
@@ -145,8 +147,7 @@ internal sealed partial class SqlPlanner
             return -1;
         }
 
-        // Returns the table of a term that cannot restrict it, because an outer join adds the table later.
-        int? AddFilter(SqlBoundExpression term, SqlJoinStep? step)
+        void AddFilter(SqlBoundExpression term, SqlJoinStep? step)
         {
             var columns = new HashSet<int>();
             bool safe = JoinRestrictionColumns(term, columns, plan.Columns);
@@ -160,7 +161,7 @@ internal sealed partial class SqlPlanner
                     {
                         // A comparison of two columns has no independent key. A disjunction
                         // of conjunctions can still constrain each table separately.
-                        if (term is SqlBoundBinary) { return null; }
+                        if (term is SqlBoundBinary) { return; }
                         binding = -1;
                         break;
                     }
@@ -176,15 +177,14 @@ internal sealed partial class SqlPlanner
                     additional ??= new List<SqlBoundExpression>?[plan.Bindings.Count];
                     (additional[i] ??= []).Add(term);
                 }
-                return null;
+                return;
             }
-            if (step?.Kind == SqlJoinType.LeftOuter ? binding != step.Binding : nullable[binding]) { return binding; }
+            if (step?.Kind == SqlJoinType.LeftOuter ? binding != step.Binding : nullable[binding]) { return; }
             // Derived text can come straight from a parameter or an application call, without the
             // stored row's guarantee of valid Unicode, and then its comparison fails.
             if (plan.Bindings[binding].Source.Derived is { } derived && !IsTextCheckable(derived) &&
-                columns.Exists(ordinal => IsText(plan.Columns[ordinal].Type))) { return null; }
+                columns.Exists(ordinal => IsText(plan.Columns[ordinal].Type))) { return; }
             filters[binding].Add(term);
-            return null;
         }
 
         bool TryExact(int ordinal, object value, Collation collation, out object? stored)
@@ -230,46 +230,62 @@ internal sealed partial class SqlPlanner
         }
     }
 
-    // The two-input LEFT plan can omit its synthesized row when the entire WHERE
-    // term rejects it without executing work that could fail on that row. Keep
-    // complex operand evaluation and all later predicates at their written level.
-    private static SqlJoinPlan SimplifyNullRejectingOuterJoin(SqlJoinPlan plan)
+    // Bind the nested scopes and USING columns first. Without an outer boundary their
+    // physical slots already have the flat order. Each condition can run once its last
+    // input is present. A fallible condition must also wait for both complete operands.
+    private SqlJoinPlan FlattenInnerJoin(SqlJoinPlan plan)
     {
-        if (plan.Steps.Count != 1 || plan.Steps[0] is not { Kind: SqlJoinType.LeftOuter } step)
+        if (plan.Steps.Exists(static step => step.Kind is not (SqlJoinType.Inner or SqlJoinType.Cross) || step is SqlLateralLoopStep) ||
+            plan.Bindings.Exists(static binding => binding.Source.Derived is { ReadsRecursiveQuery: true } or SqlLateralRelation))
         { return plan; }
-        var term = plan.Where;
-        var binding = plan.Bindings[step.Binding];
-        int end = binding.Offset + binding.Source.Columns.Count;
-        for (int ordinal = binding.Offset; ordinal < end; ordinal++)
+
+        var conditions = new List<SqlBoundExpression>?[plan.Bindings.Count];
+        Dictionary<SqlJoinStep, int>? ends = null;
+        var read = new HashSet<int>();
+        foreach (var step in plan.Steps)
         {
-            if (IsNullRejectionCandidate(term, ordinal) && SqlPredicateImplication.RejectsNull(term, ordinal))
-            { return plan with { Steps = [step with { Kind = SqlJoinType.Inner }] }; }
+            foreach (var term in SqlPredicateImplication.Conjuncts(step.Condition))
+            {
+                read.Clear();
+                // A failing parent must wait for both operands to finish filtering.
+                bool safe = JoinRestrictionColumns(term, read, plan.Columns);
+                int last = 1;
+                foreach (int ordinal in read)
+                {
+                    int input = InputOf(plan.Bindings, ordinal);
+                    if (plan.Bindings[input].Source.Derived is not null && IsText(plan.Columns[ordinal].Type)) { safe = false; }
+                    last = Math.Max(last, input);
+                }
+                if (!safe)
+                {
+                    // Flattening a right subtree could repeat an observable call for
+                    // each row of its new left input, even in written binding order.
+                    if (SqlPlanExecutor.RequiresWrittenJoin(term)) { return plan; }
+                    if (ends is null)
+                    {
+                        ends = new(ReferenceEqualityComparer.Instance);
+                        foreach (var (node, range) in InputRanges(plan.Tree!))
+                        { if (node.Step is { } boundary) { ends.Add(boundary, range.Highest); } }
+                    }
+                    last = ends[step];
+                    if (conditions[last] is { } previous)
+                    {
+                        // UNKNOWN from a child is not a row for its parent.
+                        conditions[last] = [new SqlBoundBooleanTest(Conjunction(previous)!, SqlTruthValue.True, false)];
+                    }
+                }
+                (conditions[last] ??= []).Add(term);
+            }
         }
-        return plan;
-
-        static bool IsNullRejectionCandidate(SqlBoundExpression? term, int ordinal) => term switch
+        var steps = new SqlJoinStep[plan.Steps.Count];
+        for (int i = 1; i < plan.Bindings.Count; i++)
         {
-            SqlBoundBinary binary when binary.Operator is SqlBinaryOperator.Contains or SqlBinaryOperator.ContainedBy
-                or SqlBinaryOperator.DoubleAmpersand or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll
-                => Plain(binary.Left) && Plain(binary.Right),
-            SqlBoundQuantifiedArrayComparison quantified => Plain(quantified.Operand) && Plain(quantified.Array),
-            SqlBoundIsNull test => NullArray(test.Operand, ordinal),
-            SqlBoundBinary binary when binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or
-                SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual or SqlBinaryOperator.LessThan or SqlBinaryOperator.LessOrEqual
-                => NullArray(binary.Left, ordinal) && Plain(binary.Right) || Plain(binary.Left) && NullArray(binary.Right, ordinal),
-            _ => false,
-        };
-
-        static bool Plain(SqlBoundExpression operand) => operand is SqlBoundColumn or SqlBoundConstant or SqlBoundParameter;
-
-        static bool NullArray(SqlBoundExpression operand, int ordinal) => operand switch
-        {
-            SqlBoundArraySubscript { Operand: SqlBoundColumn column } => column.Ordinal == ordinal,
-            SqlBoundArrayCall { IsConcat: true, Name: "ARRAY_CAT" } cat =>
-                cat.Arguments[0] is SqlBoundColumn left && left.Ordinal == ordinal &&
-                cat.Arguments[1] is SqlBoundColumn right && right.Ordinal == ordinal,
-            _ => false,
-        };
+            var condition = conditions[i] is { } terms ? Conjunction(terms) : null;
+            var access = condition is null ? null :
+                SelectJoinAccessPath(plan.Bindings, plan.Columns, ColumnEqualities(condition), i, maySwap: i == 1);
+            steps[i - 1] = new(i, condition is null ? SqlJoinType.Cross : SqlJoinType.Inner, condition, access);
+        }
+        return plan with { Tree = null, Steps = steps };
     }
 
     /// <summary>Only expressions proven non-throwing for their operand types may run before a join.</summary>
@@ -431,7 +447,7 @@ internal sealed partial class SqlPlanner
     /// <summary>Proves and extracts mandatory hash keys for binding and optional physical costing.</summary>
     internal static SqlHashJoinPath? HashKeys(SqlBoundExpression? condition, IReadOnlyList<SqlRelationBinding> bindings,
         IReadOnlyList<SqlCatalogColumn> columns, int inner, int? lastInner = null, bool fullFrame = false,
-        int innerMask = 0, bool allowFallibleKeys = false, bool isFull = false)
+        bool allowFallibleKeys = false, bool isFull = false)
     {
         // Skipping nonmatching pairs must not suppress errors, application calls or lazy scalars.
         if (condition is null) { return null; }
@@ -475,8 +491,8 @@ internal sealed partial class SqlPlanner
             if (equality.Left is SqlBoundColumn a && equality.Right is SqlBoundColumn b)
             {
                 // Keep column-only extraction on its original ordinal path, without expression analysis.
-                bool leftInner = innerMask == 0 ? a.Ordinal >= binding.Offset && a.Ordinal < endOrdinal : InsideJoinMask(a.Ordinal, bindings, innerMask);
-                bool rightInner = innerMask == 0 ? b.Ordinal >= binding.Offset && b.Ordinal < endOrdinal : InsideJoinMask(b.Ordinal, bindings, innerMask);
+                bool leftInner = a.Ordinal >= binding.Offset && a.Ordinal < endOrdinal;
+                bool rightInner = b.Ordinal >= binding.Offset && b.Ordinal < endOrdinal;
                 if (leftInner == rightInner)
                 {
                     if (keepResidual) { (residual ??= []).Add(term); }
@@ -487,7 +503,7 @@ internal sealed partial class SqlPlanner
             }
             else
             {
-                if (!fullFrame || !TryHashExpressionKey(equality, columns, bindings, binding.Offset, endOrdinal, innerMask, out bool leftInner))
+                if (!fullFrame || !TryHashExpressionKey(equality, columns, binding.Offset, endOrdinal, out bool leftInner))
                 {
                     if (keepResidual) { (residual ??= []).Add(term); }
                     continue;
@@ -517,8 +533,7 @@ internal sealed partial class SqlPlanner
             int nextProbe = 0, nextBuild = 0;
             foreach (int ordinal in referenced)
             {
-                bool inside = innerMask == 0 ? ordinal >= binding.Offset && ordinal < endOrdinal
-                    : InsideJoinMask(ordinal, bindings, innerMask);
+                bool inside = ordinal >= binding.Offset && ordinal < endOrdinal;
                 var ordinals = inside ? outer : local;
                 ref int slot = ref (inside ? ref nextProbe : ref nextBuild);
                 while (slot < ordinals.Count && ordinals[slot] >= 0) { slot++; }
@@ -593,13 +608,6 @@ internal sealed partial class SqlPlanner
         };
     }
 
-    private static bool InsideJoinMask(int ordinal, IReadOnlyList<SqlRelationBinding> bindings, int mask)
-    {
-        for (int i = bindings.Count - 1; i >= 0; i--)
-        { if (ordinal >= bindings[i].Offset) { return (mask & (1 << i)) != 0; } }
-        return false;
-    }
-
     // Unlike a pushed restriction, a join key may fail. Prove its comparison
     // family and collect every dependency without folding or running the operand.
     private static DatabaseType? HashOperandType(SqlBoundExpression expression, HashSet<int> columns,
@@ -644,15 +652,14 @@ internal sealed partial class SqlPlanner
     }
 
     private static bool TryHashExpressionKey(SqlBoundBinary equality, IReadOnlyList<SqlCatalogColumn> columns,
-        IReadOnlyList<SqlRelationBinding> bindings, int startOrdinal, int endOrdinal, int innerMask, out bool leftInner)
+        int startOrdinal, int endOrdinal, out bool leftInner)
     {
         var left = new HashSet<int>();
         var right = new HashSet<int>();
         leftInner = false;
         if (HashOperandType(equality.Left, left, columns) is null || HashOperandType(equality.Right, right, columns) is null ||
             left.Count == 0 || right.Count == 0) { return false; }
-        bool Inside(int ordinal) => innerMask == 0 ? ordinal >= startOrdinal && ordinal < endOrdinal
-            : InsideJoinMask(ordinal, bindings, innerMask);
+        bool Inside(int ordinal) => ordinal >= startOrdinal && ordinal < endOrdinal;
         leftInner = left.TrueForAll(Inside);
         bool rightInner = right.TrueForAll(Inside);
         return leftInner != rightInner && (leftInner ? right : left).TrueForAll(ordinal => !Inside(ordinal));

@@ -41,7 +41,7 @@ public sealed partial class SqlSelectMemoryTests
 
     [Theory(DisplayName = "Cohesion Test [Sql] - SELECT memory: shared wide hash builds still charge each reference (#1776)")]
     [InlineData(30, false)] [InlineData(31, true)]
-    public async Task ExecuteAsync_SharedWideHashBuild_ShouldPinPerReferenceBoundary(int count, bool refuses)
+    public async Task ExecuteAsync_SharedWideHashBuild_ShouldPinPerReferenceBoundary(int count, bool restarts)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("hash-reference-boundary", new());
@@ -61,16 +61,18 @@ public sealed partial class SqlSelectMemoryTests
             await foreach (var row in result.GetRowsAsync(CancellationToken.None)) { row.GetValue(0).ShouldBe(1); rows++; }
             rows.ShouldBe(1);
         }
-        if (refuses) { (await Should.ThrowAsync<DatabaseException>(Read)).Diagnostics[0].Code.ShouldBe("CS05067"); }
-        else { await Read(); }
+        // The thirty-first reference does not fit in the hash. A loop can keep
+        // the shared value once and return the same result on a second attempt.
+        await Read();
 
         // Assert
         var metrics = session.LastStatementMetrics.ShouldNotBeNull();
-        metrics.JoinAccessPaths.ShouldBe(["join-hash"]);
-        metrics.PeakHashMemoryBytes.ShouldBe(refuses ? 65018696 : 65018688);
-        metrics.RecordsExamined.ShouldBe(count + 1);
+        metrics.JoinAccessPaths.ShouldBe([restarts ? "join-scan" : "join-hash"]);
+        metrics.PeakHashMemoryBytes.ShouldBe(restarts ? 65018696 : 65018688);
+        metrics.RecordsExamined.ShouldBe(count + (restarts ? 2 : 1));
+        metrics.JoinCandidatePairs.ShouldBe(restarts ? count : 1);
         metrics.HashMemoryBytes.ShouldBe(0); metrics.PlainSelectMemoryBytes.ShouldBe(0);
-        _output.WriteLine($"HASH_REFERENCE_BOUNDARY|rows={count}|refuses={refuses}|peak={metrics.PeakHashMemoryBytes}|records={metrics.RecordsExamined}");
+        _output.WriteLine($"HASH_REFERENCE_BOUNDARY|rows={count}|restarts={restarts}|peak={metrics.PeakHashMemoryBytes}|records={metrics.RecordsExamined}");
     }
 
 #if !DEBUG

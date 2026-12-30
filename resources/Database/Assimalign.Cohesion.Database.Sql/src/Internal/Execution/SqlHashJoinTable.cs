@@ -16,6 +16,8 @@ internal sealed class SqlHashJoinTable : IDisposable
     private readonly SqlStatementMetrics _metrics;
     private readonly long _budget;
     private readonly bool _trackUnmatched;
+    // The first probe links the entries into their buckets.
+    private bool _isLinked;
     // The optional evaluator slot becomes the spill owner only after failed admission.
     // Ordinary tables retain their original size, arrays and reservation boundaries.
     private object? _state;
@@ -52,13 +54,13 @@ internal sealed class SqlHashJoinTable : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         if (_state is SqlHashJoinSpill spill) { spill.Add(row, cancellationToken); return; }
         bool hasKey = _keys.TryHash(row, _keys.InnerOrdinals, out int hash);
-        AddHashed(row, hasKey, hash, cancellationToken);
+        AddHashed(row, hasKey, hash);
     }
 
-    internal void AddHashed(object?[] row, bool hasKey, int hash, CancellationToken cancellationToken)
+    private void AddHashed(object?[] row, bool hasKey, int hash)
     {
         if (!hasKey && !_trackUnmatched) { return; }
-        if (_count == _entries.Length) { Grow(cancellationToken); }
+        if (_count == _entries.Length) { Grow(); }
         var memory = _metrics.DmlMemory(_budget);
         memory?.HashRow(row, adding: true);
         try { Reserve(RowBytes(row)); }
@@ -67,16 +69,28 @@ internal sealed class SqlHashJoinTable : IDisposable
             memory.HashRow(row, adding: false);
             throw;
         }
-        if (!hasKey)
+        // -2 is outside every collision chain: NULL keys must be retained by FULL,
+        // but can never be probed or linked into a bucket.
+        _entries[_count++] = hasKey ? new(hash, -1, row) : new(0, -2, row);
+        _isLinked = false;
+    }
+
+    // The last entry comes first, and each one goes in front of its bucket. So a chain keeps
+    // the order in which the rows were added, and so do the rows of one key in the result.
+    private void Link(CancellationToken cancellationToken)
+    {
+        if (_isLinked) { return; }
+        Array.Clear(_buckets);
+        for (int i = _count - 1; i >= 0; i--)
         {
-            // -2 is outside every collision chain: NULL keys must be retained by FULL,
-            // but can never be probed or rehashed into a bucket.
-            _entries[_count++] = new(0, -2, row);
-            return;
+            cancellationToken.ThrowIfCancellationRequested();
+            ref var entry = ref _entries[i];
+            if (entry.Next == -2) { continue; }
+            int bucket = (int)((uint)entry.Hash % (uint)_buckets.Length);
+            entry.Next = _buckets[bucket] - 1;
+            _buckets[bucket] = i + 1;
         }
-        int bucket = (int)((uint)hash % (uint)_buckets.Length);
-        _entries[_count] = new(hash, _buckets[bucket] - 1, row);
-        _buckets[bucket] = ++_count;
+        _isLinked = true;
     }
 
     internal IEnumerable<object?[]> Probe(object?[] outer, CancellationToken cancellationToken,
@@ -85,7 +99,9 @@ internal sealed class SqlHashJoinTable : IDisposable
         // Without a build row there is no pair, and a key that can fail is not evaluated.
         if (_count == 0 && !IsSpilled) { return []; }
         if (_keys.OuterExpressions is not null) { outer = PrepareProbe(outer, owner, step, cancellationToken); }
-        return _state is SqlHashJoinSpill spill ? spill.ProbeRows(outer, cancellationToken) : ProbeMemory(outer, cancellationToken);
+        if (_state is SqlHashJoinSpill spill) { return spill.ProbeRows(outer, cancellationToken); }
+        Link(cancellationToken);
+        return ProbeMemory(outer, cancellationToken);
     }
 
     private IEnumerable<object?[]> ProbeMemory(object?[] outer, CancellationToken cancellationToken)
@@ -118,19 +134,6 @@ internal sealed class SqlHashJoinTable : IDisposable
 
     internal bool IsMatched(int entry) => _matched[entry];
 
-    internal IEnumerable<int> ProbeHashEntries(int hash, CancellationToken cancellationToken)
-    {
-        if (_count == 0) { yield break; }
-        int at = _buckets[(int)((uint)hash % (uint)_buckets.Length)] - 1;
-        while (at >= 0)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var entry = _entries[at];
-            if (entry.Hash == hash) { yield return at; }
-            at = entry.Next;
-        }
-    }
-
     internal IEnumerable<object?[]> Unmatched(CancellationToken cancellationToken)
         => _state is SqlHashJoinSpill spill ? spill.Unmatched(cancellationToken) : UnmatchedMemory(cancellationToken);
 
@@ -148,7 +151,9 @@ internal sealed class SqlHashJoinTable : IDisposable
     {
         if (_count == 0 && !IsSpilled) { return []; }
         if (_keys.OuterExpressions is not null) { outer = PrepareProbe(outer, owner, step, cancellationToken); }
-        return _state is SqlHashJoinSpill spill ? spill.Probe(outer, cancellationToken) : ProbeMemoryEntries(outer, cancellationToken);
+        if (_state is SqlHashJoinSpill spill) { return spill.Probe(outer, cancellationToken); }
+        Link(cancellationToken);
+        return ProbeMemoryEntries(outer, cancellationToken);
     }
 
     private IEnumerable<int> ProbeMemoryEntries(object?[] outer, CancellationToken cancellationToken)
@@ -230,7 +235,7 @@ internal sealed class SqlHashJoinTable : IDisposable
         return bytes + (expanded ? 24 + 8L * probe.Length : 0);
     }
 
-    private void Grow(CancellationToken cancellationToken)
+    private void Grow()
     {
         int capacity = _entries.Length == 0 ? 16 : checked(_entries.Length * 2);
         long bytes = ArrayBytes(capacity);
@@ -240,14 +245,6 @@ internal sealed class SqlHashJoinTable : IDisposable
         var matched = _trackUnmatched ? new bool[capacity] : [];
         Array.Copy(_entries, entries, _count);
         if (_trackUnmatched) { Array.Copy(_matched, matched, _count); }
-        for (int i = 0; i < _count; i++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (entries[i].Next == -2) { continue; }
-            int bucket = (int)((uint)entries[i].Hash % (uint)capacity);
-            entries[i] = entries[i] with { Next = buckets[bucket] - 1 };
-            buckets[bucket] = i + 1;
-        }
         long old = _entries.Length == 0 ? 0 : ArrayBytes(_entries.Length);
         _entries = entries;
         _buckets = buckets;
@@ -349,7 +346,7 @@ internal sealed class SqlHashJoinTable : IDisposable
         }
         _entries = []; _buckets = []; _matched = []; _count = 0;
     }
-    private readonly record struct Entry(int Hash, int Next, object?[] Row);
+    private record struct Entry(int Hash, int Next, object?[] Row);
 
     private sealed class DebugView
     {

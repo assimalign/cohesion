@@ -96,6 +96,53 @@ public sealed class SqlRecursiveReaderTests
         session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - Recursive CTE readers: a join keeps its counted order when its subqueries have run (#1719)")]
+    [InlineData("WITH c AS (SELECT n FROM nums) SELECT c.n,a.id FROM c JOIN a ON a.x=c.n WHERE c.n NOT IN(SELECT id FROM t WHERE id>3)")]
+    [InlineData("WITH c AS (SELECT n FROM nums) SELECT c.n,a.id FROM a JOIN c ON a.x=c.n WHERE c.n NOT IN(SELECT id FROM t WHERE id>3)")]
+    [InlineData("WITH c AS (SELECT n FROM nums) SELECT c.n,a.id FROM c,a WHERE a.x=c.n AND c.n NOT IN(SELECT id FROM t WHERE id>3)")]
+    [InlineData("WITH c AS (SELECT n FROM nums) SELECT c.n,a.id FROM a,c WHERE a.x=c.n AND c.n NOT IN(SELECT id FROM t WHERE id>3)")]
+    [InlineData("WITH c AS (SELECT n FROM nums), d AS (SELECT n FROM c) SELECT d.n,a.id FROM d JOIN a ON a.x=d.n WHERE d.n NOT IN(SELECT id FROM t WHERE id>3)")]
+    [InlineData("WITH c AS (SELECT n FROM nums) SELECT d.n,a.id FROM (SELECT n FROM c) d JOIN a ON a.x=d.n WHERE d.n NOT IN(SELECT id FROM t WHERE id>3)")]
+    [InlineData("SELECT nums.n,a.id FROM nums JOIN a ON a.x=nums.n WHERE nums.n NOT IN(SELECT id FROM t WHERE id>3)")]
+    [InlineData("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n<3) SELECT c.n,a.id FROM c JOIN a ON a.x=c.n WHERE c.n NOT IN(SELECT id FROM t WHERE id>3)")]
+    [InlineData("WITH c AS (SELECT n FROM nums) SELECT c.n,a.id FROM c CROSS JOIN a WHERE a.id IN(SELECT id FROM t WHERE id<3)", "1,1|1,2|2,1|2,2|3,1|3,2")]
+    [InlineData("WITH c AS (SELECT n FROM nums) SELECT c.n,COUNT(*) FROM c JOIN a ON a.x=c.n WHERE a.id>(SELECT MIN(id) FROM t) GROUP BY c.n", "1,22|2,23|3,22")]
+    public async Task ExecuteAsync_JoinAfterItsSubquery_ShouldKeepTheCountedOrder(string query, string? expected = null)
+    {
+        // Arrange: the bound plan reads the recursion once and seeks the table. The other order would read it for each row.
+        await using var engine = SqlDatabaseEngine.Create("recursive-reader-order", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await SeedIndexedAsync(session);
+        string[] pairs = expected?.Split('|') ?? [.. Enumerable.Range(1, 200).Where(id => id % 9 is 1 or 2 or 3).Select(id => $"{id % 9},{id}")];
+
+        // Act
+        var rows = await RowsAsync(session, query);
+
+        // Assert
+        rows.ShouldBe(pairs, ignoreOrder: true);
+        session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Recursive CTE readers: a write joins the recursion in any order when its subqueries have run (#1719)")]
+    public async Task ExecuteAsync_WriteAfterItsSubquery_ShouldReadEveryRow()
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("recursive-write-order", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await SeedIndexedAsync(session);
+
+        // Act
+        var result = await session.ExecuteAsync("WITH c AS (SELECT n FROM nums) UPDATE a SET x=90+c.n FROM c " +
+            "WHERE a.x=c.n AND c.n NOT IN(SELECT id FROM t WHERE id>3)", cancellationToken: CancellationToken.None);
+
+        // Assert
+        result.AffectedCount.ShouldBe(68);
+        session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
+        (await RowsAsync(session, "SELECT x,COUNT(*) FROM a WHERE x>90 GROUP BY x ORDER BY x")).ShouldBe(["91,23", "92,23", "93,22"]);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Recursive view readers: CTAS and views over views keep separate scopes (#1719)")]
     [InlineData(false)]
     [InlineData(true)]
@@ -202,6 +249,14 @@ public sealed class SqlRecursiveReaderTests
         await session.ExecuteAsync("INSERT INTO t VALUES(1,0),(2,0),(3,0)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("CREATE VIEW nums AS WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r WHERE n<3) SELECT n FROM r",
             cancellationToken: CancellationToken.None);
+    }
+
+    private static async Task SeedIndexedAsync(SqlDatabaseSession session)
+    {
+        await SeedAsync(session);
+        await session.ExecuteAsync("CREATE TABLE a(id INT PRIMARY KEY,x INT)", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("INSERT INTO a SELECT n,n%9 FROM GENERATE_SERIES(1,200) s(n)", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("CREATE INDEX a_x ON a(x)", cancellationToken: CancellationToken.None);
     }
 
     private static async Task<string[]> RowsAsync(SqlDatabaseSession session, string sql)

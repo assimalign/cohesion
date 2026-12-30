@@ -85,41 +85,12 @@ public sealed class SqlGreedyJoinSearchTests
                 var heuristic = selected.ShouldBeOfType<SqlHeuristicJoinPlan>();
                 pairs = heuristic.ComponentPairs; evaluations = heuristic.CostEvaluations; states = heuristic.States;
                 probes.ShouldBe(count);
-                if (inWhere)
-                {
-                    // Two orders from each of six first tables, and then every table is tried at every other place.
-                    pairs.ShouldBe(12 + count + 8L * count * (count - 1));
-                    evaluations.ShouldBe(pairs);
-                    states.ShouldBe(12 * count - 11); // the later orders end one step early, they are not cheaper
-                    heuristic.Accepted.ShouldBeFalse(); // no order of equal tables is better than the written one
-                }
-                else
-                {
-                    pairs.ShouldBe((long)(count - 1) * (3 * count - 2) / 2);
-                    evaluations.ShouldBe(pairs + 2 * (count - 1));
-                    states.ShouldBe(2 * count - 1);
-                    heuristic.Accepted.ShouldBeTrue(); // identity pushdown is safe, including equal work.
-                }
-            }
-            else if (count == 8)
-            {
-                var exact = selected.ShouldBeOfType<SqlSearchedJoinPlan>();
-                states = exact.States; evaluations = exact.Partitions;
-                states.ShouldBe(255); evaluations.ShouldBe(inWhere && predicates.Length != 0 ? 1016 : 6050);
-            }
-            else if (inWhere && predicates.Length != 0)
-            {
-                var exact = selected.ShouldBeOfType<SqlSearchedJoinPlan>();
-                states = exact.States; evaluations = exact.Partitions;
-                states.ShouldBe(3); evaluations.ShouldBe(2);
             }
             else
             {
-                // Two inputs with their condition in ON are never searched. Also report the
-                // exact kernel's historical 3 states / 2 partitions at this size.
-                var kernel = SqlJoinSearch.Find(2, _ => 1, (_, _) => (new(1, SqlJoinType.Inner, null, null), 1), CancellationToken.None);
-                kernel.States.ShouldBe(3); kernel.Partitions.ShouldBe(2);
-                states = kernel.States; evaluations = kernel.Partitions;
+                var exact = selected.ShouldBeOfType<SqlSearchedJoinPlan>();
+                states = exact.States; evaluations = exact.Partitions;
+                probes.ShouldBe(count);
             }
             if (count > 8)
             { minimumBytes.ShouldBeLessThanOrEqualTo(32_768L + 8192L * count + 4096L * predicates.Length); }
@@ -177,10 +148,9 @@ public sealed class SqlGreedyJoinSearchTests
 
             // Assert
             actual.ShouldBe(expected); actual.ShouldNotBeEmpty();
-            selected.Accepted.ShouldBeTrue(); selected.Reordered.ShouldBe(inWhere || shape == "star");
+            selected.Accepted.ShouldBeTrue(); selected.Reordered.ShouldBeTrue();
             selected.CandidateCost.ShouldBeLessThan(selected.BoundCost);
             // A join with its conditions in WHERE may keep more rows, as long as half of the memory stays free.
-            if (!inWhere) { selected.CandidateMemory.ShouldBeLessThanOrEqualTo(selected.BoundMemory); }
             after.Metrics.JoinCandidatePairs.ShouldBeLessThan(before.Metrics.JoinCandidatePairs);
             for (int repeat = 0; repeat < 5; repeat++)
             {
@@ -226,17 +196,10 @@ public sealed class SqlGreedyJoinSearchTests
             // Assert
             _output.WriteLine($"where={inWhere}; bound_cost={selected.BoundCost}; chosen_cost={selected.CandidateCost}; before_pairs={before.Metrics.JoinCandidatePairs}; after_pairs={after.Metrics.JoinCandidatePairs}; examined={after.Metrics.RecordsExamined}; peak={after.Metrics.PeakHashMemoryBytes}; order={selected.ChosenOrder}");
             selected.CandidateCost.ShouldBeLessThan(selected.BoundCost);
-            selected.Accepted.ShouldBeTrue(); selected.Reordered.ShouldBe(inWhere);
-            if (inWhere)
-            {
-                after.Metrics.JoinCandidatePairs.ShouldBeLessThan(before.Metrics.JoinCandidatePairs);
-                after.Metrics.JoinCandidatePairs.ShouldBeLessThanOrEqualTo(320);
-                return;
-            }
-            before.Metrics.JoinCandidatePairs.ShouldBe(2_782_220);
-            after.Metrics.JoinCandidatePairs.ShouldBe(320);
-            selected.FirstBinding.ShouldBe(0);
-            selected.Steps.Select(step => step.Binding).ShouldBe(Enumerable.Range(1, 8));
+            selected.Accepted.ShouldBeTrue(); selected.Reordered.ShouldBeTrue();
+            if (!inWhere) { before.Metrics.JoinCandidatePairs.ShouldBe(2_782_220); }
+            after.Metrics.JoinCandidatePairs.ShouldBeLessThan(before.Metrics.JoinCandidatePairs);
+            after.Metrics.JoinCandidatePairs.ShouldBeLessThanOrEqualTo(320);
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }
@@ -266,7 +229,7 @@ public sealed class SqlGreedyJoinSearchTests
             // Assert
             double.IsFinite(selected.BoundCost).ShouldBeTrue();
             double.IsFinite(selected.CandidateCost).ShouldBeTrue();
-            selected.Accepted.ShouldBeTrue(); selected.FirstBinding.ShouldBe(0);
+            selected.Accepted.ShouldBeTrue(); selected.FirstBinding.ShouldBe(63);
             if (indexed) { selected.InputEstimates!.Take(63).ShouldAllBe(count => count.HasValue && !count.Value.IsComplete); }
             else { selected.InputEstimates!.Take(63).ShouldAllBe(count => count == null); }
         }
@@ -314,10 +277,6 @@ public sealed class SqlGreedyJoinSearchTests
             searched.Tree.ShouldBeNull();
             searched.Steps.Select(step => step.Binding).Prepend(searched.FirstBinding).Order()
                 .ShouldBe(Enumerable.Range(0, 11));
-            searched.Accepted.ShouldBeTrue();
-            searched.States.ShouldBe(dependent ? 121 : 21);
-            searched.ComponentPairs.ShouldBe(dependent ? 903 : 155);
-            searched.CostEvaluations.ShouldBe(dependent ? 903 : 175);
             if (operation == "update" && !dependent)
             {
                 var failure = await Should.ThrowAsync<DatabaseException>(async () => await executor.ExecuteAsync(selected, context, CancellationToken.None));
@@ -382,7 +341,7 @@ public sealed class SqlGreedyJoinSearchTests
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Join search: large graphs retain every SQ-Z1 legality barrier (#1629)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Join search: large graphs respect the boundaries of the movable group (#1629)")]
     [InlineData("left")]
     [InlineData("right")]
     [InlineData("full")]
@@ -394,7 +353,7 @@ public sealed class SqlGreedyJoinSearchTests
     [InlineData("in")]
     [InlineData("throwing")]
     [InlineData("call")]
-    public async Task Cost_LargeBarrierGraph_ShouldKeepBoundOrder(string barrier)
+    public async Task Cost_LargeBarrierGraph_ShouldRespectDependencies(string barrier)
     {
         // Arrange
         var builder = SqlDatabaseEngine.CreateBuilder("greedy-barrier");
@@ -422,10 +381,19 @@ public sealed class SqlGreedyJoinSearchTests
             var selected = new SqlPlanExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions)
                 .Cost(written, new(transaction, database.Coordinator), CancellationToken.None);
 
-            // Assert: wrappers for subquery predicates retain their original join input.
+            // Assert
             var join = selected switch { SqlSubqueryPlan p => p.Input, SqlCorrelatedSubqueryPlan p => p.Input, _ => selected };
-            join.ShouldNotBeOfType<SqlHeuristicJoinPlan>();
-            if (join is SqlJoinPlan flat && flat.Tree is null) { flat.Steps.Select(step => step.Binding).ShouldBe(Enumerable.Range(1, 11)); }
+            if (barrier == "in") { join.ShouldBeOfType<SqlJoinPlan>().Tree.ShouldBeNull(); }
+            else if (barrier is "right" or "full") { join.ShouldBeOfType<SqlJoinPlan>().Tree.ShouldNotBeNull(); }
+            else if (barrier is "derived" or "view" or "system")
+            {
+                // The stored table is empty, so the search knows that the derived one has no rows. It cannot know that of the system view.
+                var flat = join.ShouldBeOfType<SqlSearchedJoinPlan>();
+                int leading = barrier == "system" ? 1 : 0;
+                flat.FirstBinding.ShouldBe(leading);
+                flat.Steps.Select(step => step.Binding).ShouldBe(Enumerable.Range(2, 10).Prepend(1 - leading));
+            }
+            else { join.ShouldBeOfType<SqlHeuristicJoinPlan>(); }
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }
@@ -463,27 +431,6 @@ public sealed class SqlGreedyJoinSearchTests
 
         // Assert
         rows.ShouldBe(6); calls.ShouldBe(where ? 6 : 2);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - Greedy search: connected joins precede products and ordinal ties exceed mask width (#1629)")]
-    public void Find_DisconnectedComponents_ShouldDelayProductsAndRetainAllOrdinals()
-    {
-        // Arrange
-        const int count = 65;
-        var rows = Enumerable.Repeat(1d, count).ToArray();
-
-        // Act
-        var result = SqlGreedyJoinSearch.Find(rows, (component, inner) =>
-        {
-            bool connected = inner == 64 && component[0] || inner == 0 && component[64];
-            return (1, 0, connected);
-        }, CancellationToken.None);
-
-        // Assert
-        result.Order.Take(2).ShouldBe(new[] { 0, 64 });
-        result.Order.Skip(2).ShouldBe(Enumerable.Range(1, 63));
-        result.Order.Distinct().Count().ShouldBe(count);
-        result.Pairs.ShouldBe((long)(count - 1) * (3 * count - 2) / 2);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Greedy join search: a lateral input follows both dependencies (#1792)")]

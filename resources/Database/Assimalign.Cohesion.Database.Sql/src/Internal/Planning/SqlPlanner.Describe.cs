@@ -17,15 +17,15 @@ internal sealed partial class SqlPlanner
     {
         if (plan is SqlHeuristicJoinPlan heuristic)
         {
-            return $"; join_search={(heuristic.Accepted ? "greedy_connected" : "bound")}; collapse_limit={SqlJoinSearch.ExactRelationLimit}; chosen_order={heuristic.ChosenOrder}; reordered={heuristic.Reordered.ToString().ToLowerInvariant()}; search_method=greedy_connected; search_states={heuristic.States}; search_pairs={heuristic.ComponentPairs}; search_cost_evaluations={heuristic.CostEvaluations}; search_scope=select";
+            return $"; join_search={(heuristic.Accepted ? "greedy_connected" : "bound")}; collapse_limit={SqlLinearJoinSearch.ExactRelationLimit}; chosen_order={heuristic.ChosenOrder}; reordered={heuristic.Reordered.ToString().ToLowerInvariant()}; search_method=greedy_connected; search_states={heuristic.States}; search_pairs={heuristic.ComponentPairs}; search_cost_evaluations={heuristic.CostEvaluations}; search_scope=select";
         }
         if (plan is SqlSearchedJoinPlan searched)
         {
-            return $"; join_search=exact_dp; collapse_limit={SqlJoinSearch.ExactRelationLimit}; chosen_order={searched.ChosenOrder}; reordered={searched.Reordered.ToString().ToLowerInvariant()}; search_states={searched.States}; search_partitions={searched.Partitions}; search_scope=select";
+            return $"; join_search=exact_dp; collapse_limit={SqlLinearJoinSearch.ExactRelationLimit}; chosen_order={searched.ChosenOrder}; reordered={searched.Reordered.ToString().ToLowerInvariant()}; search_states={searched.States}; search_partitions={searched.Partitions}; search_scope=select";
         }
         if (plan.Steps.Count == 0) { return ""; }
         var order = plan.Tree is { } tree ? tree.Leaves().ToArray()
-            : new[] { plan.FirstBinding }.Concat(plan.Steps.Select((step, i) => i == 0 && plan.FirstBinding == 1 ? 0 : step.Binding)).ToArray();
+            : new[] { plan.FirstBinding }.Concat(plan.Steps.Select((step, i) => plan.InnerBinding(i))).ToArray();
         string names = string.Join(",", order.Select(i => plan.Bindings[i].Reference.Alias ?? plan.Bindings[i].Source.Name));
         // A bound normalized tree still has its written association/outer-join
         // normalization. This also covers MERGE above the heuristic relation limit.
@@ -365,9 +365,10 @@ internal sealed partial class SqlPlanner
                     {
                         int first = join.FirstBinding;
                         JoinInput(first, above);
-                        foreach (var step in join.Steps)
+                        for (int i = 0; i < join.Steps.Count; i++)
                         {
-                            int inner = join is not SqlSearchedJoinPlan && ReferenceEquals(step, join.Steps[0]) && first == 1 ? 0 : step.Binding;
+                            var step = join.Steps[i];
+                            int inner = join.InnerBinding(i);
                             var binding = join.Bindings[inner];
                             int stepId = nodes.Count;
                             string algorithm = !recursiveDemand && step.Hash is not null ? "HashJoin"
@@ -379,7 +380,7 @@ internal sealed partial class SqlPlanner
                                 estimated = step.Hash is not null ? Math.Min(outerCount.Count, innerCount.Count)
                                     : outerCount.Count * innerCount.Count;
                             }
-                            Add("JoinStep", above, Target(join.Bindings[step.Binding].Source),
+                            Add("JoinStep", above, Target(binding.Source),
                                 detail: $"{step.Kind}; {algorithm}; estimate_kind=heuristic{HashPolicy(join, step)}" +
                                     KeptJoinDetail(metrics?.Spill?.Kept, step),
                                 estimated: estimated, actual: metrics?.ActualCandidates(step));
@@ -394,21 +395,7 @@ internal sealed partial class SqlPlanner
                     void JoinInput(int binding, int parentId)
                     {
                         var source = join.Bindings[binding].Source;
-                        if (join.Inputs.Count > 0 && join.Inputs[binding].Access is SqlJoinKeysPath path)
-                        {
-                            // The seek into the first table, and below it the seeks that led to its keys.
-                            for (int i = path.Route.Steps.Count - 1; i >= 0; i--)
-                            {
-                                var seek = path.Route.Steps[i].Seek;
-                                bool last = i == path.Route.Steps.Count - 1;
-                                Index("KeyListSeek", parentId, join.Bindings[seek.InnerBinding].Source, seek.Index, JoinBounds(seek) +
-                                    (last ? $"; keys={path.Keys.Count}; estimate_kind=exact_probe; probe_entries={path.Estimate.EntriesExamined}; probe_pages={path.Estimate.PagesVisited}" : ""),
-                                    estimated: last ? path.Estimate.Count : null, actual: last ? metrics?.ActualCandidates(join.Bindings[binding]) : null);
-                                parentId = nodes.Count - 1;
-                            }
-                            Access(join.Bindings[path.Route.Binding].Source.Table!, path.Route.Start, parentId, source: join.Bindings[path.Route.Binding].Source);
-                        }
-                        else if (source.Table is { } table && join.Inputs.Count > 0)
+                        if (source.Table is { } table && join.Inputs.Count > 0)
                         {
                             Access(table, join.Inputs[binding].Access, parentId, join.InputEstimates?[binding],
                                 metrics?.ActualCandidates(join.Bindings[binding]), join.Where, join.Bindings[binding].Offset, source: source);

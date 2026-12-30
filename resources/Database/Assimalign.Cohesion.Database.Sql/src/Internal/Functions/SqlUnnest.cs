@@ -23,9 +23,17 @@ internal static class SqlUnnest
             outputs[i] = new(type, true, type.Type is DatabaseType.String or DatabaseType.Character && collation.IsFixed && !candidate.IsIndeterminate
                 ? collation.Resolve(null) : null);
         }
-        return new SqlTableFunction(outputs, arguments, Scan);
+        return new SqlTableFunction(outputs, arguments, Scan, Count);
 
         SqlPlanningException Signature() => new("CS01095", ErrorMessages.UnnestArguments, call.Location);
+    }
+
+    private static long Count(object?[] arguments)
+    {
+        int length = 0;
+        foreach (var value in arguments)
+        { if (value is SqlArray array) { length = Math.Max(length, array.Values.Length); } }
+        return length;
     }
 
     private static IEnumerable<object?> Scan(object?[] arguments, CancellationToken token)
@@ -43,9 +51,7 @@ internal static class SqlUnnest
 
         // Each input advances once per output row. Exhausted and NULL inputs
         // contribute NULL until the longest input is exhausted.
-        int length = 0;
-        foreach (var value in arguments)
-        { if (value is SqlArray array) { length = Math.Max(length, array.Values.Length); } }
+        long length = Count(arguments);
         for (int row = 0; row < length; row++)
         {
             token.ThrowIfCancellationRequested();

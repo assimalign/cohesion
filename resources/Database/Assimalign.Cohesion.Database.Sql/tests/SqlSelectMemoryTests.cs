@@ -64,8 +64,9 @@ public sealed partial class SqlSelectMemoryTests
             "SELECT t.k,COUNT(*),(SELECT a.note FROM a WHERE a.id=t.k) FROM t GROUP BY ROLLUP(t.k) ORDER BY (SELECT a.id FROM a WHERE a.id=t.k)",
             "SELECT nextval('s'),k FROM t GROUP BY ROLLUP(k) ORDER BY k",
         ];
-        // Streaming path: least budget, peak of the refusal. Base path: the same two, then the peak with ample memory
-        // where it is higher. A large input gives each row back when it is read, a small one waits for the groups.
+        // Each path has its least budget and peak on refusal, streaming first.
+        // Optional peaks with ample memory follow, base first and then streaming.
+        // A correlated hash can give way to a loop at the smaller grant.
         long[][] charges =
         [
             [288, 192, 288, 192],
@@ -102,13 +103,13 @@ public sealed partial class SqlSelectMemoryTests
             [4224, 4200, 4224, 4200],
             [4508, 4484, 4508, 4484],
             [4128, 4104, 4128, 4104],
-            [1480, 1376, 1656, 1440],
+            [1072, 936, 1656, 1440, 1656, 1480],
             [4924, 4724, 4924, 4724],
             [3460, 3324, 3460, 3324],
         ];
         for (int i = 0; i < queries.Length; i++)
         {
-            yield return [queries[i], false, charges[i][0], charges[i][1], charges[i][0]];
+            yield return [queries[i], false, charges[i][0], charges[i][1], charges[i].Length > 5 ? charges[i][5] : charges[i][0]];
             yield return [queries[i], true, charges[i][2], charges[i][3], charges[i].Length > 4 ? charges[i][4] : charges[i][2]];
         }
     }

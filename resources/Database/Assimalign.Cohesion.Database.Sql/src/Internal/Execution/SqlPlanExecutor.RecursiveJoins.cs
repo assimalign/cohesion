@@ -150,7 +150,7 @@ internal sealed partial class SqlPlanExecutor
         for (int index = 0; index < plan.Steps.Count; index++)
         {
             var step = plan.Steps[index];
-            int inner = index == 0 && plan.FirstBinding == 1 ? 0 : step.Binding;
+            int inner = plan.InnerBinding(index);
             root = new SqlJoinTree(-1, root, new SqlJoinTree(inner), step);
         }
         return root;

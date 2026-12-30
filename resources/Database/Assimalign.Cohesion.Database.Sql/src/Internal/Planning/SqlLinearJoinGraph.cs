@@ -11,6 +11,12 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <param name="Limit">The rows that the statement reads from the join, or infinity.</param>
 internal sealed record SqlLinearJoinGraph(SqlLinearJoinInput[] Inputs, SqlLinearJoinClass[] Classes, SqlLinearJoinCondition[] Conditions, double Limit)
 {
+    // Only the group is permuted. Its bits retain the binding ordinals of the statement.
+    internal ulong Group { get; init; } = ulong.MaxValue >> (64 - Inputs.Length);
+
+    // LEFT steps contribute at least one row per incoming row, even on an empty read.
+    internal ulong Optional { get; init; }
+
     /// <summary>
     /// Gets the bytes that all rows together may take that the join keeps.
     /// </summary>
@@ -99,6 +105,10 @@ internal readonly record struct SqlLinearJoinClass(int[] Inputs, double[] LogDis
 /// <param name="LogShare">The natural logarithm of the share. Above zero it corrects the shares of several equalities that together name a key.</param>
 internal readonly record struct SqlLinearJoinCondition(ulong Inputs, double LogShare)
 {
+    // A computed equality can compare a single input to a whole expression
+    // over its predecessors. Only this input can build the hash.
+    internal ulong HashInput { get; init; }
+
     /// <summary>
     /// Gets whether a condition has all its tables for the first time when a set of tables grows.
     /// </summary>

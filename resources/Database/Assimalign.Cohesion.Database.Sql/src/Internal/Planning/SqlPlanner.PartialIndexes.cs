@@ -74,8 +74,14 @@ internal sealed partial class SqlPlanner
         {
             var terms = new List<SqlBoundExpression>();
             restrictions[i] = terms;
-            if (nullable[i]) { continue; }
             var binding = plan.Bindings[i];
+            if (nullable[i])
+            {
+                // The WHERE can accept a missing partner. Only the ON of this LEFT
+                // step can prove which rows its index needs to contain.
+                if (plan.Tree is null) { Add(plan.Steps[i - 1].Condition, fromOn: true); }
+                continue;
+            }
             Add(plan.Where);
             foreach (var step in plan.Steps) { if (step.Kind == SqlJoinType.Inner) { Add(step.Condition, fromOn: true); } }
 
@@ -109,7 +115,8 @@ internal sealed partial class SqlPlanner
         {
             var step = steps[i];
             var replacement = step;
-            if (step.Kind == SqlJoinType.Inner && (probeSteps is null || probeSteps.Contains(step)) && step.Condition is { } condition)
+            if ((step.Kind == SqlJoinType.Inner || probeSteps is null && step.Kind == SqlJoinType.LeftOuter) &&
+                (probeSteps is null || probeSteps.Contains(step)) && step.Condition is { } condition)
             {
                 var equalities = ColumnEqualities(condition, fixedCollation: true);
                 int? driver = plan.Tree is null && i == 0 ? plan.FirstBinding : null;

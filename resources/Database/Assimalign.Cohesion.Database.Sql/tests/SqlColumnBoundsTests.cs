@@ -351,6 +351,7 @@ public sealed class SqlColumnBoundsTests
         const string sql = "SELECT p.id, b.id FROM probes p JOIN bounded_values b ON p.v = b.v ORDER BY p.id";
         var scanned = await RowsAsync(session, sql);
         session.LastStatementMetrics.ShouldNotBeNull().JoinAccessPaths.ShouldBe(["join-hash"]);
+        await ExecuteAsync(session, "CREATE INDEX count_probes ON probes(id)");
         await ExecuteAsync(session, "CREATE INDEX bounds_index ON bounded_values (v)");
 
         // Act

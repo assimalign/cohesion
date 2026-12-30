@@ -45,6 +45,7 @@ public sealed class SqlSelectLockTests
     [InlineData("SELECT * FROM t LEFT JOIN u ON t.id=u.id FOR UPDATE", "CS01091")]
     [InlineData("SELECT * FROM t RIGHT JOIN u ON t.id=u.id FOR SHARE OF t", "CS01091")]
     [InlineData("SELECT * FROM t FULL JOIN u ON t.id=u.id FOR UPDATE OF u", "CS01091")]
+    [InlineData("SELECT t.id FROM t LEFT JOIN u ON t.id=u.id WHERE u.id=1 FOR UPDATE OF u", "CS01091")]
     [InlineData("SELECT * FROM t LEFT JOIN (u JOIN t x ON u.id=x.id) ON t.id=u.id FOR UPDATE OF x", "CS01091")]
     [InlineData("SELECT * FROM t x FOR UPDATE OF t", "CS01092")]
     [InlineData("SELECT * FROM t FOR UPDATE OF t, absent", "CS01092")]

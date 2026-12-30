@@ -99,6 +99,7 @@ public sealed class SqlCharacterBoundaryTests
         session.LastStatementMetrics.ShouldNotBeNull().JoinAccessPaths.ShouldBe(["join-hash"]);
 
         // Act
+        await session.ExecuteAsync("CREATE INDEX longer_count ON longer(c)");
         await session.ExecuteAsync("CREATE INDEX ix_shorter ON shorter(c)");
         var indexed = await RowsAsync(session, query);
 

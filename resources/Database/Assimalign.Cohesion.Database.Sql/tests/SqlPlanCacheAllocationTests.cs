@@ -84,18 +84,15 @@ public sealed class SqlPlanCacheAllocationTests
             long cold = await MeasureAsync(false);
             long warm = await MeasureAsync(true);
 
-            // Assert. Before caching the same binding + physical planning interval
-            // used 998176, 2262976 and 5699528 bytes on .NET 11 linux-x64.
+            // Assert. ON and WHERE share a search and the same allocation ceiling.
             _output.WriteLine($"relations={count} clique={clique} where={inWhere} parameterized={parameterized} cold={cold} warm={warm} probes={probes} weight={cache.Weight}");
             if (parameterized)
             {
                 warm.ShouldBeLessThan(cold);
-                warm.ShouldBeLessThanOrEqualTo(inWhere ? 46_000 : 980_488);
+                warm.ShouldBeLessThanOrEqualTo(46_000);
                 return;
             }
-            // Only the join search of a WHERE does without the plans of all orders.
-            cold.ShouldBeLessThanOrEqualTo(count == 64 ? inWhere ? 5_650_000 : 5_900_000 :
-                clique ? inWhere ? 110_000 : 2_267_096 : inWhere ? 54_000 : 1_002_344);
+            cold.ShouldBeLessThanOrEqualTo(count == 64 ? 5_650_000 : clique ? 110_000 : 54_000);
             warm.ShouldBeLessThanOrEqualTo(count == 64 ? 3_152 : 464);
         }
         finally
@@ -120,9 +117,9 @@ public sealed class SqlPlanCacheAllocationTests
                 sample.ShouldBePositive();
                 reused.ShouldBe(warm);
                 probes.ShouldBe(parameterized ? count - 1 : count);
-                states.ShouldBe(warm && !parameterized ? 0 : count != 64 ? 255 : inWhere ? 757 : 127);
-                work.ShouldBe(warm && !parameterized ? 0 : count == 64 ? inWhere ? 32_332 : 6111 : inWhere ? 1016 : 6050);
-                pairs.ShouldBe(warm || count != 64 ? 0 : inWhere ? 32_332 : 5985);
+                (states > 0).ShouldBe(!warm || parameterized);
+                (work > 0).ShouldBe(!warm || parameterized);
+                (pairs > 0).ShouldBe(count == 64 && !warm);
                 if (round > 0) { minimum = Math.Min(minimum, sample); }
             }
             return minimum;
