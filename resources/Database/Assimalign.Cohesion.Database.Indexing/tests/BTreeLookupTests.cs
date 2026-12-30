@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -12,7 +13,8 @@ using Assimalign.Cohesion.Database.Transactions;
 namespace Assimalign.Cohesion.Database.Indexing.Tests;
 
 /// <summary>
-/// The point lookup agrees with a cursor over the same key, and the range estimate stays near the count.
+/// The point lookup agrees with a cursor over the same key, the range estimate stays near the count, and
+/// a sampled key stands near its place.
 /// </summary>
 public sealed class BTreeLookupTests
 {
@@ -243,21 +245,10 @@ public sealed class BTreeLookupTests
     [InlineData(false)]
     public async Task EstimateRange_RangesOfEverySize_ShouldStayNearTheCount(bool ascending)
     {
-        // Arrange: ascending keys fill the leaves, shuffled ones leave them two thirds full.
+        // Arrange
         const int entries = 120_000;
         await using var harness = new IndexTestHarness();
-        var setup = await harness.BeginAsync();
-        var index = await harness.IndexManager.CreateIndexAsync(setup, 1, new IndexDefinition("ix_estimate"));
-        await harness.CommitAsync(setup);
-        var keys = Enumerable.Range(0, entries).ToArray();
-        if (!ascending) { new Random(1535).Shuffle(keys); }
-        foreach (int[] chunk in keys.Chunk(10_000))
-        {
-            using var build = harness.Storage.BeginTransaction();
-            foreach (int key in chunk)
-            { await index.InsertVersionAsync(build, IndexKey.FromInt64(key), (ulong)key, setup.Sequence, TransactionSequence.None); }
-            build.Commit();
-        }
+        var index = await FillAsync(harness, entries, ascending);
 
         // Act and assert
         IndexKeyRange Range(int from, int to) => new(IndexKey.FromInt64(from), IndexKey.FromInt64(to), true, false);
@@ -305,6 +296,100 @@ public sealed class BTreeLookupTests
         await harness.CommitAsync(setup);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Sample: a key stands near its place in the index")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TrySampleKey_PlacesOfALargeTree_ShouldFollowTheOrder(bool ascending)
+    {
+        // Arrange
+        const int entries = 120_000;
+        await using var harness = new IndexTestHarness();
+        var index = await FillAsync(harness, entries, ascending);
+
+        // Act
+        var found = new long[101];
+        for (int i = 0; i < found.Length; i++)
+        {
+            index.TrySampleKey(i / 100d, out var key).ShouldBeTrue();
+            found[i] = Number(key);
+        }
+
+        // Assert
+        found[0].ShouldBe(0);
+        found[^1].ShouldBe(entries - 1);
+        for (int i = 1; i < found.Length; i++)
+        {
+            found[i].ShouldBeGreaterThan(found[i - 1]);
+            found[i].ShouldBeInRange((long)((i / 100d - 0.25) * entries), (long)((i / 100d + 0.25) * entries), $"place {i} of 100");
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Sample: a few keys tell how many entries share the first part of a key")]
+    public async Task TrySampleKey_EntriesWithOneFirstPart_ShouldLeadToTheirNumber()
+    {
+        // Arrange: 400 first parts with 120 entries each.
+        await using var harness = new IndexTestHarness();
+        var setup = await harness.BeginAsync();
+        var index = await harness.IndexManager.CreateIndexAsync(setup, 1, new IndexDefinition("ix_sample"));
+        for (int i = 0; i < 48_000; i++)
+        {
+            byte[] bytes = [.. IndexKey.FromInt64(i % 400).Encoded.Span, .. IndexKey.FromInt64(i).Encoded.Span];
+            await index.InsertAsync(setup, new IndexKey(bytes), (ulong)i + 1);
+        }
+        await harness.CommitAsync(setup);
+
+        for (int i = 0; i < 5; i++)
+        {
+            // Act
+            index.TrySampleKey((i + 0.5) / 5, out var key).ShouldBeTrue();
+            var part = new IndexKey(key.Encoded[..8]);
+
+            // Assert
+            index.EstimateRange(new IndexKeyRange(part, IndexKey.FromInt64(Number(part) + 1), true, false)).ShouldBe(120);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Sample: every place finds the only entry until it is pruned")]
+    public async Task TrySampleKey_OneEntry_ShouldBeFoundUntilItIsPruned()
+    {
+        // Arrange
+        await using var harness = new IndexTestHarness();
+        var setup = await harness.BeginAsync();
+        var index = await harness.IndexManager.CreateIndexAsync(setup, 1, new IndexDefinition("ix_sample"));
+
+        // Act and assert
+        index.TrySampleKey(0.5, out var none).ShouldBeFalse();
+        none.Length.ShouldBe(0);
+        await index.InsertAsync(setup, IndexKey.FromInt64(7), 1);
+        await harness.CommitAsync(setup);
+        var deleter = await harness.BeginAsync();
+        await index.DeleteAsync(deleter, IndexKey.FromInt64(7), 1);
+        await harness.CommitAsync(deleter);
+        foreach (double place in new[] { 0, 0.3, 0.999, 1 })
+        {
+            index.TrySampleKey(place, out var key).ShouldBeTrue();
+            Number(key).ShouldBe(7);
+        }
+        (await harness.IndexManager.PruneAsync(new TransactionSequence(deleter.Sequence.Value + 1))).ShouldBe(1);
+        index.TrySampleKey(1, out _).ShouldBeFalse();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Sample: a place outside the index is refused")]
+    [InlineData(-0.001)]
+    [InlineData(1.001)]
+    [InlineData(double.NaN)]
+    [InlineData(double.NegativeInfinity)]
+    [InlineData(double.PositiveInfinity)]
+    public async Task TrySampleKey_PlaceOutsideTheIndex_ShouldThrow(double place)
+    {
+        // Arrange
+        await using var harness = new IndexTestHarness();
+        var index = await FillAsync(harness, 10, ascending: true);
+
+        // Act and assert
+        Should.Throw<ArgumentOutOfRangeException>(() => index.TrySampleKey(place, out _)).ParamName.ShouldBe("place");
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Lookup: a hit and an estimate allocate their page handles only")]
     [InlineData(false, 2)]
     [InlineData(true, 12)]
@@ -325,6 +410,27 @@ public sealed class BTreeLookupTests
         // Assert
         smallest.ShouldBeLessThanOrEqualTo(pages * 48);
     }
+
+    // Ascending keys fill the leaves, shuffled ones leave them two thirds full.
+    private static async Task<BTreeIndex> FillAsync(IndexTestHarness harness, int entries, bool ascending)
+    {
+        var setup = await harness.BeginAsync();
+        var index = await harness.IndexManager.CreateIndexAsync(setup, 1, new IndexDefinition("ix_estimate"));
+        await harness.CommitAsync(setup);
+        var keys = Enumerable.Range(0, entries).ToArray();
+        if (!ascending) { new Random(1535).Shuffle(keys); }
+        foreach (int[] chunk in keys.Chunk(10_000))
+        {
+            using var build = harness.Storage.BeginTransaction();
+            foreach (int key in chunk)
+            { await index.InsertVersionAsync(build, IndexKey.FromInt64(key), (ulong)key, setup.Sequence, TransactionSequence.None); }
+            build.Commit();
+        }
+        return index;
+    }
+
+    // The value that IndexKey.FromInt64 encoded.
+    private static long Number(IndexKey key) => (long)(BinaryPrimitives.ReadUInt64BigEndian(key.Encoded.Span) ^ 0x8000_0000_0000_0000UL);
 
     private static long Measure(BTreeIndex index, TransactionSnapshot snapshot, bool estimate)
     {
