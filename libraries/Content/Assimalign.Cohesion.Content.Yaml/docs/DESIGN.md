@@ -71,7 +71,7 @@ shorthand when its suffix is legal; valid resolved tags containing shorthand del
 non-specific `!` is unchanged.
 
 YAML anchor and tag spelling is case-sensitive, so generated equality, hashing and ordering use
-`ObjectComparison="Ordinal"`; neither type normalizes its stored text. Nullable string conversions
+`Comparison="Ordinal"`; neither type normalizes its stored text. Nullable string conversions
 in both directions preserve absence as `null`. `default(YamlAnchorName)` and `default(YamlTag)`
 bypass validation, so the node setters refuse a present nullable containing
 one of those defaults. A nullable with no value remains valid absence.

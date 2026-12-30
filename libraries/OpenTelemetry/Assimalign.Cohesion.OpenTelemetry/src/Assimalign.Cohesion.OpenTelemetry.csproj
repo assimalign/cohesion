@@ -8,12 +8,12 @@
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionValueType Include="ValueObjects\OtlpTraceId.cs"
-			ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.OpenTelemetry"
-			ObjectAccessModifier="public" ObjectHasImplicitOperators="true"
-			ObjectHasIsValidMethod="true" ObjectComparison="OrdinalIgnoreCase" />
+			RuntimeType="String" Namespace="Assimalign.Cohesion.OpenTelemetry"
+			AccessModifier="public" HasImplicitOperators="true"
+			HasIsValidMethod="true" Comparison="OrdinalIgnoreCase" />
 		<CohesionValueType Include="ValueObjects\OtlpSpanId.cs"
-			ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.OpenTelemetry"
-			ObjectAccessModifier="public" ObjectHasImplicitOperators="true"
-			ObjectHasIsValidMethod="true" ObjectComparison="OrdinalIgnoreCase" />
+			RuntimeType="String" Namespace="Assimalign.Cohesion.OpenTelemetry"
+			AccessModifier="public" HasImplicitOperators="true"
+			HasIsValidMethod="true" Comparison="OrdinalIgnoreCase" />
 	</ItemGroup>
 </Project>

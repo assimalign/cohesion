@@ -6,7 +6,7 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Core" />
 	</ItemGroup>
 	<ItemGroup>
-		<CohesionValueType Include="ValueObjects\HostId.cs" ObjectRuntimeType="Ulid" ObjectNamespace="Assimalign.Cohesion.Hosting" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" />
-		<CohesionValueType Include="ValueObjects\ServiceId.cs" ObjectRuntimeType="Ulid" ObjectNamespace="Assimalign.Cohesion.Hosting" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" />
+		<CohesionValueType Include="ValueObjects\HostId.cs" RuntimeType="Ulid" Namespace="Assimalign.Cohesion.Hosting" AccessModifier="public" HasImplicitOperators="true" />
+		<CohesionValueType Include="ValueObjects\ServiceId.cs" RuntimeType="Ulid" Namespace="Assimalign.Cohesion.Hosting" AccessModifier="public" HasImplicitOperators="true" />
 	</ItemGroup>
 </Project>

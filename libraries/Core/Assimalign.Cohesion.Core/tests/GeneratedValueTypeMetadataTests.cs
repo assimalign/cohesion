@@ -60,25 +60,25 @@ public sealed class GeneratedValueTypeMetadataTests
     }
 
     [Theory(DisplayName = displayPrefix + "invalid metadata identifies the item and diagnostic code")]
-    [InlineData("ObjectRuntimeType", "", "String", "COHVT001")]
-    [InlineData("ObjectRuntimeType", "DateTime", "String", "COHVT001")]
-    [InlineData("ObjectRuntimeType", "1", "String", "COHVT001")]
-    [InlineData("ObjectNamespace", "", "String", "COHVT002")]
-    [InlineData("ObjectNamespace", " ", "String", "COHVT002")]
-    [InlineData("ObjectKind", "Record", "String", "COHVT003")]
-    [InlineData("ObjectKind", "1", "String", "COHVT003")]
-    [InlineData("ObjectAccessModifier", "Protected", "String", "COHVT004")]
-    [InlineData("ObjectAccessModifier", "1", "String", "COHVT004")]
-    [InlineData("ObjectHasImplicitOperators", "yes", "String", "COHVT005")]
-    [InlineData("ObjectHasImplicitOperators", "1", "String", "COHVT005")]
-    [InlineData("ObjectHasIsValidMethod", "yes", "String", "COHVT005")]
-    [InlineData("ObjectHasIsValidMethod", "1", "String", "COHVT005")]
-    [InlineData("ObjectHasCustomToString", "yes", "String", "COHVT005")]
-    [InlineData("ObjectHasCustomToString", "1", "String", "COHVT005")]
-    [InlineData("ObjectComparison", "CurrentCulture", "String", "COHVT006")]
-    [InlineData("ObjectComparison", "1", "String", "COHVT006")]
-    [InlineData("ObjectComparison", "Ordinal", "Int", "COHVT006")]
-    [InlineData("ObjectComparison", "OrdinalIgnoreCase", "Int", "COHVT006")]
+    [InlineData("RuntimeType", "", "String", "COHVT001")]
+    [InlineData("RuntimeType", "DateTime", "String", "COHVT001")]
+    [InlineData("RuntimeType", "1", "String", "COHVT001")]
+    [InlineData("Namespace", "", "String", "COHVT002")]
+    [InlineData("Namespace", " ", "String", "COHVT002")]
+    [InlineData("Kind", "Record", "String", "COHVT003")]
+    [InlineData("Kind", "1", "String", "COHVT003")]
+    [InlineData("AccessModifier", "Protected", "String", "COHVT004")]
+    [InlineData("AccessModifier", "1", "String", "COHVT004")]
+    [InlineData("HasImplicitOperators", "yes", "String", "COHVT005")]
+    [InlineData("HasImplicitOperators", "1", "String", "COHVT005")]
+    [InlineData("HasIsValidMethod", "yes", "String", "COHVT005")]
+    [InlineData("HasIsValidMethod", "1", "String", "COHVT005")]
+    [InlineData("HasCustomToString", "yes", "String", "COHVT005")]
+    [InlineData("HasCustomToString", "1", "String", "COHVT005")]
+    [InlineData("Comparison", "CurrentCulture", "String", "COHVT006")]
+    [InlineData("Comparison", "1", "String", "COHVT006")]
+    [InlineData("Comparison", "Ordinal", "Int", "COHVT006")]
+    [InlineData("Comparison", "OrdinalIgnoreCase", "Int", "COHVT006")]
     public void Execute_InvalidMetadata_ShouldReportItemAndDiagnosticCode(string metadata, string value, string runtimeType, string expectedCode)
     {
         // Arrange
@@ -101,7 +101,7 @@ public sealed class GeneratedValueTypeMetadataTests
         succeeded.ShouldBeFalse();
         BuildErrorEventArgs error = engine.Errors.ShouldHaveSingleItem();
         error.Code.ShouldBe(expectedCode);
-        error.Message.ShouldNotBeNull().ShouldContain(invalidItem.ItemSpec, Case.Sensitive);
+        error.Message.ShouldNotBeNull().ShouldContain($"CohesionValueType '{invalidItem.ItemSpec}'", Case.Sensitive);
         error.Message.ShouldContain(metadata, Case.Sensitive);
         if (expectedCode == "COHVT004")
         {
@@ -109,6 +109,87 @@ public sealed class GeneratedValueTypeMetadataTests
         }
         task.ValueTypesCreated.ShouldBeNull();
         Directory.Exists(outputPath).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// Verifies that a bad path prevents writes and orphan cleanup for the entire batch.
+    /// </summary>
+    /// <param name="include">The relative path to test, or null for an absolute path.</param>
+    [Theory(DisplayName = displayPrefix + "an Include outside the project fails before output changes")]
+    [InlineData("../Outside.cs")]
+    [InlineData("../Generated/Outside.cs")]
+    [InlineData("Nested/../../GeneratedSibling/Outside.cs")]
+    [InlineData(null)]
+    public void Execute_OutsideProject_ShouldReportCohvt007WithoutChangingFiles(string? include)
+    {
+        // Arrange
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            string outputPath = root.CreateSubdirectory("Generated").FullName;
+            string previous = Path.Combine(outputPath, "Previous.generated.cs");
+            File.WriteAllText(previous, "previous content");
+            var engine = new RecordingBuildEngine();
+            var invalid = CreateItem(include ?? Path.Combine(root.FullName, "Outside.cs"), "String");
+            var task = new CodeGenerationCreateValueTypeTask
+            {
+                BuildEngine = engine,
+                CodeGenOutputPath = outputPath,
+                ValueTypes = [CreateItem("Valid.cs", "Int"), invalid]
+            };
+
+            // Act
+            bool succeeded = task.Execute();
+
+            // Assert
+            succeeded.ShouldBeFalse();
+            BuildErrorEventArgs error = engine.Errors.ShouldHaveSingleItem();
+            error.Code.ShouldBe("COHVT007");
+            error.Message.ShouldNotBeNull().ShouldContain($"CohesionValueType '{invalid.ItemSpec}'", Case.Sensitive);
+            error.Message.ShouldContain("Include", Case.Sensitive);
+            task.ValueTypesCreated.ShouldBeNull();
+            Directory.GetFiles(root.FullName, "*", SearchOption.AllDirectories).ShouldHaveSingleItem().ShouldBe(previous);
+            File.ReadAllText(previous).ShouldBe("previous content");
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Verifies that parent segments can resolve to a file inside the output directory.
+    /// </summary>
+    [Fact(DisplayName = displayPrefix + "a path inside the project supplies the resolved output metadata")]
+    public void Execute_InsideProject_ShouldReturnResolvedPathsAndName()
+    {
+        // Arrange
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var task = new CodeGenerationCreateValueTypeTask
+            {
+                BuildEngine = new RecordingBuildEngine(),
+                CodeGenOutputPath = root.FullName + Path.DirectorySeparatorChar,
+                ValueTypes = [CreateItem("Nested/../ValueObjects/Example.cs", "Guid")]
+            };
+
+            // Act
+            bool succeeded = task.Execute();
+
+            // Assert
+            succeeded.ShouldBeTrue();
+            ITaskItem item = task.ValueTypesCreated.ShouldNotBeNull().ShouldHaveSingleItem();
+            string relative = Path.Combine("ValueObjects", "Example.generated.cs");
+            item.GetMetadata("Name").ShouldBe("Example");
+            item.GetMetadata("RelativePath").ShouldBe(relative);
+            item.GetMetadata("FilePath").ShouldBe(Path.Combine(root.FullName, relative));
+            File.Exists(item.GetMetadata("FilePath")).ShouldBeTrue();
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
     }
 
     [Theory(DisplayName = displayPrefix + "custom display suppresses generated text and debugger members")]
@@ -120,8 +201,8 @@ public sealed class GeneratedValueTypeMetadataTests
     {
         // Arrange
         var item = CreateItem("ValueObjects/CustomDisplay.cs", runtimeType);
-        item.SetMetadata("ObjectKind", kind);
-        item.SetMetadata("ObjectHasCustomToString", "true");
+        item.SetMetadata("Kind", kind);
+        item.SetMetadata("HasCustomToString", "true");
 
         // Act
         string generated = GenerateSource(item);
@@ -140,7 +221,7 @@ public sealed class GeneratedValueTypeMetadataTests
     {
         // Arrange
         var item = CreateItem("ValueObjects/DefaultDisplay.cs", "String");
-        item.SetMetadata("ObjectHasCustomToString", customToString);
+        item.SetMetadata("HasCustomToString", customToString);
 
         // Act
         string generated = GenerateSource(item);
@@ -156,9 +237,9 @@ public sealed class GeneratedValueTypeMetadataTests
     {
         // Arrange
         var item = CreateItem("ValueObjects/Documented.cs", runtimeType);
-        item.SetMetadata("ObjectKind", kind);
-        item.SetMetadata("ObjectHasImplicitOperators", "true");
-        item.SetMetadata("ObjectHasIsValidMethod", validation.ToString());
+        item.SetMetadata("Kind", kind);
+        item.SetMetadata("HasImplicitOperators", "true");
+        item.SetMetadata("HasIsValidMethod", validation.ToString());
 
         // Act
         IReadOnlyList<GeneratedMember> members = PublicMembers(GenerateSource(item));
@@ -261,7 +342,7 @@ public sealed class GeneratedValueTypeMetadataTests
             task.Execute().ShouldBeTrue();
             engine.Errors.ShouldBeEmpty();
             ITaskItem generated = task.ValueTypesCreated.ShouldNotBeNull().ShouldHaveSingleItem();
-            return File.ReadAllText(generated.GetMetadata("ObjectFilePath"));
+            return File.ReadAllText(generated.GetMetadata("FilePath"));
         }
         finally
         {
@@ -287,8 +368,8 @@ public sealed class GeneratedValueTypeMetadataTests
     private static TaskItem CreateItem(string path, string runtimeType)
     {
         var item = new TaskItem(path);
-        item.SetMetadata("ObjectRuntimeType", runtimeType);
-        item.SetMetadata("ObjectNamespace", "Assimalign.Cohesion.Core.Tests");
+        item.SetMetadata("RuntimeType", runtimeType);
+        item.SetMetadata("Namespace", "Assimalign.Cohesion.Core.Tests");
         return item;
     }
 

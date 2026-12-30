@@ -9,9 +9,9 @@
 	<ItemGroup>
 		<CohesionValueType
 			Include="ValueObjects\LogId.cs"
-			ObjectRuntimeType="Ulid"
-			ObjectNamespace="Assimalign.Cohesion.Logging"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true" />
+			RuntimeType="Ulid"
+			Namespace="Assimalign.Cohesion.Logging"
+			AccessModifier="public"
+			HasImplicitOperators="true" />
 	</ItemGroup>
 </Project>

@@ -311,8 +311,8 @@ nothing can be said about its values. `COHORM0007` warns about such a property o
 one gives no entity (`COHORM0008`), because its casts could not keep the value, unless the application wrote the
 property and both casts. The compiler often says nothing: after all generators ran the type is there, and a property
 of another assembly is not compiled here. A member with a known type that another generator writes cannot be warned
-about, because nothing of it is there. Types that a build step writes as files before the compiler starts, such as
-those of `CohesionValueType`, are seen like any other.
+about, because nothing of it is there. MSBuild writes sources for the SDK's `ValueType` and
+the repository's `CohesionValueType` before compilation. The generator sees both like any other type.
 
 A model that another project lists is not known here either. The entities of a model and of the models it leads to
 belong in one project. To refer to an entity of another project, the application declares the property in a `partial`

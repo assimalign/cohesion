@@ -10,9 +10,13 @@ Build it first in a fresh worktree:
 dotnet build build/Tasks -c Debug
 ```
 
-Declare value objects with `CohesionValueType` items in the consumer project. Set
-`ObjectHasIsValidMethod="true"` to supply the validation rule in a handwritten partial. For a
-secret value, additionally set `ObjectHasCustomToString="true"` and provide a redacted
+Declare a `CohesionValueType` in a repository project. Give it a project-relative `Include`,
+`RuntimeType` and `Namespace`. A rooted path or one that leaves the project or output directory fails
+with `COHVT007`. The base SDK compiles the same generator for its `ValueType` item.
+Only the repository item supports Core's `Ulid`.
+
+Set `HasIsValidMethod="true"` to supply the validation rule in a handwritten partial. For a
+secret value, set `HasCustomToString="true"` too and provide a redacted
 `ToString()` and `DebuggerDisplay` in that partial. Explicit value access and JSON serialization
 still use the underlying value.
 

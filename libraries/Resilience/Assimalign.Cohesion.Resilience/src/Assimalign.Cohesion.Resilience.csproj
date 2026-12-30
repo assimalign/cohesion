@@ -7,6 +7,6 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.ObjectPool" />
 	</ItemGroup>
 	<ItemGroup>
-		<CohesionValueType Include="ValueObjects\OperationKey.cs" ObjectRuntimeType="String" ObjectNamespace="Assimalign.Cohesion.Resilience" ObjectAccessModifier="public" ObjectHasImplicitOperators="true" />
+		<CohesionValueType Include="ValueObjects\OperationKey.cs" RuntimeType="String" Namespace="Assimalign.Cohesion.Resilience" AccessModifier="public" HasImplicitOperators="true" />
 	</ItemGroup>
 </Project>

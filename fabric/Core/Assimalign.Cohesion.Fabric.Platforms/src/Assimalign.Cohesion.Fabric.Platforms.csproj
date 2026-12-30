@@ -6,13 +6,15 @@
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
+	</ItemGroup>
+	<ItemGroup>
 		<CohesionValueType
 			Include="ValueObjects\PlatformName.cs"
-			ObjectRuntimeType="String"
-			ObjectNamespace="$(RootNamespace)"
-			ObjectAccessModifier="public"
-			ObjectHasImplicitOperators="true"
-			ObjectComparison="OrdinalIgnoreCase"
-			ObjectHasIsValidMethod="false" />
+			RuntimeType="String"
+			Namespace="$(RootNamespace)"
+			AccessModifier="public"
+			HasImplicitOperators="true"
+			Comparison="OrdinalIgnoreCase"
+			HasIsValidMethod="false" />
 	</ItemGroup>
 </Project>

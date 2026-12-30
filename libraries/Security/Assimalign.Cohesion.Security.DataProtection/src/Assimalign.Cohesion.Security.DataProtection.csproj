@@ -5,11 +5,11 @@
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionValueType Include="ValueObjects\KeyDocumentName.cs"
-						   ObjectRuntimeType="String"
-						   ObjectNamespace="Assimalign.Cohesion.Security.DataProtection"
-						   ObjectAccessModifier="public"
-						   ObjectHasImplicitOperators="true"
-						   ObjectHasIsValidMethod="true"
-						   ObjectComparison="Ordinal" />
+						   RuntimeType="String"
+						   Namespace="Assimalign.Cohesion.Security.DataProtection"
+						   AccessModifier="public"
+						   HasImplicitOperators="true"
+						   HasIsValidMethod="true"
+						   Comparison="Ordinal" />
 	</ItemGroup>
 </Project>
