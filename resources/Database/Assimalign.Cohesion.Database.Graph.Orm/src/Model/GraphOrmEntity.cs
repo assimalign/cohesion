@@ -9,11 +9,10 @@ namespace Assimalign.Cohesion.Database.Graph.Orm;
 /// <summary>
 /// Describes an entity class and the node or the edge that stores it.
 /// </summary>
-public sealed class GraphOrmEntityType : IOrmEntityType
+public sealed class GraphOrmEntity : IOrmEntity
 {
-    internal GraphOrmEntityType(GraphOrmModel model, IOrmEntityType declaration)
+    internal GraphOrmEntity(IOrmEntity declaration)
     {
-        Model = model;
         Declaration = declaration;
     }
 
@@ -23,22 +22,16 @@ public sealed class GraphOrmEntityType : IOrmEntityType
     /// <inheritdoc />
     public string Name => Declaration.Name;
 
-    /// <inheritdoc cref="IOrmType.Model" />
-    public GraphOrmModel Model { get; }
+    /// <inheritdoc />
+    public IReadOnlyList<IOrmEntityMember> Values => Declaration.Values;
 
     /// <inheritdoc />
-    public IReadOnlyList<IOrmTypeMember> Members => Declaration.Members;
+    public IReadOnlyList<IOrmEntityMember> Key { get; internal set; } = [];
 
     /// <inheritdoc />
-    public IReadOnlyList<IOrmTypeMember> Values => Declaration.Values;
+    public IOrmEntityMember? Version => Declaration.Version;
 
-    /// <inheritdoc />
-    public IReadOnlyList<IOrmTypeMember> Key { get; internal set; } = [];
-
-    /// <inheritdoc />
-    public IOrmTypeMember? Version => Declaration.Version;
-
-    /// <inheritdoc cref="IOrmEntityType.Navigations" />
+    /// <inheritdoc cref="IOrmEntity.Navigations" />
     public IReadOnlyList<GraphOrmNavigation> Navigations { get; internal set; } = [];
 
     /// <summary>
@@ -51,18 +44,18 @@ public sealed class GraphOrmEntityType : IOrmEntityType
     /// </summary>
     public GraphOrmEdge? Edge { get; internal set; }
 
-    IOrmModel IOrmType.Model => Model;
-
     // A graph stores no class together with its base class.
-    IOrmEntityType? IOrmEntityType.BaseType => null;
+    IOrmEntity? IOrmEntity.BaseEntity => null;
 
-    IReadOnlyList<IOrmEntityNavigation> IOrmEntityType.Navigations => Navigations;
+    IReadOnlyList<IOrmEntityNavigation> IOrmEntity.Navigations => Navigations;
+
+    IReadOnlyList<IOrmStoreObject> IOrmEntity.StoreObjects => [Node is { } node ? node : Edge!];
 
     /// <summary>
     /// Gets what the application declared. The builder knows the chosen name by this object.
     /// </summary>
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
-    internal IOrmEntityType Declaration { get; }
+    internal IOrmEntity Declaration { get; }
 
     /// <inheritdoc />
     public override string ToString() => Name;

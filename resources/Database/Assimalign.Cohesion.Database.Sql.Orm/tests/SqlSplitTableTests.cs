@@ -109,7 +109,7 @@ public class SqlSplitTableTests
         SqlOrmModel model = Build(builder => builder.Table<UserEntity>(user => user.SplitToTable("UserInfo", u => u.Info!.Surname, u => u.Info!.GivenName)));
 
         // Assert
-        IOrmEntityType entity = model.Entities.ShouldHaveSingleItem();
+        IOrmEntity entity = model.Entities.ShouldHaveSingleItem();
         SqlOrmTable split = model.Tables[1];
         entity.Values.Select(value => value.Name).ShouldBe(["Id", "Info.GivenName", "Info.Surname"]);
         split.Columns.Select(column => column.Name).ShouldBe(["UserId", "InfoGivenName", "InfoSurname"]);

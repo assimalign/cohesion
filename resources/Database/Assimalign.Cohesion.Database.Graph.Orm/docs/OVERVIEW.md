@@ -66,21 +66,21 @@ of `INSERT`.
 work with the same objects. An application can read them too, for example to find the property of a node:
 
 ```csharp
-GraphOrmEntityType user = db.Model.Entities.Single(entity => entity.Type == typeof(UserEntity));
+GraphOrmEntity user = db.Model.Entities.Single(entity => entity.Type == typeof(UserEntity));
 
 string label = user.Node!.Label; // User
 GraphOrmProperty surname = user.Node.Properties.Single(stored => stored.Member.Name == "Info.Surname"); // infoSurname
 GraphOrmEdge edge = user.Navigations.Single().Edge; // NOTIFICATIONS
 ```
 
-| Class | What it adds to the [neutral model](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#the-neutral-model) |
-| --- | --- |
-| `GraphOrmModel` | `Nodes` and `Edges` |
-| `GraphOrmEntityType` | The `Node` of the entity, or the `Edge` when it is [an edge with data](#an-edge-with-data) |
-| `GraphOrmNavigation` | The `Edge` that it follows |
-| `GraphOrmNode` | `Label` and `Properties`, and the `Entity` |
-| `GraphOrmEdge` | `Name`, and the two ends `From` and `To`. When it carries data, also the `Entity` and its `Properties` |
-| `GraphOrmProperty` | `Name`, and the `Member` of the entity |
+| Class | [Layer](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#one-neutral-model-and-a-model-of-its-own-for-each-database) | What it adds to the [neutral model](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#the-neutral-model) |
+| --- | --- | --- |
+| `GraphOrmModel` | Both | `Nodes` and `Edges` |
+| `GraphOrmEntity` | Application | The `Node` of the entity, or the `Edge` when it is [an edge with data](#an-edge-with-data) |
+| `GraphOrmNavigation` | Application | The `Edge` that it follows |
+| `GraphOrmNode` | Data | `Label` and `Properties`, and the `Entity` |
+| `GraphOrmEdge` | Data | `Name`, and the two ends `From` and `To`. When it carries data, also the `Entity` and its `Properties` |
+| `GraphOrmProperty` | Data | `Name`, and the `Member` of the entity |
 
 ### How values are stored
 

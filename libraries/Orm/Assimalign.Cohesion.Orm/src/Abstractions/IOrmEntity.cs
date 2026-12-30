@@ -1,82 +1,62 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Orm;
 
 /// <summary>
-/// Describes what the build knows about an entity class. The source generator implements this interface for every
-/// class marked with <see cref="OrmEntityAttribute"/>. Applications never implement it by hand.
+/// Describes an entity class of the application, which has a key, and leads to what stores it.
 /// </summary>
 /// <remarks>
-/// A stored value has the index of its row among the rows of <see cref="Members"/> with a stored type, and exactly
-/// that type. A relationship has the index of its name in <see cref="Navigations"/>.
+/// The class itself does not implement this interface, but <see cref="IOrmEntity{TSelf}"/>.
 /// </remarks>
-/// <typeparam name="TSelf">The marked class.</typeparam>
-public interface IOrmEntity<TSelf> where TSelf : class, IOrmEntity<TSelf>
+public interface IOrmEntity
 {
     /// <summary>
-    /// Gets the members in class order. A value object with several stored values is followed by its members,
-    /// each path starting with the value object's path.
+    /// Gets the class.
     /// </summary>
-    static abstract IReadOnlyList<OrmEntityMember> Members { get; }
+    Type Type { get; }
 
     /// <summary>
-    /// Gets the names of the properties that lead to other entities, in class order.
+    /// Gets the class name without its <c>Entity</c> suffix.
     /// </summary>
-    static abstract IReadOnlyList<string> Navigations { get; }
+    string Name { get; }
 
     /// <summary>
-    /// Creates an entity from its stored values. Every relationship is null, because none has been loaded.
+    /// Gets the nearest declared base entity stored with this one, or <see langword="null"/> when this entity
+    /// has a place of its own. Inherited values, navigations and the key are shared with the base.
     /// </summary>
-    /// <param name="values">
-    /// All stored values. A value object that is not required is null when all of its values are null.
-    /// </param>
-    /// <returns>The new entity.</returns>
-    /// <exception cref="NotSupportedException">The class is abstract.</exception>
-    static abstract TSelf Create(ReadOnlySpan<object?> values);
+    IOrmEntity? BaseEntity { get; }
 
     /// <summary>
-    /// Reads the stored values of an entity.
+    /// Gets the stored values in class order. A value inside a value object is named by its path, such as
+    /// <c>Info.Surname</c>, and is required only when every step is required. A database attaches its columns, fields or
+    /// properties to these members.
     /// </summary>
-    /// <param name="entity">The entity to read.</param>
-    /// <param name="values">Receives all stored values.</param>
-    static abstract void GetValues(TSelf entity, Span<object?> values);
+    IReadOnlyList<IOrmEntityMember> Values { get; }
 
     /// <summary>
-    /// Tells whether an entity has a value of its own for a member.
+    /// Gets the ordered key parts. Each is an item of <see cref="Values"/> or a navigation whose reference this
+    /// entity holds. A value object in the key contributes each of its values.
     /// </summary>
-    /// <param name="entity">The entity to read.</param>
-    /// <param name="index">The index of the stored value.</param>
-    /// <returns>
-    /// <see langword="false"/> when the entity was converted from a model without this member, and the member
-    /// still has the value it was created with. Otherwise <see langword="true"/>.
-    /// </returns>
-    static abstract bool HasValue(TSelf entity, int index);
+    IReadOnlyList<IOrmEntityMember> Key { get; }
 
     /// <summary>
-    /// Replaces the value of a property that is one stored value, such as the key of a related entity.
+    /// Gets the item of <see cref="Values"/> that counts the changes of an entity, or <see langword="null"/> when nothing
+    /// counts them. It is a required value, stored as <see cref="int"/> or <see cref="long"/>.
     /// </summary>
-    /// <param name="entity">The entity to change.</param>
-    /// <param name="index">The index of the stored value.</param>
-    /// <param name="value">The new stored value.</param>
-    /// <exception cref="NotSupportedException">The property has no setter, or it is a part of a value object.</exception>
-    static abstract void SetValue(TSelf entity, int index, object? value);
+    IOrmEntityMember? Version { get; }
 
     /// <summary>
-    /// Reads a relationship.
+    /// Gets the navigations in both directions, with properties in class order followed by navigations without a property.
     /// </summary>
-    /// <param name="entity">The entity to read.</param>
-    /// <param name="index">The index of the relationship.</param>
-    /// <returns>The related entity, the collection of related entities, or <see langword="null"/>.</returns>
-    static abstract object? GetNavigation(TSelf entity, int index);
+    IReadOnlyList<IOrmEntityNavigation> Navigations { get; }
 
     /// <summary>
-    /// Replaces a relationship.
+    /// Gets what stores the entity. The first one has the references of the entity as well as its key. Only SQL can spread an
+    /// entity over several, and all others have one.
     /// </summary>
-    /// <param name="entity">The entity to change.</param>
-    /// <param name="index">The index of the relationship.</param>
-    /// <param name="value">
-    /// The related entity, a <see cref="List{T}"/> of the related entities, or <see langword="null"/>.
-    /// </param>
-    static abstract void SetNavigation(TSelf entity, int index, object? value);
+    /// <remarks>
+    /// It is empty in the model that a builder passes to its database, because the database decides what stores the entity.
+    /// </remarks>
+    IReadOnlyList<IOrmStoreObject> StoreObjects { get; }
 }

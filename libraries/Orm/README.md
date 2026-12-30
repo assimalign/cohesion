@@ -32,7 +32,7 @@ an analyzer.
 
 | Project | Holds | An entity becomes | A relationship becomes |
 | --- | --- | --- | --- |
-| [`Assimalign.Cohesion.Orm`](./Assimalign.Cohesion.Orm/) | `[OrmEntity]`, the neutral model `IOrmModel`, the base classes of every model builder and context, and the contracts `IOrmContext` and `IOrmEntitySet<T>` with its forms for LINQ and `Include` | | |
+| [`Assimalign.Cohesion.Orm`](./Assimalign.Cohesion.Orm/) | `[OrmEntity]`, `IOrmModel` with its application layer and its data layer, the base classes of every model builder and context, and the contracts `IOrmContext` and `IOrmEntitySet<T>` with its forms for LINQ and `Include` | | |
 | [`Assimalign.Cohesion.Database.Sql.Orm`](../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/) | `SqlModelBuilder` and `SqlOrmModel`, and `SqlOrmContext`, which reads and saves | a table, or several | a foreign key, or a join table |
 | [`Assimalign.Cohesion.Database.Graph.Orm`](../../resources/Database/Assimalign.Cohesion.Database.Graph.Orm/) | `GraphModelBuilder` and `GraphOrmModel`, and `GraphOrmContext`, which reads and saves | a node, or an edge that carries data | an edge |
 | [`Assimalign.Cohesion.Database.Documents.Orm`](../../resources/Database/Assimalign.Cohesion.Database.Documents.Orm/) | `DocumentModelBuilder` and `DocumentOrmModel`, and `DocumentOrmContext`, which reads and saves | a collection | a field with the id of the related document |

@@ -5,9 +5,9 @@ namespace Assimalign.Cohesion.Database.Documents.Orm;
 /// <summary>
 /// Describes a field in the documents of an entity.
 /// </summary>
-public sealed class DocumentOrmField
+public sealed class DocumentOrmField : IOrmStoreMember
 {
-    internal DocumentOrmField(string name, IOrmTypeMember? member, DocumentOrmNavigation? navigation = null)
+    internal DocumentOrmField(string name, IOrmEntityMember? member, DocumentOrmNavigation? navigation = null)
     {
         Name = name;
         Member = member;
@@ -23,7 +23,7 @@ public sealed class DocumentOrmField
     /// Gets the member of the entity that the field stores, such as <c>Info.Surname</c>. It is the navigation for a reference
     /// without a property, and <see langword="null"/> for a discriminator without one.
     /// </summary>
-    public IOrmTypeMember? Member { get; }
+    public IOrmEntityMember? Member { get; }
 
     /// <summary>
     /// Gets the navigation whose related key the field has, or <see langword="null"/> for any other value.

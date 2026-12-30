@@ -5,37 +5,49 @@ using System.Linq;
 
 namespace Assimalign.Cohesion.Orm.Internal;
 
-internal sealed class OrmEntityType : OrmComplexType, IOrmEntityType
+internal sealed class OrmEntity : IOrmEntity
 {
     private const string suffix = "Entity";
 
-    public OrmEntityType(OrmModel owner, Type type, IReadOnlyList<IOrmTypeMember> members, IReadOnlyList<string> navigationNames)
-        : base(owner, type, members)
+    private readonly IReadOnlyList<OrmEntityMember> _members;
+
+    public OrmEntity(Type type, IReadOnlyList<OrmEntityMember> members, IReadOnlyList<string> navigationNames)
     {
+        _members = members;
+        Type = type;
         Name = type.Name.Length > suffix.Length && type.Name.EndsWith(suffix, StringComparison.Ordinal) ? type.Name[..^suffix.Length] : type.Name;
-        Values = [.. Flatten(members, string.Empty, true)];
+        Values = [.. members.Where(member => member.StoredType is not null).Select(member => new OrmEntityValue(member, IsRequired(member.Path)))];
         NavigationNames = navigationNames;
+
+        // A value inside a value object is required only when every step to it is.
+        bool IsRequired(string path) => members.Where(step => path == step.Path || path.StartsWith(step.Path + ".", StringComparison.Ordinal))
+            .All(step => step.IsRequired);
     }
+
+    public Type Type { get; }
 
     public string Name { get; }
 
-    public OrmEntityType? BaseType { get; private set; }
+    public OrmEntity? BaseEntity { get; private set; }
 
-    IOrmEntityType? IOrmEntityType.BaseType => BaseType;
+    IOrmEntity? IOrmEntity.BaseEntity => BaseEntity;
 
-    public OrmEntityType Root => BaseType?.Root ?? this;
+    public OrmEntity Root => BaseEntity?.Root ?? this;
 
-    public IReadOnlyList<IOrmTypeMember> Values { get; private set; }
+    public IReadOnlyList<IOrmEntityMember> Values { get; private set; }
 
-    public IReadOnlyList<IOrmTypeMember> Key { get; set; } = [];
+    public IReadOnlyList<IOrmEntityMember> Key { get; set; } = [];
 
-    public IOrmTypeMember? Version
+    public IOrmEntityMember? Version
     {
-        get => BaseType is { } parent ? parent.Version : field;
+        get => BaseEntity is { } parent ? parent.Version : field;
         set;
     }
 
     public IReadOnlyList<IOrmEntityNavigation> Navigations { get; private set; } = [];
+
+    // The database decides what stores an entity, and its own model has it.
+    public IReadOnlyList<IOrmStoreObject> StoreObjects => [];
 
     public IReadOnlyList<string> NavigationNames { get; }
 
@@ -43,28 +55,27 @@ internal sealed class OrmEntityType : OrmComplexType, IOrmEntityType
     public IReadOnlyList<string> KeyPaths { get; set; } = [];
 
     // A relationship may reach a class before its declaration tells us which members it shares.
-    public void StoreWith(OrmEntityType parent)
+    public void StoreWith(OrmEntity parent)
     {
-        var missing = parent.Members.Where(inherited => !Members.Any(member => member.Name == inherited.Name && member.Type == inherited.Type))
-            .Select(member => member.Name).Concat(parent.NavigationNames.Except(NavigationNames));
+        var missing = parent._members.Where(inherited => !_members.Any(member => member.Path == inherited.Path && member.Type == inherited.Type))
+            .Select(member => GetProperty(member.Path)).Concat(parent.NavigationNames.Except(NavigationNames));
         if (missing.FirstOrDefault() is { } property)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.InheritedMemberDiffers,
                 Type.Name, parent.Type.Name, property));
         }
 
-        BaseType = parent;
-        Members = [.. parent.Members.UnionBy(Members, member => member.Name)];
+        BaseEntity = parent;
         Values = [.. parent.Values.UnionBy(Values, value => value.Name)];
     }
 
-    public OrmEntityType GetOwner(Func<OrmEntityType, bool> hasMember)
-        => BaseType is { } parent && hasMember(parent) ? parent.GetOwner(hasMember) : this;
+    public OrmEntity GetOwner(Func<OrmEntity, bool> hasMember)
+        => BaseEntity is { } parent && hasMember(parent) ? parent.GetOwner(hasMember) : this;
 
-    public static void EnsureConcreteTypes(List<OrmEntityType> entities, bool storesDerivedWithBase)
+    public static void EnsureConcreteTypes(List<OrmEntity> entities, bool storesDerivedWithBase)
     {
         // An entirely abstract branch always ends in an abstract class with no declared children.
-        var parents = entities.Select(entity => entity.BaseType).ToHashSet();
+        var parents = entities.Select(entity => entity.BaseEntity).ToHashSet();
         if (entities.Find(entity => entity.Type.IsAbstract && !parents.Contains(entity)) is { } leaf)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
@@ -72,19 +83,20 @@ internal sealed class OrmEntityType : OrmComplexType, IOrmEntityType
         }
     }
 
-    public static string? FindId(IOrmEntityType entity)
+    public static string? FindId(IOrmEntity entity)
     {
         return Find("Id") ?? Find(entity.Name + "Id");
 
-        string? Find(string name) => entity.Members.FirstOrDefault(member => member.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Name;
+        string? Find(string name) => entity.Values.Select(value => GetProperty(value.Name))
+            .FirstOrDefault(property => property.Equals(name, StringComparison.OrdinalIgnoreCase));
     }
 
     // A relationship can itself be a key part, so deciding where it lives cannot depend on the resolved key.
     public IReadOnlyList<string> GetKeyNames()
     {
-        if (BaseType is not null)
+        if (BaseEntity is not null)
         {
-            return BaseType.GetKeyNames();
+            return BaseEntity.GetKeyNames();
         }
 
         IEnumerable<string> paths = KeyPaths.Count == 0 ? [FindId(this) ?? "Id"] : KeyPaths;
@@ -95,15 +107,15 @@ internal sealed class OrmEntityType : OrmComplexType, IOrmEntityType
             : GetValues(this, path).Select(value => value.Name).DefaultIfEmpty(path).Select(name => name.Replace(".", "", StringComparison.Ordinal));
     }
 
-    public static IReadOnlyList<IOrmTypeMember> GetValues(IOrmEntityType entity, string path)
+    public static IReadOnlyList<IOrmEntityMember> GetValues(IOrmEntity entity, string path)
     {
         string prefix = path + ".";
         return [.. entity.Values.Where(value => value.Name == path || value.Name.StartsWith(prefix, StringComparison.Ordinal))];
     }
 
-    public void SetNavigations(IEnumerable<IOrmEntityNavigation> declared, List<OrmEntityType> entities)
+    public void SetNavigations(IEnumerable<IOrmEntityNavigation> declared, List<OrmEntity> entities)
     {
-        var ends = BaseType is null ? declared : BaseType.Navigations.Concat(declared);
+        var ends = BaseEntity is null ? declared : BaseEntity.Navigations.Concat(declared);
         var properties = ends.Where(end => !end.IsShadow).ToLookup(end => end.Name);
         Navigations = [.. NavigationNames.Select(Resolve), .. ends.Where(end => end.IsShadow)];
 
@@ -122,7 +134,7 @@ internal sealed class OrmEntityType : OrmComplexType, IOrmEntityType
         }
     }
 
-    public IReadOnlyList<IOrmTypeMember> GetKeyPart(string path)
+    public IReadOnlyList<IOrmEntityMember> GetKeyPart(string path)
     {
         if (GetValues(this, path) is { Count: > 0 } values)
         {
@@ -145,8 +157,6 @@ internal sealed class OrmEntityType : OrmComplexType, IOrmEntityType
             ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.ValueInside, Type.Name, path, whole.Name)
             : string.Format(CultureInfo.CurrentCulture, message, Type.Name, path);
 
-    private static IEnumerable<IOrmTypeMember> Flatten(IReadOnlyList<IOrmTypeMember> members, string prefix, bool required)
-        => members.SelectMany(member => member.Type is IOrmComplexType complex
-            ? Flatten(complex.Members, prefix + member.Name + ".", required && member.IsRequired)
-            : [prefix.Length == 0 ? member : new OrmTypeMember(prefix + member.Name, member.Type, required && member.IsRequired)]);
+    // The property that leads to a value: Info for Info.Surname.
+    private static string GetProperty(string path) => path.Split('.')[0];
 }

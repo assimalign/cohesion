@@ -104,7 +104,7 @@ internal sealed partial class EntityMap
         }
     }
 
-    private static EntityMap Create(DocumentOrmEntityType entity, IReadOnlyDictionary<Type, EntityAccessor> accessors)
+    private static EntityMap Create(DocumentOrmEntity entity, IReadOnlyDictionary<Type, EntityAccessor> accessors)
     {
         EntityAccessor accessor = accessors[entity.Type];
         // The values of the class come first, in the order of its members.
@@ -141,18 +141,18 @@ internal sealed partial class EntityMap
         EntitySlot CreateSlot(DocumentOrmField field, string path, ValueMapping mapping, bool isRequired)
             => new(entity.Type, path, mapping, isRequired) { Collection = entity.Collection.Name, Field = field.Name, Reference = field.Navigation };
 
-        DocumentKey GetKey(DocumentOrmEntityType type) => new([.. type.Key.Select(part =>
+        DocumentKey GetKey(DocumentOrmEntity owner) => new([.. owner.Key.Select(part =>
         {
             if (part is DocumentOrmNavigation reference)
             {
                 return StoredType.FindReference(GetKey(reference.Target));
             }
 
-            OrmEntityMember member = accessors[type.Type].Values[type.Values.Index().First(value => value.Item == part).Index];
-            return StoredType.Find(member.StoredType!) ?? throw NotStored(type, member);
+            OrmEntityMember member = accessors[owner.Type].Values[owner.Values.Index().First(value => value.Item == part).Index];
+            return StoredType.Find(member.StoredType!) ?? throw NotStored(owner, member);
         })]);
     }
 
-    private static InvalidOperationException NotStored(IOrmEntityType entity, OrmEntityMember member) => new(string.Format(CultureInfo.CurrentCulture,
+    private static InvalidOperationException NotStored(IOrmEntity entity, OrmEntityMember member) => new(string.Format(CultureInfo.CurrentCulture,
         ErrorMessages.TypeNotStored, entity.Type.Name, member.Path, member.StoredType!.Name));
 }

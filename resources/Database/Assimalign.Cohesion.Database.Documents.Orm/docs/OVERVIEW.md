@@ -80,20 +80,20 @@ CREATE INDEX bySurname ON users (info.surname INCLUDE MISSING)
 saves work with the same objects. An application can read them too, for example to find the field of a property:
 
 ```csharp
-DocumentOrmEntityType user = db.Model.Entities.Single(entity => entity.Type == typeof(UserEntity));
+DocumentOrmEntity user = db.Model.Entities.Single(entity => entity.Type == typeof(UserEntity));
 
 string collection = user.Collection.Name; // users
 DocumentOrmField surname = user.Fields.Single(field => field.Member?.Name == "Info.Surname"); // info.surname
 DocumentOrmField reference = user.Navigations.Single().Field; // userId of a notification
 ```
 
-| Class | What it adds to the [neutral model](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#the-neutral-model) |
-| --- | --- |
-| `DocumentOrmModel` | `Collections` |
-| `DocumentOrmEntityType` | The `Collection`, the `Fields`, and the `Discriminator` with its `DiscriminatorValue` when [several classes share the collection](#several-classes-in-one-collection) |
-| `DocumentOrmNavigation` | The `Field` with the key of the related document, or with an array of keys |
-| `DocumentOrmCollection` | `Name`, and the `Entities` that are in it |
-| `DocumentOrmField` | `Name`, which is the path in the document, and the `Member` of the entity |
+| Class | [Layer](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#one-neutral-model-and-a-model-of-its-own-for-each-database) | What it adds to the [neutral model](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#the-neutral-model) |
+| --- | --- | --- |
+| `DocumentOrmModel` | Both | `Collections` |
+| `DocumentOrmEntity` | Application | The `Collection`, the `Fields`, and the `Discriminator` with its `DiscriminatorValue` when [several classes share the collection](#several-classes-in-one-collection) |
+| `DocumentOrmNavigation` | Application | The `Field` with the key of the related document, or with an array of keys |
+| `DocumentOrmCollection` | Data | `Name`, `Fields`, and the `Entities` that are in it |
+| `DocumentOrmField` | Data | `Name`, which is the path in the document, and the `Member` of the entity |
 
 ### How values are stored
 

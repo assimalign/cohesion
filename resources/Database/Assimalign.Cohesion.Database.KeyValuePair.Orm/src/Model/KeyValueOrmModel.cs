@@ -16,7 +16,7 @@ public sealed class KeyValueOrmModel : IOrmModel
 {
     internal KeyValueOrmModel(IOrmModel declaration)
     {
-        var entities = declaration.Entities.ToDictionary(entity => entity, entity => new KeyValueOrmEntityType(this, entity));
+        var entities = declaration.Entities.ToDictionary(entity => entity, entity => new KeyValueOrmEntity(entity));
         var navigations = declaration.Relationships.SelectMany(relationship => new[] { relationship, relationship.Inverse })
             .ToDictionary(navigation => navigation, navigation => new KeyValueOrmNavigation(navigation, entities[navigation.Source], entities[navigation.Target]));
         foreach (var (declared, entity) in entities)
@@ -30,23 +30,21 @@ public sealed class KeyValueOrmModel : IOrmModel
             navigation.Inverse = navigations[declared.Inverse];
         }
 
-        Types = [.. declaration.Types.Select(type => type is IOrmEntityType entity ? entities[entity] : type)];
         Entities = [.. declaration.Entities.Select(entity => entities[entity])];
         Relationships = [.. declaration.Relationships.Select(relationship => navigations[relationship])];
     }
 
-    /// <inheritdoc />
-    public IReadOnlyList<IOrmType> Types { get; }
-
     /// <inheritdoc cref="IOrmModel.Entities" />
-    public IReadOnlyList<KeyValueOrmEntityType> Entities { get; }
+    public IReadOnlyList<KeyValueOrmEntity> Entities { get; }
 
     /// <inheritdoc cref="IOrmModel.Relationships" />
     public IReadOnlyList<KeyValueOrmNavigation> Relationships { get; }
 
-    IReadOnlyList<IOrmEntityType> IOrmModel.Entities => Entities;
+    IReadOnlyList<IOrmEntity> IOrmModel.Entities => Entities;
 
     IReadOnlyList<IOrmEntityNavigation> IOrmModel.Relationships => Relationships;
+
+    IReadOnlyList<IOrmStoreObject> IOrmModel.StoreObjects => [.. Entities.Select(entity => entity.Entry)];
 
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
     internal IReadOnlyDictionary<Type, EntityMap> Maps { get; set; } = ReadOnlyDictionary<Type, EntityMap>.Empty;
@@ -55,5 +53,5 @@ public sealed class KeyValueOrmModel : IOrmModel
     /// Writes the key and the properties of each entity on a line.
     /// </summary>
     /// <returns>The text.</returns>
-    public override string ToString() => string.Join(Environment.NewLine, Entities.Select(entity => $"{entity.KeyPattern} = {{ {string.Join(", ", entity.Properties)} }}"));
+    public override string ToString() => string.Join(Environment.NewLine, Entities.Select(entity => entity.Entry));
 }

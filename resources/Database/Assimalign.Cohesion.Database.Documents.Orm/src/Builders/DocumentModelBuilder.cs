@@ -77,7 +77,7 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
     {
         DocumentOrmModel built = new(model);
         List<DocumentOrmCollection> collections = [];
-        foreach (DocumentOrmEntityType entity in built.Entities)
+        foreach (DocumentOrmEntity entity in built.Entities)
         {
             AddToCollection(entity, collections);
             EnsureUniqueNames(entity, entity.Values, StoredName, StringComparer.Ordinal);
@@ -95,6 +95,7 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
         foreach (DocumentOrmCollection collection in collections)
         {
             EnsureDistinct(collection, built.Entities);
+            collection.Fields = [.. collection.Entities.SelectMany(entity => entity.Fields).DistinctBy(field => (field.Name, field.Member))];
         }
 
         built.Collections = collections.AsReadOnly();
@@ -102,7 +103,7 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
         return built;
     }
 
-    internal void SetDiscriminator(IOrmEntityType entity, string name, object value)
+    internal void SetDiscriminator(IOrmEntity entity, string name, object value)
     {
         EnsureNotBuilt();
         _discriminators[entity.Type] = (name, value);
@@ -112,9 +113,9 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
 
     private static string ToCamelCase(string path) => string.Join('.', path.Split('.').Select(JsonNamingPolicy.CamelCase.ConvertName));
 
-    private string StoredName(IOrmTypeMember value) => GetName(value) ?? ToCamelCase(value.Name);
+    private string StoredName(IOrmEntityMember value) => GetName(value) ?? ToCamelCase(value.Name);
 
-    private void AddToCollection(DocumentOrmEntityType entity, List<DocumentOrmCollection> collections)
+    private void AddToCollection(DocumentOrmEntity entity, List<DocumentOrmCollection> collections)
     {
         string name = GetName(entity.Declaration, type => PluralName.Get(ToCamelCase(type)));
         DocumentOrmCollection? collection = collections.Find(collection => collection.Name == name);
@@ -129,7 +130,7 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
     }
 
     // Finds the property that holds the key of a related document, or adds a field of its own beside the properties.
-    private void AddReferences(DocumentOrmModel model, DocumentOrmEntityType entity, List<DocumentOrmField> fields)
+    private void AddReferences(DocumentOrmModel model, DocumentOrmEntity entity, List<DocumentOrmField> fields)
     {
         Dictionary<string, DocumentOrmNavigation> references = new(StringComparer.Ordinal);
         foreach (DocumentOrmNavigation relationship in model.Relationships)
@@ -141,7 +142,7 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
                 continue;
             }
 
-            IOrmTypeMember? property = ReferenceValue.Find(reference.Declaration, GetName, StoredName, StringComparer.Ordinal);
+            IOrmEntityMember? property = ReferenceValue.Find(reference.Declaration, GetName, StoredName, StringComparer.Ordinal);
             string name = property is null
                 ? GetName(reference.Declaration) ?? ToCamelCase(reference.Name) + (reference.IsCollection ? "" : "Id")
                 : StoredName(property);
@@ -198,7 +199,7 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
     }
 
     // Marks the property that holds the discriminator, or adds a field of its own beside the properties.
-    private void AddDiscriminator(DocumentOrmEntityType entity, List<DocumentOrmField> fields)
+    private void AddDiscriminator(DocumentOrmEntity entity, List<DocumentOrmField> fields)
     {
         if (!_discriminators.TryGetValue(entity.Type, out var discriminator))
         {
@@ -206,8 +207,8 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
         }
 
         entity.DiscriminatorValue = discriminator.Value;
-        DocumentOrmEntityType root = entity;
-        while (root.BaseType is { } parent)
+        DocumentOrmEntity root = entity;
+        while (root.BaseEntity is { } parent)
         {
             root = parent;
         }
@@ -237,7 +238,7 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorIsKey, root.Type.Name, property.Name));
         }
 
-        Type stored = ((IOrmScalarType)property.Type).StoredType;
+        Type stored = property.StoredType!;
         if (discriminator.Value.GetType() != stored)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorMemberDiffers,
@@ -246,48 +247,48 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
 
         entity.Discriminator = fields.Find(field => field.Member == property);
 
-        IOrmTypeMember? FindProperty(DocumentOrmEntityType type)
+        IOrmEntityMember? FindProperty(DocumentOrmEntity owner)
         {
-            var direct = type.Values.Where(value => !value.Name.Contains('.'));
+            var direct = owner.Values.Where(value => !value.Name.Contains('.'));
             return direct.FirstOrDefault(value => discriminator.Name.Equals(value.Name, StringComparison.OrdinalIgnoreCase))
                 ?? direct.FirstOrDefault(value => discriminator.Name.Equals(GetName(value), StringComparison.OrdinalIgnoreCase));
         }
     }
 
     // Checks that the documents of every concrete class can be told apart from the others in one collection.
-    private static void EnsureDistinct(DocumentOrmCollection collection, IReadOnlyList<DocumentOrmEntityType> entities)
+    private static void EnsureDistinct(DocumentOrmCollection collection, IReadOnlyList<DocumentOrmEntity> entities)
     {
         string place = collection.Name;
-        foreach (DocumentOrmEntityType entity in collection.Entities.Where(entity => entity.BaseType is null))
+        foreach (DocumentOrmEntity entity in collection.Entities.Where(entity => entity.BaseEntity is null))
         {
             if (collection.Entities.Any(other => entity.Type.IsSubclassOf(other.Type)))
             {
                 // Without a name it would be stored with its nearest base. Base classes come first, so that is the last one.
-                DocumentOrmEntityType parent = entities.Last(other => entity.Type.IsSubclassOf(other.Type));
+                DocumentOrmEntity parent = entities.Last(other => entity.Type.IsSubclassOf(other.Type));
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DerivedNameRepeated,
                     entity.Type.Name, place, parent.Type.Name));
             }
         }
 
-        DocumentOrmEntityType[] concrete = [.. collection.Entities.Where(entity => !entity.Type.IsAbstract)];
+        DocumentOrmEntity[] concrete = [.. collection.Entities.Where(entity => !entity.Type.IsAbstract)];
         if (concrete.Length < 2)
         {
             return;
         }
 
-        DocumentOrmEntityType first = concrete[0];
+        DocumentOrmEntity first = concrete[0];
         if (concrete.FirstOrDefault(entity => entity.Discriminator is null) is { } missing)
         {
-            DocumentOrmEntityType other = missing == first ? concrete[1] : first;
-            DocumentOrmEntityType later = missing == first ? other : missing;
+            DocumentOrmEntity other = missing == first ? concrete[1] : first;
+            DocumentOrmEntity later = missing == first ? other : missing;
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorMissing,
                 missing.Type.Name, other.Type.Name, place, missing.Name, later.Type.Name));
         }
 
         string name = first.Discriminator!.Name;
         Type type = first.DiscriminatorValue!.GetType();
-        Dictionary<object, DocumentOrmEntityType> values = [];
-        foreach (DocumentOrmEntityType entity in concrete)
+        Dictionary<object, DocumentOrmEntity> values = [];
+        foreach (DocumentOrmEntity entity in concrete)
         {
             object value = entity.DiscriminatorValue!;
             if (entity.Discriminator!.Name != name)

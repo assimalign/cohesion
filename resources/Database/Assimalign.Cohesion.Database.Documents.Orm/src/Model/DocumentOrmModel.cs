@@ -16,12 +16,12 @@ public sealed class DocumentOrmModel : IOrmModel
 {
     internal DocumentOrmModel(IOrmModel declaration)
     {
-        var entities = declaration.Entities.ToDictionary(entity => entity, entity => new DocumentOrmEntityType(this, entity));
+        var entities = declaration.Entities.ToDictionary(entity => entity, entity => new DocumentOrmEntity(entity));
         var navigations = declaration.Relationships.SelectMany(relationship => new[] { relationship, relationship.Inverse })
             .ToDictionary(navigation => navigation, navigation => new DocumentOrmNavigation(navigation, entities[navigation.Source], entities[navigation.Target]));
         foreach (var (declared, entity) in entities)
         {
-            entity.BaseType = declared.BaseType is { } parent ? entities[parent] : null;
+            entity.BaseEntity = declared.BaseEntity is { } parent ? entities[parent] : null;
             entity.Key = [.. declared.Key.Select(part => part is IOrmEntityNavigation reference ? navigations[reference] : part)];
             entity.Navigations = [.. declared.Navigations.Select(navigation => navigations[navigation])];
         }
@@ -31,16 +31,12 @@ public sealed class DocumentOrmModel : IOrmModel
             navigation.Inverse = navigations[declared.Inverse];
         }
 
-        Types = [.. declaration.Types.Select(type => type is IOrmEntityType entity ? entities[entity] : type)];
         Entities = [.. declaration.Entities.Select(entity => entities[entity])];
         Relationships = [.. declaration.Relationships.Select(relationship => navigations[relationship])];
     }
 
-    /// <inheritdoc />
-    public IReadOnlyList<IOrmType> Types { get; }
-
     /// <inheritdoc cref="IOrmModel.Entities" />
-    public IReadOnlyList<DocumentOrmEntityType> Entities { get; }
+    public IReadOnlyList<DocumentOrmEntity> Entities { get; }
 
     /// <inheritdoc cref="IOrmModel.Relationships" />
     public IReadOnlyList<DocumentOrmNavigation> Relationships { get; }
@@ -50,9 +46,11 @@ public sealed class DocumentOrmModel : IOrmModel
     /// </summary>
     public IReadOnlyList<DocumentOrmCollection> Collections { get; internal set; } = [];
 
-    IReadOnlyList<IOrmEntityType> IOrmModel.Entities => Entities;
+    IReadOnlyList<IOrmEntity> IOrmModel.Entities => Entities;
 
     IReadOnlyList<IOrmEntityNavigation> IOrmModel.Relationships => Relationships;
+
+    IReadOnlyList<IOrmStoreObject> IOrmModel.StoreObjects => Collections;
 
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
     internal IReadOnlyDictionary<Type, EntityMap> Maps { get; set; } = ReadOnlyDictionary<Type, EntityMap>.Empty;
@@ -63,7 +61,7 @@ public sealed class DocumentOrmModel : IOrmModel
     /// <returns>The text.</returns>
     public override string ToString() => string.Join(Environment.NewLine, Entities.Select(Describe));
 
-    private static string Describe(DocumentOrmEntityType entity)
+    private static string Describe(DocumentOrmEntity entity)
     {
         var fields = entity.Fields.Select(field => field == entity.Discriminator ? $"{field.Name} = {entity.DiscriminatorValue}" : field.ToString());
         return $"{entity.Collection.Name} {{ {string.Join(", ", fields)} }} key ({string.Join(", ", entity.KeyFields.Select(field => field.Name))})";

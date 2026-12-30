@@ -1,3 +1,4 @@
+using System;
 using System.Diagnostics;
 
 using Assimalign.Cohesion.Orm;
@@ -10,7 +11,7 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Orm;
 /// </summary>
 public sealed class KeyValueOrmNavigation : IOrmEntityNavigation
 {
-    internal KeyValueOrmNavigation(IOrmEntityNavigation declaration, KeyValueOrmEntityType source, KeyValueOrmEntityType target)
+    internal KeyValueOrmNavigation(IOrmEntityNavigation declaration, KeyValueOrmEntity source, KeyValueOrmEntity target)
     {
         Declaration = declaration;
         Source = source;
@@ -21,10 +22,10 @@ public sealed class KeyValueOrmNavigation : IOrmEntityNavigation
     public string Name => Declaration.Name;
 
     /// <inheritdoc cref="IOrmEntityNavigation.Source" />
-    public KeyValueOrmEntityType Source { get; }
+    public KeyValueOrmEntity Source { get; }
 
     /// <inheritdoc cref="IOrmEntityNavigation.Target" />
-    public KeyValueOrmEntityType Target { get; }
+    public KeyValueOrmEntity Target { get; }
 
     /// <inheritdoc cref="IOrmEntityNavigation.Inverse" />
     public KeyValueOrmNavigation Inverse { get; internal set; } = null!;
@@ -41,11 +42,13 @@ public sealed class KeyValueOrmNavigation : IOrmEntityNavigation
     /// <inheritdoc />
     public bool IsShadow => Declaration.IsShadow;
 
-    IOrmType IOrmTypeMember.Type => Target;
+    Type IOrmEntityMember.Type => Target.Type;
 
-    IOrmEntityType IOrmEntityNavigation.Source => Source;
+    Type? IOrmEntityMember.StoredType => null;
 
-    IOrmEntityType IOrmEntityNavigation.Target => Target;
+    IOrmEntity IOrmEntityNavigation.Source => Source;
+
+    IOrmEntity IOrmEntityNavigation.Target => Target;
 
     IOrmEntityNavigation IOrmEntityNavigation.Inverse => Inverse;
 

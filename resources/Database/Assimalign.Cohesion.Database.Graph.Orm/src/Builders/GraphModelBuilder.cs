@@ -91,7 +91,7 @@ public sealed class GraphModelBuilder : OrmModelBuilder
     /// <param name="declared">The distinct parts selected by <c>HasKey</c>, or an empty list.</param>
     /// <returns>The declared or conventional key, both edge ends or an empty list for a node without a key.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    protected override IReadOnlyList<IOrmTypeMember> GetKey(IOrmEntityType entity, IReadOnlyList<IOrmTypeMember> declared)
+    protected override IReadOnlyList<IOrmEntityMember> GetKey(IOrmEntity entity, IReadOnlyList<IOrmEntityMember> declared)
     {
         var key = base.GetKey(entity, declared);
         return key.Count == 0 && _edges.TryGetValue(entity.Type, out var ends)
@@ -110,7 +110,7 @@ public sealed class GraphModelBuilder : OrmModelBuilder
     {
         GraphOrmModel built = new(model);
         List<GraphOrmNode> nodes = [];
-        foreach (GraphOrmEntityType entity in built.Entities.Where(entity => !_edges.ContainsKey(entity.Type)))
+        foreach (GraphOrmEntity entity in built.Entities.Where(entity => !_edges.ContainsKey(entity.Type)))
         {
             if (entity.Key.OfType<IOrmEntityNavigation>().FirstOrDefault() is { } reference)
             {
@@ -135,7 +135,7 @@ public sealed class GraphModelBuilder : OrmModelBuilder
                     navigation.Target.Type.Name, navigation.Source.Type.Name, navigation.Name));
             }
 
-            GraphOrmEntityType entity = navigation.Source;
+            GraphOrmEntity entity = navigation.Source;
             if (!_edges.TryGetValue(entity.Type, out var ends))
             {
                 AddEdge(new GraphOrmEdge(GetEdgeName(navigation, navigation.Name), navigation.Inverse, navigation, null, []));
@@ -175,10 +175,10 @@ public sealed class GraphModelBuilder : OrmModelBuilder
         static string Describe(GraphOrmEdge edge) => edge.Entity?.Type.Name ?? $"{edge.To.Source.Type.Name}.{edge.To.Name}";
     }
 
-    private string StoredName(IOrmTypeMember member)
+    private string StoredName(IOrmEntityMember member)
         => GetName(member) ?? JsonNamingPolicy.CamelCase.ConvertName(member.Name.Replace(".", "", StringComparison.Ordinal));
 
-    private IReadOnlyList<GraphOrmProperty> CreateProperties(IOrmEntityType entity)
+    private IReadOnlyList<GraphOrmProperty> CreateProperties(IOrmEntity entity)
     {
         EnsureUniqueNames(entity, entity.Values, StoredName, StringComparer.Ordinal);
         return [.. entity.Values.Select(member => new GraphOrmProperty(StoredName(member), member))];

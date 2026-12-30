@@ -16,7 +16,7 @@ public sealed class SqlOrmModel : IOrmModel
 {
     internal SqlOrmModel(IOrmModel declaration)
     {
-        var entities = declaration.Entities.ToDictionary(entity => entity, entity => new SqlOrmEntityType(this, entity));
+        var entities = declaration.Entities.ToDictionary(entity => entity, entity => new SqlOrmEntity(entity));
         var navigations = declaration.Relationships.SelectMany(relationship => new[] { relationship, relationship.Inverse })
             .ToDictionary(navigation => navigation, navigation => new SqlOrmNavigation(navigation, entities[navigation.Source], entities[navigation.Target]));
         foreach (var (declared, entity) in entities)
@@ -30,16 +30,12 @@ public sealed class SqlOrmModel : IOrmModel
             navigation.Inverse = navigations[declared.Inverse];
         }
 
-        Types = [.. declaration.Types.Select(type => type is IOrmEntityType entity ? entities[entity] : type)];
         Entities = [.. declaration.Entities.Select(entity => entities[entity])];
         Relationships = [.. declaration.Relationships.Select(relationship => navigations[relationship])];
     }
 
-    /// <inheritdoc />
-    public IReadOnlyList<IOrmType> Types { get; }
-
     /// <inheritdoc cref="IOrmModel.Entities" />
-    public IReadOnlyList<SqlOrmEntityType> Entities { get; }
+    public IReadOnlyList<SqlOrmEntity> Entities { get; }
 
     /// <inheritdoc cref="IOrmModel.Relationships" />
     public IReadOnlyList<SqlOrmNavigation> Relationships { get; }
@@ -49,9 +45,11 @@ public sealed class SqlOrmModel : IOrmModel
     /// </summary>
     public IReadOnlyList<SqlOrmTable> Tables { get; internal set; } = [];
 
-    IReadOnlyList<IOrmEntityType> IOrmModel.Entities => Entities;
+    IReadOnlyList<IOrmEntity> IOrmModel.Entities => Entities;
 
     IReadOnlyList<IOrmEntityNavigation> IOrmModel.Relationships => Relationships;
+
+    IReadOnlyList<IOrmStoreObject> IOrmModel.StoreObjects => Tables;
 
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
     internal IReadOnlyDictionary<Type, EntityMap> Maps { get; set; } = ReadOnlyDictionary<Type, EntityMap>.Empty;

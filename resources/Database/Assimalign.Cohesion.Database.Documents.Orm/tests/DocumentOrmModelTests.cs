@@ -16,7 +16,7 @@ public class DocumentOrmModelTests
     {
         // Arrange
         DocumentOrmModel model = Build(ConfigureSocial);
-        DocumentOrmEntityType notification = model.Entities[1];
+        DocumentOrmEntity notification = model.Entities[1];
 
         // Act
         DocumentOrmNavigation notifications = model.Entities[0].Navigations.Single(navigation => navigation.Name == "Notifications");
@@ -38,7 +38,7 @@ public class DocumentOrmModelTests
             builder.Collection<ArticleEntity>(article => article.HasOne(a => a.Category).WithMany());
             builder.Collection<CategoryEntity>();
         });
-        DocumentOrmEntityType article = model.Entities[0];
+        DocumentOrmEntity article = model.Entities[0];
 
         DocumentOrmField field = article.Navigations.ShouldHaveSingleItem().Field;
 
@@ -78,8 +78,8 @@ public class DocumentOrmModelTests
             builder.Collection<MailAlertEntity>(mail => mail.HasDiscriminator("kind", "email"));
             builder.Collection<TextAlertEntity>(text => text.HasDiscriminator("kind", "sms"));
         });
-        DocumentOrmEntityType alert = model.Entities[1];
-        DocumentOrmEntityType mail = model.Entities[2];
+        DocumentOrmEntity alert = model.Entities[1];
+        DocumentOrmEntity mail = model.Entities[2];
 
         // Act
         DocumentOrmCollection notifications = model.Collections[1];
@@ -89,13 +89,28 @@ public class DocumentOrmModelTests
         notifications.Entities.ShouldBe([alert, mail, model.Entities[3]]);
         notifications.Entities.ShouldAllBe(entity => entity.Collection == notifications);
         alert.Discriminator.ShouldBeNull();
-        mail.BaseType.ShouldBeSameAs(alert);
-        ((IOrmEntityType)mail).BaseType.ShouldBeSameAs(alert);
+        mail.BaseEntity.ShouldBeSameAs(alert);
+        ((IOrmEntity)mail).StoreObjects.ShouldBe([notifications]);
+        notifications.Fields.Select(field => field.Member).ShouldBe([.. mail.Values, alert.Navigations[0], model.Entities[3].Values[^1]], ignoreOrder: true);
+        StoreObjects.Describe(notifications).ShouldBe("notifications: id = Id, kind = Kind, inboxId = Inbox, address = Address, phone = Phone");
+        ((IOrmEntity)mail).BaseEntity.ShouldBeSameAs(alert);
         mail.Discriminator.ShouldNotBeNull().Name.ShouldBe("kind");
         mail.Fields.ShouldContain(mail.Discriminator);
         notifications.Entities.Select(entity => entity.DiscriminatorValue).ShouldBe([null, "email", "sms"]);
         mail.Navigations.ShouldBe(alert.Navigations);
         alert.Navigations.ShouldHaveSingleItem().Field.ShouldBeSameAs(alert.Fields.Single(field => field.Navigation is not null));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - DocumentOrmModel: Should list a field for each unrelated class that has one of its name")]
+    public void Model_WithUnrelatedClasses_ShouldListTheFieldsOfBoth()
+    {
+        DocumentOrmModel model = Build(builder =>
+        {
+            builder.Collection<ShopOrderEntity>("shop", order => order.HasDiscriminator("kind", "order"));
+            builder.Collection<ShopCustomerEntity>("shop", customer => customer.HasDiscriminator("kind", "customer"));
+        });
+
+        StoreObjects.Describe(model).ShouldBe(["shop: id = Id, kind = Kind, id = Id, name = Name, kind = nothing"]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Documents] - DocumentOrmModel: Should be the same model for code that does not know the database")]
@@ -109,7 +124,16 @@ public class DocumentOrmModelTests
         model.Relationships.ShouldBe(built.Relationships);
         model.Entities[2].Key.ShouldBe(built.Entities[2].Navigations);
         model.Entities[2].Navigations[0].ToString().ShouldBe("Follows.Follower");
-        model.Entities.ShouldAllBe(entity => entity.BaseType == null);
+        model.Entities.ShouldAllBe(entity => entity.BaseEntity == null);
+        model.StoreObjects.ShouldBe(built.Collections);
+        model.Entities[2].StoreObjects.ShouldBe([built.Entities[2].Collection]);
+        model.Entities[2].StoreObjects[0].Members.ShouldBe(built.Entities[2].Fields);
+        StoreObjects.Describe(model).ShouldBe(
+        [
+            "users: id = Id, info.givenName = Info.GivenName, info.surname = Info.Surname",
+            "userNotifications: id = Id, message = Message, userId = User",
+            "follows: since = Since, followerId = Follower, followedId = Followed"
+        ]);
         built.Entities[2].KeyFields.Select(field => field.Name).ShouldBe(["followerId", "followedId"]);
     }
 }

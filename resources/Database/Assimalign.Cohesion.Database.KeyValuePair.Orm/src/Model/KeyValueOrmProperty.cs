@@ -5,9 +5,9 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Orm;
 /// <summary>
 /// Describes a property in the JSON object of an entry.
 /// </summary>
-public sealed class KeyValueOrmProperty
+public sealed class KeyValueOrmProperty : IOrmStoreMember
 {
-    internal KeyValueOrmProperty(string name, IOrmTypeMember member, KeyValueOrmNavigation? navigation)
+    internal KeyValueOrmProperty(string name, IOrmEntityMember member, KeyValueOrmNavigation? navigation)
     {
         Name = name;
         Member = member;
@@ -22,7 +22,7 @@ public sealed class KeyValueOrmProperty
     /// <summary>
     /// Gets the member of the entity that the property stores, such as <c>Info.Surname</c>.
     /// </summary>
-    public IOrmTypeMember Member { get; }
+    public IOrmEntityMember Member { get; }
 
     /// <summary>
     /// Gets the navigation to the parent when the property repeats the key of it, or <see langword="null"/> for any other value.

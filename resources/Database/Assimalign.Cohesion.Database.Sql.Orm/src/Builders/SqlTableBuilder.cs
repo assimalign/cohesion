@@ -53,8 +53,8 @@ public sealed class SqlTableBuilder<TEntity> : OrmEntityBuilder<TEntity, SqlRela
             throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitMembersMissing, entity, name), nameof(members));
         }
 
-        HashSet<IOrmTypeMember> selected = [];
-        foreach (IOrmTypeMember value in members.SelectMany(member => GetValues(member, nameof(members))))
+        HashSet<IOrmEntityMember> selected = [];
+        foreach (IOrmEntityMember value in members.SelectMany(member => GetValues(member, nameof(members))))
         {
             var previous = _model.GetSplitTables(Entity).FirstOrDefault(table => table.Values.Contains(value));
             if (previous is not null || !selected.Add(value))

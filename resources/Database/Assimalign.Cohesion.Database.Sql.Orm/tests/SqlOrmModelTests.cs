@@ -17,8 +17,8 @@ public class SqlOrmModelTests
     {
         // Arrange
         SqlOrmModel model = Build(ConfigureSocial);
-        SqlOrmEntityType user = model.Entities[0];
-        SqlOrmEntityType notification = model.Entities[1];
+        SqlOrmEntity user = model.Entities[0];
+        SqlOrmEntity notification = model.Entities[1];
 
         // Act
         SqlOrmNavigation notifications = user.Navigations.Single(navigation => navigation.Name == "Notifications");
@@ -67,10 +67,11 @@ public class SqlOrmModelTests
         tags.ForeignKey.ShouldBeNull();
         tags.Inverse.JoinTable.ShouldBeSameAs(join);
         join.Entities.ShouldBeEmpty();
-        join.Columns.ShouldAllBe(column => column.Member == null);
+        StoreObjects.Describe(join).ShouldBe("PostTag: PostsId = nothing, TagsName = nothing");
         join.ForeignKeys.Select(key => key.Navigation).ShouldBe([tags.Inverse, tags]);
         join.ForeignKeys.Select(key => key.TargetColumn.Table).ShouldBe([model.Entities[0].Table, model.Entities[1].Table]);
         model.Tables[^1].ShouldBeSameAs(join);
+        ((IOrmModel)model).StoreObjects[^1].ShouldBeSameAs(join);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - SqlOrmModel: Should have one table for two classes that share a row")]
@@ -84,6 +85,8 @@ public class SqlOrmModelTests
         table.Columns.Select(column => column.Name).ShouldBe(["Id", "FirstName", "LastName", "Biography"]);
         model.Entities[1].Table.ShouldBeSameAs(table);
         model.Entities[1].Columns.ShouldBe([table.Columns[0], table.Columns[3]]);
+        StoreObjects.Describe(table).ShouldBe("Account: Id = Id, FirstName = Name.First, LastName = Name.Last, Biography = Biography");
+        table.Columns[0].Member.ShouldBeSameAs(model.Entities[0].Values[0], "a shared column has the member of the first entity");
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - SqlOrmModel: Should lead from each value to its column when a class has two tables")]
@@ -91,14 +94,18 @@ public class SqlOrmModelTests
     {
         SqlOrmModel model = Build(SqlSplitTableTests.ConfigureUser);
 
-        SqlOrmEntityType user = model.Entities.ShouldHaveSingleItem();
-        SqlOrmTable split = user.SplitTables.ShouldHaveSingleItem();
+        SqlOrmEntity user = model.Entities.ShouldHaveSingleItem();
+        user.Tables.Select(table => table.Name).ShouldBe(["User", "UserInfo"]);
+        user.Table.ShouldBeSameAs(user.Tables[0]);
+        SqlOrmTable split = user.Tables[1];
 
         user.Values.Select(value => value.Name).ShouldBe(["Id", "Info.GivenName", "Info.Surname"]);
         user.Columns.Select(column => $"{column.Table.Name}.{column.Name}").ShouldBe(["User.Id", "UserInfo.GivenName", "UserInfo.Surname"]);
         user.Columns.Select(column => column.Member).ShouldBe(user.Values);
         split.Entities.ShouldHaveSingleItem().ShouldBeSameAs(user);
         split.Key.ShouldHaveSingleItem().Member.ShouldBeSameAs(user.Values[0]);
+        ((IOrmEntity)user).StoreObjects.ShouldBe(user.Tables);
+        StoreObjects.Describe(model).ShouldBe(["User: Id = Id", "UserInfo: UserId = Id, GivenName = Info.GivenName, Surname = Info.Surname"]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - SqlOrmModel: Should be the same model for code that does not know the database")]
@@ -109,18 +116,25 @@ public class SqlOrmModelTests
 
         // Act
         IOrmModel model = built;
-        IOrmEntityType follows = model.Entities[2];
+        IOrmEntity follows = model.Entities[2];
 
         // Assert
         model.Entities.ShouldBe(built.Entities);
         model.Relationships.ShouldBe(built.Relationships);
-        model.Types.OfType<IOrmEntityType>().ShouldBe(built.Entities);
-        model.Types.ShouldAllBe(type => type.Model == model);
+        model.StoreObjects.ShouldBe(built.Tables);
+        follows.StoreObjects.ShouldBe([built.Entities[2].Table]);
+        follows.StoreObjects[0].Members.ShouldBe(built.Entities[2].Table.Columns);
         follows.Navigations.ShouldBe(built.Entities[2].Navigations);
         follows.Key.ShouldBe(built.Entities[2].Navigations);
         follows.Navigations.ShouldAllBe(navigation => navigation.Source == follows && navigation.Inverse.Inverse == navigation
-            && navigation.Type == navigation.Target && navigation.Target.Navigations.Contains(navigation.Inverse));
+            && navigation.Type == navigation.Target.Type && navigation.Target.Navigations.Contains(navigation.Inverse));
         follows.Navigations[0].ToString().ShouldBe("Follows.Follower");
-        model.Entities.ShouldAllBe(entity => entity.BaseType == null);
+        model.Entities.ShouldAllBe(entity => entity.BaseEntity == null);
+        StoreObjects.Describe(model).ShouldBe(
+        [
+            "User: Id = Id, InfoGivenName = Info.GivenName, InfoSurname = Info.Surname",
+            "UserNotification: Id = Id, Message = Message, UserId = User",
+            "Follows: Since = Since, FollowerId = Follower, FollowedId = Followed"
+        ]);
     }
 }

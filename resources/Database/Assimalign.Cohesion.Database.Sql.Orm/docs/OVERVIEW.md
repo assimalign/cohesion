@@ -65,19 +65,19 @@ SqlOrmModel model = db.Model;
 
 string[] tables = [.. model.Tables.Select(table => table.Name)]; // User, UserNotification
 
-SqlOrmEntityType user = model.Entities.Single(entity => entity.Type == typeof(UserEntity));
+SqlOrmEntity user = model.Entities.Single(entity => entity.Type == typeof(UserEntity));
 SqlOrmColumn surname = user.Columns.Single(column => column.Member?.Name == "Info.Surname"); // InfoSurname in User
 SqlOrmForeignKey key = user.Navigations.Single().ForeignKey!; // UserId, which refers to Id of User
 ```
 
-| Class | What it adds to the [neutral model](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#the-neutral-model) |
-| --- | --- |
-| `SqlOrmModel` | `Tables`, with the join tables at the end |
-| `SqlOrmEntityType` | The `Table` of the entity, the `SplitTables`, and the column of each value in `Columns` |
-| `SqlOrmNavigation` | The `ForeignKey` of the relationship, or the `JoinTable` when it is many-to-many |
-| `SqlOrmTable` | `Name`, `Columns`, `Key`, `ForeignKeys`, and the `Entities` that are in it |
-| `SqlOrmColumn` | `Name`, `Table`, the declared `Type`, and the `Member` of the entity |
-| `SqlOrmForeignKey` | The `Column`, and the `TargetColumn` that it refers to |
+| Class | [Layer](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#one-neutral-model-and-a-model-of-its-own-for-each-database) | What it adds to the [neutral model](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#the-neutral-model) |
+| --- | --- | --- |
+| `SqlOrmModel` | Both | `Tables`, with the join tables at the end |
+| `SqlOrmEntity` | Application | The `Tables` that store the entity, the first of them as `Table`, and the column of each value in `Columns` |
+| `SqlOrmNavigation` | Application | The `ForeignKey` of the relationship, or the `JoinTable` when it is many-to-many |
+| `SqlOrmTable` | Data | `Name`, `Columns`, `Key`, `ForeignKeys`, and the `Entities` that are in it |
+| `SqlOrmColumn` | Data | `Name`, `Table`, the declared `Type`, and the `Member` of the entity |
+| `SqlOrmForeignKey` | Data | The `Column`, and the `TargetColumn` that it refers to |
 
 ## Queries
 

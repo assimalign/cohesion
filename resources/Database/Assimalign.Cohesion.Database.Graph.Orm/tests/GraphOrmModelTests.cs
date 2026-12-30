@@ -16,7 +16,7 @@ public class GraphOrmModelTests
     {
         // Arrange
         GraphOrmModel model = Build(ConfigureSocial);
-        GraphOrmEntityType user = model.Entities[0];
+        GraphOrmEntity user = model.Entities[0];
 
         // Act
         GraphOrmNavigation notifications = user.Navigations[0];
@@ -36,8 +36,8 @@ public class GraphOrmModelTests
     public void Model_WithEdgeClass_ShouldLeadToTheEdgeFromEverySide()
     {
         GraphOrmModel model = Build(ConfigureSocial);
-        GraphOrmEntityType user = model.Entities[0];
-        GraphOrmEntityType follows = model.Entities[2];
+        GraphOrmEntity user = model.Entities[0];
+        GraphOrmEntity follows = model.Entities[2];
 
         GraphOrmEdge edge = follows.Edge.ShouldNotBeNull();
 
@@ -75,7 +75,16 @@ public class GraphOrmModelTests
         model.Relationships.ShouldBe(built.Relationships);
         model.Entities[2].Key.ShouldBe(built.Entities[2].Navigations);
         model.Entities[2].Navigations[0].ToString().ShouldBe("Follows.Follower");
-        model.Entities.ShouldAllBe(entity => entity.BaseType == null);
+        model.Entities.ShouldAllBe(entity => entity.BaseEntity == null);
+        model.Entities.Select(entity => entity.StoreObjects.ShouldHaveSingleItem().Name).ShouldBe(["User", "UserNotification", "FOLLOWS"]);
+        model.StoreObjects.ShouldBe([.. built.Nodes, .. built.Edges]);
+        StoreObjects.Describe(model).ShouldBe(
+        [
+            "User: id = Id, infoGivenName = Info.GivenName, infoSurname = Info.Surname",
+            "UserNotification: id = Id, message = Message",
+            "NOTIFICATIONS: ",
+            "FOLLOWS: since = Since"
+        ]);
     }
 
     private static void ConfigureSocial(GraphModelBuilder model)

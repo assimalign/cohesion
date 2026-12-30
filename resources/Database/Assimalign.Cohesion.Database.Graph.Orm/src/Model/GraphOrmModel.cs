@@ -16,7 +16,7 @@ public sealed class GraphOrmModel : IOrmModel
 {
     internal GraphOrmModel(IOrmModel declaration)
     {
-        var entities = declaration.Entities.ToDictionary(entity => entity, entity => new GraphOrmEntityType(this, entity));
+        var entities = declaration.Entities.ToDictionary(entity => entity, entity => new GraphOrmEntity(entity));
         var navigations = declaration.Relationships.SelectMany(relationship => new[] { relationship, relationship.Inverse })
             .ToDictionary(navigation => navigation, navigation => new GraphOrmNavigation(navigation, entities[navigation.Source], entities[navigation.Target]));
         foreach (var (declared, entity) in entities)
@@ -30,16 +30,12 @@ public sealed class GraphOrmModel : IOrmModel
             navigation.Inverse = navigations[declared.Inverse];
         }
 
-        Types = [.. declaration.Types.Select(type => type is IOrmEntityType entity ? entities[entity] : type)];
         Entities = [.. declaration.Entities.Select(entity => entities[entity])];
         Relationships = [.. declaration.Relationships.Select(relationship => navigations[relationship])];
     }
 
-    /// <inheritdoc />
-    public IReadOnlyList<IOrmType> Types { get; }
-
     /// <inheritdoc cref="IOrmModel.Entities" />
-    public IReadOnlyList<GraphOrmEntityType> Entities { get; }
+    public IReadOnlyList<GraphOrmEntity> Entities { get; }
 
     /// <inheritdoc cref="IOrmModel.Relationships" />
     public IReadOnlyList<GraphOrmNavigation> Relationships { get; }
@@ -54,9 +50,11 @@ public sealed class GraphOrmModel : IOrmModel
     /// </summary>
     public IReadOnlyList<GraphOrmEdge> Edges { get; internal set; } = [];
 
-    IReadOnlyList<IOrmEntityType> IOrmModel.Entities => Entities;
+    IReadOnlyList<IOrmEntity> IOrmModel.Entities => Entities;
 
     IReadOnlyList<IOrmEntityNavigation> IOrmModel.Relationships => Relationships;
+
+    IReadOnlyList<IOrmStoreObject> IOrmModel.StoreObjects => [.. Nodes, .. Edges];
 
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
     internal IReadOnlyDictionary<Type, EntityMap> Maps { get; set; } = ReadOnlyDictionary<Type, EntityMap>.Empty;

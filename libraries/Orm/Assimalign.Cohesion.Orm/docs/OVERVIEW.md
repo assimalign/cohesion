@@ -7,9 +7,9 @@ The shared base of the Cohesion ORM. It has three parts:
 - **What an entity class is made of.** `[OrmEntity]` marks a class that a database stores, or names a model that
   the build writes the class from. The build also describes it: its values, and which of its properties lead to
   other entities.
-- **One neutral model.** `OrmModelBuilder` collects what an application declares, checks it, and describes it
-  as an `IOrmModel`: the classes, what they hold and how they relate, without a word about storage. Each
-  database has its own builder and its own model, which add its tables, nodes, collections or keys.
+- **One model in two layers.** `OrmModelBuilder` collects what an application declares, checks it, and describes it as
+  an `IOrmModel`. The application layer is the classes, what they hold and how they relate. The data layer is what
+  stores them. Each database has its own builder and its own model, which bring its tables, nodes, collections or keys.
 - **The contracts to work with the data.** `IOrmContext` saves everything together, and `IOrmEntitySet<T>` is a set of
   entities. The set of a database with a query language is an `IQueryable<T>` as well. The packages of the databases
   implement them.
@@ -202,8 +202,34 @@ User (Id, InfoGivenName, InfoSurname) key (Id)
 UserNotification (Id, Message, UserId -> User) key (Id)
 ```
 
-`IOrmModel` says what is the same in every database: the entities, their values, their keys and how they relate. The
-`Model` of a context has the rest too, in the terms of its database: a `SqlOrmModel` has [tables, columns and foreign
+`IOrmModel` keeps two layers apart. `Entities` and `Relationships` are the application layer: the classes, their values,
+their keys and how they relate. `StoreObjects` is the data layer: each table, collection, node, edge or entry, with its
+members. An entity leads to one or more of them, and a column leads back to the value that it stores:
+
+```csharp
+foreach (IOrmEntity entity in built.Entities)
+{
+    foreach (IOrmStoreObject table in entity.StoreObjects)
+    {
+        foreach (IOrmStoreMember column in table.Members)
+        {
+            Console.WriteLine($"{entity.Name}.{column.Member?.Name} is stored in {table.Name}.{column.Name}");
+        }
+    }
+}
+```
+
+```
+User.Id is stored in User.Id
+User.Info.GivenName is stored in User.InfoGivenName
+User.Info.Surname is stored in User.InfoSurname
+UserNotification.Id is stored in UserNotification.Id
+UserNotification.Message is stored in UserNotification.Message
+UserNotification.User is stored in UserNotification.UserId
+```
+
+This works with the model of every database. The `Model` of a context has the rest too, in the terms of its database: a
+`SqlOrmModel` has [tables, columns and foreign
 keys](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md#the-model).
 
 ### Derived classes
@@ -348,9 +374,10 @@ await db.SaveChangesAsync();
 | `OrmEntityBuilder<TEntity, TRelationship>` | What every database can declare about an entity: `HasKey`, `HasVersion`, `Member`, `HasOne`, `HasMany` |
 | `OrmRelationshipBuilder<TEntity, TRelated, TRelationship>` | The other end of a relationship: `WithOne`, `WithMany` |
 | `OrmMemberBuilder` | The name that a value is stored under: `HasName` |
-| `IOrmModel` | The classes an application stores and how they relate: `Types`, `Entities`, `Relationships`. Each database implements it with a model of its own, such as `SqlOrmModel` |
-| `IOrmType`, `IOrmScalarType`, `IOrmComplexType`, `IOrmEntityType` | A type of the model: a single value, a value object, or an entity |
-| `IOrmTypeMember`, `IOrmEntityNavigation` | A value of a type, and one direction of a relationship |
+| `IOrmModel` | What an application stores and where: `Entities`, `Relationships`, `StoreObjects`. Each database implements it with a model of its own, such as `SqlOrmModel` |
+| `IOrmEntity` | Application layer: an entity class with its values, key, version and navigations, and the `StoreObjects` that store it |
+| `IOrmEntityMember`, `IOrmEntityNavigation` | Application layer: a member of an entity, which is a stored value or one direction of a relationship |
+| `IOrmStoreObject`, `IOrmStoreMember` | Data layer: a table, collection, node, edge or entry, and a column, field or property in it |
 | `IOrmContext` | A unit of work: the sets of one database, and one save for all of them |
 | `OrmContext` | The base of every database's context, which builds its model once |
 | `IOrmEntitySet<T>` | Finds an entity by its key, and notes what to add, update and remove |

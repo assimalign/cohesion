@@ -63,7 +63,7 @@ internal sealed partial class EntityMap
 
     public override string ToString() => $"{Accessor.Type.Name} in {Table.Name}";
 
-    private static EntityMap Create(SqlOrmEntityType entity, IReadOnlyDictionary<Type, EntityAccessor> accessors)
+    private static EntityMap Create(SqlOrmEntity entity, IReadOnlyDictionary<Type, EntityAccessor> accessors)
     {
         ILookup<SqlOrmColumn, SqlOrmNavigation> references = entity.ForeignKeys.ToLookup(key => key.Column, key => key.Navigation);
         List<EntitySlot> slots = [];
@@ -78,7 +78,7 @@ internal sealed partial class EntityMap
 
         foreach (SqlOrmForeignKey key in entity.ForeignKeys.Where(key => !entity.Columns.Contains(key.Column)))
         {
-            SqlOrmEntityType target = key.Navigation.Target;
+            SqlOrmEntity target = key.Navigation.Target;
             slots.Add(new EntitySlot(entity.Type, key.Navigation.Name, CreateMapping(target, target.Key[0], key.TargetColumn, accessors),
                 entity.Key.Contains(key.Navigation))
             {
@@ -90,12 +90,12 @@ internal sealed partial class EntityMap
         return new EntityMap(entity, accessors[entity.Type], slots.AsReadOnly())
         {
             Table = entity.Table,
-            SplitTables = entity.SplitTables,
+            SplitTables = [.. entity.Tables.Skip(1)],
             IsPart = entity.SharedKey is not null
         };
     }
 
-    private static ValueMapping CreateMapping(SqlOrmEntityType owner, IOrmTypeMember value, SqlOrmColumn column, IReadOnlyDictionary<Type, EntityAccessor> accessors)
+    private static ValueMapping CreateMapping(SqlOrmEntity owner, IOrmEntityMember value, SqlOrmColumn column, IReadOnlyDictionary<Type, EntityAccessor> accessors)
     {
         OrmEntityMember member = accessors[owner.Type].Values[owner.Values.Index().First(item => item.Item == value).Index];
         return ValueMapping.Create(member, StoredType.Find(member.StoredType!, column.Type)

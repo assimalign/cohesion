@@ -10,11 +10,10 @@ namespace Assimalign.Cohesion.Database.Sql.Orm;
 /// <summary>
 /// Describes an entity class and the tables that store it.
 /// </summary>
-public sealed class SqlOrmEntityType : IOrmEntityType
+public sealed class SqlOrmEntity : IOrmEntity
 {
-    internal SqlOrmEntityType(SqlOrmModel model, IOrmEntityType declaration)
+    internal SqlOrmEntity(IOrmEntity declaration)
     {
-        Model = model;
         Declaration = declaration;
     }
 
@@ -24,33 +23,27 @@ public sealed class SqlOrmEntityType : IOrmEntityType
     /// <inheritdoc />
     public string Name => Declaration.Name;
 
-    /// <inheritdoc cref="IOrmType.Model" />
-    public SqlOrmModel Model { get; }
+    /// <inheritdoc />
+    public IReadOnlyList<IOrmEntityMember> Values => Declaration.Values;
 
     /// <inheritdoc />
-    public IReadOnlyList<IOrmTypeMember> Members => Declaration.Members;
+    public IReadOnlyList<IOrmEntityMember> Key { get; internal set; } = [];
 
     /// <inheritdoc />
-    public IReadOnlyList<IOrmTypeMember> Values => Declaration.Values;
+    public IOrmEntityMember? Version => Declaration.Version;
 
-    /// <inheritdoc />
-    public IReadOnlyList<IOrmTypeMember> Key { get; internal set; } = [];
-
-    /// <inheritdoc />
-    public IOrmTypeMember? Version => Declaration.Version;
-
-    /// <inheritdoc cref="IOrmEntityType.Navigations" />
+    /// <inheritdoc cref="IOrmEntity.Navigations" />
     public IReadOnlyList<SqlOrmNavigation> Navigations { get; internal set; } = [];
 
     /// <summary>
     /// Gets the table with the key and the foreign keys of the entity. Another entity can share its rows.
     /// </summary>
-    public SqlOrmTable Table { get; internal set; } = null!;
+    public SqlOrmTable Table => Tables[0];
 
     /// <summary>
-    /// Gets the further tables that <c>SplitToTable</c> declares.
+    /// Gets every table with values of the entity: <see cref="Table"/> first, then those that <c>SplitToTable</c> declares.
     /// </summary>
-    public IReadOnlyList<SqlOrmTable> SplitTables { get; internal set; } = [];
+    public IReadOnlyList<SqlOrmTable> Tables { get; internal set; } = [];
 
     /// <summary>
     /// Gets the column of each value, in the order of <see cref="Values"/>. A foreign key without a property is not
@@ -58,18 +51,18 @@ public sealed class SqlOrmEntityType : IOrmEntityType
     /// </summary>
     public IReadOnlyList<SqlOrmColumn> Columns { get; internal set; } = [];
 
-    IOrmModel IOrmType.Model => Model;
-
     // SQL stores no class together with its base class.
-    IOrmEntityType? IOrmEntityType.BaseType => null;
+    IOrmEntity? IOrmEntity.BaseEntity => null;
 
-    IReadOnlyList<IOrmEntityNavigation> IOrmEntityType.Navigations => Navigations;
+    IReadOnlyList<IOrmEntityNavigation> IOrmEntity.Navigations => Navigations;
+
+    IReadOnlyList<IOrmStoreObject> IOrmEntity.StoreObjects => Tables;
 
     /// <summary>
     /// Gets what the application declared. The builder knows the chosen name by this object.
     /// </summary>
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
-    internal IOrmEntityType Declaration { get; }
+    internal IOrmEntity Declaration { get; }
 
     /// <summary>
     /// Gets the foreign keys of this entity, also when another entity shares the table.
@@ -95,5 +88,5 @@ public sealed class SqlOrmEntityType : IOrmEntityType
     /// <inheritdoc />
     public override string ToString() => Name;
 
-    internal SqlOrmColumn GetColumn(IOrmTypeMember value) => Columns[Values.Index().First(item => item.Item == value).Index];
+    internal SqlOrmColumn GetColumn(IOrmEntityMember value) => Columns[Values.Index().First(item => item.Item == value).Index];
 }

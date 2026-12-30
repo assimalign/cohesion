@@ -6,8 +6,8 @@ namespace Assimalign.Cohesion.Orm.Internal;
 
 internal sealed class OrmEntityNavigation : IOrmEntityNavigation
 {
-    public OrmEntityNavigation(OrmEntityType source, string name, bool isCollection,
-        OrmEntityType target, string? inverseName, bool isInverseCollection)
+    public OrmEntityNavigation(OrmEntity source, string name, bool isCollection,
+        OrmEntity target, string? inverseName, bool isInverseCollection)
     {
         Source = source;
         Target = target;
@@ -28,13 +28,15 @@ internal sealed class OrmEntityNavigation : IOrmEntityNavigation
 
     public string Name { get; }
 
-    public IOrmType Type => Target;
+    public Type Type => Target.Type;
+
+    public Type? StoredType => null;
 
     public bool IsRequired => Source.Key.Contains(this);
 
-    public OrmEntityType Source { get; }
+    public OrmEntity Source { get; }
 
-    public OrmEntityType Target { get; }
+    public OrmEntity Target { get; }
 
     public OrmEntityNavigation Inverse { get; }
 
@@ -46,9 +48,9 @@ internal sealed class OrmEntityNavigation : IOrmEntityNavigation
 
     public Type? DependentType { get; set; }
 
-    IOrmEntityType IOrmEntityNavigation.Source => Source;
+    IOrmEntity IOrmEntityNavigation.Source => Source;
 
-    IOrmEntityType IOrmEntityNavigation.Target => Target;
+    IOrmEntity IOrmEntityNavigation.Target => Target;
 
     IOrmEntityNavigation IOrmEntityNavigation.Inverse => Inverse;
 

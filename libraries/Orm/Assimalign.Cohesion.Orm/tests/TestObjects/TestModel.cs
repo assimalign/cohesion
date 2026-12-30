@@ -6,11 +6,11 @@ namespace Assimalign.Cohesion.Orm.Tests;
 
 internal sealed record TestModel(IOrmModel Neutral, IReadOnlyDictionary<object, string> Names) : IOrmModel
 {
-    public IReadOnlyList<IOrmType> Types => Neutral.Types;
-
-    public IReadOnlyList<IOrmEntityType> Entities => Neutral.Entities;
+    public IReadOnlyList<IOrmEntity> Entities => Neutral.Entities;
 
     public IReadOnlyList<IOrmEntityNavigation> Relationships => Neutral.Relationships;
+
+    public IReadOnlyList<IOrmStoreObject> StoreObjects => Neutral.StoreObjects;
 
     public static TestModel Build(Action<TestModelBuilder> configure, bool storesDerivedWithBase = false)
     {
@@ -22,6 +22,6 @@ internal sealed record TestModel(IOrmModel Neutral, IReadOnlyDictionary<object, 
     public static IReadOnlyList<string> ReadProperties<TEntity>() where TEntity : class, IOrmEntity<TEntity>
     {
         var entity = new ValueSelector<TEntity>(new TestModelBuilder());
-        return [.. entity.Values.Select(value => $"{value.Name}: {((IOrmScalarType)value.Type).StoredType.Name}{(value.IsRequired ? "" : "?")}")];
+        return [.. entity.Values.Select(value => $"{value.Name}: {value.StoredType!.Name}{(value.IsRequired ? "" : "?")}")];
     }
 }

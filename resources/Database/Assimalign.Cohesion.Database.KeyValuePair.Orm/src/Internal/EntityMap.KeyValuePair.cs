@@ -157,18 +157,18 @@ internal sealed partial class EntityMap
 
     public override string ToString() => $"{Accessor.Type.Name} in {Place}";
 
-    private static EntityMap Create(KeyValueOrmEntityType entity, EntityAccessor accessor)
+    private static EntityMap Create(KeyValueOrmEntity entity, EntityAccessor accessor)
     {
         Type type = entity.Type;
         // The values of the class come first, in the order of its members.
-        List<EntitySlot> slots = [.. entity.Properties.Select((property, i) =>
+        List<EntitySlot> slots = [.. entity.Entry.Properties.Select((property, i) =>
         {
             OrmEntityMember member = accessor.Values[i];
             StoredType stored = StoredType.Find(member.StoredType!) ?? throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.TypeNotStored, type.Name, member.Path, member.StoredType!.Name));
             return new EntitySlot(type, property.Member.Name, ValueMapping.Create(member, stored), property.Member.IsRequired)
             {
-                Entry = entity.KeyPattern,
+                Entry = entity.Entry.KeyPattern,
                 Property = property.Name,
                 Reference = property.Navigation
             };
@@ -177,10 +177,10 @@ internal sealed partial class EntityMap
         {
             // The map of the parent reads and writes this part of the key.
             StoredType text = StoredType.Find(typeof(string))!;
-            slots.Add(new EntitySlot(type, parent.Name, new ValueMapping(text.Type, text), IsRequired: true) { Entry = entity.KeyPattern, Reference = parent });
+            slots.Add(new EntitySlot(type, parent.Name, new ValueMapping(text.Type, text), IsRequired: true) { Entry = entity.Entry.KeyPattern, Reference = parent });
         }
 
-        return new EntityMap(entity, accessor, slots.AsReadOnly()) { Entry = entity.KeyPattern, Segment = entity.Segment };
+        return new EntityMap(entity, accessor, slots.AsReadOnly()) { Entry = entity.Entry.KeyPattern, Segment = entity.Segment };
     }
 
     // A slash separates the parts, so one inside a part has to look different, as in a JSON Pointer (RFC 6901).

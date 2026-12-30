@@ -12,7 +12,7 @@ internal sealed class ValueSelector<TEntity> : OrmEntityBuilder<TEntity, IOrmEnt
     {
     }
 
-    public IReadOnlyList<IOrmTypeMember> Values => Entity.Values;
+    public IReadOnlyList<IOrmEntityMember> Values => Entity.Values;
 
-    public IReadOnlyList<IOrmTypeMember> Select(Expression<Func<TEntity, object?>> property) => GetValues(property);
+    public IReadOnlyList<IOrmEntityMember> Select(Expression<Func<TEntity, object?>> property) => GetValues(property);
 }

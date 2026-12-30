@@ -11,9 +11,9 @@ namespace Assimalign.Cohesion.Orm;
 public sealed class OrmMemberBuilder
 {
     private readonly OrmModelBuilder _model;
-    private readonly IOrmTypeMember _value;
+    private readonly IOrmEntityMember _value;
 
-    internal OrmMemberBuilder(OrmModelBuilder model, IOrmTypeMember value)
+    internal OrmMemberBuilder(OrmModelBuilder model, IOrmEntityMember value)
     {
         _model = model;
         _value = value;

@@ -1,3 +1,4 @@
+using System;
 using System.Diagnostics;
 
 using Assimalign.Cohesion.Orm;
@@ -9,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Documents.Orm;
 /// </summary>
 public sealed class DocumentOrmNavigation : IOrmEntityNavigation
 {
-    internal DocumentOrmNavigation(IOrmEntityNavigation declaration, DocumentOrmEntityType source, DocumentOrmEntityType target)
+    internal DocumentOrmNavigation(IOrmEntityNavigation declaration, DocumentOrmEntity source, DocumentOrmEntity target)
     {
         Declaration = declaration;
         Source = source;
@@ -20,10 +21,10 @@ public sealed class DocumentOrmNavigation : IOrmEntityNavigation
     public string Name => Declaration.Name;
 
     /// <inheritdoc cref="IOrmEntityNavigation.Source" />
-    public DocumentOrmEntityType Source { get; }
+    public DocumentOrmEntity Source { get; }
 
     /// <inheritdoc cref="IOrmEntityNavigation.Target" />
-    public DocumentOrmEntityType Target { get; }
+    public DocumentOrmEntity Target { get; }
 
     /// <inheritdoc cref="IOrmEntityNavigation.Inverse" />
     public DocumentOrmNavigation Inverse { get; internal set; } = null!;
@@ -46,11 +47,13 @@ public sealed class DocumentOrmNavigation : IOrmEntityNavigation
     /// </summary>
     public DocumentOrmField Field { get; internal set; } = null!;
 
-    IOrmType IOrmTypeMember.Type => Target;
+    Type IOrmEntityMember.Type => Target.Type;
 
-    IOrmEntityType IOrmEntityNavigation.Source => Source;
+    Type? IOrmEntityMember.StoredType => null;
 
-    IOrmEntityType IOrmEntityNavigation.Target => Target;
+    IOrmEntity IOrmEntityNavigation.Source => Source;
+
+    IOrmEntity IOrmEntityNavigation.Target => Target;
 
     IOrmEntityNavigation IOrmEntityNavigation.Inverse => Inverse;
 

@@ -8,9 +8,9 @@ namespace Assimalign.Cohesion.Database.Graph.Orm;
 /// <summary>
 /// Describes the edges of a relationship between nodes, or those that store an entity of their own.
 /// </summary>
-public sealed class GraphOrmEdge
+public sealed class GraphOrmEdge : IOrmStoreObject
 {
-    internal GraphOrmEdge(string name, GraphOrmNavigation from, GraphOrmNavigation to, GraphOrmEntityType? entity,
+    internal GraphOrmEdge(string name, GraphOrmNavigation from, GraphOrmNavigation to, GraphOrmEntity? entity,
         IReadOnlyList<GraphOrmProperty> properties)
     {
         Name = name;
@@ -38,12 +38,14 @@ public sealed class GraphOrmEdge
     /// <summary>
     /// Gets the entity that the edge stores, or <see langword="null"/> when it only connects two nodes.
     /// </summary>
-    public GraphOrmEntityType? Entity { get; }
+    public GraphOrmEntity? Entity { get; }
 
     /// <summary>
     /// Gets the property of each value of the entity, in the order of <c>Values</c>.
     /// </summary>
     public IReadOnlyList<GraphOrmProperty> Properties { get; }
+
+    IReadOnlyList<IOrmStoreMember> IOrmStoreObject.Members => Properties;
 
     /// <inheritdoc />
     public override string ToString()
@@ -52,6 +54,6 @@ public sealed class GraphOrmEdge
         return Entity is null ? line : $"{line} key ({string.Join(", ", Entity.Key.Select(GetName))})";
     }
 
-    private string GetName(IOrmTypeMember part) => part == From ? "from" : part == To ? "to"
+    private string GetName(IOrmEntityMember part) => part == From ? "from" : part == To ? "to"
         : Properties.First(property => property.Member == part).Name;
 }

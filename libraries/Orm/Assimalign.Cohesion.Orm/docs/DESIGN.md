@@ -47,22 +47,39 @@ checks that yet.
 
 ### One neutral model, and a model of its own for each database
 
-`IOrmModel` says which classes an application stores, what they hold and how they relate. It names no table,
-no edge and no key template, so code that needs only the classes works with every database. The same
-classes give the same neutral model in SQL and in Graph, also where one stores a class as a table and the
-other stores it as an edge.
+`IOrmModel` has two layers, and the names of its interfaces tell them apart (decided 2026-12-30). The application layer
+is the classes: which ones are stored, what they hold and how they relate. The data layer is what stores them.
 
-How the classes are stored is in a model of each database (decided 2026-12-29): `SqlOrmModel` has the tables,
+| | Application layer | Data layer |
+| --- | --- | --- |
+| In the model | `Entities` and `Relationships` | `StoreObjects` |
+| The whole | `IOrmEntity`, such as `UserEntity` | `IOrmStoreObject`, such as the table `User` |
+| A part of it | `IOrmEntityMember`, such as `Info.Surname` | `IOrmStoreMember`, such as the column `InfoSurname` |
+| Between two | `IOrmEntityNavigation`, such as `Notifications` | The model of the database has it, such as `SqlOrmForeignKey` |
+
+The layers meet in two places: `StoreObjects` of an entity leads to what stores it, and `Member` of a column leads back
+to the value in it. The application layer is the same in every database, also where one stores a class as a table and
+another stores it as an edge.
+
+The rest of the data layer is in a model of each database (decided 2026-12-29): `SqlOrmModel` has the tables,
 `DocumentOrmModel` the collections, `GraphOrmModel` the nodes and edges, and `KeyValueOrmModel` the patterns of the
 keys. `Model` of a context returns it.
 
-- **Each database writes its classes itself**, directly on `IOrmModel`, `IOrmEntityType` and `IOrmEntityNavigation`
-  (decided 2026-12-30). They are in the types of the database: `Target` of a `SqlOrmNavigation` is a
-  `SqlOrmEntityType`. They show only what the database has: only Documents stores a class with its base, so only
-  `DocumentOrmEntityType` has a `BaseType`. A base class in this package would have to fit all four before their models
-  have settled. The cost is that every model connects its entities with the same few lines.
-- **A table is not an entity.** Two classes can use one table, and one class can use two. In the same way a foreign key
-  is not a navigation, because both directions of a relationship have the same one.
+- **An entity has one or more store objects** (decided 2026-12-30), because one class can use two tables. Only SQL has
+  an entity with several. What is true of the whole class, such as its values, its key and its navigations, is in the
+  entity, because each of two tables has only a part of it.
+- **A navigation connects two entities, and says nothing about storage.** It is a member of its entity, because it can
+  be a part of the key: the key of a `FollowsEntity` is its two navigations.
+- **A foreign key is not a navigation**, because both directions of a relationship have the same one. It has no
+  interface either. A foreign key, a join table, an edge and a field have nothing in common that code for every database
+  could use.
+- **`Type` in these interfaces is a C# type.** Entity Framework calls the class an entity type, and a table a store
+  object. So a table is no type here either.
+- **Each database writes its classes itself**, directly on these interfaces (decided 2026-12-30). They are in the types
+  of the database: `Target` of a `SqlOrmNavigation` is a `SqlOrmEntity`. They show only what the database has: only
+  Documents stores a class with its base, so only `DocumentOrmEntity` has a `BaseEntity`. A base class in this package
+  would have to fit all four before their models have settled. The cost is that every model connects its entities with
+  the same few lines.
 - **The queries and saves use these objects.** What an application reads there is what happens, and not a second
   description that could differ. So only the builder creates them, and nothing changes them.
 - **`ToString()` of a model** writes the same for a person to read.
@@ -151,8 +168,8 @@ it is refused: a query for orders would return customers as well, because nothin
 - **SQL can put two classes into one row**, which is not the same: [each row is an object of
   both](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#two-classes-can-be-the-halves-of-one-row).
 
-A database says in the constructor of its builder whether it stores a derived class with its base. Then `BaseType` says so
-in the neutral model.
+A database says in the constructor of its builder whether it stores a derived class with its base. Then `BaseEntity`
+says so in the neutral model.
 
 ### A relationship is a plain property
 
@@ -376,19 +393,19 @@ database compiles these files into its own assembly.
 
 ## The neutral model
 
-An entity describes what it holds in four lists:
+An entity describes what it holds in three lists:
 
 | List | Holds |
 | --- | --- |
-| `Members` | The values in the order of the class. A value object is one member, and its type has members of its own |
-| `Values` | The same values as one flat list. A value inside a value object is named by its path, such as `Info.GivenName` |
+| `Values` | The stored values in the order of the class. A value inside a value object is named by its path, such as `Info.GivenName` |
 | `Key` | The parts of the key: items of `Values`, or navigations whose reference this entity holds |
 | `Navigations` | Every direction in which a relationship leads away from the entity: the properties in class order, then those without a property |
 
 `Version` is the item of `Values` that counts the changes, when there is one.
 
 A database attaches its columns, fields and properties to the items of `Values`, because that list has exactly what the
-class stores. `Members` is for code that builds or reads an object.
+class stores. `StoredType` of an item tells what is in the database: a `UserId` that wraps a `Guid` is stored as a
+`Guid`.
 
 `IOrmEntityNavigation` is one direction of a relationship, and `Inverse` is the other one. `IsOnDependent` tells
 which of the two [holds the reference](#one-side-holds-the-reference).
@@ -396,9 +413,8 @@ which of the two [holds the reference](#one-side-holds-the-reference).
 An entity that is stored with its base has the objects of the base in these lists, and not copies of them. A database
 that attaches a field to `Id` of a notification has attached it to `Id` of every kind of notification.
 
-Every type is one object in the model, however often it is used, and `Types` lists each of them once. A generic value
-object counts twice when its type arguments differ only in whether they may be `null`, because its members differ
-then. `StoredType` of a scalar tells what is in the database: a `UserId` that wraps a `Guid` is stored as a `Guid`.
+The neutral model has no store objects. `CreateModel` gets it, decides what stores the entities, and returns a model
+with both layers.
 
 ## Which values are stored
 
@@ -462,9 +478,8 @@ sides, because a key can only contain a reference that its entity holds. The key
 of another, because that one may not be known yet. A key that leads back to its own entity is refused: nobody could
 write it down. An abstract class has no objects of its own, so it is refused unless a concrete class is stored with it.
 
-`Build` returns what `CreateModel` returned, and from then on that is the `Model` of every type. A builder
-builds once. Every verb is refused afterwards, also on an object that a verb returned earlier. A `Build` that
-failed can be completed and called again.
+`Build` returns what `CreateModel` returned. A builder builds once. Every verb is refused afterwards, also on an object
+that a verb returned earlier. A `Build` that failed can be completed and called again.
 
 ## Error model
 
@@ -519,15 +534,16 @@ model to its entity and back. A database with a context has a sample of its own,
    with what follows `WithOne` and `WithMany`. It gets an action that records the name of the relationship and, for a
    verb such as `HasForeignKey<T>`, the class that holds the reference. Derive the entity builder as well when an
    entity needs verbs that the other databases do not have.
-2. Write the entity type, the navigation and the model as classes on `IOrmEntityType`, `IOrmEntityNavigation` and
-   `IOrmModel`, and add what the database stores. `CreateModel` creates this model from the neutral one, and everything
-   after it uses the new objects. Only `GetName` needs the neutral ones, because the names were chosen for them. For an
-   entity it returns the name of its place, and makes one with the convention of the database when the application chose
-   none. For a value or a relationship it returns the chosen name or `null`. Check the names with `EnsureUniqueNames`,
-   and every place with `EnsureOneEntity`. Override `GetKey` when the database has a say in the key. A database that can
-   tell the classes in one place apart passes `storesDerivedWithBase` to the base constructor and checks the places
-   itself. An entity that is stored with its base then has the place of the topmost one. A database that stores a
-   reference beside the values links `shared/References`, which finds the stored property that is the reference.
+2. Write the entity, the navigation and the model as classes on `IOrmEntity`, `IOrmEntityNavigation` and `IOrmModel`,
+   and what stores an entity and its values as classes on `IOrmStoreObject` and `IOrmStoreMember`. `CreateModel` creates
+   this model from the neutral one, and everything after it uses the new objects. Only `GetName` needs the neutral ones,
+   because the names were chosen for them. For an entity it returns the name of its place, and makes one with the
+   convention of the database when the application chose none. For a value or a relationship it returns the chosen name
+   or `null`. Check the names with `EnsureUniqueNames`, and every place with `EnsureOneEntity`. Override `GetKey` when
+   the database has a say in the key. A database that can tell the classes in one place apart passes
+   `storesDerivedWithBase` to the base constructor and checks the places itself. An entity that is stored with its base
+   then has the place of the topmost one. A database that stores a reference beside the values links
+   `shared/References`, which finds the stored property that is the reference.
 3. Refuse there what the database cannot hold, with a message that says what to do.
 4. Let `ToString()` write one line for each thing the database stores. The tests compare it.
 5. For a context, derive a class from `OrmContext`. Override `Model` with the type of your model, declare

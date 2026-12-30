@@ -1,3 +1,4 @@
+using System;
 using System.Diagnostics;
 
 using Assimalign.Cohesion.Orm;
@@ -9,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Sql.Orm;
 /// </summary>
 public sealed class SqlOrmNavigation : IOrmEntityNavigation
 {
-    internal SqlOrmNavigation(IOrmEntityNavigation declaration, SqlOrmEntityType source, SqlOrmEntityType target)
+    internal SqlOrmNavigation(IOrmEntityNavigation declaration, SqlOrmEntity source, SqlOrmEntity target)
     {
         Declaration = declaration;
         Source = source;
@@ -20,10 +21,10 @@ public sealed class SqlOrmNavigation : IOrmEntityNavigation
     public string Name => Declaration.Name;
 
     /// <inheritdoc cref="IOrmEntityNavigation.Source" />
-    public SqlOrmEntityType Source { get; }
+    public SqlOrmEntity Source { get; }
 
     /// <inheritdoc cref="IOrmEntityNavigation.Target" />
-    public SqlOrmEntityType Target { get; }
+    public SqlOrmEntity Target { get; }
 
     /// <inheritdoc cref="IOrmEntityNavigation.Inverse" />
     public SqlOrmNavigation Inverse { get; internal set; } = null!;
@@ -51,11 +52,13 @@ public sealed class SqlOrmNavigation : IOrmEntityNavigation
     /// </summary>
     public SqlOrmTable? JoinTable { get; internal set; }
 
-    IOrmType IOrmTypeMember.Type => Target;
+    Type IOrmEntityMember.Type => Target.Type;
 
-    IOrmEntityType IOrmEntityNavigation.Source => Source;
+    Type? IOrmEntityMember.StoredType => null;
 
-    IOrmEntityType IOrmEntityNavigation.Target => Target;
+    IOrmEntity IOrmEntityNavigation.Source => Source;
+
+    IOrmEntity IOrmEntityNavigation.Target => Target;
 
     IOrmEntityNavigation IOrmEntityNavigation.Inverse => Inverse;
 

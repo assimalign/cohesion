@@ -5,9 +5,9 @@ namespace Assimalign.Cohesion.Database.Sql.Orm;
 /// <summary>
 /// Describes a column of a table.
 /// </summary>
-public sealed class SqlOrmColumn
+public sealed class SqlOrmColumn : IOrmStoreMember
 {
-    internal SqlOrmColumn(SqlOrmTable table, string name, string? type, IOrmTypeMember? member)
+    internal SqlOrmColumn(SqlOrmTable table, string name, string? type, IOrmEntityMember? member)
     {
         Table = table;
         Name = name;
@@ -32,9 +32,10 @@ public sealed class SqlOrmColumn
 
     /// <summary>
     /// Gets the member of the entity that the column stores, such as <c>Info.Surname</c>. It is the navigation for a foreign
-    /// key without a property, and <see langword="null"/> in a join table.
+    /// key without a property, and <see langword="null"/> in a join table. The key of a row that several entities share has
+    /// the member of the first one.
     /// </summary>
-    public IOrmTypeMember? Member { get; }
+    public IOrmEntityMember? Member { get; }
 
     /// <inheritdoc />
     public override string ToString() => Type is null ? Name : $"{Name} {Type}";

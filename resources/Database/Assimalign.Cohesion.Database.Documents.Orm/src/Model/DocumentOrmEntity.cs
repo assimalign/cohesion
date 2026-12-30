@@ -10,11 +10,10 @@ namespace Assimalign.Cohesion.Database.Documents.Orm;
 /// <summary>
 /// Describes an entity class and the documents that store it.
 /// </summary>
-public sealed class DocumentOrmEntityType : IOrmEntityType
+public sealed class DocumentOrmEntity : IOrmEntity
 {
-    internal DocumentOrmEntityType(DocumentOrmModel model, IOrmEntityType declaration)
+    internal DocumentOrmEntity(IOrmEntity declaration)
     {
-        Model = model;
         Declaration = declaration;
     }
 
@@ -24,25 +23,19 @@ public sealed class DocumentOrmEntityType : IOrmEntityType
     /// <inheritdoc />
     public string Name => Declaration.Name;
 
-    /// <inheritdoc cref="IOrmType.Model" />
-    public DocumentOrmModel Model { get; }
-
-    /// <inheritdoc cref="IOrmEntityType.BaseType" />
-    public DocumentOrmEntityType? BaseType { get; internal set; }
+    /// <inheritdoc cref="IOrmEntity.BaseEntity" />
+    public DocumentOrmEntity? BaseEntity { get; internal set; }
 
     /// <inheritdoc />
-    public IReadOnlyList<IOrmTypeMember> Members => Declaration.Members;
+    public IReadOnlyList<IOrmEntityMember> Values => Declaration.Values;
 
     /// <inheritdoc />
-    public IReadOnlyList<IOrmTypeMember> Values => Declaration.Values;
+    public IReadOnlyList<IOrmEntityMember> Key { get; internal set; } = [];
 
     /// <inheritdoc />
-    public IReadOnlyList<IOrmTypeMember> Key { get; internal set; } = [];
+    public IOrmEntityMember? Version => Declaration.Version;
 
-    /// <inheritdoc />
-    public IOrmTypeMember? Version => Declaration.Version;
-
-    /// <inheritdoc cref="IOrmEntityType.Navigations" />
+    /// <inheritdoc cref="IOrmEntity.Navigations" />
     public IReadOnlyList<DocumentOrmNavigation> Navigations { get; internal set; } = [];
 
     /// <summary>
@@ -66,17 +59,17 @@ public sealed class DocumentOrmEntityType : IOrmEntityType
     /// </summary>
     public object? DiscriminatorValue { get; internal set; }
 
-    IOrmModel IOrmType.Model => Model;
+    IOrmEntity? IOrmEntity.BaseEntity => BaseEntity;
 
-    IOrmEntityType? IOrmEntityType.BaseType => BaseType;
+    IReadOnlyList<IOrmEntityNavigation> IOrmEntity.Navigations => Navigations;
 
-    IReadOnlyList<IOrmEntityNavigation> IOrmEntityType.Navigations => Navigations;
+    IReadOnlyList<IOrmStoreObject> IOrmEntity.StoreObjects => [Collection];
 
     /// <summary>
     /// Gets what the application declared. The builder knows the chosen name by this object.
     /// </summary>
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
-    internal IOrmEntityType Declaration { get; }
+    internal IOrmEntity Declaration { get; }
 
     /// <summary>
     /// Gets the fields of the key in the order of its parts.

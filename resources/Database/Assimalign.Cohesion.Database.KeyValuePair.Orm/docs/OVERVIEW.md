@@ -85,21 +85,22 @@ database.
 
 ### The model
 
-`db.Model` is a `KeyValueOrmModel`. Each entity says how its keys are written and what is in its entries. The context
+`db.Model` is a `KeyValueOrmModel`. The entry of each entity says how its key is written and what is in it. The context
 works with the same objects, and an application can read them too:
 
 ```csharp
-KeyValueOrmEntityType item = db.Model.Entities.Single(entity => entity.Type == typeof(CartItemEntity));
+KeyValueOrmEntity item = db.Model.Entities.Single(entity => entity.Type == typeof(CartItemEntity));
 
-string pattern = item.KeyPattern; // carts/{id}/items/{sku}
-string[] names = [.. item.Properties.Select(property => property.Name)]; // sku, quantity
+string pattern = item.Entry.KeyPattern; // carts/{id}/items/{sku}
+string[] names = [.. item.Entry.Properties.Select(property => property.Name)]; // sku, quantity
 ```
 
-| Class | What it adds to the [neutral model](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#the-neutral-model) |
-| --- | --- |
-| `KeyValueOrmEntityType` | `KeyPattern`, and the `Properties` of an entry |
-| `KeyValueOrmNavigation` | Nothing, because the key of the parent is the start of the other key |
-| `KeyValueOrmProperty` | `Name`, the `Member` of the entity, and the `Navigation` when it repeats the key of the parent |
+| Class | [Layer](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#one-neutral-model-and-a-model-of-its-own-for-each-database) | What it adds to the [neutral model](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#the-neutral-model) |
+| --- | --- | --- |
+| `KeyValueOrmEntity` | Application | The `Entry` that stores the entity |
+| `KeyValueOrmNavigation` | Application | Nothing, because the key of the parent is the start of the other key |
+| `KeyValueOrmEntry` | Data | `KeyPattern`, and the `Properties` of the JSON object |
+| `KeyValueOrmProperty` | Data | `Name`, the `Member` of the entity, and the `Navigation` when it repeats the key of the parent |
 
 ## Finding
 

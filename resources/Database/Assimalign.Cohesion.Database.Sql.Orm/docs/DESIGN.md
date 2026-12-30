@@ -54,9 +54,9 @@ has](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#one-neutra
 
 ```mermaid
 flowchart LR
-    Model["SqlOrmModel"] --> Entity["SqlOrmEntityType"]
+    Model["SqlOrmModel"] --> Entity["SqlOrmEntity"]
     Model --> Table["SqlOrmTable"]
-    Entity -->|"Table, SplitTables"| Table
+    Entity -->|"Tables"| Table
     Entity --> Navigation["SqlOrmNavigation"]
     Navigation -->|"JoinTable"| Table
     Navigation -->|"ForeignKey"| Key["SqlOrmForeignKey"]
@@ -68,7 +68,7 @@ flowchart LR
 An arrow means "leads to".
 
 - **Two classes can be the halves of one row**, and then they have the same `SqlOrmTable`. A class can also use several
-  tables. Neither works when the entity is the table.
+  tables. Neither works when the entity is the table. So a table is an `IOrmStoreObject`, and an entity has one or more.
 - **A relationship has two navigations and one foreign key.** Both lead to the same `SqlOrmForeignKey`. A many-to-many
   relationship has none, and both lead to the join table.
 - **A column belongs to a table, and not to an entity.** Two classes in one row share the column of the key, and a join

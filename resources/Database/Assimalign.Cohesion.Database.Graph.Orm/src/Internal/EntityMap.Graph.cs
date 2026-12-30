@@ -44,7 +44,7 @@ internal sealed partial class EntityMap
 
         return maps;
 
-        EntityMap CreateMap(GraphOrmEntityType entity, string label, IReadOnlyList<GraphOrmProperty> properties)
+        EntityMap CreateMap(GraphOrmEntity entity, string label, IReadOnlyList<GraphOrmProperty> properties)
         {
             EntityAccessor accessor = accessors[entity.Type];
             List<EntitySlot> slots = [.. entity.Values.Select((value, i) =>
@@ -78,6 +78,6 @@ internal sealed partial class EntityMap
 
     public override string ToString() => $"{Accessor.Type.Name} in {Label}";
 
-    private static InvalidOperationException NotStored(IOrmEntityType entity, OrmEntityMember member) => new(string.Format(CultureInfo.CurrentCulture,
+    private static InvalidOperationException NotStored(IOrmEntity entity, OrmEntityMember member) => new(string.Format(CultureInfo.CurrentCulture,
         ErrorMessages.TypeNotStored, entity.Type.Name, member.Path, member.StoredType!.Name));
 }
