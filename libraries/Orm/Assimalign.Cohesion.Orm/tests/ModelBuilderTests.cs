@@ -24,6 +24,17 @@ public class ModelBuilderTests
         model.Entities.Select(entity => entity.Type).ShouldBe([typeof(CartEntity), typeof(CartItemEntity)]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm] - ModelBuilder: Should leave it to the database what stores the entities")]
+    public void Build_WithNeutralModel_ShouldHaveNoStoreObjects()
+    {
+        // Act
+        TestModel model = TestModel.Build(ConfigureCart);
+
+        // Assert
+        model.Neutral.StoreObjects.ShouldBeEmpty();
+        model.Neutral.Entities.ShouldAllBe(entity => entity.StoreObjects.Count == 0);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - ModelBuilder: Should keep the names the application chose")]
     public void Build_WithChosenNames_ShouldKeepThem()
     {
@@ -34,7 +45,7 @@ public class ModelBuilderTests
         }));
 
         // Assert
-        IOrmEntityType entity = model.Entities.ShouldHaveSingleItem();
+        IOrmEntity entity = model.Entities.ShouldHaveSingleItem();
         model.Names[entity].ShouldBe("orders");
         model.Names[entity.Values.Single(property => property.Name == "Total.Amount")].ShouldBe("total");
         model.Names[entity.Values.Single(property => property.Name == "Total.Currency")].ShouldBe("by convention: Total.Currency");
@@ -286,22 +297,15 @@ public class ModelBuilderTests
         builder.Build().Entities.Count.ShouldBe(2);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Orm] - Build: Should share the social model across all its members")]
-    public void Build_WithSocialEntities_ShouldLinkEveryTypeAndNavigation()
-    {
-        TestModelBuilder builder = new();
-        ConfigureUser(builder);
-        LinkFollows(builder);
+    [Fact(DisplayName = "Cohesion Test [Orm] - Build: Should link every entity and navigation of the social model")]
+    public void Build_WithSocialEntities_ShouldLinkEveryNavigation()
+        => SocialModel.Check(TestModel.Build(builder =>
+        {
+            ConfigureUser(builder);
+            LinkFollows(builder);
+        }));
 
-        var model = (TestModel)builder.Build();
-
-        SocialModel.Check(model);
-        builder.ModelsDuringBuild.Count.ShouldBe(model.Types.Count);
-        builder.ModelsDuringBuild.ShouldAllBe(owner => owner == model.Neutral);
-        model.Neutral.ShouldNotBeSameAs(model);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Orm] - Build: Should expand default keys and share value object types")]
+    [Fact(DisplayName = "Cohesion Test [Orm] - Build: Should expand default keys and require a value only when every step to it is required")]
     public void Build_WithConventionalKeys_ShouldUseClassOrderAndPathNullability()
     {
         TestModel model = TestModel.Build(builder =>
@@ -312,19 +316,16 @@ public class ModelBuilderTests
             builder.Entity<LineEntity>();
         });
 
-        IOrmEntityType price = model.Entities[0];
-        IOrmEntityType charge = model.Entities[1];
+        IOrmEntity price = model.Entities[0];
+        IOrmEntity charge = model.Entities[1];
         price.Key.Select(part => part.Name).ShouldBe(["Id.Amount", "Id.Currency"]);
         price.Key[0].ShouldBeSameAs(price.Values[0]);
         price.Key[1].ShouldBeSameAs(price.Values[1]);
         charge.Key.Single().Name.ShouldBe("ChargeId");
         model.Entities[2].Key.Single().Name.ShouldBe("PRODUCTID");
         model.Entities[3].Key.Single().Name.ShouldBe("ID");
-        charge.Members[1].Type.ShouldBeSameAs(price.Members[0].Type);
         price.Values.ShouldAllBe(value => value.IsRequired);
         charge.Values.Select(value => value.IsRequired).ShouldBe([true, false, false]);
-        model.Types.Select(type => type.Type).ShouldBe([typeof(PriceEntity), typeof(Money), typeof(decimal), typeof(string),
-            typeof(int), typeof(ChargeEntity), typeof(ProductEntity), typeof(LineEntity)]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Build: Should bind all four cardinalities with shadow inverses")]
@@ -402,12 +403,10 @@ public class ModelBuilderTests
     {
         IOrmModel model = TestModel.Build(ConfigureCart);
 
-        Check(model.Types);
         Check(model.Entities);
         Check(model.Relationships);
-        foreach (IOrmEntityType entity in model.Entities)
+        foreach (IOrmEntity entity in model.Entities)
         {
-            Check(entity.Members);
             Check(entity.Values);
             Check(entity.Key);
             Check(entity.Navigations);
@@ -426,16 +425,15 @@ public class ModelBuilderTests
     public void Build_WithNullableGenericArguments_ShouldKeepEachMemberShape()
     {
         TestModel model = TestModel.Build(builder => builder.Entity<ScheduleEntity>());
-        IOrmEntityType schedule = model.Entities.Single();
+        IOrmEntity schedule = model.Entities.Single();
 
-        var rates = schedule.Members[1].Type.ShouldBeAssignableTo<IOrmComplexType>();
-        var discounts = schedule.Members[2].Type.ShouldBeAssignableTo<IOrmComplexType>();
-
-        rates.Type.ShouldBe(discounts.Type);
-        rates.Members.ShouldAllBe(member => member.IsRequired);
-        discounts.Members.ShouldAllBe(member => !member.IsRequired);
-        rates.Members[0].Type.ShouldBeSameAs(discounts.Members[0].Type);
-        schedule.Values.Select(value => value.IsRequired).ShouldBe([true, true, true, true, true, false, false, false, false, false, false, false, false]);
+        schedule.Values.Where(value => value.IsRequired).Select(value => value.Name).ShouldBe(
+            ["Id", "Rates.Start.Amount", "Rates.Start.Currency", "Rates.End.Amount", "Rates.End.Currency"]);
+        schedule.Values.Where(value => !value.IsRequired).Select(value => value.Name).ShouldBe(
+        [
+            "Discounts.Start.Amount", "Discounts.Start.Currency", "Discounts.End.Amount", "Discounts.End.Currency",
+            "Extra.Start.Amount", "Extra.Start.Currency", "Extra.End.Amount", "Extra.End.Currency"
+        ]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Build: Should refuse a reference to the same entity in its key")]
@@ -704,7 +702,7 @@ public class ModelBuilderTests
         Should.Throw<ArgumentNullException>(() => builder.Name(null!, name => name)).ParamName.ShouldBe("entity");
         var entity = TestModel.Build(b => b.Entity<OrderEntity>()).Entities.Single();
         Should.Throw<ArgumentNullException>(() => builder.Name(entity, null!)).ParamName.ShouldBe("convention");
-        Should.Throw<ArgumentNullException>(() => builder.Name((IOrmTypeMember)null!)).ParamName.ShouldBe("member");
+        Should.Throw<ArgumentNullException>(() => builder.Name((IOrmEntityMember)null!)).ParamName.ShouldBe("member");
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Build: Should refuse two relationships sharing one inverse")]

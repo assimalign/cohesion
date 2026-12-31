@@ -33,4 +33,6 @@
   <data name="EntityAbstract" xml:space="preserve"><value>{0} is abstract, so nothing could be read. Declare the concrete classes that derive from it instead, and let relationships lead to them.</value></data>
   <data name="RelationshipDeclaredFromBothSides" xml:space="preserve"><value>{0}.{1} and {2}.{3} are declared as two relationships. If they are the two sides of one, declare it once and name {2}.{3} in the WithOne or WithMany of {0}.{1}. If they are two, give one of them a name, as HasForeignKey does in SQL.</value></data>
   <data name="ValueInside" xml:space="preserve"><value>{0}.{1} is inside {0}.{2}, which is stored as one value. Select {0}.{2}.</value></data>
+  <data name="QueryNotFromEntitySet" xml:space="preserve"><value>The query does not come from an entity set, so no database can execute it.</value></data>
+  <data name="IncludeNotNavigable" xml:space="preserve"><value>Include cannot load a relationship of {0} here. The query does not come from a set that can navigate, or a Select comes before.</value></data>
 </root>

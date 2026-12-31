@@ -37,7 +37,7 @@ public abstract class ShopContextTests
     public async Task DisposeAsync_Twice_OnlyEndsTheContext()
     {
         IOrmContext shop = _shop.CreateShop();
-        IOrmQuery<CustomerEntity> query = shop.Customers.Where(c => c.Name == "Ada");
+        IQueryable<CustomerEntity> query = shop.Customers.Where(c => c.Name == "Ada");
 
         await shop.DisposeAsync();
         await shop.DisposeAsync();

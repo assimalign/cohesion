@@ -252,8 +252,6 @@ public class KeyValueModelBuilderTests
         model.Entities[1].Key.Select(part => part.Name).ShouldBe(["Cart", "Sku"]);
         model.Entities[1].Navigations.Single().IsRequired.ShouldBeTrue();
         model.Entities[2].Key.Select(part => part.Name).ShouldBe(["Category", "Id"]);
-        model.Types.ShouldBeSameAs(model.Model.Types);
-        model.Relationships.ShouldBeSameAs(model.Model.Relationships);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.KeyValuePair] - Build: Should add a shadow parent to a child key")]
@@ -344,11 +342,11 @@ public class KeyValueModelBuilderTests
     internal static string Refuse(Action<KeyValueModelBuilder> configure)
         => Should.Throw<InvalidOperationException>(() => Build(configure)).Message;
 
-    internal static KeyValueModel Build(Action<KeyValueModelBuilder> configure)
+    internal static KeyValueOrmModel Build(Action<KeyValueModelBuilder> configure)
     {
         KeyValueModelBuilder builder = new();
         configure(builder);
-        return (KeyValueModel)builder.Build();
+        return (KeyValueOrmModel)builder.Build();
     }
 
     internal static string[] Describe(Action<KeyValueModelBuilder> configure) => Build(configure).ToString().Split(Environment.NewLine);

@@ -59,7 +59,6 @@ public abstract class ShopQueryTests
     {
         await using IOrmContext shop = _shop.CreateShop();
 
-        Should.Throw<InvalidOperationException>(() => shop.Orders.ThenBy(o => o.Id)).Message.ShouldBe("ThenBy needs an order to continue. Start with OrderBy.");
         await Should.ThrowAsync<NotSupportedException>(async () => await shop.Orders.OrderBy(o => o.Customer).ToListAsync());
     }
 
@@ -67,7 +66,7 @@ public abstract class ShopQueryTests
     public async Task SkipAndTake_InBothOrders_ReturnThePage()
     {
         await using IOrmContext shop = _shop.CreateShop();
-        IOrmQuery<OrderEntity> orders = shop.Orders.OrderBy(o => o.Id);
+        IQueryable<OrderEntity> orders = shop.Orders.OrderBy(o => o.Id);
 
         (await FindAsync(orders.Skip(1).Take(2))).ShouldBe("Order 11, Order 12");
         (await FindAsync(orders.Take(3).Skip(1))).ShouldBe("Order 11, Order 12");
@@ -83,7 +82,7 @@ public abstract class ShopQueryTests
     public async Task Take_FollowedByMore_ContinuesWithThePage()
     {
         await using IOrmContext shop = _shop.CreateShop();
-        IOrmQuery<OrderEntity> page = shop.Orders.OrderBy(o => o.Id).Take(3);
+        IQueryable<OrderEntity> page = shop.Orders.OrderBy(o => o.Id).Take(3);
 
         (await FindAsync(page.Where(o => o.Total > 10))).ShouldBe("Order 10, Order 12");
         (await FindAsync(page.OrderByDescending(o => o.Total))).ShouldBe("Order 12, Order 10, Order 11");
@@ -98,7 +97,7 @@ public abstract class ShopQueryTests
         for (int count = 1; count < 6; count++)
         {
             await using IOrmContext shop = _shop.CreateShop();
-            IOrmNavigationQuery<OrderEntity> query = shop.Orders.OrderBy(o => o.Status).Take(count);
+            IQueryable<OrderEntity> query = shop.Orders.OrderBy(o => o.Status).Take(count);
 
             var values = await query.Select(o => new { o.Id, o.Customer!.Name, Lines = o.Lines!.Count, Last = o.Lines!.Max(l => (int?)l.Number) }).ToListAsync();
             List<OrderEntity> loaded = await query.Include(o => o.Customer).Include(o => o.Lines).ToListAsync();
@@ -131,7 +130,7 @@ public abstract class ShopQueryTests
     public async Task CountAsync_ConditionsAndPages_ReturnsTheNumberOfResults()
     {
         await using IOrmContext shop = _shop.CreateShop();
-        IOrmQuery<OrderEntity> orders = shop.Orders.OrderByDescending(o => o.Total);
+        IQueryable<OrderEntity> orders = shop.Orders.OrderByDescending(o => o.Total);
 
         (await shop.Orders.CountAsync()).ShouldBe(6);
         (await orders.Where(o => o.Total > 5).CountAsync()).ShouldBe(3);
@@ -147,8 +146,8 @@ public abstract class ShopQueryTests
     public async Task CountAsync_ConditionAfterAPage_CountsInThePage()
     {
         await using IOrmContext shop = _shop.CreateShop();
-        IOrmQuery<OrderEntity> highest = shop.Orders.OrderByDescending(o => o.Total).Take(3);
-        IOrmQuery<OrderEntity> lowest = shop.Orders.OrderBy(o => o.Total).ThenBy(o => o.Id).Take(3);
+        IQueryable<OrderEntity> highest = shop.Orders.OrderByDescending(o => o.Total).Take(3);
+        IQueryable<OrderEntity> lowest = shop.Orders.OrderBy(o => o.Total).ThenBy(o => o.Id).Take(3);
 
         (await highest.Where(o => o.Total > 5).CountAsync()).ShouldBe(3);
         (await lowest.Where(o => o.Total > 5).CountAsync()).ShouldBe(0);
@@ -200,7 +199,7 @@ public abstract class ShopQueryTests
     public async Task Where_OnSharedQuery_LeavesItAsItIs()
     {
         await using IOrmContext shop = _shop.CreateShop();
-        IOrmQuery<CustomerEntity> gold = shop.Customers.Where(c => c.Level == CustomerLevel.Gold);
+        IQueryable<CustomerEntity> gold = shop.Customers.Where(c => c.Level == CustomerLevel.Gold);
 
         (await FindAsync(gold.Where(c => c.Orders!.Count(o => o.Total > 10) > 0))).ShouldBe("Ada");
         (await FindAsync(gold.OrderBy(c => c.Id))).ShouldBe("Ada,  alan ");
@@ -211,7 +210,7 @@ public abstract class ShopQueryTests
     {
         await using IOrmContext shop = _shop.CreateShop();
         string name = "Ada";
-        IOrmQuery<CustomerEntity> query = shop.Customers.Where(c => c.Name == name);
+        IQueryable<CustomerEntity> query = shop.Customers.Where(c => c.Name == name);
 
         name = "x' OR 1 = 1 --";
 
@@ -219,15 +218,70 @@ public abstract class ShopQueryTests
         _shop.Statements[^1].ShouldContain("ame\" = @p0");
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should find the entities through the class that they derive from")]
+    public async Task Query_BaseClass_ReturnsTheEntities()
+    {
+        await using IOrmContext shop = _shop.CreateShop();
+        IQueryable<Customer> customers = shop.Customers;
+
+        List<Customer> found = await customers.Where(c => c.Level != CustomerLevel.Silver).OrderBy(c => c.Name).Take(2).ToListAsync();
+        Customer? first = await customers.Where(c => c.Name == "Ada").FirstOrDefaultAsync();
+
+        found.ShouldAllBe(customer => customer is CustomerEntity);
+        found.Select(c => c.Name).ShouldBe(_shop.Customers.Where(c => c.Level != CustomerLevel.Silver).OrderBy(c => c.Name, StringComparer.Ordinal).Take(2).Select(c => c.Name));
+        first.ShouldBeSameAs(await shop.Customers.FindAsync([new CustomerId(1)]));
+        (await customers.Select(c => c.Name).CountAsync()).ShouldBe(5);
+        Should.Throw<NotSupportedException>(() => customers.OfType<CustomerEntity>());
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should refuse a call without a translation in the line that makes it")]
+    public async Task Query_CallWithoutTranslation_RefusesIt()
+    {
+        await using IOrmContext shop = _shop.CreateShop();
+        _shop.Statements.Clear();
+
+        Refuse(() => shop.Orders.Distinct(), "OrderEntity.Distinct()");
+        Refuse(() => shop.Orders.Include(o => o.Customer).Where(o => o.Id > 1).Reverse(), "OrderEntity.Include(Customer).Where(o => (o.Id > 1)).Reverse()");
+        Refuse(() => shop.Orders.Select(o => o.Total).Distinct(), "OrderEntity.Select(o => o.Total).Distinct()");
+        Refuse(() => shop.Orders.GroupBy(o => o.Status), "OrderEntity.GroupBy(o => o.Status)");
+        Refuse(() => shop.Orders.Where((o, i) => i > 0), "OrderEntity.Where((o, i) => (i > 0))");
+        Refuse(() => shop.Orders.Take(1..2), "OrderEntity.Take(1..2)");
+        Refuse(() => shop.Orders.Concat(shop.Orders), "OrderEntity.Concat(OrderEntity)");
+        Refuse(() => shop.Orders.OfType<object>(), "OrderEntity.OfType()");
+        Refuse(() => shop.Orders.SelectMany(o => o.Lines!), "OrderEntity.SelectMany(o => o.Lines)");
+        _shop.Statements.ShouldBeEmpty();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should refuse a call that waits for the results")]
+    public async Task Query_BlockingCall_NamesTheAsynchronousOnes()
+    {
+        await using IOrmContext shop = _shop.CreateShop();
+        IQueryable<OrderEntity> query = shop.Orders.Where(o => o.Id > 1);
+
+        Action[] calls =
+        [
+            () => shop.Orders.ToList(), () => query.ToList(), () => query.Select(o => o.Id).ToArray(), () => query.Count(), () => query.First(), () => query.Any(o => o.Id > 2),
+            () => query.Max(o => o.Total),
+            () =>
+            {
+                foreach (OrderEntity _ in shop.Orders)
+                {
+                }
+            }
+        ];
+
+        calls.ShouldAllBe(call => Should.Throw<NotSupportedException>(call).Message.StartsWith("This would block the thread until the database answers. Use ToListAsync,"));
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should refuse missing arguments")]
     public async Task Query_MissingArgument_Throws()
     {
         await using IOrmContext shop = _shop.CreateShop();
 
-        Should.Throw<ArgumentNullException>(() => shop.Orders.Where(null!));
-        Should.Throw<ArgumentNullException>(() => shop.Orders.OrderBy<int>(null!));
-        Should.Throw<ArgumentNullException>(() => shop.Orders.OrderBy(o => o.Id).ThenBy<int>(null!));
-        Should.Throw<ArgumentNullException>(() => shop.Orders.Select<int>(null!));
+        Should.Throw<ArgumentNullException>(() => shop.Orders.Where((System.Linq.Expressions.Expression<Func<OrderEntity, bool>>)null!));
+        Should.Throw<ArgumentNullException>(() => shop.Orders.OrderBy<OrderEntity, int>(null!));
+        Should.Throw<ArgumentNullException>(() => shop.Orders.OrderBy(o => o.Id).ThenBy<OrderEntity, int>(null!));
+        Should.Throw<ArgumentNullException>(() => shop.Orders.Select((System.Linq.Expressions.Expression<Func<OrderEntity, int>>)null!));
         Should.Throw<ArgumentNullException>(() => shop.Orders.Include((System.Linq.Expressions.Expression<Func<OrderEntity, CustomerEntity?>>)null!));
     }
 
@@ -249,5 +303,8 @@ public abstract class ShopQueryTests
         });
     }
 
-    private static async Task<string> FindAsync<T>(IOrmQuery<T> query) => ShopData.Name(await query.ToListAsync());
+    private static async Task<string> FindAsync<T>(IQueryable<T> query) => ShopData.Name(await query.ToListAsync());
+
+    private static void Refuse(Func<IQueryable> call, string text)
+        => Should.Throw<NotSupportedException>(call).Message.ShouldEndWith($" cannot evaluate {text}. Load the entities first, and evaluate it on the results.");
 }

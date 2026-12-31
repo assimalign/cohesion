@@ -142,16 +142,16 @@ public class DocumentSavePairTests : IAsyncLifetime
 
     private Task<string[]> ReadSongsAsync() => _database.ExecuteAsync("SELECT RAW p.songIds FROM playlists AS p ORDER BY p.id");
 
-    private sealed class MusicContext : DocumentContext
+    private sealed class MusicContext : DocumentOrmContext
     {
         public MusicContext(DocumentClient client)
             : base(client)
         {
         }
 
-        public IOrmQuerySet<PlaylistEntity> Playlists => Set<PlaylistEntity>();
+        public IOrmNavigationEntitySet<PlaylistEntity> Playlists => Set<PlaylistEntity>();
 
-        public IOrmQuerySet<SongEntity> Songs => Set<SongEntity>();
+        public IOrmNavigationEntitySet<SongEntity> Songs => Set<SongEntity>();
 
         protected override void ConfigureModel(DocumentModelBuilder model)
         {

@@ -91,13 +91,13 @@ public class SqlSplitTableTests
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - SplitToTable: Should order the key by part and then by member")]
     public void Build_WithSeveralKeyParts_ShouldKeepKeyOrder()
     {
-        SqlModel model = Build(builder => builder.Table<ProfileEntity>(profile =>
+        SqlOrmModel model = Build(builder => builder.Table<ProfileEntity>(profile =>
         {
             profile.SplitToTable("Bios", p => p.Biography);
             profile.HasKey(p => p.Info, p => p.Id);
         }));
 
-        model.Tables[1].Key.ShouldBe(["ProfileInfoGivenName", "ProfileInfoSurname", "ProfileId"]);
+        model.Tables[1].Key.Select(column => column.Name).ShouldBe(["ProfileInfoGivenName", "ProfileInfoSurname", "ProfileId"]);
     }
 
     /// <summary>
@@ -106,15 +106,14 @@ public class SqlSplitTableTests
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - SplitToTable: Should share properties with the complete entity")]
     public void Build_WithReversedSelectors_ShouldSharePropertiesInClassOrder()
     {
-        SqlModel model = Build(builder => builder.Table<UserEntity>(user => user.SplitToTable("UserInfo", u => u.Info!.Surname, u => u.Info!.GivenName)));
+        SqlOrmModel model = Build(builder => builder.Table<UserEntity>(user => user.SplitToTable("UserInfo", u => u.Info!.Surname, u => u.Info!.GivenName)));
 
         // Assert
-        IOrmEntityType entity = model.Entities.ShouldHaveSingleItem();
-        SqlTable split = model.Tables[1];
+        IOrmEntity entity = model.Entities.ShouldHaveSingleItem();
+        SqlOrmTable split = model.Tables[1];
         entity.Values.Select(value => value.Name).ShouldBe(["Id", "Info.GivenName", "Info.Surname"]);
-        split.Values.Select(column => column.Name).ShouldBe(["InfoGivenName", "InfoSurname"]);
-        split.Values[0].Value.ShouldBeSameAs(entity.Values[1]);
-        split.Values[1].Value.ShouldBeSameAs(entity.Values[2]);
+        split.Columns.Select(column => column.Name).ShouldBe(["UserId", "InfoGivenName", "InfoSurname"]);
+        split.Columns.Select(column => column.Member).ShouldBe(entity.Values);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - SplitToTable: Should leave both foreign keys on the original tables")]
@@ -179,7 +178,7 @@ public class SqlSplitTableTests
                 invoice.HasOne(i => i.Account).WithMany().HasForeignKey("BillTo");
                 invoice.SplitToTable("Billing", i => i.AccountId);
             });
-        }).Skip(2).ShouldBe(["Invoice (Id, BillTo -> Account) key (Id)", "Billing (InvoiceId, AccountId) key (InvoiceId)"]);
+        }).Skip(1).ShouldBe(["Invoice (Id, BillTo -> Account) key (Id)", "Billing (InvoiceId, AccountId) key (InvoiceId)"]);
 
     /// <summary>
     /// A value object's member can share the foreign key's column name in its own table.

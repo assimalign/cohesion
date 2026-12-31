@@ -107,7 +107,7 @@ internal sealed record DocumentRow(EntityMap Map, string? Action, object?[] Valu
             string prefix = field[..(end + 1)];
             int[] inside = [.. map.Slots.Index().Where(other => other.Item.Field.StartsWith(prefix, StringComparison.Ordinal)).Select(other => other.Index)];
             // The object can also have fields without a property.
-            if (map.Collection.Fields.Count(other => other.Name.StartsWith(prefix, StringComparison.Ordinal)) == inside.Length
+            if (map.Fields.Count(other => other.Name.StartsWith(prefix, StringComparison.Ordinal)) == inside.Length
                 && (change.State == EntityState.Updated ? inside.All(change.Written.Contains)
                     : inside.All(other => change.GetStored(other) is null) || inside.All(other => change.Row[other] is null)))
             {

@@ -6,6 +6,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Graph.Orm.Internal;
 using Assimalign.Cohesion.Orm.Tests;
+using Assimalign.Cohesion.Orm;
 
 namespace Assimalign.Cohesion.Database.Graph.Orm.Tests;
 
@@ -29,7 +30,7 @@ public class GraphModelBuilderTests
     public void Edge_WithDataClass_ShouldNotAddNode()
     {
         // Act
-        GraphModel model = Build(builder =>
+        GraphOrmModel model = Build(builder =>
         {
             ConfigureUser(builder);
             builder.Edge<FollowsEntity>(ConfigureFollows);
@@ -37,7 +38,7 @@ public class GraphModelBuilderTests
 
         // Assert
         model.Nodes.Select(node => node.Entity.Type).ShouldBe([typeof(UserEntity), typeof(UserNotificationEntity)]);
-        GraphEdge follows = model.Edges.Single(edge => edge.Entity?.Type == typeof(FollowsEntity));
+        GraphOrmEdge follows = model.Edges.Single(edge => edge.Entity?.Type == typeof(FollowsEntity));
         follows.From.Inverse.Name.ShouldBe("Following");
         follows.From.Name.ShouldBe("Follower");
         follows.To.Inverse.Name.ShouldBe("Followers");
@@ -353,13 +354,13 @@ public class GraphModelBuilderTests
     internal static string Refuse(Action<GraphModelBuilder> configure)
         => Should.Throw<InvalidOperationException>(() => Build(configure)).Message;
 
-    private static void ConfigureUser(GraphModelBuilder model)
+    internal static void ConfigureUser(GraphModelBuilder model)
     {
         model.Node<UserEntity>(user => user.HasMany(u => u.Notifications).WithOne(n => n.User));
         model.Node<UserNotificationEntity>();
     }
 
-    private static void ConfigureFollows(GraphEdgeBuilder<FollowsEntity> follows)
+    internal static void ConfigureFollows(GraphEdgeBuilder<FollowsEntity> follows)
     {
         follows.From(f => f.Follower, u => u.Following);
         follows.To(f => f.Followed, u => u.Followers);
@@ -372,11 +373,11 @@ public class GraphModelBuilderTests
         route.To(r => r.Destination);
     }
 
-    internal static GraphModel Build(Action<GraphModelBuilder> configure)
+    internal static GraphOrmModel Build(Action<GraphModelBuilder> configure)
     {
         GraphModelBuilder builder = new();
         configure(builder);
-        return (GraphModel)builder.Build();
+        return (GraphOrmModel)builder.Build();
     }
 
     internal static string[] Describe(Action<GraphModelBuilder> configure) => Build(configure).ToString().Split(Environment.NewLine);

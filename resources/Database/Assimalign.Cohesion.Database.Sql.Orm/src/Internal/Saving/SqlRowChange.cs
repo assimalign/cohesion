@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
 /// </summary>
 internal sealed class SqlRowChange
 {
-    public SqlRowChange(SqlRowAction action, SqlTable table, IEnumerable<(string Column, object? Value)> key, string subject, bool isExpected)
+    public SqlRowChange(SqlRowAction action, SqlOrmTable table, IEnumerable<(string Column, object? Value)> key, string subject, bool isExpected)
     {
         Action = action;
         Table = table;
@@ -20,7 +20,7 @@ internal sealed class SqlRowChange
 
     public SqlRowAction Action { get; }
 
-    public SqlTable Table { get; }
+    public SqlOrmTable Table { get; }
 
     /// <summary>
     /// Gets the columns that identify the row with their values as they are sent.

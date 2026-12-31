@@ -4,7 +4,7 @@ using Assimalign.Cohesion.Orm.Tests.Shop;
 
 namespace Assimalign.Cohesion.Database.Graph.Orm.Tests;
 
-internal sealed class CrewContext : GraphContext
+internal sealed class CrewContext : GraphOrmContext
 {
     public static readonly string[] Statements =
     [

@@ -18,7 +18,7 @@ public sealed class SqlSplitTableBuilder
     private readonly SqlModelBuilder _model;
     private readonly string? _singleSelection;
 
-    internal SqlSplitTableBuilder(SqlModelBuilder model, string name, IReadOnlyList<IOrmTypeMember> values, string? singleSelection)
+    internal SqlSplitTableBuilder(SqlModelBuilder model, string name, IReadOnlyList<IOrmEntityMember> values, string? singleSelection)
     {
         _model = model;
         _singleSelection = singleSelection;
@@ -28,7 +28,7 @@ public sealed class SqlSplitTableBuilder
 
     internal string Name { get; }
 
-    internal IReadOnlyList<IOrmTypeMember> Values { get; }
+    internal IReadOnlyList<IOrmEntityMember> Values { get; }
 
     internal IReadOnlyList<string> KeyColumns { get; private set; } = [];
 
@@ -58,7 +58,7 @@ public sealed class SqlSplitTableBuilder
         return this;
     }
 
-    internal string GetPath(IOrmTypeMember value)
+    internal string GetPath(IOrmEntityMember value)
         => _singleSelection is null || value.Name == _singleSelection ? value.Name : value.Name[(_singleSelection.Length + 1)..];
 
     private sealed class DebugView

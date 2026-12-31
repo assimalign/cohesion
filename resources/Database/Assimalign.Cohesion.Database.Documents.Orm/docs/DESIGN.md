@@ -86,7 +86,7 @@ own](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#every-clas
 - **A forgotten one is refused.** Without it a query for orders would return customers as well.
 - **A derived class is stored with its base**, unless it has a name of its own. It has the collection, the key, the
   names and the relationships of its base and declares only what it adds, so the base is declared first. A list of
-  notifications can then hold e-mails and text messages. `BaseType` says so in the neutral model.
+  notifications can then hold e-mails and text messages. `BaseEntity` says so in the neutral model.
 - **A derived class with a name of its own is an entity of its own.** A query for its base does not find it.
 - **A property can hold the value.** The name can be that of a property or the one that was given to it with
   `HasName`, as for `HasField`, and the property keeps its stored name. Without such a property the value is a field
@@ -119,13 +119,13 @@ can have a field of the same name with different types, because a document has n
 
 ## The context
 
-`DocumentContext` has the members of `SqlContext`, and for the same reasons: it is [an abstract
+`DocumentOrmContext` has the members of `SqlOrmContext`, and for the same reasons: it is [an abstract
 class](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#an-abstract-class-as-in-entity-framework), it needs [no
 factory and no pool](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#no-factory-and-no-pool-of-contexts)
 because `DocumentClient` keeps the connections, and it [remembers what it
 loaded](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#the-context-remembers-what-it-loaded). Most of the
 code behind it is [source that the packages
-share](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the-contexts-share-is-source-and-not-a-base-class).
+share](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the-contexts-share-is-mostly-source).
 
 ## Queries
 

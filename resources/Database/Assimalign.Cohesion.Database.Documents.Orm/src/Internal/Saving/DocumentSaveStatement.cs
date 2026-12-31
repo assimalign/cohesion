@@ -41,7 +41,7 @@ internal sealed record DocumentSaveStatement(EntityMap Map, string Text, QuerySt
 
     private static IEnumerable<DocumentSaveStatement> Create(EntityMap map, string? action, int? version, IEnumerable<object?[]> rows)
     {
-        string collection = QueryStatement.Quote(map.Collection.Name);
+        string collection = QueryStatement.Quote(map.Collection);
         foreach (var (part, count) in DocumentWriter.ToElements(rows))
         {
             QueryStatement parameters = new();

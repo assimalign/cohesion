@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Orm.Internal;
 /// </summary>
 internal abstract class EntityAccessor
 {
-    protected EntityAccessor(Type type, IReadOnlyList<OrmEntityMember> members)
+    protected EntityAccessor(Type type, IReadOnlyList<OrmMemberInfo> members)
     {
         Type = type;
         Members = members;
@@ -24,12 +24,12 @@ internal abstract class EntityAccessor
     /// <summary>
     /// Gets the stored values and the value objects with several stored values.
     /// </summary>
-    public IReadOnlyList<OrmEntityMember> Members { get; }
+    public IReadOnlyList<OrmMemberInfo> Members { get; }
 
     /// <summary>
     /// Gets the stored values in the order of their indexes.
     /// </summary>
-    public IReadOnlyList<OrmEntityMember> Values { get; }
+    public IReadOnlyList<OrmMemberInfo> Values { get; }
 
     public abstract object Create(ReadOnlySpan<object?> values);
 

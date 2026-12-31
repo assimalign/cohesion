@@ -23,7 +23,7 @@ flowchart LR
 
 | Package | Role |
 | --- | --- |
-| `Assimalign.Cohesion.Orm` | The entity mark, the neutral model, the base of every model builder, and the contracts for a context, its sets and its queries |
+| `Assimalign.Cohesion.Orm` | The entity mark, the neutral model, the base classes of every model builder and context, and the contracts for sets and queries |
 | `Assimalign.Cohesion.Database.Sql.Orm` | Tables, columns, foreign keys, join tables |
 | `Assimalign.Cohesion.Database.Graph.Orm` | Nodes and edges |
 | `Assimalign.Cohesion.Database.Documents.Orm` | Collections and reference fields |
@@ -45,28 +45,57 @@ can be the halves of one row, and one class can use several tables. The alternat
 produces the schema, was dropped for that reason. The cost is that the two can drift apart, and nothing
 checks that yet.
 
-### One neutral model, and a builder for each database
+### One neutral model, and a model of its own for each database
 
-`IOrmModel` says which classes an application stores, what they hold and how they relate. It names no table,
-no edge and no key template, so code that needs only the classes works with every database. The same
-classes give the same neutral model in SQL and in Graph, also where one stores a class as a table and the
-other stores it as an edge.
+`IOrmModel` has two layers, and the names of its interfaces tell them apart (decided 2026-12-30). The application layer
+is the classes: which ones are stored, what they hold and how they relate. The data layer is what stores them.
 
-What a database adds is in a model of its own, which implements `IOrmModel` and is internal. The names it
-stores under are not public, because only the queries of that database need them. `ToString()` of a built
-model writes them for a person to read.
+| | Application layer | Data layer |
+| --- | --- | --- |
+| In the model | `Entities` and `Relationships` | `StoreObjects` |
+| The whole | `IOrmEntity`, such as `UserEntity` | `IOrmStoreObject`, such as the table `User` |
+| A part of it | `IOrmEntityMember`, such as `Info.Surname` | `IOrmStoreMember`, such as the column `InfoSurname` |
+| Between two | `IOrmEntityNavigation`, such as `Notifications` | The model of the database has it, such as `SqlOrmForeignKey` |
+
+The layers meet in two places: `StoreObjects` of an entity leads to what stores it, and `Member` of a column leads back
+to the value in it. The application layer is the same in every database, also where one stores a class as a table and
+another stores it as an edge.
+
+The rest of the data layer is in a model of each database (decided 2026-12-29): `SqlOrmModel` has the tables,
+`DocumentOrmModel` the collections, `GraphOrmModel` the nodes and edges, and `KeyValueOrmModel` the patterns of the
+keys. `Model` of a context returns it.
+
+- **An entity has one or more store objects** (decided 2026-12-30), because one class can use two tables. Only SQL has
+  an entity with several. What is true of the whole class, such as its values, its key and its navigations, is in the
+  entity, because each of two tables has only a part of it.
+- **A navigation connects two entities, and says nothing about storage.** It is a member of its entity, because it can
+  be a part of the key: the key of a `FollowsEntity` is its two navigations.
+- **A foreign key is not a navigation**, because both directions of a relationship have the same one. It has no
+  interface either. A foreign key, a join table, an edge and a field have nothing in common that code for every database
+  could use.
+- **`Type` in these interfaces is a C# type.** Entity Framework calls the class an entity type, and a table a store
+  object. So a table is no type here either.
+- **Each database writes its classes itself**, directly on these interfaces (decided 2026-12-30). They are in the types
+  of the database: `Target` of a `SqlOrmNavigation` is a `SqlOrmEntity`. They show only what the database has: only
+  Documents stores a class with its base, so only `DocumentOrmEntity` has a `BaseEntity`. A base class in this package
+  would have to fit all four before their models have settled. The cost is that every model connects its entities with
+  the same few lines.
+- **The queries and saves use these objects.** What an application reads there is what happens, and not a second
+  description that could differ. So only the builder creates them, and nothing changes them.
+- **`ToString()` of a model** writes the same for a person to read.
 
 The verbs belong to the database as well (`Table`, `Node`, `Edge`, `Collection`, `Entry`), and `WithOne` and
 `WithMany` return a class of that database, so `HasForeignKey` on a Graph model does not compile. One builder
 for every database could offer only what they all have, or verbs that mean nothing in some of them. The cost
 is that one configuration cannot serve two databases, although the entity classes can.
 
-### The builders are classes, and not interfaces
+### What every database repeats is in classes, and not in interfaces
 
-`OrmModelBuilder` and `OrmEntityBuilder<TEntity, TRelationship>` depart from the repository's interface-first
-rule. A database supplies a few verbs and names. The order of `Build`, the checks and the declarations are the
-same everywhere, and an interface would leave every database to repeat them. The model, the context, the sets
-and the queries are interfaces.
+`OrmModelBuilder` and `OrmEntityBuilder<TEntity, TRelationship>` depart from the repository's interface-first rule. A
+database supplies a few verbs and names. The order of `Build`, the checks and the declarations are the same everywhere,
+and an interface would leave every database to repeat them. The same is true of `OrmContext`, which builds the model
+once. The classes of a model are the exception, for the reason above. Code for every database uses the interfaces:
+`IOrmModel`, `IOrmContext` and those of the sets.
 
 ### The build describes an entity, and not reflection
 
@@ -139,8 +168,8 @@ it is refused: a query for orders would return customers as well, because nothin
 - **SQL can put two classes into one row**, which is not the same: [each row is an object of
   both](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#two-classes-can-be-the-halves-of-one-row).
 
-A database says in the constructor of its builder whether it stores a derived class with its base. Then `BaseType` says so
-in the neutral model.
+A database says in the constructor of its builder whether it stores a derived class with its base. Then `BaseEntity`
+says so in the neutral model.
 
 ### A relationship is a plain property
 
@@ -226,7 +255,7 @@ everything stays noted, so it can be called again. When it is cancelled, or the 
 changes may or may not be stored, because the database can finish without being able to say so.
 
 How a save finds its changes is the same in every context, because they [share the source for
-it](#what-the-contexts-share-is-source-and-not-a-base-class). The design of the [context for
+it](#what-the-contexts-share-is-mostly-source). The design of the [context for
 SQL](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#saving) describes it: a
 relationship can be changed on both sides, and what is taken out of a relationship that it needs is not removed
 silently. The designs of the contexts for
@@ -262,21 +291,26 @@ an entity, and a save compares it before it changes or removes the entity.
 It has to be a property of the entity itself, because a save sets it, and a part of a value object cannot be set alone.
 It is stored as an `int` or a `long`. A class that is stored with its base has the version of the base.
 
-### Our own LINQ, and not `IQueryable<T>`
+### A set is an `IQueryable<T>`
 
-`IOrmQuery<T>` has methods with the names that C# query syntax looks for, so `from`, `where`, `orderby` and
-`select` bind to it like to any other LINQ (decided 2026-12-22).
+The set of a database with a query language is an `IQueryable<T>` (decided 2026-12-29), so LINQ works on it as
+everywhere else in .NET. Before, queries had a type of their own, with only those operators that a database can
+evaluate.
 
-- **Why not `IQueryable<T>`.** It has every operator of LINQ, and which of them a database cannot do shows up
-  when the query runs. Here an operator that is missing does not compile. There is no `join` and no `group`
-  so far.
-- **It is not an `IAsyncEnumerable<T>` either.** .NET has the whole of LINQ for those. A `MaxAsync` would
-  compile, read every row and compare them in memory. `AsAsyncEnumerable()` gives the results one at a time, for
-  `await foreach`. What follows it runs in memory, and the call says so.
-- **Nothing falls back to memory.** An expression that the database cannot evaluate is refused when the query is
-  sent.
-- **The cost.** A library that works on an `IQueryable<T>`, such as the projections of HotChocolate, needs an
-  adapter.
+- **What it costs is a check by the compiler.** `IQueryable<T>` has every operator of LINQ, also those that no database
+  here can evaluate. One of them, such as `Distinct` or `GroupBy`, throws in the line that calls it, and the message has
+  the query up to there. What a lambda has inside is checked when the query is sent.
+- **Nothing falls back to memory.** What the database cannot evaluate is refused.
+- **Nothing blocks.** The clients of the databases have only asynchronous calls. `ToList()`, `First()`, `Count()` and
+  `foreach` throw, and the message names the calls to use instead. Those are extension methods for every
+  `IQueryable<T>`, and reach the database through the provider of the query, an `IOrmQueryProvider`.
+- **A set is not an `IAsyncEnumerable<T>` as well.** .NET has the whole of LINQ for both, so that `users.Where(...)`
+  would be ambiguous and would not compile. `AsAsyncEnumerable()` gives the results one at a time, for `await foreach`.
+  What follows it runs in memory, and the call says so.
+- **The translators know nothing of it.** A query is a tree of calls. `EntityQueryProvider` reads it into a list of
+  steps, and each database turns these into its own language.
+- **A library that adds conditions or a page to an `IQueryable<T>` works with it**, as long as the database can evaluate
+  what it adds. The application executes the query, because a library that does not know these extension methods blocks.
 
 ### A count leaves out what does not change it
 
@@ -289,25 +323,36 @@ statement returns one number.
 - **Neither takes a condition**, as they do in LINQ. `Where` already says it.
 - **The number is an `int`**, as in LINQ. A larger one throws an `OverflowException`.
 
-### `Include` has an interface of its own
+### What a set can do is in its interfaces
 
-A query for entities is an `IOrmNavigationQuery<T>` (decided 2026-12-25). It adds `Include` to everything that
-`IOrmQuery<T>` has, and what `Include` returns adds `ThenInclude`:
+Not every database has a query language, and not every one that has can load relationships with the results. What
+`Set<T>()` of a context returns says what its database can do (decided 2026-12-29):
 
 ```csharp
-public interface IOrmNavigationQuery<T> : IOrmQuery<T>                          // Include
-public interface IOrmNavigationQuery<T, TNavigation> : IOrmNavigationQuery<T>   // ThenInclude
-public interface IOrmQuerySet<T> : IOrmEntitySet<T>, IOrmNavigationQuery<T>
+public interface IOrmEntitySet<T>                                                     // FindAsync, Add, Update, Remove
+public interface IOrmQueryableEntitySet<T> : IOrmEntitySet<T>, IQueryable<T>          // LINQ
+public interface IOrmNavigationEntitySet<T> : IOrmQueryableEntitySet<T>               // Include
+public interface IOrmNavigationEntitySet<T, TProperty> : IOrmNavigationEntitySet<T>   // ThenInclude
 ```
 
-- **An `Include` that could not load anything does not compile.** `Where`, `OrderBy`, `Skip` and `Take` of an
-  `IOrmNavigationQuery<T>` return one again, and `Select` returns an `IOrmQuery<T>`. Something that is not an entity
-  cannot be included.
-- **`Include` and `ThenInclude` are those of Entity Framework**, with the filter of a list in the lambda. Before, the
-  second argument of `Include` was a query for the related entities. It could load two relationships of a list without
-  naming the list twice, but nobody would look for it there.
-- **The type of the results stays.** `ThenInclude` returns an `IOrmNavigationQuery<T, TNested>`, and `T` is still the
-  entity of the query. The second type only says where the next `ThenInclude` goes on.
+SQL, Documents and Graph have sets that navigate. Key-Value has only the first one: it finds an entry by its key or by
+the start of it, and a `Where` on anything else would read every entry. Its set has one method more, which reads an
+entity with everything under its key. `IOrmContext.Set<T>()` returns the first one as well, for code that does not know
+the database.
+
+### `Include` can stand anywhere in a query
+
+`Include` does not change which entities a query returns, so its place does not matter, as in Entity Framework. It is a
+method of the set, and `Where` is one of LINQ and returns an `IQueryable<T>`. There `Include` is an extension method,
+which asks the query for `IOrmNavigationEntitySet<T>`. Every query on such a set has that interface as long as its
+results are the entities.
+
+- **The price is that the extension shows up everywhere.** After a `Select` there is nothing to include into, and it
+  throws in the line that calls it. The other way was to have `Where`, `OrderBy` and the others a second time, as
+  methods of the set, only to return the set again.
+- **`Include` and `ThenInclude` are those of Entity Framework**, with the filter of a list in the lambda.
+- **The type of the results stays.** `ThenInclude` returns an `IOrmNavigationEntitySet<T, TNested>`, and `T` is still
+  the entity of the query. The second type only says where the next `ThenInclude` goes on.
 - **A list has one filter.** It is loaded once, also when several calls name it. Entity Framework accepts the same
   filter again. Here a second one is refused, so that nobody has to compare two filters to know what is loaded.
 - **The filter knows only the items**, as in Entity Framework. They lead back to their entity where it is needed, as in
@@ -315,30 +360,26 @@ public interface IOrmQuerySet<T> : IOrmEntitySet<T>, IOrmNavigationQuery<T>
 - **What the compiler lets through is refused early.** For the compiler the property is a list of .NET, with every
   operator that LINQ has for one. An operator that has no meaning there throws when `Include` is called, and not when
   the query is sent.
+- **What `Include` returns is still a set**, so `FindAsync` is there as well. It looks among the results of the query,
+  and loads what the query includes: `db.Users.Include(u => u.Notifications).FindAsync([id])`. On the set itself it
+  returns an entity that the context knows without asking the database.
 
-### A set is not always a query
-
-`IOrmEntitySet<T>` finds an entity by its key and notes changes. `IOrmQuerySet<T>` is a query as well. They are
-two interfaces because a Key-Value database has no query language: it finds an entry by its key or by the
-start of it, and a `Where` on anything else would read every entry. `IOrmContext.Set<T>()` therefore returns the
-smaller one, and the context class of a database with queries returns the larger one from a method of its own, as
-`SqlContext`, `GraphContext` and `DocumentContext` do. `KeyValueContext` returns a set with one method more, which reads
-an entity with everything under its key.
-
-### What the contexts share is source, and not a base class
+### What the contexts share is mostly source
 
 Every context remembers its entities, compares them with what is stored, and settles a relationship that was changed on
 both sides. None of that depends on the database. It is in `shared/Context` of this project, and the package of each
 database compiles these files into its own assembly.
 
-- **Why not a public `OrmContext` in this package.** Everything behind it would have to be public as well, because
-  another assembly calls it, and no application needs it. An application sees the context class of its database, with the
-  members of `IOrmContext`.
+- **The base class has only what an application sees.** `OrmContext` builds the model once for each class of context. It
+  has no type arguments, so the context of a database names its own types: it overrides `Model` with the type of its
+  model, and gives its builder to the application in `ConfigureModel` (decided 2026-12-30).
+- **Why the rest is not in it.** Everything behind a context would have to be public as well, because another assembly
+  calls it, and no application needs it.
 - **The classes are partial.** `EntityMap` knows the values of an entity, and the part in the package of a database knows
   their columns or fields. `UnitOfWork` decides when a read or a save may run, and the part in the package sends it. The
   compiler asks for what a database left out.
-- **Queries are a module of their own.** `shared/Queries` has the sets with `Where` and `Include`, and what turns their
-  lambdas into one statement. SQL, Graph and Documents link it. Key-Value has no queries and does not.
+- **Queries are a module of their own.** `shared/Queries` has the provider for LINQ, the sets with `Include`, and what
+  turns their lambdas into one statement. SQL, Graph and Documents link it. Key-Value has no queries and does not.
 - **The meaning of a condition is shared, and its words are not.** `QueryTranslator` settles what C# means: how `null`
   compares, where a relationship leads, and what is evaluated before the query is sent. Each database has one table with
   its text for the operators and members of C#. What has no text there is refused.
@@ -352,19 +393,19 @@ database compiles these files into its own assembly.
 
 ## The neutral model
 
-An entity describes what it holds in four lists:
+An entity describes what it holds in three lists:
 
 | List | Holds |
 | --- | --- |
-| `Members` | The values in the order of the class. A value object is one member, and its type has members of its own |
-| `Values` | The same values as one flat list. A value inside a value object is named by its path, such as `Info.GivenName` |
+| `Values` | The stored values in the order of the class. A value inside a value object is named by its path, such as `Info.GivenName` |
 | `Key` | The parts of the key: items of `Values`, or navigations whose reference this entity holds |
 | `Navigations` | Every direction in which a relationship leads away from the entity: the properties in class order, then those without a property |
 
 `Version` is the item of `Values` that counts the changes, when there is one.
 
 A database attaches its columns, fields and properties to the items of `Values`, because that list has exactly what the
-class stores. `Members` is for code that builds or reads an object.
+class stores. `StoredType` of an item tells what is in the database: a `UserId` that wraps a `Guid` is stored as a
+`Guid`.
 
 `IOrmEntityNavigation` is one direction of a relationship, and `Inverse` is the other one. `IsOnDependent` tells
 which of the two [holds the reference](#one-side-holds-the-reference).
@@ -372,9 +413,8 @@ which of the two [holds the reference](#one-side-holds-the-reference).
 An entity that is stored with its base has the objects of the base in these lists, and not copies of them. A database
 that attaches a field to `Id` of a notification has attached it to `Id` of every kind of notification.
 
-Every type is one object in the model, however often it is used, and `Types` lists each of them once. A generic value
-object counts twice when its type arguments differ only in whether they may be `null`, because its members differ
-then. `StoredType` of a scalar tells what is in the database: a `UserId` that wraps a `Guid` is stored as a `Guid`.
+The neutral model has no store objects. `CreateModel` gets it, decides what stores the entities, and returns a model
+with both layers.
 
 ## Which values are stored
 
@@ -438,9 +478,8 @@ sides, because a key can only contain a reference that its entity holds. The key
 of another, because that one may not be known yet. A key that leads back to its own entity is refused: nobody could
 write it down. An abstract class has no objects of its own, so it is refused unless a concrete class is stored with it.
 
-`Build` returns what `CreateModel` returned, and from then on that is the `Model` of every type. A builder
-builds once. Every verb is refused afterwards, also on an object that a verb returned earlier. A `Build` that
-failed can be completed and called again.
+`Build` returns what `CreateModel` returned. A builder builds once. Every verb is refused afterwards, also on an object
+that a verb returned earlier. A `Build` that failed can be completed and called again.
 
 ## Error model
 
@@ -452,7 +491,7 @@ What is wrong with a class is a build error. What is wrong with a model is an ex
 | `COHORM0001` to `COHORM0011`, while the project compiles | A class marked `[OrmEntity]` cannot be described, or a model gives no entity. Three of them are warnings about a value that would be lost. The generator's [overview](../../../../analyzers/Assimalign.Cohesion.SourceGeneration.Orm/docs/OVERVIEW.md) lists them |
 | `InvalidOperationException` | The declarations do not make a model, or a verb is called after `Build` |
 | `ArgumentException` | A selector does not name a property of the entity, or a name is empty |
-| `NotSupportedException` | A query has an expression that its database cannot evaluate |
+| `NotSupportedException` | A query has a call or an expression that its database cannot evaluate, or a call that would block |
 | `OrmException` | The database did not store the changes. `Code` says why |
 
 A wrong model is a mistake in the code of the application. Nobody catches it, so it has no exception type
@@ -495,20 +534,24 @@ model to its entity and back. A database with a context has a sample of its own,
    with what follows `WithOne` and `WithMany`. It gets an action that records the name of the relationship and, for a
    verb such as `HasForeignKey<T>`, the class that holds the reference. Derive the entity builder as well when an
    entity needs verbs that the other databases do not have.
-2. In `CreateModel`, wrap the neutral model in an internal class that implements `IOrmModel`. For an entity `GetName`
-   returns the name of its place, and makes one with the convention of the database when the application chose none. For
-   a value or a relationship it returns the chosen name or `null`. Check the names with `EnsureUniqueNames`, and every
-   place with `EnsureOneEntity`. Override `GetKey` when the database has a say in the key.
-   A database that can tell the classes in one place apart passes `storesDerivedWithBase` to the base constructor and
-   checks the places itself. An entity that is stored with its base then has the place of the topmost one.
-   A database that stores a reference beside the values links `shared/References`, which finds the stored
-   property that is the reference.
+2. Write the entity, the navigation and the model as classes on `IOrmEntity`, `IOrmEntityNavigation` and `IOrmModel`,
+   and what stores an entity and its values as classes on `IOrmStoreObject` and `IOrmStoreMember`. `CreateModel` creates
+   this model from the neutral one, and everything after it uses the new objects. Only `GetName` needs the neutral ones,
+   because the names were chosen for them. For an entity it returns the name of its place, and makes one with the
+   convention of the database when the application chose none. For a value or a relationship it returns the chosen name
+   or `null`. Check the names with `EnsureUniqueNames`, and every place with `EnsureOneEntity`. Override `GetKey` when
+   the database has a say in the key. A database that can tell the classes in one place apart passes
+   `storesDerivedWithBase` to the base constructor and checks the places itself. An entity that is stored with its base
+   then has the place of the topmost one. A database that stores a reference beside the values links
+   `shared/References`, which finds the stored property that is the reference.
 3. Refuse there what the database cannot hold, with a message that says what to do.
 4. Let `ToString()` write one line for each thing the database stores. The tests compare it.
-5. For a context, link `shared/Context` and complete its partial classes in `src/Internal`. Link `shared/Queries` as
-   well when the database has a query language, `shared/Select` when its queries are `SELECT` statements, `shared/Texts`
-   when it has no types for dates and GUIDs, and `shared/Json` when it stores JSON. The texts of the errors come from
-   the `ErrorMessages.resx` of the package.
+5. For a context, derive a class from `OrmContext`. Override `Model` with the type of your model, declare
+   `ConfigureModel` with your builder, and let `BuildModel` call it and build the model. Let `Set<T>()` return a set with
+   the interface that fits the database. Link `shared/Context` and complete its partial classes in `src/Internal`. Link
+   `shared/Queries` as well when the database has a query language, `shared/Select` when its queries are `SELECT`
+   statements, `shared/Texts` when it has no types for dates and GUIDs, and `shared/Json` when it stores JSON. The texts
+   of the errors come from the `ErrorMessages.resx` of the package.
 6. Link `tests/Shared/*.cs` into the tests, so that the same entity classes are mapped to every database. For a context,
    link `tests/Shared/Shop/*.cs` as well, so that the same queries and saves run on every database, and
    `tests/Shared/Shop/Lists/*.cs` when it can store a list of values. The saves need a `SaveData` from the database, or
@@ -517,8 +560,12 @@ model to its entity and back. A database with a context has a sample of its own,
 
 ## Not here yet
 
-- **More of LINQ:** `Max`, `Sum` and the other functions of a whole query, `First`, `join` and `group`. The compiler
-  refuses them today, and for some it names a method of another type that does not help.
+- **More of LINQ:** `Max`, `Sum` and the other functions of a whole query, `join`, `group`, `Distinct`, `SelectMany` and
+  `OfType`.
+- **A second set in a query**, such as `db.Orders.Any(o => o.Total > c.Limit)` in a condition on customers. A condition
+  reaches other entities through relationships.
+- **An analyzer for LINQ.** A call that no database can evaluate, and one that blocks, throws when the application runs.
+  It could be a build error.
 - **A check of the model against the database.** A column that the schema renamed shows up at the first
   query.
 - **Leaving a property out.** A property with a setter is always stored.

@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Client;
+using Assimalign.Cohesion.Database.Sql.Orm;
 using Assimalign.Cohesion.Database.Sql.Orm.Internal;
 
 // Deviates from the repo RootNamespace rule per design decision: this completes a type of the shared Context module, which

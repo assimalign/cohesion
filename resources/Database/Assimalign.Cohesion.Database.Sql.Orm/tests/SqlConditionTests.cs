@@ -79,7 +79,7 @@ public class SqlConditionTests : ShopConditionTests, IClassFixture<ShopFixture>
         await _shop.CompareAsync(shop => shop.Products.OrderBy(p => p.Sku), _shop.Products, p => p.Topics!.Any(t => t.Products!.Any(q => q.Weight < p.Weight)));
     }
 
-    private async Task RefuseAsync(Func<IOrmContext, IOrmQuery<CustomerEntity>> query, string message)
+    private async Task RefuseAsync(Func<IOrmContext, IQueryable<CustomerEntity>> query, string message)
     {
         await using ShopContext shop = _shop.CreateShop();
 

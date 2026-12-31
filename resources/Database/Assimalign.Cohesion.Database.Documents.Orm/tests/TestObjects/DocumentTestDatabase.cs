@@ -15,6 +15,7 @@ using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Documents.Client;
 using Assimalign.Cohesion.Database.Documents.Protocol;
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Orm;
 
 namespace Assimalign.Cohesion.Database.Documents.Orm.Tests;
 

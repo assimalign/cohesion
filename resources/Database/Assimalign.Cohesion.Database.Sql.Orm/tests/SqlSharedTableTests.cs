@@ -97,9 +97,9 @@ public class SqlSharedTableTests
             reference!.HasForeignKey<AccountEntity>("Id");
         }
 
-        model.Build().ToString()!.Split(Environment.NewLine).ShouldBe(profileHoldsKey
-            ? new[] { "Account (Id, NameFirst, NameLast) key (Id)", "Account (Id, Biography, Id -> Account) key (Id)" }
-            : new[] { "Account (Id, NameFirst, NameLast, Id -> Account) key (Id)", "Account (Id, Biography) key (Id)" });
+        SqlOrmTable table = ((SqlOrmModel)model.Build()).Tables.ShouldHaveSingleItem();
+        table.ToString().ShouldBe("Account (Id, NameFirst, NameLast, Biography, Id -> Account) key (Id)");
+        table.ForeignKeys[0].Navigation.Source.Type.ShouldBe(profileHoldsKey ? typeof(AccountProfileEntity) : typeof(AccountEntity));
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Build: Should recognize the other half of a row in any case")]
@@ -108,11 +108,7 @@ public class SqlSharedTableTests
         {
             model.Table<AccountEntity>(account => account.HasOne(a => a.Profile).WithOne(p => p.Account).HasForeignKey<AccountProfileEntity>("ID"));
             model.Table<AccountProfileEntity>("ACCOUNT");
-        }).ShouldBe(
-        [
-            "Account (Id, NameFirst, NameLast) key (Id)",
-            "ACCOUNT (Id, Biography, Id -> Account) key (Id)"
-        ]);
+        }).ShouldBe(["Account (Id, NameFirst, NameLast, Biography, Id -> Account) key (Id)"]);
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Build: Should let three classes share one row")]
     public void Build_WithTwoSharedKeys_ShouldKeepAllThree()
@@ -121,7 +117,7 @@ public class SqlSharedTableTests
             ConfigureAccount(model);
             model.Table<AccountSettingsEntity>("Account", settings =>
                 settings.HasOne(s => s.Account).WithOne().HasForeignKey<AccountSettingsEntity>("Id"));
-        })[2].ShouldBe("Account (Id, Id -> Account) key (Id)");
+        }).ShouldBe(["Account (Id, FirstName, LastName, Biography, Id -> Account, Id -> Account) key (Id)"]);
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Build: Should use a foreign key as the table key")]
     public void Build_WithReferenceKey_ShouldKeepTheForeignKeyColumn()
@@ -149,7 +145,7 @@ public class SqlSharedTableTests
                 account.HasOne(a => a.Profile).WithOne(p => p.Account).HasForeignKey<AccountProfileEntity>("Id");
             });
             model.Table<AccountProfileEntity>("Account");
-        }).ShouldBe("AccountEntity and AccountProfileEntity are both stored in Account and both use the column Biography. Give one of the columns another name, or leave the property out of one class.");
+        }).ShouldBe("AccountEntity and AccountProfileEntity are both stored in Account and both use the column biography. Give one of the columns another name, or leave the property out of one class.");
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Build: Should require one half that does not depend on the other")]
     public void Build_WithKeysReferringToEachOther_ShouldThrow()

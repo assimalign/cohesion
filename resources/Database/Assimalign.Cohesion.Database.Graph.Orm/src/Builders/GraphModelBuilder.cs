@@ -20,7 +20,7 @@ namespace Assimalign.Cohesion.Database.Graph.Orm;
 /// </remarks>
 public sealed class GraphModelBuilder : OrmModelBuilder
 {
-    private readonly Dictionary<IOrmEntityType, (IOrmEntityNavigation From, IOrmEntityNavigation To)> _edges = [];
+    private readonly Dictionary<Type, (string From, string To)> _edges = [];
     private readonly Dictionary<Type, EntityAccessor> _accessors = [];
 
     /// <summary>
@@ -80,7 +80,7 @@ public sealed class GraphModelBuilder : OrmModelBuilder
                 type, type, extra));
         }
 
-        _edges.Add(from.Navigation.Source, (from.Navigation, to.Navigation));
+        _edges.Add(typeof(TEdge), (from.Navigation.Name, to.Navigation.Name));
         return from;
     }
 
@@ -91,10 +91,11 @@ public sealed class GraphModelBuilder : OrmModelBuilder
     /// <param name="declared">The distinct parts selected by <c>HasKey</c>, or an empty list.</param>
     /// <returns>The declared or conventional key, both edge ends or an empty list for a node without a key.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    protected override IReadOnlyList<IOrmTypeMember> GetKey(IOrmEntityType entity, IReadOnlyList<IOrmTypeMember> declared)
+    protected override IReadOnlyList<IOrmEntityMember> GetKey(IOrmEntity entity, IReadOnlyList<IOrmEntityMember> declared)
     {
         var key = base.GetKey(entity, declared);
-        return key.Count == 0 && _edges.TryGetValue(entity, out var ends) ? [ends.From, ends.To] : key;
+        return key.Count == 0 && _edges.TryGetValue(entity.Type, out var ends)
+            ? [entity.Navigations.First(end => end.Name == ends.From), entity.Navigations.First(end => end.Name == ends.To)] : key;
     }
 
     /// <summary>
@@ -107,15 +108,17 @@ public sealed class GraphModelBuilder : OrmModelBuilder
     /// database has no property of the type of a value.</exception>
     protected override IOrmModel CreateModel(IOrmModel model)
     {
-        List<GraphNode> nodes = [];
-        foreach (IOrmEntityType entity in model.Entities.Where(entity => !_edges.ContainsKey(entity)))
+        GraphOrmModel built = new(model);
+        List<GraphOrmNode> nodes = [];
+        foreach (GraphOrmEntity entity in built.Entities.Where(entity => !_edges.ContainsKey(entity.Type)))
         {
             if (entity.Key.OfType<IOrmEntityNavigation>().FirstOrDefault() is { } reference)
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.NodeKeyInvalid, entity.Type.Name, reference.Name));
             }
 
-            nodes.Add(new GraphNode(GetName(entity, name => name), entity, CreateProperties(entity)));
+            entity.Node = new GraphOrmNode(GetName(entity.Declaration, name => name), entity, CreateProperties(entity));
+            nodes.Add(entity.Node);
         }
 
         foreach (var place in nodes.GroupBy(node => node.Label))
@@ -123,23 +126,25 @@ public sealed class GraphModelBuilder : OrmModelBuilder
             EnsureOneEntity(place.Key, place.Select(node => node.Entity));
         }
 
-        List<GraphEdge> edges = [];
-        foreach (IOrmEntityNavigation navigation in model.Relationships)
+        List<GraphOrmEdge> edges = [];
+        foreach (GraphOrmNavigation navigation in built.Relationships)
         {
-            if (_edges.ContainsKey(navigation.Target))
+            if (_edges.ContainsKey(navigation.Target.Type))
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExtraEdgeRelationship,
                     navigation.Target.Type.Name, navigation.Source.Type.Name, navigation.Name));
             }
 
-            if (!_edges.TryGetValue(navigation.Source, out var ends))
+            GraphOrmEntity entity = navigation.Source;
+            if (!_edges.TryGetValue(entity.Type, out var ends))
             {
-                edges.Add(new GraphEdge(GetEdgeName(navigation, navigation.Name), navigation.Inverse, navigation, null, []));
+                AddEdge(new GraphOrmEdge(GetEdgeName(navigation, navigation.Name), navigation.Inverse, navigation, null, []));
             }
-            else if (navigation == ends.From)
+            else if (navigation.Name == ends.From)
             {
-                IOrmEntityType entity = navigation.Source;
-                edges.Add(new GraphEdge(GetEdgeName(navigation, entity.Name), ends.From, ends.To, entity, CreateProperties(entity)));
+                entity.Edge = new GraphOrmEdge(GetEdgeName(navigation, entity.Name), navigation,
+                    entity.Navigations.First(end => end.Name == ends.To), entity, CreateProperties(entity));
+                AddEdge(entity.Edge);
             }
         }
 
@@ -152,22 +157,35 @@ public sealed class GraphModelBuilder : OrmModelBuilder
             }
         }
 
-        return new GraphModel(model, nodes.AsReadOnly(), edges.AsReadOnly(), EntityMap.Create(model, nodes, edges, _accessors));
+        built.Nodes = nodes.AsReadOnly();
+        built.Edges = edges.AsReadOnly();
+        built.Maps = EntityMap.Create(built, _accessors);
+        return built;
 
-        static string Describe(GraphEdge edge) => edge.Entity?.Type.Name ?? $"{edge.To.Source.Type.Name}.{edge.To.Name}";
+        // The edge of an edge class has four navigations: from both nodes to the class, and back.
+        void AddEdge(GraphOrmEdge edge)
+        {
+            edges.Add(edge);
+            edge.From.Edge = edge;
+            edge.From.Inverse.Edge = edge;
+            edge.To.Edge = edge;
+            edge.To.Inverse.Edge = edge;
+        }
+
+        static string Describe(GraphOrmEdge edge) => edge.Entity?.Type.Name ?? $"{edge.To.Source.Type.Name}.{edge.To.Name}";
     }
 
-    private string StoredName(IOrmTypeMember member)
+    private string StoredName(IOrmEntityMember member)
         => GetName(member) ?? JsonNamingPolicy.CamelCase.ConvertName(member.Name.Replace(".", "", StringComparison.Ordinal));
 
-    private IReadOnlyList<GraphProperty> CreateProperties(IOrmEntityType entity)
+    private IReadOnlyList<GraphOrmProperty> CreateProperties(IOrmEntity entity)
     {
         EnsureUniqueNames(entity, entity.Values, StoredName, StringComparer.Ordinal);
-        return [.. entity.Values.Select(member => new GraphProperty(StoredName(member), member))];
+        return [.. entity.Values.Select(member => new GraphOrmProperty(StoredName(member), member))];
     }
 
-    private string GetEdgeName(IOrmEntityNavigation navigation, string name)
-        => GetName(navigation) ?? JsonNamingPolicy.SnakeCaseUpper.ConvertName(name);
+    private string GetEdgeName(GraphOrmNavigation navigation, string name)
+        => GetName(navigation.Declaration) ?? JsonNamingPolicy.SnakeCaseUpper.ConvertName(name);
 
     private void AddNode<TEntity>(string? label, Action<OrmEntityBuilder<TEntity, GraphEdgeBuilder>>? configure)
         where TEntity : class, IOrmEntity<TEntity>

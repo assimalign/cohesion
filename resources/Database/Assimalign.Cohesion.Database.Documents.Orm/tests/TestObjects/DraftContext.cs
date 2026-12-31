@@ -3,7 +3,7 @@ using Assimalign.Cohesion.Orm.Tests.Shop;
 
 namespace Assimalign.Cohesion.Database.Documents.Orm.Tests;
 
-internal sealed class DraftContext : DocumentContext
+internal sealed class DraftContext : DocumentOrmContext
 {
     public const string Documents = """
         {

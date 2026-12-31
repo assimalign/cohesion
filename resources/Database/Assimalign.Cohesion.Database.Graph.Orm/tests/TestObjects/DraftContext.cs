@@ -3,7 +3,7 @@ using Assimalign.Cohesion.Orm.Tests.Shop;
 
 namespace Assimalign.Cohesion.Database.Graph.Orm.Tests;
 
-internal sealed class DraftContext : GraphContext
+internal sealed class DraftContext : GraphOrmContext
 {
     public static readonly string[] Statements =
     [

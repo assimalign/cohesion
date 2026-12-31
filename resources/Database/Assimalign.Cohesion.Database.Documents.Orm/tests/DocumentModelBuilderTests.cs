@@ -450,7 +450,7 @@ public class DocumentModelBuilderTests
             model.Collection<OSEntity>();
         }).ShouldBe(["skus { id } key (id)", "vms { id } key (id)", "os { id } key (id)"]);
 
-    private static void ConfigureSocial(DocumentModelBuilder model)
+    internal static void ConfigureSocial(DocumentModelBuilder model)
     {
         model.Collection<UserEntity>(user => user.HasMany(u => u.Notifications).WithOne(n => n.User));
         model.Collection<UserNotificationEntity>();
@@ -465,11 +465,11 @@ public class DocumentModelBuilderTests
     internal static string Refuse(Action<DocumentModelBuilder> configure)
         => Should.Throw<InvalidOperationException>(() => Build(configure)).Message;
 
-    internal static DocumentModel Build(Action<DocumentModelBuilder> configure)
+    internal static DocumentOrmModel Build(Action<DocumentModelBuilder> configure)
     {
         DocumentModelBuilder builder = new();
         configure(builder);
-        return (DocumentModel)builder.Build();
+        return (DocumentOrmModel)builder.Build();
     }
 
     internal static string[] Describe(Action<DocumentModelBuilder> configure) => Build(configure).ToString().Split(Environment.NewLine);

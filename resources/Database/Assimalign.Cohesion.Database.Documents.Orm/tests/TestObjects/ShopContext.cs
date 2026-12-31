@@ -4,7 +4,7 @@ using Assimalign.Cohesion.Orm.Tests.Shop;
 
 namespace Assimalign.Cohesion.Database.Documents.Orm.Tests;
 
-internal sealed class ShopContext : DocumentContext
+internal sealed class ShopContext : DocumentOrmContext
 {
     // A value that is missing is left out in one document, and null in another one.
     public const string Documents = """

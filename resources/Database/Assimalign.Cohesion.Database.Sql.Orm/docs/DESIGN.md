@@ -46,6 +46,34 @@ classes can share a table and one class can use two. A database project stands o
 with a model, and another database may have several clients with different ones. A schema does not change to suit a model.
 `ShippedSchemaTests` holds models of each shape against a compiled schema.
 
+### A table is not an entity
+
+`SqlOrmModel` has classes of their own for a table, a column and a foreign key, beside the entities and navigations that
+[every database
+has](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#one-neutral-model-and-a-model-of-its-own-for-each-database).
+
+```mermaid
+flowchart LR
+    Model["SqlOrmModel"] --> Entity["SqlOrmEntity"]
+    Model --> Table["SqlOrmTable"]
+    Entity -->|"Tables"| Table
+    Entity --> Navigation["SqlOrmNavigation"]
+    Navigation -->|"JoinTable"| Table
+    Navigation -->|"ForeignKey"| Key["SqlOrmForeignKey"]
+    Table --> Key
+    Table --> Column["SqlOrmColumn"]
+    Key -->|"Column, TargetColumn"| Column
+```
+
+An arrow means "leads to".
+
+- **Two classes can be the halves of one row**, and then they have the same `SqlOrmTable`. A class can also use several
+  tables. Neither works when the entity is the table. So a table is an `IOrmStoreObject`, and an entity has one or more.
+- **A relationship has two navigations and one foreign key.** Both lead to the same `SqlOrmForeignKey`. A many-to-many
+  relationship has none, and both lead to the join table.
+- **A column belongs to a table, and not to an entity.** Two classes in one row share the column of the key, and a join
+  table has columns that no entity knows. `Member` says which value of an entity a column stores.
+
 ### A foreign key is named as Entity Framework names it
 
 The name is the reference followed by the key property, `UserId`. A key property that already starts with the
@@ -161,16 +189,16 @@ need to know them.
 
 ### An abstract class, as in Entity Framework
 
-`SqlContext` is to this package what `DbContext` is to Entity Framework. The application derives from it, declares its
+`SqlOrmContext` is to this package what `DbContext` is to Entity Framework. The application derives from it, declares its
 tables in `ConfigureModel`, and offers its sets as properties. The rest of the application asks for the derived class.
 
 - **The sets are properties with a body.** Entity Framework finds the properties with a setter by reflection and fills
   them, which a trimmed application cannot do.
 - **The model is built once for each class of context**, when it is first needed. So the declarations cannot depend on
   the object.
-- **The class is not in the base.** A context for documents declares collections and sends other requests. What both do
-  in the same way is [source that each package
-  compiles](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the-contexts-share-is-source-and-not-a-base-class).
+- **The base class only builds the model.** A context for documents declares collections and sends other requests. What
+  else both do in the same way is [source that each package
+  compiles](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the-contexts-share-is-mostly-source).
 
 ### No factory, and no pool of contexts
 
@@ -418,8 +446,8 @@ NativeAOT, where every trim or AOT warning is an error, and runs it.
 
 - **Keys and defaults that the database generates.** A save does not read anything back, so the application sets them.
 - **A transaction around several saves and queries.** Each save is a transaction of its own.
-- **Functions of a whole query** other than `CountAsync` and `AnyAsync`, such as `Max`, and `join` and `group`. The
-  compiler refuses them.
+- **Functions of a whole query** other than `CountAsync` and `AnyAsync`, such as `Max`, and `join`, `group` and
+  `Distinct`. They throw in the line that calls them.
 - **A list in a `Select`.** Load it with `Include`, or select its count.
 - **New rows that refer to each other in a circle**, such as a team and its first member. The save is refused. Two saves
   do it.

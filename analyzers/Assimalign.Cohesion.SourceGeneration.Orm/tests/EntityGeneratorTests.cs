@@ -59,7 +59,7 @@ public sealed class EntityGeneratorTests
             {
                 partial class UserEntity : global::Assimalign.Cohesion.Orm.IOrmEntity<global::Shop.Data.UserEntity>
                 {
-                    static global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Orm.OrmEntityMember> global::Assimalign.Cohesion.Orm.IOrmEntity<global::Shop.Data.UserEntity>.Members =>
+                    static global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Orm.OrmMemberInfo> global::Assimalign.Cohesion.Orm.IOrmEntity<global::Shop.Data.UserEntity>.Members =>
                     [
                         new("Id", typeof(global::Shop.Data.UserId), typeof(global::System.Guid), true)
                         {

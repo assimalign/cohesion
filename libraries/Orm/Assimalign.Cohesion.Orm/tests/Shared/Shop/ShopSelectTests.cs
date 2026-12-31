@@ -160,7 +160,7 @@ public abstract class ShopSelectTests
     public async Task Select_ValueOfMissingEntity_ReturnsNull()
     {
         await using IOrmContext shop = _shop.CreateShop();
-        IOrmQuery<OrderEntity> orders = shop.Orders.OrderBy(o => o.Id);
+        IQueryable<OrderEntity> orders = shop.Orders.OrderBy(o => o.Id);
 
         Show(await orders.Select(o => o.Customer!.Name).ToListAsync()).ShouldBe("['Ada', 'Ada', 'Grace', null, ' alan ', ' alan ']");
         Show(await orders.Select(o => (int?)o.Customer!.Id.Value).ToListAsync()).ShouldBe("[1, 1, 2, null, 4, 4]");
@@ -179,7 +179,7 @@ public abstract class ShopSelectTests
     public async Task Select_MissingValueInAChoice_ReturnsNull(bool isKnown)
     {
         await using IOrmContext shop = _shop.CreateShop();
-        IOrmQuery<OrderEntity> orders = shop.Orders.OrderBy(o => o.Id);
+        IQueryable<OrderEntity> orders = shop.Orders.OrderBy(o => o.Id);
 
         // The first choice is made before the query is sent, unless the variable leaves it to the order.
         Show(await orders.Select(o => (int?)(isKnown || o.Id > 0 ? o.Customer!.Id.Value : 0)).ToListAsync()).ShouldBe("[1, 1, 2, null, 4, 4]");
@@ -205,7 +205,7 @@ public abstract class ShopSelectTests
 
         // The value is known to be missing before the query is sent, and only a result makes that an error.
         int? none = null;
-        IOrmQuery<int> missing = shop.Orders.Where(o => o.Note == "No customer").Select(o => (o.Id == none ? o.Id : none)!.Value);
+        IQueryable<int> missing = shop.Orders.Where(o => o.Note == "No customer").Select(o => (o.Id == none ? o.Id : none)!.Value);
         (await Should.ThrowAsync<InvalidOperationException>(async () => await missing.ToListAsync())).Message.ShouldContain("has no value in a result");
         (await shop.Orders.Where(o => o.Id < 0).Select(o => (o.Id == none ? o.Id : none)!.Value).ToListAsync()).ShouldBeEmpty();
     }
@@ -240,7 +240,7 @@ public abstract class ShopSelectTests
     public async Task Select_FunctionsAfterPageOrCondition_ReturnsWhatCSharpReturns()
     {
         CustomerId[] ids = [new(4), new(9), new(1)];
-        (Func<IOrmQuery<CustomerEntity>, IOrmQuery<CustomerEntity>> Query, Func<IEnumerable<CustomerEntity>, IEnumerable<CustomerEntity>> Known)[] starts =
+        (Func<IQueryable<CustomerEntity>, IQueryable<CustomerEntity>> Query, Func<IEnumerable<CustomerEntity>, IEnumerable<CustomerEntity>> Known)[] starts =
         [
             (query => query, known => known),
             (query => query.Take(2), known => known.Take(2)),
@@ -279,7 +279,7 @@ public abstract class ShopSelectTests
             "Select creates new CustomerRow(");
     }
 
-    private static async Task RefuseAsync<T>(IOrmQuery<T> query, string message)
+    private static async Task RefuseAsync<T>(IQueryable<T> query, string message)
     {
         NotSupportedException error = await Should.ThrowAsync<NotSupportedException>(async () => await query.ToListAsync());
         error.Message.ShouldStartWith(message);
@@ -291,7 +291,7 @@ public abstract class ShopSelectTests
     private Task CompareOrdersAsync<T>(params Expression<Func<OrderEntity, T>>[] selectors)
         => CompareAsync(shop => shop.Orders.OrderBy(o => o.Id), _shop.Orders, selectors);
 
-    private async Task CompareAsync<TEntity, T>(Func<IOrmContext, IOrmQuery<TEntity>> query, List<TEntity> known, params Expression<Func<TEntity, T>>[] selectors)
+    private async Task CompareAsync<TEntity, T>(Func<IOrmContext, IQueryable<TEntity>> query, List<TEntity> known, params Expression<Func<TEntity, T>>[] selectors)
     {
         foreach (Expression<Func<TEntity, T>> selector in selectors)
         {

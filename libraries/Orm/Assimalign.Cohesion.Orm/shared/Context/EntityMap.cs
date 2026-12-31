@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Orm.Internal;
 /// </remarks>
 internal sealed partial class EntityMap
 {
-    private EntityMap(IOrmEntityType entity, EntityAccessor accessor, IReadOnlyList<EntitySlot> slots)
+    private EntityMap(IOrmEntity entity, EntityAccessor accessor, IReadOnlyList<EntitySlot> slots)
     {
         Entity = entity;
         Accessor = accessor;
@@ -25,10 +25,10 @@ internal sealed partial class EntityMap
             : FindValue(part))];
         Version = entity.Version is { } version ? FindValue(version) : null;
 
-        int FindValue(IOrmTypeMember value) => slots.Index().First(slot => slot.Item.Path == value.Name).Index;
+        int FindValue(IOrmEntityMember value) => slots.Index().First(slot => slot.Item.Path == value.Name).Index;
     }
 
-    public IOrmEntityType Entity { get; }
+    public IOrmEntity Entity { get; }
 
     public EntityAccessor Accessor { get; }
 
@@ -177,7 +177,7 @@ internal sealed partial class EntityMap
     /// <param name="maps">The maps by their class.</param>
     private static void Connect(IOrmModel model, IReadOnlyDictionary<Type, EntityMap> maps)
     {
-        ILookup<IOrmEntityType, EntityMap> families = maps.Values.SelectMany(map => GetBases(map.Entity).Select(type => (Type: type, Map: map)))
+        ILookup<IOrmEntity, EntityMap> families = maps.Values.SelectMany(map => GetBases(map.Entity).Select(type => (Type: type, Map: map)))
             .ToLookup(member => member.Type, member => member.Map);
         foreach (EntityMap map in maps.Values)
         {
@@ -187,11 +187,11 @@ internal sealed partial class EntityMap
                 => new EntityLink(navigation, index, map, maps[navigation.Target.Type], model.Relationships.Contains(navigation)))];
         }
 
-        static IEnumerable<IOrmEntityType> GetBases(IOrmEntityType entity)
+        static IEnumerable<IOrmEntity> GetBases(IOrmEntity entity)
         {
-            for (IOrmEntityType? type = entity; type is not null; type = type.BaseType)
+            for (IOrmEntity? current = entity; current is not null; current = current.BaseEntity)
             {
-                yield return type;
+                yield return current;
             }
         }
     }

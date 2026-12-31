@@ -41,7 +41,7 @@ internal sealed partial class TextNumberEntity : NumberedEntity
 // An invisible setter in a referenced assembly can leave a relationship out of the derived class.
 internal sealed class LoosePartEntity : PartEntity, IOrmEntity<LoosePartEntity>
 {
-    static IReadOnlyList<OrmEntityMember> IOrmEntity<LoosePartEntity>.Members => [new("Id", typeof(int), typeof(int), true)];
+    static IReadOnlyList<OrmMemberInfo> IOrmEntity<LoosePartEntity>.Members => [new("Id", typeof(int), typeof(int), true)];
 
     static IReadOnlyList<string> IOrmEntity<LoosePartEntity>.Navigations => [];
 

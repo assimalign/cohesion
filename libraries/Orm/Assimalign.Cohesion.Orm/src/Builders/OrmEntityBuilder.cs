@@ -22,7 +22,7 @@ public class OrmEntityBuilder<TEntity, TRelationship>
     where TEntity : class, IOrmEntity<TEntity>
 {
     private readonly OrmModelBuilder _model;
-    private readonly OrmEntityType _entity;
+    private readonly OrmEntity _entity;
     private readonly Func<IOrmEntityNavigation, Action<string, Type?>, TRelationship> _createRelationship;
 
     /// <summary>
@@ -59,7 +59,7 @@ public class OrmEntityBuilder<TEntity, TRelationship>
     /// <summary>
     /// Gets the declared entity. Its navigations and key are resolved during the build.
     /// </summary>
-    protected IOrmEntityType Entity => _entity;
+    protected IOrmEntity Entity => _entity;
 
     /// <summary>
     /// Specifies the key in order, as in <c>line.HasKey(l => l.Order, l => l.Number)</c>.
@@ -74,7 +74,7 @@ public class OrmEntityBuilder<TEntity, TRelationship>
     {
         _model.EnsureNotBuilt();
         ArgumentNullException.ThrowIfNull(key);
-        if (Entity.BaseType is not null)
+        if (Entity.BaseEntity is not null)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyInherited,
                 typeof(TEntity).Name, _entity.Root.Type.Name));
@@ -105,15 +105,15 @@ public class OrmEntityBuilder<TEntity, TRelationship>
     /// <exception cref="InvalidOperationException">The entity is stored with its base class, which has the version, or the model is already built.</exception>
     public void HasVersion(Expression<Func<TEntity, object?>> version)
     {
-        IOrmTypeMember value = GetValues(version, nameof(version), single: true)[0];
-        if (Entity.BaseType is not null)
+        IOrmEntityMember value = GetValues(version, nameof(version), single: true)[0];
+        if (Entity.BaseEntity is not null)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.VersionInherited,
                 typeof(TEntity).Name, _entity.Root.Type.Name));
         }
 
         // A save sets the property, and a part of a value object cannot be set on its own.
-        bool isNumber = ((IOrmScalarType)value.Type).StoredType is { } type && (type == typeof(int) || type == typeof(long));
+        bool isNumber = value.StoredType == typeof(int) || value.StoredType == typeof(long);
         _entity.Version = isNumber && value.IsRequired && !value.Name.Contains('.') ? value
             : throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.VersionInvalid, typeof(TEntity).Name, value.Name), nameof(version));
     }
@@ -164,21 +164,21 @@ public class OrmEntityBuilder<TEntity, TRelationship>
     /// <exception cref="ArgumentNullException"><paramref name="selector"/> is null.</exception>
     /// <exception cref="ArgumentException">The selector does not lead to a stored property declared by this entity.</exception>
     /// <exception cref="InvalidOperationException">The model is already built.</exception>
-    protected IReadOnlyList<IOrmTypeMember> GetValues(Expression<Func<TEntity, object?>> selector,
+    protected IReadOnlyList<IOrmEntityMember> GetValues(Expression<Func<TEntity, object?>> selector,
         [CallerArgumentExpression(nameof(selector))] string? parameter = null)
         => GetValues(selector, parameter, single: false);
 
-    private IReadOnlyList<IOrmTypeMember> GetValues(LambdaExpression selector, string? parameter, bool single)
+    private IReadOnlyList<IOrmEntityMember> GetValues(LambdaExpression selector, string? parameter, bool single)
     {
         _model.EnsureNotBuilt();
         string path = GetPath(selector, parameter);
-        if (OrmEntityType.GetValues(Entity, path) is not [var first, ..] values || single && first.Name != path)
+        if (OrmEntity.GetValues(Entity, path) is not [var first, ..] values || single && first.Name != path)
         {
             string message = single ? ErrorMessages.MemberNotStored : ErrorMessages.ValuesMissing;
             throw new ArgumentException(_entity.DescribeMissing(path, message), parameter);
         }
 
-        var owner = _entity.GetOwner(type => type.Values.Contains(first));
+        var owner = _entity.GetOwner(entity => entity.Values.Contains(first));
         return owner == _entity ? values : throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.MemberInherited,
             _entity.Type.Name, path, owner.Type.Name), parameter);
     }
@@ -191,7 +191,7 @@ public class OrmEntityBuilder<TEntity, TRelationship>
         return new((inverse, isInverseCollection) =>
         {
             _model.EnsureNotBuilt();
-            OrmEntityType target = _model.GetEntity<TRelated>();
+            OrmEntity target = _model.GetEntity<TRelated>();
             string? inverseName = inverse is null ? null : GetNavigation(target, inverse, typeof(TEntity), isInverseCollection);
             OrmEntityNavigation relationship = new(_entity, name, isCollection, target, inverseName, isInverseCollection);
             _model.AddRelationship(relationship);
@@ -199,7 +199,7 @@ public class OrmEntityBuilder<TEntity, TRelationship>
         });
     }
 
-    private static string GetNavigation(OrmEntityType entity, LambdaExpression navigation, Type target, bool isCollection)
+    private static string GetNavigation(OrmEntity entity, LambdaExpression navigation, Type target, bool isCollection)
     {
         ArgumentNullException.ThrowIfNull(navigation);
         string name = PropertySelector.GetName(navigation)
@@ -238,6 +238,6 @@ public class OrmEntityBuilder<TEntity, TRelationship>
             _builder = builder;
         }
 
-        public IOrmEntityType Entity => _builder.Entity;
+        public IOrmEntity Entity => _builder.Entity;
     }
 }

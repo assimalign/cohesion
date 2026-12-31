@@ -7,6 +7,7 @@ using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Sql.Client;
+using Assimalign.Cohesion.Orm;
 
 namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 

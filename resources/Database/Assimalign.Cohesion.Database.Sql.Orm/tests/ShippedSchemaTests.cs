@@ -6,6 +6,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Orm.Internal;
+using Assimalign.Cohesion.Orm;
 using static Assimalign.Cohesion.Database.Sql.Orm.Tests.SqlModelBuilderTests;
 
 namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
@@ -49,7 +50,7 @@ public class ShippedSchemaTests
         }));
 
         // Act
-        SqlModel model = Build(SqlModelBuilderTests.ConfigureSocial);
+        SqlOrmModel model = Build(SqlModelBuilderTests.ConfigureSocial);
 
         // Assert
         GetColumns(model).ShouldBe(GetColumns(schema), ignoreOrder: true);
@@ -69,7 +70,7 @@ public class ShippedSchemaTests
         })));
 
         // Act
-        SqlModel model = Build(SqlModelBuilderTests.ConfigureAccount);
+        SqlOrmModel model = Build(SqlModelBuilderTests.ConfigureAccount);
 
         // Assert
         model.Entities.Select(entity => entity.Type).ShouldBe([typeof(AccountEntity), typeof(AccountProfileEntity)]);
@@ -95,16 +96,13 @@ public class ShippedSchemaTests
             });
         }));
 
-        SqlModel model = Build(SqlSplitTableTests.ConfigureUser);
+        SqlOrmModel model = Build(SqlSplitTableTests.ConfigureUser);
 
         GetColumns(model).ShouldBe(GetColumns(schema), ignoreOrder: true);
     }
 
-    private static IEnumerable<string> GetColumns(SqlModel model)
-        => model.Tables.SelectMany(table => table.Values.Select(column => column.Name)
-            .Concat(table.ForeignKeys.Select(key => key.Column))
-            .Concat(table.Key)
-            .Select(name => $"{table.Name}.{name}")).Distinct();
+    private static IEnumerable<string> GetColumns(SqlOrmModel model)
+        => model.Tables.SelectMany(table => table.Columns.Select(column => $"{table.Name}.{column.Name}"));
 
     private static IEnumerable<string> GetColumns(SqlCompiledSchema schema)
         => schema.Tables.SelectMany(table => table.Columns.Select(column => $"{table.Name}.{column.Name}"));

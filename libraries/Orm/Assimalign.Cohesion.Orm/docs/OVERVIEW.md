@@ -7,11 +7,12 @@ The shared base of the Cohesion ORM. It has three parts:
 - **What an entity class is made of.** `[OrmEntity]` marks a class that a database stores, or names a model that
   the build writes the class from. The build also describes it: its values, and which of its properties lead to
   other entities.
-- **One neutral model.** `OrmModelBuilder` collects what an application declares, checks it, and describes it
-  as an `IOrmModel`: the classes, what they hold and how they relate, without a word about storage. Each
-  database derives its own builder and adds its tables, nodes, collections or keys.
-- **The contracts to work with the data.** `IOrmContext` saves everything together, `IOrmEntitySet<T>` is a set of
-  entities, and `IOrmQuery<T>` is a query. The packages of the databases implement them, and Key-Value has no queries.
+- **One model in two layers.** `OrmModelBuilder` collects what an application declares, checks it, and describes it as
+  an `IOrmModel`. The application layer is the classes, what they hold and how they relate. The data layer is what
+  stores them. Each database has its own builder and its own model, which bring its tables, nodes, collections or keys.
+- **The contracts to work with the data.** `IOrmContext` saves everything together, and `IOrmEntitySet<T>` is a set of
+  entities. The set of a database with a query language is an `IQueryable<T>` as well. The packages of the databases
+  implement them.
 
 An application references the package of its database, such as `Assimalign.Cohesion.Database.Sql.Orm`.
 
@@ -192,7 +193,7 @@ IOrmModel built = model.Build();
 
 A relationship is declared once, from one of its two sides, and names the property at the other end.
 
-`Build` checks the declarations and returns the neutral model. The key of an entity is its `Id` unless `HasKey`
+`Build` checks the declarations and returns the model. The key of an entity is its `Id` unless `HasKey`
 says otherwise, with one selector for each part, as in `line.HasKey(l => l.Order, l => l.Number)`.
 `built.ToString()` writes what the database stores, here one line for each table:
 
@@ -200,6 +201,36 @@ says otherwise, with one selector for each part, as in `line.HasKey(l => l.Order
 User (Id, InfoGivenName, InfoSurname) key (Id)
 UserNotification (Id, Message, UserId -> User) key (Id)
 ```
+
+`IOrmModel` keeps two layers apart. `Entities` and `Relationships` are the application layer: the classes, their values,
+their keys and how they relate. `StoreObjects` is the data layer: each table, collection, node, edge or entry, with its
+members. An entity leads to one or more of them, and a column leads back to the value that it stores:
+
+```csharp
+foreach (IOrmEntity entity in built.Entities)
+{
+    foreach (IOrmStoreObject table in entity.StoreObjects)
+    {
+        foreach (IOrmStoreMember column in table.Members)
+        {
+            Console.WriteLine($"{entity.Name}.{column.Member?.Name} is stored in {table.Name}.{column.Name}");
+        }
+    }
+}
+```
+
+```
+User.Id is stored in User.Id
+User.Info.GivenName is stored in User.InfoGivenName
+User.Info.Surname is stored in User.InfoSurname
+UserNotification.Id is stored in UserNotification.Id
+UserNotification.Message is stored in UserNotification.Message
+UserNotification.User is stored in UserNotification.UserId
+```
+
+This works with the model of every database. The `Model` of a context has the rest too, in the terms of its database: a
+`SqlOrmModel` has [tables, columns and foreign
+keys](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md#the-model).
 
 ### Derived classes
 
@@ -214,10 +245,10 @@ has an example.
 
 An application derives a context from the class of its database, and creates one for each unit of work:
 
-- [`SqlContext`](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md#a-context)
-- [`GraphContext`](../../../../resources/Database/Assimalign.Cohesion.Database.Graph.Orm/docs/OVERVIEW.md#a-context)
-- [`DocumentContext`](../../../../resources/Database/Assimalign.Cohesion.Database.Documents.Orm/docs/OVERVIEW.md#a-context)
-- [`KeyValueContext`](../../../../resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Orm/docs/OVERVIEW.md#a-context),
+- [`SqlOrmContext`](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md#a-context)
+- [`GraphOrmContext`](../../../../resources/Database/Assimalign.Cohesion.Database.Graph.Orm/docs/OVERVIEW.md#a-context)
+- [`DocumentOrmContext`](../../../../resources/Database/Assimalign.Cohesion.Database.Documents.Orm/docs/OVERVIEW.md#a-context)
+- [`KeyValueOrmContext`](../../../../resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Orm/docs/OVERVIEW.md#a-context),
   which finds entities by their keys and has no queries
 
 ```csharp
@@ -238,7 +269,7 @@ it starts finds a mistake in the model there, and not in its first request:
 _ = new UserContext(client).Model;
 ```
 
-C# query syntax works as well, on a query type of our own and not on `IQueryable<T>`:
+A set is an `IQueryable<T>`, so the query syntax of C# works as well:
 
 ```csharp
 var query = from u in db.Users
@@ -249,13 +280,18 @@ var query = from u in db.Users
 List<UserRow> rows = await query.ToListAsync();
 ```
 
-A query has `Where`, `OrderBy`, `ThenBy` and their descending forms, `Skip`, `Take` and `Select`, and as long as its
-results are entities also `Include`. It is sent by `ToListAsync` or `FirstOrDefaultAsync`, or one result at a time by
-`await foreach` over `AsAsyncEnumerable()`. `CountAsync` returns only the number of results, and `AnyAsync` whether
-there is one:
+The databases evaluate `Where`, `OrderBy`, `ThenBy` and their descending forms, `Skip`, `Take` and `Select`. Every other
+call of LINQ throws a `NotSupportedException` in the line that makes it, and nothing is evaluated in memory instead. A
+query reaches other entities through relationships, as in `u.Notifications!.Any()`. It cannot use a second set, as in
+`db.Notifications.Any(n => n.User == u)`.
+
+A query is sent by `ToListAsync` or `FirstOrDefaultAsync`, or one result at a time by `await foreach` over
+`AsAsyncEnumerable()`. `CountAsync` returns only the number of results, and `AnyAsync` whether there is one. These are
+extension methods of `Assimalign.Cohesion.Orm`. `ToList`, `Count`, `foreach` and everything else that would block the
+thread until the database answers throws:
 
 ```csharp
-IOrmQuery<UserEntity> found = db.Users.Where(u => u.Info!.Surname == surname).OrderBy(u => u.Info!.GivenName);
+IQueryable<UserEntity> found = db.Users.Where(u => u.Info!.Surname == surname).OrderBy(u => u.Info!.GivenName);
 
 int total = await found.CountAsync();
 List<UserEntity> page = await found.Skip(40).Take(20).ToListAsync();
@@ -285,8 +321,8 @@ UserNotificationEntity? notification = await db.Notifications
 - **Every `Include` starts at the entity of the query.** To load two relationships below the same list, name the list
   twice, each time with another `ThenInclude`. It is loaded once, and only one of the calls can have its filter.
 - **Only `ThenInclude` is about the related entities.** A `Where` or `Take` after an `Include` is for the results.
-- **After a `Select` there is no `Include`**, also when it selects entities. The same goes for a method of your own that
-  returns an `IOrmQuery<T>`. Let it take and return an `IOrmNavigationQuery<T>` instead.
+- **`Include` can stand anywhere before a `Select`**, also after a method of your own that takes and returns an
+  `IQueryable<T>`. After a `Select` it throws, also when that selects entities.
 
 ### Changes by others
 
@@ -332,21 +368,24 @@ await db.SaveChangesAsync();
 | --- | --- |
 | `OrmEntityAttribute` | Marks a class that a database stores, or names the model it is written from |
 | `IOrmEntity<TSelf>` | What the build writes for every entity: its values and relationships, and how one is created, read and changed |
-| `OrmEntityMember` | One of these values: its path, its type, whether it is required, what it is stored as and the conversions |
+| `OrmMemberInfo` | One of these values: its path, its type, whether it is required, what it is stored as and the conversions |
 | `IOrmImplicitModelOperators<T, TEntity>` | The casts between a model and the entity that is written from it, for generic code |
 | `OrmModelBuilder` | The base of every database's builder: the shared checks, the neutral model and `Build` |
 | `OrmEntityBuilder<TEntity, TRelationship>` | What every database can declare about an entity: `HasKey`, `HasVersion`, `Member`, `HasOne`, `HasMany` |
 | `OrmRelationshipBuilder<TEntity, TRelated, TRelationship>` | The other end of a relationship: `WithOne`, `WithMany` |
 | `OrmMemberBuilder` | The name that a value is stored under: `HasName` |
-| `IOrmModel` | The classes an application stores and how they relate: `Types`, `Entities`, `Relationships` |
-| `IOrmType`, `IOrmScalarType`, `IOrmComplexType`, `IOrmEntityType` | A type of the model: a single value, a value object, or an entity |
-| `IOrmTypeMember`, `IOrmEntityNavigation` | A value of a type, and one direction of a relationship |
+| `IOrmModel` | What an application stores and where: `Entities`, `Relationships`, `StoreObjects`. Each database implements it with a model of its own, such as `SqlOrmModel` |
+| `IOrmEntity` | Application layer: an entity class with its values, key, version and navigations, and the `StoreObjects` that store it |
+| `IOrmEntityMember`, `IOrmEntityNavigation` | Application layer: a member of an entity, which is a stored value or one direction of a relationship |
+| `IOrmStoreObject`, `IOrmStoreMember` | Data layer: a table, collection, node, edge or entry, and a column, field or property in it |
 | `IOrmContext` | A unit of work: the sets of one database, and one save for all of them |
+| `OrmContext` | The base of every database's context, which builds its model once |
 | `IOrmEntitySet<T>` | Finds an entity by its key, and notes what to add, update and remove |
-| `IOrmQuery<T>` | A query: filter, order, page, select and count |
-| `IOrmNavigationQuery<T>` | A query for entities, which can also load what they relate to: `Include` |
-| `IOrmNavigationQuery<T, TNavigation>` | The same query after an `Include`, which can go on from there: `ThenInclude` |
-| `IOrmQuerySet<T>` | A set that can be queried, for a database with a query language |
+| `IOrmQueryableEntitySet<T>` | A set that LINQ can query, for a database with a query language |
+| `IOrmNavigationEntitySet<T>` | A set that can also load what its entities relate to: `Include` |
+| `IOrmNavigationEntitySet<T, TProperty>` | The same after an `Include`, which can go on from there: `ThenInclude` |
+| `OrmQueryableExtensions` | What LINQ does not have: the asynchronous calls, and an `Include` after a `Where` |
+| `IOrmQueryProvider` | The provider of a query, which executes it without blocking |
 | `OrmException`, `OrmErrorCode` | A save that failed, and the reason in the same words for every database |
 
 ## Dependencies

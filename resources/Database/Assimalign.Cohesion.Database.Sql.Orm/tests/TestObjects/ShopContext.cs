@@ -4,7 +4,7 @@ using Assimalign.Cohesion.Orm.Tests.Shop;
 
 namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 
-internal sealed class ShopContext : SqlContext
+internal sealed class ShopContext : SqlOrmContext
 {
     public const string Script = """
         CREATE TABLE "Customer" ("Id" INT PRIMARY KEY, "Name" VARCHAR(100) NOT NULL, "Email" VARCHAR(200), "HomeStreet" VARCHAR(200), "HomeCity" VARCHAR(100),
@@ -37,11 +37,11 @@ internal sealed class ShopContext : SqlContext
     {
     }
 
-    public IOrmQuerySet<CustomerEntity> Customers => Set<CustomerEntity>();
+    public IOrmNavigationEntitySet<CustomerEntity> Customers => Set<CustomerEntity>();
 
-    public IOrmQuerySet<OrderEntity> Orders => Set<OrderEntity>();
+    public IOrmNavigationEntitySet<OrderEntity> Orders => Set<OrderEntity>();
 
-    public IOrmQuerySet<ProductEntity> Products => Set<ProductEntity>();
+    public IOrmNavigationEntitySet<ProductEntity> Products => Set<ProductEntity>();
 
     protected override void ConfigureModel(SqlModelBuilder model)
     {

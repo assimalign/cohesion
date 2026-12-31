@@ -2,22 +2,22 @@ using Assimalign.Cohesion.Database.KeyValuePair.Client;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Orm.AotSample;
 
-internal sealed class ShopContext : KeyValueContext
+internal sealed class ShopContext : KeyValueOrmContext
 {
     public ShopContext(KeyValueClient client)
         : base(client)
     {
     }
 
-    public KeyValueSet<CustomerEntity> Customers => Set<CustomerEntity>();
+    public KeyValueOrmEntitySet<CustomerEntity> Customers => Set<CustomerEntity>();
 
-    public KeyValueSet<ProfileEntity> Profiles => Set<ProfileEntity>();
+    public KeyValueOrmEntitySet<ProfileEntity> Profiles => Set<ProfileEntity>();
 
-    public KeyValueSet<CartEntity> Carts => Set<CartEntity>();
+    public KeyValueOrmEntitySet<CartEntity> Carts => Set<CartEntity>();
 
-    public KeyValueSet<CartItemEntity> Items => Set<CartItemEntity>();
+    public KeyValueOrmEntitySet<CartItemEntity> Items => Set<CartItemEntity>();
 
-    public KeyValueSet<CategoryEntity> Categories => Set<CategoryEntity>();
+    public KeyValueOrmEntitySet<CategoryEntity> Categories => Set<CategoryEntity>();
 
     /// <inheritdoc />
     protected override void ConfigureModel(KeyValueModelBuilder model)
