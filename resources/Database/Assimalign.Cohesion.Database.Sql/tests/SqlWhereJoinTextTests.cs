@@ -33,7 +33,9 @@ public sealed class SqlWhereJoinTextTests
     [InlineData("(SELECT CAST(@p AS CHAR(3)) AS s FROM t) AS a, {0} b", "a.s = b.s", "join-hash", "join-scan")]
     [InlineData("(SELECT ARRAY[@p] AS s FROM t) AS a, {0} b", "a.s = b.parts", "join-hash", "join-scan")]
     [InlineData("UNNEST(ARRAY['n1', @p]) AS a(s), {0} b", "a.s = b.s", "join-hash", "join-scan")]
-    [InlineData("REGEXP_SPLIT_TO_TABLE(@p || ',n1', ',') AS a(s), {0} b", "a.s = b.s", "join-hash", "join-scan")]
+    // The function refuses such text as soon as it runs. A table that is known to be empty keeps it from running.
+    [InlineData("REGEXP_SPLIT_TO_TABLE(@p || ',n1', ',') AS a(s), (SELECT id, s FROM t WHERE id > @from) b", "a.s = b.s",
+        "join-hash", "join-scan")]
     [InlineData("(SELECT @p AS s FROM t) AS a, t c, {0} b", "a.s = b.s AND c.id = b.id", "join-scan join-hash", "join-scan join-scan")]
     [InlineData("(SELECT @p AS s FROM t) AS a, {0} b, t c", "a.s = b.s AND c.id = b.id",
         "join-hash join-seek:PrimaryKey_t_id_0", "join-scan join-seek:PrimaryKey_t_id_0")]
@@ -47,7 +49,7 @@ public sealed class SqlWhereJoinTextTests
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("where-text", new());
         await using var session = await SeedAsync(engine);
-        string other = "(SELECT id, s, ARRAY[s] AS parts FROM t WHERE id > @from)";
+        string other = "(SELECT id, s, ARRAY[s] AS parts FROM t WHERE id + 0 > @from)";
         string sql = $"SELECT COUNT(*) FROM {string.Format(CultureInfo.InvariantCulture, tables, other)} WHERE {condition}";
         var parameters = new Dictionary<string, object?> { ["p"] = "n2", ["from"] = 0 };
 
@@ -142,8 +144,8 @@ public sealed class SqlWhereJoinTextTests
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("where-text", new());
         await using var session = await SeedAsync(engine);
-        string sql = "SELECT COUNT(*) FROM (SELECT id, s FROM t WHERE id < 5) a, (SELECT id, s FROM t) b, " +
-            $"(SELECT 1 AS id, @p AS s) c WHERE {condition} AND a.id > @from";
+        string sql = "SELECT COUNT(*) FROM (SELECT id, s FROM t WHERE id + 0 < 5) a, (SELECT id, s FROM t) b, " +
+            $"(SELECT id, @p AS s FROM t WHERE id + 0 = 1) c WHERE {condition} AND a.id > @from";
         var parameters = new Dictionary<string, object?> { ["p"] = "none", ["from"] = 0 };
 
         // Act
@@ -227,7 +229,7 @@ public sealed class SqlWhereJoinTextTests
             // Act
             string rows = await RowsAsync(session,
                 "SELECT COUNT(*) FROM (SELECT CASE id WHEN 4000 THEN @p ELSE s END AS s, id FROM t ORDER BY id) a, " +
-                "(SELECT s FROM t WHERE id < 0) b WHERE a.s = b.s", new Dictionary<string, object?> { ["p"] = last });
+                "(SELECT s FROM t WHERE id + 0 < 0) b WHERE a.s = b.s", new Dictionary<string, object?> { ["p"] = last });
 
             // Assert
             session.LastStatementMetrics.ShouldNotBeNull().Spill.ShouldNotBeNull();

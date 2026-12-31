@@ -25,7 +25,7 @@ public sealed class SqlDmlSourceDifferentialTests
     [MemberData(nameof(FittingStatements))]
     public async Task ExecuteAsync_FittingDmlSource_ShouldMatchArchivedStatement(string name, string sql, long grant)
     {
-        // Arrange. Captured from 6112d59d with independent engines for each shape.
+        // Arrange. Each shape has its own engine. The plan digest includes join search details.
         string expected = ArchivedSnapshot(name);
 
         // Act
@@ -67,8 +67,8 @@ public sealed class SqlDmlSourceDifferentialTests
         "ordered" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;3;;99EE0C2B7289420996081801C02C153E7434A58B0E2983D2FD21BF285A3B915E",
         "distinct" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;3;;4E0F3048940B1E2A371A5E0522B03E6EE23D072FE2A6C339415DCB96516223D5",
         "group" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;3;;C5B88500666C9F526E1ECE14E3FCDD7774E27054C926E4828DF6C53FA4FFC071",
-        "hash" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;5;;E7E6ECEAF86DA891AC6C29BB97D709EBBDA4A3BA45D05A741F19B674A5A9387C",
-        "loop" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;5;;A8F274E584DAC115F0E784A66111DE769F772D4FDA852F2576B674CC4B52D05A",
+        "hash" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;5;;991E6D0D49FC1E198EDAC8A3AB2C6988C49037951D08DA7B92A01AA5275DBB12",
+        "loop" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;5;;AE7EA768F67823F91EA4E3A05B2DCC4592A1ACBE6B838143DD5C18EF58D9FE5E",
         "window-projection" => "3;;Int32=1,String=3xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=1xxxxxxx;;Int64=1;3;;63861A178B61350EB857030629F7FF01435DF4842DDCE52844E0DA41B01657A6",
         "window" => "3;;Int32=1,String=3xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=1xxxxxxx;;Int64=1;3;;7D473C71CDB828C7124BC3F7D937A571B3DEC22647D584DADA722D90A3209286",
         "union" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;3;;A2434A2B08E31F62A874F1FA4303E2E2CED9FEF5A82AF33B0D9D3DA5BD17EE0E",
@@ -82,7 +82,7 @@ public sealed class SqlDmlSourceDifferentialTests
         "defaults" => "3;Int64=1,Int64=1,String=3xxxxxxx|Int64=2,Int64=2,String=2xxxxxxx|Int64=3,Int64=3,String=1xxxxxxx;;Int64=1,Int64=1,String=3xxxxxxx|Int64=2,Int64=2,String=2xxxxxxx|Int64=3,Int64=3,String=1xxxxxxx;Int64=4;3;;2C263B18D57AC19E55DD1C95DD48BEC06B77D6D39FA9E71300DBDFCE9A036106",
         "overriding" => "3;Int64=1,Int64=1,String=3xxxxxxx|Int64=2,Int64=2,String=2xxxxxxx|Int64=3,Int64=3,String=1xxxxxxx;;Int64=1,Int64=1,String=3xxxxxxx|Int64=2,Int64=2,String=2xxxxxxx|Int64=3,Int64=3,String=1xxxxxxx;Int64=4;3;3,2,1;2C263B18D57AC19E55DD1C95DD48BEC06B77D6D39FA9E71300DBDFCE9A036106",
         "system" => "3;Int64=103,Int64=1,String=3xxxxxxx|Int64=102,Int64=2,String=2xxxxxxx|Int64=101,Int64=3,String=1xxxxxxx;;Int64=101,Int64=3,String=1xxxxxxx|Int64=102,Int64=2,String=2xxxxxxx|Int64=103,Int64=1,String=3xxxxxxx;Int64=4;3;3,2,1;2C263B18D57AC19E55DD1C95DD48BEC06B77D6D39FA9E71300DBDFCE9A036106",
-        "merge" => "3;;Int32=0,String=z|Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;5;;A93B6F52C90D96319665E5C3472AC60C2286F861627D76B2B25B18548EC5B2FA",
+        "merge" => "3;;Int32=0,String=z|Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;5;;D7C96E3A91FA139C1B0E73FED906E7159B8BBB6611C0D8563853C14A54D5D5E6",
         "insert-scalar" => "1;;Int32=9,String=1xxxxxxx;;Int64=1;3;;48EB2C7868916125C2F53F77193D4A2F83F26FFA8960001956A650A33D5AD72D",
         "update-in" => "1;;Int32=0,String=z|Int32=1,String=changed;;Int64=1;5;;C90012B3A6E2A1E9AE47E9256C69EB0A98827814397F77EEB079F35265651690",
         "update-exists" => "2;;Int32=0,String=changed|Int32=1,String=changed;;Int64=1;5;;9460EA6E0F76B7D94580F9E81C1F8E4DB435BCAF6B701490649172E74C6912BA",

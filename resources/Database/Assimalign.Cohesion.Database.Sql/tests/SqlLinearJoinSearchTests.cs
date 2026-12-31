@@ -687,7 +687,7 @@ public sealed class SqlLinearJoinSearchTests
             ? [.. Enumerable.Range(1, count - 1).Select(static input => Equal((input - 1, 1e9), (input, 1e9)))] : [];
 
         // Act
-        var found = SqlLinearJoinSearch.Find(Graph(tables, classes), count > SqlJoinSearch.ExactRelationLimit, CancellationToken.None);
+        var found = SqlLinearJoinSearch.Find(Graph(tables, classes), count > SqlLinearJoinSearch.ExactRelationLimit, CancellationToken.None);
 
         // Assert
         double.IsFinite(found.Cost).ShouldBeTrue();

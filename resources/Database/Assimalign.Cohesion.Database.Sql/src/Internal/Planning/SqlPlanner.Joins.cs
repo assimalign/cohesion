@@ -639,13 +639,12 @@ internal sealed partial class SqlPlanner
     }
 
     /// <summary>
-    /// Seeks into the added input; only the first INNER pair may reverse direction. The key comes from every input before it,
-    /// or from <paramref name="source"/> alone.
+    /// Seeks into the added input. Only the first INNER pair may reverse direction.
     /// </summary>
     private SqlJoinIndexPath? SelectJoinAccessPath(IReadOnlyList<SqlRelationBinding> bindings,
         IReadOnlyList<SqlCatalogColumn> columns, List<(int Left, int Right, Collation Collation)> equalities,
         int added, bool maySwap, int? firstBinding = null,
-        IReadOnlyList<SqlBoundExpression>[]? restrictions = null, SqlRelationBinding? source = null)
+        IReadOnlyList<SqlBoundExpression>[]? restrictions = null)
     {
         if (ViewDefinitionBinding is not null) { return null; }
         SqlJoinIndexPath? best = null;
@@ -674,8 +673,7 @@ internal sealed partial class SqlPlanner
                     foreach (var equality in equalities)
                     {
                         int candidate = equality.Left == joined ? equality.Right : equality.Right == joined ? equality.Left : -1;
-                        bool inOuter = source is not null ? candidate >= source.Offset && candidate < source.Offset + source.Source.Columns.Count
-                            : inner == 0 ? candidate >= bindings[1].Offset && candidate < columns.Count
+                        bool inOuter = inner == 0 ? candidate >= bindings[1].Offset && candidate < bindings[1].Offset + bindings[1].Source.Columns.Count
                             : candidate >= 0 && candidate < innerBinding.Offset;
                         if (inOuter && columns[joined].Type.ElementType?.Type == columns[candidate].Type.ElementType?.Type &&
                             CanSeekJoinEquality(columns[joined].Type.Type, columns[candidate].Type.Type) &&

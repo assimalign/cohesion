@@ -70,7 +70,9 @@ public sealed class SqlJoinFittingAllocationTests
             // A flat join uses the bound filters directly. It saves the array and one
             // dictionary per input, 200 bytes for two inputs and 288 for three.
             // Flat and normalized iterators have no separate DML target state.
-            long[] originalBytes = [13840000, 13856000, 16136000, 16016000, 21560000, 25216000, 17440000, 18600000, 18440000, 15088000, 14112000, 14112000, 18600000, 16360000, 17832000];
+            // Includes the search and the written restart plan for a flat join. The search keeps what it
+            // has learned about its inputs, and it estimates a derived input from its plan.
+            long[] originalBytes = [20336000, 19744000, 16136000, 16016000, 29464000, 24920000, 17440000, 18600000, 18440000, 20976000, 20056000, 20000000, 24488000, 22248000, 24056000];
             long[] originalPeaks = [1368, 1440, 1936, 2104, 3040, 3576, 2216, 2088, 2216, 1888, 1096, 1472, 1712, 3776, 2048];
             for(int index=0;index<sql.Length;index++)
             {

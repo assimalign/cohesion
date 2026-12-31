@@ -78,12 +78,12 @@ public sealed partial class SqlSortSpillConformanceTests
         });
         try
         {
-            // Act
+            // Act. A LEFT JOIN keeps the rows of its right input. The search could keep the single row of u in an inner join.
             var failure = await Should.ThrowAsync<DatabaseException>(async () =>
             {
                 await using var result = (DatabaseResultSet)await session.ExecuteAsync(setBody
-                    ? "WITH c AS (SELECT id FROM t UNION ALL SELECT id FROM t) SELECT c.id,u.id FROM u CROSS JOIN c"
-                    : "WITH c AS (SELECT id,note FROM t) SELECT u.id,c.id FROM u CROSS JOIN c");
+                    ? "WITH c AS (SELECT id FROM t UNION ALL SELECT id FROM t) SELECT c.id,u.id FROM u LEFT JOIN c ON TRUE"
+                    : "WITH c AS (SELECT id,note FROM t) SELECT u.id,c.id FROM u LEFT JOIN c ON TRUE");
                 await Rows(result);
             });
             // Assert: the archived binary refuses before either damage hook can run.

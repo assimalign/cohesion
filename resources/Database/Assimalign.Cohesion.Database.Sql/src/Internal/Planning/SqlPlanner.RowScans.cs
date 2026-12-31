@@ -148,7 +148,7 @@ internal sealed partial class SqlPlanner
                 results[i] = new SqlCatalogColumn(column, output.Type, output.IsNullable, collation: output.Collation);
             }
             return new SqlRowScanPlan(name, Output(results), [builtin.Arguments], queries, source.WithOrdinality)
-            { Builtin = builtin, Strict = width == 1 };
+            { Builtin = builtin, Strict = width == 1, ExactRows = evaluator.CountRows(builtin, isStrict: width == 1) };
         }
 
         var (body, columns, arguments, function, conversions) = BindTableFunction(source, evaluator);

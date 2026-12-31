@@ -89,6 +89,7 @@ public sealed partial class SqlSortSpillConformanceTests
         if (inner)
         {
             await session.ExecuteAsync("INSERT INTO live VALUES" + string.Join(',', Enumerable.Range(0, 128).Select(i => $"({i},'{new string('x', 600)}')")));
+            await session.ExecuteAsync("CREATE INDEX live_count ON live(id)");
             await session.ExecuteAsync("CREATE TABLE outer_rows(id INT)");
             for (int first = 0; first < populations[1]; first += 128)
             { await session.ExecuteAsync("INSERT INTO outer_rows VALUES" + string.Join(',', Enumerable.Range(first, 128).Select(i => $"({i})"))); }

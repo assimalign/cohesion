@@ -69,6 +69,33 @@ public sealed partial class SqlIndexKeyEncodingTests
         plan.ShouldNotContain(row => Equals(row[2], "IndexOnlyScan"));
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - The first columns of a key end where their own components end")]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void PrefixLength_EveryTypeAndOrder_ShouldEndAtTheColumn(int bits)
+    {
+        // Arrange
+        var order = (SqlCatalogIndexKeyOrder)bits;
+        foreach (var (type, value, other) in
+            from item in Values()
+            from value in item.Values
+            from other in Enum.GetValues<SqlCatalogIndexKeyOrder>()
+            select (item.Type, value, other))
+        {
+            byte[] component = Encode(type, value, Collation.Binary, order);
+            byte[] missing = Encode(DatabaseType.Int32, null, Collation.Binary, other);
+            byte[] key = [.. component, .. missing, .. component];
+
+            // Act
+            int[] lengths = [.. Enumerable.Range(1, 3).Select(columns => SqlIndexKeyEncoding.PrefixLength(key, [order, other, order], columns))];
+
+            // Assert
+            lengths.ShouldBe([component.Length, component.Length + 1, key.Length], $"{type}/{order}/{other}: {value}");
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Covered key values round-trip against heap rows under each direction and NULL placement")]
     [InlineData(0)]
     [InlineData(1)]

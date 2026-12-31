@@ -127,7 +127,7 @@ public sealed class SqlJoinDriverTests
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("join-driver", new());
         await using var session = await SeedAsync(engine);
-        const string sql = recursion + "SELECT p.id, l.id FROM product p JOIN line l ON l.product = p.id";
+        const string sql = recursion + "SELECT p.id, l.id FROM product p JOIN line l ON l.product = p.id ORDER BY p.id, l.id";
 
         // Act
         string plan = await RowsAsync(session, "EXPLAIN " + sql);

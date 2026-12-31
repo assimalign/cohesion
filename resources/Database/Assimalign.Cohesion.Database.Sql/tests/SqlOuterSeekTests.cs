@@ -257,22 +257,25 @@ public sealed class SqlOuterSeekTests
     /// Reads only the rows of the key wherever the table stands: in a join, beside recursion, under NULL.
     /// </summary>
     /// <param name="sql">The statement.</param>
-    /// <param name="reads">The rows that all tables give up at most. A scan of item adds 300.</param>
+    /// <param name="reads">
+    /// The rows that all tables give up at most. A scan of item adds 300. A subquery with another table than item keeps the 32 rows of ord in a
+    /// hash from its second run on, so they are read twice.
+    /// </param>
     /// <param name="expected">The rows of the statement.</param>
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [Sql] - Outer seek: Should read few rows wherever the table of the key stands")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i WHERE i.ord = o.k) FROM (SELECT id, NULLIF(id, 2) AS k FROM ord WHERE id < 4) o", 24, "1,10;2,0;3,10")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i WHERE i.id = 0 AND i.ord = CAST(o.name AS INT)) FROM ord o WHERE o.id < 4", 3, "1,0;2,0;3,0")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i WHERE i.id <= 40 AND i.free < 0 AND i.ord = CAST(o.name AS INT)) FROM ord o WHERE o.id < 4", 123, "1,0;2,0;3,0")]
-    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i JOIN ord p ON p.id = i.n WHERE i.ord = o.id) FROM ord o WHERE o.id < 4", 63, "1,10;2,10;3,10")]
-    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM ord p JOIN item i ON p.id = i.n WHERE i.ord = o.id) FROM ord o WHERE o.id < 4", 63, "1,10;2,10;3,10")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i JOIN ord p ON p.id = i.n WHERE i.ord = o.id) FROM ord o WHERE o.id < 4", 97, "1,10;2,10;3,10")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM ord p JOIN item i ON p.id = i.n WHERE i.ord = o.id) FROM ord o WHERE o.id < 4", 97, "1,10;2,10;3,10")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM ord p JOIN item i ON p.id = i.n WHERE i.id = o.id) FROM ord o WHERE o.id < 4", 9, "1,1;2,1;3,1")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i JOIN ord p ON p.id = i.n WHERE i.ord = o.id AND p.kind = o.kind)" +
-        " FROM ord o WHERE o.id < 4", 63, "1,10;2,10;3,10")]
+        " FROM ord o WHERE o.id < 4", 97, "1,10;2,10;3,10")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM ord p JOIN item i ON p.id = i.n WHERE i.ord = o.id AND p.kind = o.kind)" +
-        " FROM ord o WHERE o.id < 4", 63, "1,10;2,10;3,10")]
+        " FROM ord o WHERE o.id < 4", 97, "1,10;2,10;3,10")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i, ord p WHERE p.id = i.n AND i.ord = o.id AND p.kind = o.kind)" +
-        " FROM ord o WHERE o.id < 4", 63, "1,10;2,10;3,10")]
+        " FROM ord o WHERE o.id < 4", 97, "1,10;2,10;3,10")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i JOIN ord p ON p.id = i.n WHERE p.id = o.id) FROM ord o WHERE o.id < 4", 906, "1,10;2,10;3,10")]
     [InlineData(recursion + "SELECT r.n, (SELECT COUNT(*) FROM item i WHERE i.ord = r.n) FROM r", 40, "1,10;2,10;3,10")]
     [InlineData(recursion + "SELECT r.n, (SELECT COUNT(*) FROM item i JOIN ord p ON p.id = i.n WHERE i.ord = r.n) FROM r", 70, "1,10;2,10;3,10")]
@@ -392,7 +395,7 @@ public sealed class SqlOuterSeekTests
     /// <param name="expected">The number of rows for each of the three outer rows.</param>
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [Sql] - Outer seek: Should start a join at the key of the outer row or at a few known rows")]
-    // The key has 20 rows. The filter has 18 tags, which is more than the 16 rows assumed for a key.
+    // The key has 20 rows and the filter has 1,030 tags.
     [InlineData("many m JOIN tag t ON m.id = t.id WHERE m.few = o.k AND t.kind = 1", 66, "0;1;1")]
     // The filter has one tag, but half of the table refers to it.
     [InlineData("many m JOIN tag t ON m.half = t.id WHERE m.few = o.k AND t.owner = 1", 126, "0;20;0")]
@@ -407,7 +410,8 @@ public sealed class SqlOuterSeekTests
         await using var session = await SeedManyAsync(engine);
         await session.ExecuteAsync("CREATE TABLE tag (id INT PRIMARY KEY, owner INT, kind INT)");
         await session.ExecuteAsync(
-            "INSERT INTO tag SELECT g, g, CASE WHEN g < 18 THEN 1 WHEN g < 20 THEN 3 ELSE 2 END FROM generate_series(0, 99) AS g");
+            "INSERT INTO tag SELECT g, g, CASE WHEN g < 30 THEN 1 WHEN g < 32 THEN 3 ELSE 2 END FROM generate_series(0, 99) AS g");
+        await session.ExecuteAsync("INSERT INTO tag SELECT g, g, 1 FROM generate_series(10001, 11000) AS g");
         await session.ExecuteAsync("CREATE INDEX tag_owner ON tag (owner)");
         await session.ExecuteAsync("CREATE INDEX tag_kind ON tag (kind)");
 

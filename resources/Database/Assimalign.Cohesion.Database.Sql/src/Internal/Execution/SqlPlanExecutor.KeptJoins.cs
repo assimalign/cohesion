@@ -11,19 +11,18 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlPlanExecutor
 {
     /// <summary>
-    /// Finds the rows that the hash table of a step would give for a row: the last row of the table first.
+    /// Finds the rows that the hash table of a step would give for a row, in the order of the scan.
     /// </summary>
     /// <returns>The rows, or null when the run must build its hash table.</returns>
     private List<object?[]>? ReadKeptInner(SqlJoinPlan plan, int level, object?[] outer, SqlStatementContext statement, CancellationToken token)
     {
         if (FindKeptJoin(plan, level, statement) is not { Inner: { } path, Keys: { } keys } ||
-            ReadKeptTable(plan, InnerBinding(plan, level), path, statement, token) is not { } rows) { return null; }
+            ReadKeptTable(plan, plan.InnerBinding(level), path, statement, token) is not { } rows) { return null; }
         var found = new List<object?[]>();
         if (keys.TryHash(outer, keys.OuterOrdinals, out int hash))
         {
             for (int entry = rows.First(hash); entry >= 0; entry = rows.Next(entry)) { found.Add(rows.RowAt(entry)); }
         }
-        found.Reverse();
         return found;
     }
 
@@ -50,7 +49,7 @@ internal sealed partial class SqlPlanExecutor
         if (FindKeptJoin(plan, 0, statement) is not { Driver: { } path, Keys: { } keys }) { return null; }
         var kept = statement.Metrics.Spill!.Kept!;
         // Nothing limits the rows of a second input that is not kept, and the list of partners is not charged to the statement.
-        if (plan.Inputs[InnerBinding(plan, 0)].Access is SqlKeyedRowsPath partners && kept.Find(partners)?.IsRefused == true)
+        if (plan.Inputs[plan.InnerBinding(0)].Access is SqlKeyedRowsPath partners && kept.Find(partners)?.IsRefused == true)
         {
             kept.Find(path)?.Refuse();
             return null;
@@ -76,7 +75,7 @@ internal sealed partial class SqlPlanExecutor
         if (!HasOuterKey(plan)) { return null; }
         var kept = statement.Metrics.BeginSpill().Kept ??= new SqlKeptRows(statement.Metrics, _definitions.StatementMemoryBudget);
         var step = plan.Steps[level];
-        int inner = InnerBinding(plan, level);
+        int inner = plan.InnerBinding(level);
         // A run that starts again at the other table turns the first step around, and what the step keeps is not made for that.
         if (kept.FindJoin(step) is { } known) { return known.Binding == inner ? known : null; }
 
@@ -117,8 +116,4 @@ internal sealed partial class SqlPlanExecutor
 
     // A table whose rows a run finds by a key of the outer row is not read whole.
     private static bool IsWholeScan(SqlAccessPath access) => access is SqlScanPath && !IsOuterKey(access);
-
-    // The first step of two inputs reads them in either order.
-    private static int InnerBinding(SqlJoinPlan plan, int level)
-        => level == 0 && plan is not SqlSearchedJoinPlan && plan.FirstBinding == 1 ? 0 : plan.Steps[level].Binding;
 }

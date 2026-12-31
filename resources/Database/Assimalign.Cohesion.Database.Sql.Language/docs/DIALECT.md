@@ -1812,9 +1812,9 @@ These forms execute and are advertised as UPDATE FROM and DELETE USING in the SQ
 Plain EXPLAIN describes the target/source association plan without applying the mutation.
 
 The target participates in join order search alongside the sources of UPDATE FROM,
-DELETE USING and MERGE. The search considers index probes in either direction.
-An eligible join uses exact search through eight relations (#1629) and deterministic
-greedy search from nine through 64 (SQ-Z2). Outer joins preserve the required side.
+DELETE USING and MERGE (#1629, SQ-Z2). The search considers index probes in either direction.
+For a join of up to 64 inputs the search is exact through eight movable inputs and
+greedy for larger groups. Outer joins preserve the required side.
 A target read fetches the stored version. The place and writer of a row travel with it
 through the join. They have no SQL names and take no part in star expansion, USING,
 NATURAL joins or comparisons.
@@ -3437,8 +3437,8 @@ in another order.
 - An equality that may fail for a value, such as `UPPER(a.x) = UPPER(b.y)` or `a.x + 1 = b.y`, is
   checked for every pair of rows when it stands in WHERE. As the only condition of an ON it uses a
   hash.
-- Beside a LEFT, RIGHT or FULL JOIN and with parentheses the tables keep their written order. The
-  condition still finds the rows of the INNER or CROSS join that brings its tables together.
+- An INNER or CROSS step independent of the nullable side of a LEFT join can run before it.
+  A parenthesized tree with an outer join retains its boundaries.
 
 `LATERAL (query) [AS] alias [(column, ...)]` can start a SELECT's FROM list,
 follow a comma, or supply a join input. Its body sees its own tables first,
@@ -3600,45 +3600,25 @@ cancellation. Joined DML also charges retained outer/intermediate inputs and ass
 described in the statement-memory contract below. Plain SELECT result materialization also shares that grant, as described below.
 PostgreSQL anchors: optimizer/path/joinrels.c:1157-1180, executor/nodeHashjoin.c:578-592,634-679,729-756.
 
-A join of 2 to 64 stored tables with a safe condition between them in its WHERE has a join
-search of its own. It compares every order of up to eight tables, and follows the best next table
-for more. It counts the rows with the indexes of the tables and looks for an order that fits in the
-statement memory. If the estimate was wrong and the join does not fit, it starts again in the
-written order, and at last with loops only. EXPLAIN shows `chosen_order`, `reordered` and
-`join_search` as below. The same rules apply below writes and locking reads. The next paragraph
-describes joins with all their conditions in ON.
+For flat joins of up to 64 inputs the engine considers the same orders for inner equalities
+in ON, USING and WHERE. Parentheses around INNER and CROSS joins allow the same choices.
+The search orders the stored tables that can be joined independently of LEFT and derived
+inputs. The other steps can follow in their relative order. The engine compares the whole
+plan with the written order, including a possible swap of its first INNER or CROSS pair.
+It can keep a short sequence of indexed lookups without a search.
 
-Three through eight eligible stored-table inputs use exact subset dynamic programming
-over INNER and CROSS joins, including bushy trees. The default exact relation limit is eight;
-from nine through 64 a deterministic connected greedy heuristic chooses a seed pair and extends one
-component, considering connected joins before cross products. It uses no fixed-width masks
-and keeps bound order without search above the heuristic limit of 64. Such statements remain
-executable; EXPLAIN reports join_search=bound. One and two inputs
-keep existing costing. Every outer join is a conservative barrier: its inputs and ON level
-stay fixed. Derived inputs, including dependent LATERAL bodies, subquery predicates,
-application calls and potentially throwing expressions prevent reassociation. Mandatory safe
-ON/WHERE conjunctions move to the lowest subtree containing their referenced inputs; local
-restrictions also remain on scans. Physical columns, USING outputs and ORDER BY semantics
-retain written ordinals. Joins retain their sort; ordered index sort removal is single-table only.
-EXPLAIN shows chosen_order, reordered, exact_dp/greedy_connected/bound, collapse_limit=8,
-and search state/partition or component-pair/cost-evaluation counts. Above eight, it retains
-the bound plan unless a candidate has no greater estimated work or memory and passes the physical
-retention proof. Identity-order predicate pushdown is eligible on equal work. Bound work costs ON
-terms from their written step and WHERE terms after the full product; all candidates use the same
-summation order. Greedy search prunes bushy alternatives
-and new hash/index paths. Expression keys retain their evaluation level.
-For n inputs it considers `(n-1)*(3*n-2)/2` component pairs and retains linear graph/search
-storage. Existing hash builds restrict the choice to identity pushdown. Normalized trees
-skip search. The live conformance corpus includes
-the large-join order/column/EXPLAIN case and generated 9-20 input result oracles.
-Costs within relative tolerance 1e-12 prefer smaller estimated retained builds, nested-loop buffers
-and frames before deterministic
-binding-ordinal and subset order. Execution admission separately requires zero extra retained
-bytes against the pre-search costed plan, never moves an unknown/incomplete streamed driver into a
-retained buffer, and preserves its hash/index paths and build-activation
-prefix; unproven full-width/bushy candidates keep that old plan. Expression hash keys remain
-eligible and use normalized full-frame evaluation. A LEFT
-step always drives from its preserved left input. Mandatory equalities must bind an
+A LEFT step requires a match if WHERE or a later INNER condition cannot be TRUE with the
+added columns set to NULL. The engine can then treat the step as INNER. This rule applies
+through chains of joins. It preserves unmatched rows needed by MERGE. A locking SELECT
+uses the nullable sides of the written join to decide which tables it may lock.
+
+EXPLAIN shows `chosen_order` for all inputs. The search considers every order of a group
+of up to eight tables (`exact_dp`) and uses a bounded search for more (`greedy_connected`).
+`bound` indicates a retained bound plan. If a build exceeds statement memory before any
+row is delivered, the engine can retry with a written plan or with loops. EXPLAIN ANALYZE
+shows a restart in the written order as `WrittenOrder`.
+
+Mandatory equalities must bind an
 index-key prefix under the existing type and effective-collation rules. An index
 probe rechecks the full ON. A computed hash join compares the saved operands and
 checks the remaining ON terms. Otherwise the added input buffers once. System inputs
@@ -3646,8 +3626,8 @@ take no object lock and have no index path; all inputs share one statement catal
 image and MVCC snapshot. EXPLAIN shows each step's kind and access, including scans.
 
 Proven non-throwing single-input WHERE conjuncts can select equality/range seeks and filter
-before joining (#1521). The first INNER pair prefers an input restricted by a full
-unique seek; EXPLAIN shows that driving IndexSeek and its bounds. Compatible mandatory
+before joining (#1521). EXPLAIN shows the driving IndexSeek and its bounds.
+Compatible mandatory
 equijoin equalities propagate constants across INNER inputs. LEFT keeps nullable-side
 WHERE predicates after null extension; nullable-side ON predicates may filter before it.
 Only predicates whose entire evaluation is proven unable to raise an error may move:
@@ -3661,15 +3641,16 @@ and widening numeric casts qualify only without target modifiers; narrowing,
 text-to-number, domain and application casts remain at their original level.
 Predicate pushdown admits only text LENGTH/CHAR_LENGTH/CHARACTER_LENGTH and the six
 captured transaction-clock forms. Immutable/Stable metadata alone does not prove safety.
-Arithmetic that may overflow or divide by zero, all other unproven calls or scalar
-forms, row-dependent LIKE patterns/escapes, subqueries, outer references and deferred
-failures remain at their original join level. For example, an invalid CAST or zero
-divisor on a row discarded by the join or an earlier WHERE/ON term still raises no error.
+A term of an INNER condition that may fail waits for the preceding joins that can discard
+its rows. The engine can skip errors on rows that the query does not need. A volatile call,
+a sequence, a subquery or a potentially failing equality between tables in ON prevents a
+change of order.
 Complete ON/WHERE residuals retain
 NULL, duplicate-key and mixed-numeric comparison semantics, including scan fallback
 when a planned index is detached or replaced.
 
-A comparison in the WHERE can also limit what a join reads from the table that it starts at:
+For example, this query can start at the customer, find that customer's orders and then
+find the lines of those orders by index.
 
 ```sql
 SELECT l.*
@@ -3679,28 +3660,8 @@ LEFT JOIN customers c ON c.id = o.customer
 WHERE c.name = 'Ada'
 ```
 
-An index on `customers.name` finds the customer, one on `orders.customer` finds the orders, and one
-on `lines.order_id` finds the lines. The join then reads only these lines. In the same way
-`customers c LEFT JOIN orders o ON o.customer = c.id WHERE o.id = 7` reads only the customer of that
-order. This needs four things:
-
-- The WHERE compares a column of the joined table with a constant or a parameter, by `=`, `<`, `<=`,
-  `>`, `>=` or BETWEEN, and an index serves the comparison. It stands alone or below AND.
-  `c.name IS NULL` and a comparison below OR can keep an order without a customer, so they limit
-  nothing.
-- The joins are INNER or LEFT, and each one on the way compares columns by `=`. An index of the
-  table that comes next on the way serves this comparison.
-- The way ends at the first table, or at the second one when an INNER JOIN names the referenced
-  table first: `customers c JOIN orders o ON o.customer = c.id`. When neither of these two has a
-  unique key for the other, as two orders of one customer, a comparison with the second one leads
-  nowhere. The engine then chooses by cost which of the two is read first.
-- The way costs less than what the join reads without it.
-
-The rows of the result are the same. Without an ORDER BY their order can change, and a row that is
-not read cannot raise an error. With `10 / l.amount > 1` in the WHERE, a line of another customer no
-longer fails the statement when its amount is 0. EXPLAIN shows a `KeyListSeek` for each table on the
-way and below them the `IndexSeek` that finds the first rows. The engine follows the way while it
-compares costs, so a plain EXPLAIN reads the rows on it too.
+The comparison requires a customer, and the match with the customer requires an order.
+With `WHERE c.name IS NULL` the query must also consider lines without a customer.
 
 Only TRUE matches ON or the implicit USING equalities; FALSE and UNKNOWN do not.
 LEFT supplies NULL for every right column when no candidate matches; RIGHT supplies NULL for every column of its written left subtree. A predicate in

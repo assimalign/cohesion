@@ -216,7 +216,7 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    private void ChooseSpatialJoinInputs(SqlJoinPlan join, SqlJoinInput[] inputs, SqlJoinStep[] steps,
+    private void ChooseSpatialJoinInputs(SqlJoinPlan join, SqlJoinInput[] inputs, IReadOnlyList<SqlJoinStep> steps,
         int first, SqlStatementContext statement, CancellationToken token, ref bool definitionChanged)
     {
         for (int i = 0; i < inputs.Length; i++)
@@ -224,7 +224,7 @@ internal sealed partial class SqlPlanExecutor
             var binding = join.Bindings[i];
             if (binding.Source.Table is not { } table || !MayUseSpatial(join.Where, binding.Offset, table.Columns.Count))
             { continue; }
-            if (i != first && steps[i == 0 ? 0 : i - 1].Access is not null) { continue; }
+            if (i != first && (join is SqlSearchedJoinPlan ? join.AddingStep(i)! : steps[i == 0 ? 0 : i - 1]).Access is not null) { continue; }
             // The spatial predicate stays at its written level. Do not skip a
             // potentially throwing ON evaluation or cross a null-extension boundary.
             if (UniqueEquality(inputs[i].Access) is null)

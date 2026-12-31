@@ -42,7 +42,10 @@ public sealed class SqlWhereJoinOrderTests
         "f by key, s by key, d by key", "5,35")]
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f JOIN shop s ON s.id > 0, item i WHERE f.item = i.id AND f.shop = s.id " +
         "AND i.kind = 4", "i scan, f by sale_item, s hash by key", "120,181260")]
-    [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, item i JOIN tiny t ON t.id = i.id WHERE f.item = i.id", "t scan, i by key, f hash", "45,70095")]
+    [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, item i JOIN tiny t ON t.id = i.id WHERE f.item = i.id",
+        "t scan, i by key, f by sale_item", "45,70095")]
+    [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, item i LEFT JOIN day d ON d.id = i.id WHERE f.item = i.id AND d.month = 7",
+        "d scan, i by key, f by sale_item", "120,179160")]
     [InlineData("SELECT COUNT(*), SUM(i.id) FROM item i, tiny q, tiny t WHERE t.id = i.id AND q.id = t.v AND t.id > 1",
         "t by key, q by key, i by key", "0,NULL")]
     public Task Execute_RestrictedTable_ShouldStartThereWhenAnIndexLeadsOn(string sql, string plan, string expected) => CheckAsync(sql, plan, expected);
@@ -144,10 +147,10 @@ public sealed class SqlWhereJoinOrderTests
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join order: an index finds the rows of its leading columns")]
     [InlineData("SELECT COUNT(*), SUM(p.id) FROM line l, part p WHERE l.sale = p.sale AND l.nr = p.nr", "p scan, l by key", "200,30100")]
-    [InlineData("SELECT COUNT(*), SUM(p.id) FROM line l, part p WHERE l.sale = p.sale AND p.id < 9", "p by key, l by key", "16,72")]
+    [InlineData("SELECT COUNT(*), SUM(p.id) FROM line l, part p WHERE l.sale = p.sale AND p.id < 9", "bound: p by key, l by key", "16,72")]
     [InlineData("SELECT COUNT(*), SUM(p.id) FROM line l, part p WHERE l.nr = p.nr AND p.id < 9", "l scan, p hash by key", "15000,63000")]
     [InlineData("SELECT COUNT(*), SUM(p.id) FROM line l, part p, tiny t WHERE l.sale = p.sale AND l.nr = t.id AND p.id < 9",
-        "t scan, p loop by key, l by key", "16,72")]
+        "p by key, l by key, t hash", "16,72")]
     [InlineData("SELECT COUNT(*), SUM(g.id) FROM flag g, shop s, item i WHERE g.item = i.id AND i.id = 13 AND g.active AND " +
         "s.id = i.kind", "i by key, g by flag_active, s by key", "5,2020")]
     [InlineData("SELECT COUNT(*), SUM(g.id) FROM flag g, shop s, item i WHERE g.item = i.id AND i.id = 13 AND s.id = i.kind",
@@ -202,7 +205,7 @@ public sealed class SqlWhereJoinOrderTests
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, shop s, item i WHERE f.item = i.id AND f.shop = s.id AND 100 / i.id " +
         "= 25 AND i.kind = 4", "i scan, f by sale_item, s hash", "15,22095")]
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f JOIN shop s ON 12 / s.id >= 0, item i WHERE f.item = i.id AND i.id = 7",
-        "bound: f by sale_item, s loop, i by key", "600,927600")]
+        "i by key, s loop, f hash by sale_item", "600,927600")]
     public Task Execute_ConditionThatCanFail_ShouldCheckIt(string sql, string plan, string expected) => CheckAsync(sql, plan, expected);
 
     /// <summary>
@@ -264,24 +267,24 @@ public sealed class SqlWhereJoinOrderTests
     [InlineData("SELECT COUNT(*) FROM (SELECT f.id FROM sale f, day d WHERE f.day = d.id AND d.month = 3 UNION SELECT i.id " +
         "FROM sale f, item i WHERE f.item = i.id AND i.kind = 4) q", "f scan, d hash + i scan, f by sale_item", "278")]
     [InlineData("SELECT COUNT(*), SUM((SELECT COUNT(*) FROM stock p, shop s WHERE p.live = o.active AND p.item = o.item AND " +
-        "s.id = p.shop)) FROM flag o", "p by key, s by key", "1000,1000")]
+        "s.id = p.shop)) FROM flag o", "bound: p by key, s by key", "1000,1000")]
     public Task Execute_Subquery_ShouldOrderItsTables(string sql, string plan, string expected) => CheckAsync(sql, plan, expected);
 
     /// <summary>
-    /// Joins a derived table, a function and a list of values. The planner may only exchange the first two inputs.
+    /// Joins a derived table, a function and a list of values that have few rows for certain. Each row leads to the index of the table.
     /// </summary>
     /// <param name="sql">The statement.</param>
     /// <param name="plan">The plan, see <see cref="JoinPlan"/>.</param>
     /// <param name="expected">The rows, those of PostgreSQL 16.</param>
     /// <returns>A task representing the test.</returns>
-    [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join order: an input that is no table keeps the written order")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join order: a short input that is no table leads to an index")]
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, (SELECT id FROM item WHERE kind = 4 LIMIT 3) i WHERE f.item = i.id",
         "bound: i rows, f by sale_item", "45,66660")]
-    [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, GENERATE_SERIES(5, 7) AS g(n) WHERE f.item = g.n", "bound: g rows, f by sale_item", "45,68475")]
-    [InlineData("SELECT COUNT(*), SUM(f.id) FROM (VALUES (5), (6)) AS v(n), sale f WHERE f.item = v.n", "bound: v rows, f by sale_item", "30,45285")]
-    [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, item i LEFT JOIN day d ON d.id = i.id WHERE f.item = i.id AND d.month = 7",
-        "bound: f scan, i by key, d by key", "120,179160")]
-    public Task Execute_InputWithoutStatistics_ShouldKeepTheWrittenOrder(string sql, string plan, string expected) => CheckAsync(sql, plan, expected);
+    [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, GENERATE_SERIES(5, 7) AS g(n) WHERE f.item = g.n",
+        "bound: g rows, f by sale_item", "45,68475")]
+    [InlineData("SELECT COUNT(*), SUM(f.id) FROM (VALUES (5), (6)) AS v(n), sale f WHERE f.item = v.n",
+        "bound: v rows, f by sale_item", "30,45285")]
+    public Task Execute_ShortInputWithoutTable_ShouldLeadToTheIndex(string sql, string plan, string expected) => CheckAsync(sql, plan, expected);
 
     /// <summary>
     /// Joins a table with eight others that all have an index on the compared column.

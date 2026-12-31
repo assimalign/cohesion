@@ -17,6 +17,7 @@ internal sealed record SqlRowScanPlan : SqlPlan
         Rows = rows;
         Queries = queries;
         Ordinality = ordinality;
+        ExactRows = name is null ? rows.Length : null;
     }
 
     internal string? Name { get; }
@@ -30,7 +31,13 @@ internal sealed record SqlRowScanPlan : SqlPlan
     internal SqlSubqueryBinding? Body { get; init; }
     internal SqlBoundCast[]? Conversions { get; init; }
     internal bool Strict { get; init; }
-    internal long Estimate => Name is null ? Rows.Length : 1000;
+
+    /// <summary>
+    /// Gets the number of rows where it is known before the scan: a VALUES list, or a function that counts them from fixed arguments.
+    /// </summary>
+    internal long? ExactRows { get; init; }
+
+    internal long Estimate => ExactRows ?? 1000;
 
     private sealed class DebugView
     {

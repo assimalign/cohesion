@@ -140,7 +140,8 @@ public sealed class SqlDerivedTextJoinTests
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("derived-half-key", new());
         await using var session = await SeedAsync(engine);
-        const string sql = "SELECT COUNT(*), COUNT(a.s) FROM (SELECT NULLIF(s, s) AS s FROM t) b LEFT JOIN (VALUES (@p)) AS a(s) ON UPPER(a.s) = b.s";
+        const string sql = "SELECT COUNT(*), COUNT(a.s) FROM (SELECT NULLIF(s, s) AS s FROM t) b "
+            + "LEFT JOIN (SELECT @p AS s FROM t WHERE id + 0 = 1) a ON UPPER(a.s) = b.s";
 
         // Act
         var valid = await RowsAsync(session, sql, new Dictionary<string, object?> { ["p"] = "n1" });
@@ -282,7 +283,7 @@ public sealed class SqlDerivedTextJoinTests
 
             // Act
             var rows = await RowsAsync(session, "SELECT COUNT(*) FROM (SELECT CASE id WHEN 4000 THEN @p ELSE s END AS s, id FROM t ORDER BY id) a "
-                + "JOIN (SELECT s FROM t WHERE id < 0) b ON a.s = b.s", parameters);
+                + "JOIN (SELECT s FROM t WHERE id + 0 < 0) b ON a.s = b.s", parameters);
 
             // Assert
             rows.ShouldBe(["0"]);

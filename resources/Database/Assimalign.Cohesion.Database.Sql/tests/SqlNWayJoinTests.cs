@@ -54,6 +54,12 @@ public sealed class SqlNWayJoinTests
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await SeedAsync(session, indexed);
+        if (indexed)
+        {
+            await ExecAsync(session, "CREATE INDEX count_a ON a(id)");
+            await ExecAsync(session, "INSERT INTO b SELECT n FROM GENERATE_SERIES(4,100) g(n)");
+            await ExecAsync(session, "INSERT INTO c SELECT n, TRUE FROM GENERATE_SERIES(4,100) g(n)");
+        }
 
         // Act / Assert
         Check(await RowsAsync(session, "SELECT a.id, c.id FROM a JOIN b ON a.id = b.id LEFT JOIN c ON b.id = c.id AND c.enabled = TRUE ORDER BY a.id;"),
@@ -203,7 +209,7 @@ public sealed class SqlNWayJoinTests
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await ExecAsync(session, "CREATE TABLE a (tenant INT);");
-        await ExecAsync(session, "CREATE TABLE b (item INT);");
+        await ExecAsync(session, "CREATE TABLE b (item INT PRIMARY KEY);");
         await ExecAsync(session, "CREATE TABLE c (tenant INT, item INT);");
         await ExecAsync(session, "INSERT INTO a VALUES (1), (2);");
         await ExecAsync(session, "INSERT INTO b VALUES (10), (20);");
@@ -213,7 +219,8 @@ public sealed class SqlNWayJoinTests
         // Act / Assert: an index on the preserved side cannot reverse a LEFT join.
         Check(await RowsAsync(session, "SELECT a.tenant, c.tenant FROM a LEFT JOIN c ON a.tenant = c.tenant ORDER BY a.tenant;"),
             [[1, 1], [1, 1], [2, null]]);
-        session.LastStatementMetrics!.JoinAccessPaths.ShouldBe(["join-scan"]);
+        session.LastStatementMetrics!.JoinAccessPaths.ShouldBe(["join-hash"]);
+        await ExecAsync(session, "INSERT INTO c SELECT n, n FROM GENERATE_SERIES(3,100) g(n)");
         await ExecAsync(session, "CREATE INDEX ix_c ON c(tenant, item);");
         Check(await RowsAsync(session, "SELECT a.tenant, b.item, c.item FROM a CROSS JOIN b LEFT JOIN c ON c.tenant = a.tenant AND c.item = b.item ORDER BY a.tenant, b.item;"),
             [[1, 10, 10], [1, 20, null], [2, 10, null], [2, 20, null]]);

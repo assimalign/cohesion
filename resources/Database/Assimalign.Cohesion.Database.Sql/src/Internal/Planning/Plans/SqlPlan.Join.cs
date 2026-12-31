@@ -37,6 +37,19 @@ internal record SqlJoinPlan(
 
     internal Assimalign.Cohesion.Database.Indexing.BTreeRangeCount?[]? InputEstimates { get; init; }
 
+    // Bound plans can reverse their first pair without renumbering the written step.
+    // A searched plan records the actual binding at every position.
+    internal int InnerBinding(int level)
+        => level == 0 && this is not SqlSearchedJoinPlan && FirstBinding == 1 ? 0 : Steps[level].Binding;
+
+    internal SqlJoinStep? AddingStep(int binding)
+    {
+        if (binding == FirstBinding) { return null; }
+        if (this is not SqlSearchedJoinPlan) { return Steps[binding == 0 ? 0 : binding - 1]; }
+        for (int i = 0; i < Steps.Count; i++) { if (Steps[i].Binding == binding) { return Steps[i]; } }
+        throw new System.Diagnostics.UnreachableException();
+    }
+
     internal override IReadOnlyList<SqlProjection> OutputProjections => Projections;
     internal override IReadOnlyList<SqlCatalogColumn> OutputColumns => Columns;
     internal override IReadOnlyList<SqlRelationBinding>? OutputBindings => Bindings;

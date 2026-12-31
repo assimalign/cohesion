@@ -335,6 +335,7 @@ public sealed class SqlJoinExecutionTests
             string values = string.Join(", ", Enumerable.Range(start, 64).Select(id => $"({id}, 'n{id}')"));
             await ExecuteAsync(session, $"INSERT INTO large VALUES {values};");
         }
+        await ExecuteAsync(session, "CREATE INDEX count_probes ON probes(id);");
         await ExecuteAsync(session, "CREATE INDEX ix_large_key ON large(key_id);");
         string from = indexedLeft ? "large b JOIN probes p" : "probes p JOIN large b";
         string query = $"SELECT p.id, b.note FROM {from} ON p.id = b.key_id ORDER BY p.id;";
@@ -345,6 +346,7 @@ public sealed class SqlJoinExecutionTests
         seekMetrics.JoinAccessPaths.ShouldBe(["join-seek:ix_large_key"]);
         long seekExamined = seekMetrics.RecordsExamined;
         await ExecuteAsync(session, "DROP INDEX ix_large_key ON large;");
+        await ExecuteAsync(session, "DROP INDEX count_probes ON probes;");
         var scanRows = await RowsAsync(session, query);
         var scanMetrics = MetricsOf(session);
 
@@ -366,10 +368,11 @@ public sealed class SqlJoinExecutionTests
         await using var engine = CreateEngine();
         var database = await engine.CreateDatabaseAsync("join");
         await using var session = await database.CreateSessionAsync(cancellationToken: CancellationToken.None);
-        await ExecuteAsync(session, "CREATE TABLE requests (tenant INT, item INT);");
+        await ExecuteAsync(session, "CREATE TABLE requests (tenant INT PRIMARY KEY, item INT);");
         await ExecuteAsync(session, "CREATE TABLE items (tenant INT, item INT, enabled BOOLEAN);");
         await ExecuteAsync(session, "INSERT INTO requests VALUES (1, 2), (2, 2);");
         await ExecuteAsync(session, "INSERT INTO items VALUES (1, 1, TRUE), (1, 2, TRUE), (1, 2, FALSE), (2, 2, TRUE);");
+        await ExecuteAsync(session, "INSERT INTO items SELECT n, 3, TRUE FROM GENERATE_SERIES(4,100) g(n)");
         await ExecuteAsync(session, "CREATE INDEX ix_items_tenant_item ON items(tenant, item);");
 
         // Act

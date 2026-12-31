@@ -206,9 +206,9 @@ internal sealed partial class SqlPlanExecutor
             // Retention limits can keep a counted empty input late in a flat
             // INNER join. Check the actual range in the reader's snapshot before
             // building the prefix. A count by itself never suppresses a row.
-            if (i != plan.FirstBinding && plan.Tree is null && plan.Steps.Count > 1 &&
+            if (i != plan.FirstBinding && plan.Tree is null &&
                 seek.Cost?.Estimate is { IsComplete: true, Count: 0 } &&
-                (i == 0 || plan is SqlSearchedJoinPlan || plan.Steps[i - 1].Kind != SqlJoinType.LeftOuter))
+                plan.AddingStep(i)?.Kind != SqlJoinType.LeftOuter)
             {
                 using var check = SeekRows(plan.Bindings[i].Source, seek, tree, statement, cancellationToken).GetEnumerator();
                 if (!check.MoveNext()) { yield break; }
@@ -255,7 +255,6 @@ internal sealed partial class SqlPlanExecutor
             var fresh = plan.Bindings[last.InnerBinding];
             Array.Fill(sharedColumns, false, fresh.Offset, fresh.Source.Columns.Count);
         }
-        bool reversed = plan is not SqlSearchedJoinPlan && plan.FirstBinding == 1;
         var buffered = new (List<object?[]>? Rows, SqlSelectMemory Memory)[plan.Steps.Count];
         var hashes = new SqlHashJoinTable?[plan.Steps.Count];
         var cursors = new IEnumerator<object?[]>?[plan.Steps.Count];
@@ -265,7 +264,7 @@ internal sealed partial class SqlPlanExecutor
         try
         {
             foreach (var first in OpenKeptDriver(plan, statement, cancellationToken) is { } driver
-                ? ReadKeptDriver(driver, ReadInput(InnerBinding(plan, 0))) : ReadInput(plan.FirstBinding))
+                ? ReadKeptDriver(driver, ReadInput(plan.InnerBinding(0))) : ReadInput(plan.FirstBinding))
             {
                 rows[0] = new object?[plan.Columns.Count];
                 first.CopyTo(rows[0], plan.Bindings[plan.FirstBinding].Offset);
@@ -287,7 +286,7 @@ internal sealed partial class SqlPlanExecutor
                         level--;
                         continue;
                     }
-                    int innerBinding = level == 0 && reversed ? 0 : plan.Steps[level].Binding;
+                    int innerBinding = plan.InnerBinding(level);
                     var inner = plan.Bindings[innerBinding];
                     var outer = rows[level];
                     if (cursors[level] is null)
@@ -406,8 +405,6 @@ internal sealed partial class SqlPlanExecutor
                     ? RowValues(ReadOuterSeek(source, outer, _subqueryValues, statement, cancellationToken, target))
                     : plan.Inputs[binding].Access is SqlKeyedRowsPath keyed
                     ? RowValues(ReadKeyedRows(source, keyed, true, _subqueryValues, statement, cancellationToken, target))
-                    : plan.Inputs[binding].Access is SqlJoinKeysPath keys
-                    ? RowValues(JoinKeyRows(source, keys, statement, cancellationToken, target))
                     : ReadRelation(source, statement, cancellationToken, derivedRows, target);
             return FilterInput(rows, binding);
         }

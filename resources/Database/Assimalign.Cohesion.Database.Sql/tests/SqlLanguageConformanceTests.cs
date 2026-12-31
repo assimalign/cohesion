@@ -109,8 +109,8 @@ public sealed class SqlLanguageConformanceTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Conformance: heuristic limit keeps larger statements executable with bound EXPLAIN (#1629)")]
-    [InlineData(64, "greedy_connected")]
-    [InlineData(65, "bound")]
+    [InlineData(64, "search_method=greedy_connected")]
+    [InlineData(65, "join_search=bound")]
     public async Task ExecuteAsync_JoinSearchLimitCorpus_ShouldKeepBoundFallback(int count, string method)
     {
         // Arrange
@@ -125,12 +125,12 @@ public sealed class SqlLanguageConformanceTests
         // Act / Assert
         await ExpectRowsAsync(session, query, [[1]]);
         (await RowsAsync(session, "EXPLAIN " + query)).SelectMany(row => row).OfType<string>()
-            .ShouldContain(detail => detail.Contains($"join_search={method}", StringComparison.Ordinal) &&
+            .ShouldContain(detail => detail.Contains(method, StringComparison.Ordinal) &&
                 detail.Contains("reordered=false", StringComparison.Ordinal));
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Conformance: heuristic join search preserves output columns, ordering and EXPLAIN (#1629)")]
-    [InlineData(false, "join_search=greedy_connected")]
+    [InlineData(false, "search_method=greedy_connected")]
     [InlineData(true, "search_method=greedy_connected")]
     public async Task ExecuteAsync_LargeJoinSearchCorpus_ShouldPreserveColumns(bool inWhere, string method)
     {

@@ -119,21 +119,8 @@ internal sealed partial class SqlPlanExecutor
                             if (statement.Metrics.Analysis(step) is { } work) { work.Candidates++; }
                             var joined = (object?[])left.Clone();
                             var right = candidate.Row;
-                            if (!seek && plan is SqlSearchedJoinPlan)
-                            {
-                                // DP subtrees need not occupy a contiguous range of written slots.
-                                foreach (int leaf in node.Right!.Leaves())
-                                {
-                                    var binding = plan.Bindings[leaf];
-                                    right.AsSpan(binding.Offset, binding.FrameWidth).CopyTo(joined.AsSpan(binding.Offset));
-                                }
-                            }
-                            else if (seek) { right.CopyTo(joined, inner.Start); }
+                            if (seek) { right.CopyTo(joined, inner.Start); }
                             else { right.AsSpan(inner.Start, inner.End - inner.Start).CopyTo(joined.AsSpan(inner.Start)); }
-                            // A seek bypasses ReadInput. Apply its local restriction once in
-                            // the full ordinal frame, just as the flat seek reader does.
-                            if (seek && plan is SqlSearchedJoinPlan &&
-                                !evaluator.Matches(plan.Inputs[step.Access!.InnerBinding].Filter, joined)) { continue; }
                             if (ReferenceEquals(node, plan.Tree) && plan.Bindings[^1].TracksPresence)
                             { joined[^1] = 1L; }
                             await PrepareSubqueriesAsync(step.Residual, joined, statement, cancellationToken).ConfigureAwait(false);

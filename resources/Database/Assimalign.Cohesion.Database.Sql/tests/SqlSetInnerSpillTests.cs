@@ -37,7 +37,8 @@ public sealed partial class SqlSetInnerSpillTests : IDisposable
         5 => "SELECT id/4,k,n FROM t EXCEPT ALL SELECT CAST(id/4 AS BIGINT),k,n FROM t WHERE id%3=0",
         6 => "SELECT DISTINCT id%17 AS k FROM (SELECT id FROM t UNION ALL SELECT id FROM t) d ORDER BY k DESC LIMIT 7 OFFSET 3",
         7 => "CREATE TABLE copied AS SELECT id FROM t UNION ALL SELECT id FROM t ORDER BY id",
-        8 => "WITH c AS (SELECT id FROM t UNION ALL SELECT id FROM t) SELECT c.id,o.id FROM o CROSS JOIN c",
+        // A LEFT JOIN keeps the rows of c. The search could keep those of the smaller o in a CROSS JOIN.
+        8 => "WITH c AS (SELECT id FROM t UNION ALL SELECT id FROM t) SELECT c.id,o.id FROM o LEFT JOIN c ON TRUE",
         9 => "SELECT o.id,t.id FROM o CROSS JOIN t",
         10 => "SELECT o.id,t.id FROM o JOIN t ON t.id>o.id",
         11 => "SELECT o.id,t.id FROM o JOIN t ON tap(t.id+o.id)>=0",

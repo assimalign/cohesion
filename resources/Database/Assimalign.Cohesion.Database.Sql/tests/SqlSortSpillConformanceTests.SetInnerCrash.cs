@@ -38,6 +38,12 @@ public sealed partial class SqlSortSpillConformanceTests
             await session.ExecuteAsync("INSERT INTO t VALUES" + string.Join(',', Enumerable.Range(0, 96).Select(i => $"({i},'{new string('x', 2048)}')")), cancellationToken: guard.Token);
             await session.ExecuteAsync("CREATE TABLE o(id INT)", cancellationToken: guard.Token);
             await session.ExecuteAsync("INSERT INTO o VALUES(0),(1)", cancellationToken: guard.Token);
+            // Count both inputs so the two outer rows drive the join and the wide rows spill.
+            if (inner)
+            {
+                await session.ExecuteAsync("CREATE INDEX o_count ON o(id)", cancellationToken: guard.Token);
+                await session.ExecuteAsync("CREATE INDEX t_count ON t(id)", cancellationToken: guard.Token);
+            }
             SqlRowCollector.ObserveSpill = phase =>
             {
                 if (phase != (inner ? "join-inner" : "set-operation") || stages.ContainsKey(phase)) { return; }
