@@ -6,10 +6,17 @@ Shared index infrastructure for every Cohesion database engine: order-preserving
 
 - `IndexKey` / `IndexKeyRange` — byte-comparable key encoding (implemented, tested) and range scans
 - `BTreeIndex` — point/range operations bound to a transaction context (sealed)
+- `BTreeChangeSet` collects inserts and deletes for one tree. `BTreeIndex.ApplyAsync` applies
+  a sorted range through its last group and returns the next position. `NumberAt` maps each
+  position to the input number for reading keys, references and marked versions.
+  [Applying a set of changes](DESIGN.md#applying-a-set-of-changes)
 - `BTreeCursor` — incremental forward/reverse scans with bounded owned key/payload batches and cancellation (sealed)
 - `BTreeIndexManager` / `IndexDefinition` — create/drop/open per logical database, and the
   registrations a catalog persists (sealed; `BTreeIndexManager.Create`)
-- `BTreeIndex.BulkBuild` loads a new, unpublished tree from entries in ascending order, from the leaves up. Each advance of the returned sequence writes eight full leaves in one storage transaction, and exhausting it installs the tree. The caller sorts the entries and commits the index afterwards with a waiting commit. [Sorted B-tree build](DESIGN.md#sorted-b-tree-build)
+- `BTreeIndex.BulkBuild` loads a new, unpublished tree from sorted `BTreeBuildEntry` values.
+  Each carries a key, reference, version, deleter and payload. The build writes eight full
+  leaves per batch. Exhausting the sequence installs the tree. The caller publishes it with
+  a waiting commit. [Sorted B-tree build](DESIGN.md#sorted-b-tree-build)
 - `PostingIndexManager` — full-text structure registration in the shared maintenance directory
 - `PostingIndex` / `PostingCursor` — whole-document updates, physical ranking counters, term ranges and snapshot reads of one term in reference order
 - `PostingIndex.BulkBuild` fills a new, unpublished index from sorted document lengths and term/reference postings. Work begins on the first move of the single-use sequence. Each yielded batch has committed at most 64 inputs. Exhausting the sequence installs the complete dictionary and counters. An optional function grants the memory that checks a posting's document without a page read. The model must confirm the remaining build records with a waiting commit on the same storage before exposing the index. Early disposal leaves the owner covered by its abandonment intent. [Sorted posting build](DESIGN.md#sorted-posting-build)

@@ -126,8 +126,8 @@ public sealed class BTreeBulkBuildTests
         }
         heights.Order().ShouldBe([1, 2, 3, 4]);
 
-        static (IndexKey Key, ulong EntryReference, BTreeEntryVersion Version) Entry(int value)
-            => (Key(value, 1_000), (ulong)value, new BTreeEntryVersion(new(3), 0));
+        static BTreeBuildEntry Entry(int value)
+            => new(Key(value, 1_000), (ulong)value, new(new(3), 0));
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Sorted build: full leaves and branches keep a tenth of their space free")]
@@ -140,7 +140,9 @@ public sealed class BTreeBulkBuildTests
         var index = await CreateAsync(harness);
 
         // Act
-        index.BulkBuild(Enumerable.Range(1, 30_000).Select(value => (Key(value, 40), (ulong)value, new BTreeEntryVersion(new(2), 0)))).Count().ShouldBeGreaterThan(1);
+        var entries = Enumerable.Range(1, 30_000)
+            .Select(value => new BTreeBuildEntry(Key(value, 40), (ulong)value, new(new(2), 0)));
+        index.BulkBuild(entries).Count().ShouldBeGreaterThan(1);
 
         // Assert
         var shape = Shape(harness, index);
@@ -165,7 +167,7 @@ public sealed class BTreeBulkBuildTests
         // Arrange
         await using var harness = new IndexTestHarness();
         var index = await CreateAsync(harness);
-        var last = (Key: Key(count, 40), EntryReference: 9UL, Version: new BTreeEntryVersion(new(7), 0));
+        var last = new BTreeBuildEntry(Key(count, 40), 9UL, new(new(7), 0));
         var invalid = fault switch
         {
             "key" => last with { Key = Key(count - 1, 40), EntryReference = 10 },
@@ -175,13 +177,15 @@ public sealed class BTreeBulkBuildTests
             "long" => last with { Key = new IndexKey(Enumerable.Repeat(byte.MaxValue, BTreeIndex.MaxKeyLength + 1).ToArray()) },
             _ => throw new ArgumentOutOfRangeException(nameof(fault)),
         };
-        var entries = Enumerable.Range(1, count - 1).Select(value => (Key(value, 40), 9UL, new BTreeEntryVersion(new(7), 0))).Append(last).Append(invalid);
+        var entries = Enumerable.Range(1, count - 1)
+            .Select(value => new BTreeBuildEntry(Key(value, 40), 9UL, new(new(7), 0)))
+            .Append(last).Append(invalid);
 
         // Act
         var error = Should.Throw<IndexException>(() => index.BulkBuild(entries, 1, journalLimit, CancellationToken.None).ToArray());
 
         // Assert
-        error.Message.ShouldContain("CK06108");
+        error.Message.ShouldContain(fault == "long" ? "1025" : "CK06108");
         (await ReadAsync(index, IndexKeyRange.All)).ShouldBeEmpty();
         harness.Storage.GetOwnerIndexPageCount(owner).ShouldBe(count == 2 ? 1 : 7);
     }
@@ -193,10 +197,14 @@ public sealed class BTreeBulkBuildTests
         await using var harness = new IndexTestHarness();
         var index = await CreateAsync(harness);
         var longest = new IndexKey(Enumerable.Repeat(byte.MaxValue, BTreeIndex.MaxKeyLength).ToArray());
-        (IndexKey Key, ulong EntryReference, BTreeEntryVersion Version)[] entries =
+        BTreeBuildEntry[] entries =
         [
-            (default, 0, new(new(1), 0)), (default, 0, new(new(2), 0)), (default, ulong.MaxValue, new(new(1), 0)),
-            (longest, 0, new(new(1), 0)), (longest, ulong.MaxValue, new(new(1), 0)), (longest, ulong.MaxValue, new(new(2), 0)),
+            new(default, 0, new(new(1), 0)),
+            new(default, 0, new(new(2), 0)),
+            new(default, ulong.MaxValue, new(new(1), 0)),
+            new(longest, 0, new(new(1), 0)),
+            new(longest, ulong.MaxValue, new(new(1), 0)),
+            new(longest, ulong.MaxValue, new(new(2), 0)),
         ];
 
         // Act
@@ -220,7 +228,11 @@ public sealed class BTreeBulkBuildTests
         }
 
         int reads = 0;
-        var entries = Enumerable.Range(2, 1_000).Select(value => { reads++; return (Key(value, 0), (ulong)value, new BTreeEntryVersion(new(2), 0)); });
+        var entries = Enumerable.Range(2, 1_000).Select(value =>
+        {
+            reads++;
+            return new BTreeBuildEntry(Key(value, 0), (ulong)value, new(new(2), 0));
+        });
 
         // Act
         var error = Should.Throw<IndexException>(() => index.BulkBuild(entries).ToArray());
@@ -237,7 +249,9 @@ public sealed class BTreeBulkBuildTests
         // Arrange
         await using var harness = new IndexTestHarness();
         var index = await CreateAsync(harness);
-        using var build = index.BulkBuild(Enumerable.Range(1, 1_000).Select(value => (Key(value, 40), (ulong)value, new BTreeEntryVersion(new(2), 0)))).GetEnumerator();
+        var entries = Enumerable.Range(1, 1_000)
+            .Select(value => new BTreeBuildEntry(Key(value, 40), (ulong)value, new(new(2), 0)));
+        using var build = index.BulkBuild(entries).GetEnumerator();
         build.MoveNext().ShouldBeTrue();
         using (var bracket = harness.Storage.BeginTransaction())
         {
@@ -271,7 +285,11 @@ public sealed class BTreeBulkBuildTests
         await using var harness = new IndexTestHarness();
         var index = await CreateAsync(harness);
         int reads = 0;
-        var entries = Enumerable.Range(0, 1).Select(value => { reads++; return (Key(value, 0), 1UL, new BTreeEntryVersion(new(2), 0)); });
+        var entries = Enumerable.Range(0, 1).Select(value =>
+        {
+            reads++;
+            return new BTreeBuildEntry(Key(value, 0), 1UL, new(new(2), 0));
+        });
         int pages = harness.Storage.GetOwnerIndexPageCount(owner);
 
         // Act
@@ -295,14 +313,14 @@ public sealed class BTreeBulkBuildTests
         // Assert
         (await ReadAsync(index, IndexKeyRange.All)).ShouldBe(Enumerable.Range(0, 2_000).Select(value => (Convert.ToHexString(Key(value, 0).Encoded.Span), (ulong)value)));
 
-        static IEnumerable<(IndexKey, ulong, BTreeEntryVersion)> Reusing()
+        static IEnumerable<BTreeBuildEntry> Reusing()
         {
             var bytes = new byte[sizeof(long)];
             var key = new IndexKey(bytes);
             for (int value = 0; value < 2_000; value++)
             {
                 BinaryPrimitives.WriteInt64BigEndian(bytes, value);
-                yield return (key, (ulong)value, new BTreeEntryVersion(new(2), 0));
+                yield return new(key, (ulong)value, new BTreeEntryVersion(new(2), 0));
             }
             bytes.AsSpan().Fill(byte.MaxValue);
         }
@@ -339,9 +357,9 @@ public sealed class BTreeBulkBuildTests
             freed.ShouldBeInRange(1, 2);
         }
 
-        IEnumerable<(IndexKey, ulong, BTreeEntryVersion)> Entries()
+        IEnumerable<BTreeBuildEntry> Entries()
         {
-            while (read < 500) { yield return (Key(read++, 40), 1, new BTreeEntryVersion(new(2), 0)); }
+            while (read < 500) { yield return new(Key(read++, 40), 1, new(new(2), 0)); }
             if (atInstallation) { cancellation.Cancel(); }
         }
     }
@@ -355,8 +373,10 @@ public sealed class BTreeBulkBuildTests
         var journal = new CrashSimulationStream(writeThrough: false) { DurableFlushesOnly = true };
         await using var harness = new IndexTestHarness(journal: journal);
         var index = await CreateAsync(harness);
-        using var build = index.BulkBuild(Enumerable.Range(1, 5_000).Select(value => (Key(value, 40), 1UL, new BTreeEntryVersion(new(2), 0))),
-            8, limit, CancellationToken.None).GetEnumerator();
+        var entries = Enumerable.Range(1, 5_000)
+            .Select(value => new BTreeBuildEntry(Key(value, 40), 1UL, new(new(2), 0)));
+        using var build = index.BulkBuild(entries, 8, limit, CancellationToken.None)
+            .GetEnumerator();
         long confirmed = harness.Storage.JournalLength;
         int initial = journal.FlushCount;
         int waits = 0, batches = 0;
@@ -405,10 +425,10 @@ public sealed class BTreeBulkBuildTests
         return new IndexKey(bytes);
     }
 
-    private static IEnumerable<(IndexKey Key, ulong EntryReference, BTreeEntryVersion Version)> Sort(
+    private static IEnumerable<BTreeBuildEntry> Sort(
         IEnumerable<(IndexKey Key, ulong Reference, TransactionSequence Writer)> entries)
         => entries.OrderBy(entry => entry.Key).ThenBy(entry => entry.Reference).ThenBy(entry => entry.Writer.Value)
-            .Select(entry => (entry.Key, entry.Reference, new BTreeEntryVersion(entry.Writer, 0)));
+            .Select(entry => new BTreeBuildEntry(entry.Key, entry.Reference, new(entry.Writer, 0)));
 
     private static async Task<List<(string Key, ulong Reference)>> ReadAsync(BTreeIndex index, IndexKeyRange range, bool reverse = false,
         ulong next = ulong.MaxValue)

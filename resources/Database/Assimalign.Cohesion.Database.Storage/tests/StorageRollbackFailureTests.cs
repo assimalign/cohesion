@@ -21,6 +21,7 @@ public sealed class StorageRollbackFailureTests
 
     [Theory(DisplayName = "Cohesion Test [Storage] - Rollback failure: a device that works again in time leaves the storage online with every page restored")]
     [InlineData(1)]
+    [InlineData(2)]
     [InlineData(4)]
     public void Rollback_WritesFailAndRecover_ShouldRestoreEveryPage(int failures)
     {
@@ -39,11 +40,31 @@ public sealed class StorageRollbackFailureTests
         storage.IsOffline.ShouldBeFalse();
         bracket.IsActive.ShouldBeFalse();
         storage.HasActiveTransactions.ShouldBeFalse();
+        storage.RetainedPreImageBuffers.ShouldBe(pageCount);
+        storage.PreImageBytes.ShouldBe(0);
         ShouldHoldTheCommitted(storage, pages);
         storage.Checkpoint();
         using var next = storage.BeginTransaction();
         ChangeAll(storage, next, pages);
         next.Commit();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - Rollback failure: a closed storage gives the same cause at each try")]
+    public void Rollback_StorageClosed_ShouldNameTheCauseEachTime()
+    {
+        // Arrange
+        var storage = TornStorage.Create(poolCapacity: 4);
+        long[] pages = storage.FillPages(pageCount);
+        var bracket = storage.BeginTransaction();
+        ChangeAll(storage, bracket, pages);
+        storage.Dispose();
+
+        // Act and assert: nothing was restored, so the bracket is as open as before.
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            Should.Throw<ObjectDisposedException>(bracket.Rollback);
+            bracket.IsActive.ShouldBeTrue();
+        }
     }
 
     [Theory(DisplayName = "Cohesion Test [Storage] - Rollback failure: a device that keeps failing takes the storage offline, ends the bracket and leaves the committed pages to the next open")]
@@ -71,6 +92,8 @@ public sealed class StorageRollbackFailureTests
         storage.HasActiveTransactions.ShouldBeFalse();
         Should.Throw<StorageOfflineException>(storage.BeginTransaction);
         Should.NotThrow(bracket.Dispose);
+        storage.RetainedPreImageBuffers.ShouldBe(pageCount);
+        storage.PreImageBytes.ShouldBe(0);
         using var reopened = TornStorage.Open(storage.CaptureLive(), checkpointOnOpen: true);
         ShouldHoldTheCommitted(reopened, pages);
         reopened.CountRecords(7).ShouldBe(pageCount);

@@ -45,14 +45,15 @@ public sealed class BTreeEntryVersionTests
         var key = BTreePayloadTests.Key(1);
         const int count = 610;
         var entries = Enumerable.Range(0, count)
-            .Select(i => (key, row, new BTreeEntryVersion(seed.Sequence, (uint)i))).ToArray();
+            .Select(i => new BTreeBuildEntry(key, row, new(seed.Sequence, (uint)i))).ToArray();
         if (bulk) { tree.BulkBuild(entries).ToArray(); }
         else
         {
             new Random(411).Shuffle(entries);
             using var bracket = harness.Storage.BeginTransaction();
-            foreach (var (_, _, version) in entries)
+            foreach (var entry in entries)
             {
+                var version = entry.Version;
                 await tree.InsertVersionAsync(bracket, key, row, version.Writer, default, version.Step,
                     version.Step % 2 == 0 ? default : BitConverter.GetBytes(version.Step));
             }

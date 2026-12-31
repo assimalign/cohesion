@@ -1,7 +1,7 @@
 namespace Assimalign.Cohesion.Database.Storage.Internal;
 
 /// <summary>
-/// The encoded first touch or the location of its spilled image. The dictionary key
+/// A copy of the page, its encoded runs or the location of its spilled image. The dictionary key
 /// supplies the page id. An allocating touch also remembers the original owner, even
 /// when a later free in the same bracket clears the page's owner tag.
 /// </summary>
@@ -12,11 +12,15 @@ internal readonly struct StoragePreImage
     private readonly long _offset;
     private readonly int _length;
     private readonly bool _allocated;
+    private readonly bool _isCopy;
+    private readonly byte[]? _bytes;
     private readonly ulong _ownerId;
 
-    internal StoragePreImage(byte[]? runs, long baseLsn, ulong? allocationOwnerId)
+    internal StoragePreImage(byte[]? bytes, long baseLsn, ulong? allocationOwnerId,
+        bool isCopy = false)
     {
-        Runs = runs;
+        _bytes = bytes;
+        _isCopy = isCopy;
         BaseLsn = baseLsn;
         _allocated = allocationOwnerId.HasValue;
         _ownerId = allocationOwnerId.GetValueOrDefault();
@@ -29,7 +33,9 @@ internal readonly struct StoragePreImage
         _length = location.Length;
     }
 
-    internal byte[]? Runs { get; }
+    // A run encoding can also be exactly Page.Size bytes.
+    internal byte[]? Copy => _isCopy ? _bytes : null;
+    internal byte[]? Runs => _isCopy ? null : _bytes;
     internal long BaseLsn { get; }
     internal StorageJournalLocation Location => new(BaseLsn, _offset, _length);
     internal ulong? AllocationOwnerId => _allocated ? _ownerId : null;
@@ -37,5 +43,5 @@ internal readonly struct StoragePreImage
     /// <summary>
     /// Gets whether the pre-image lives in the journal rather than in memory.
     /// </summary>
-    public bool IsSpilled => Runs is null;
+    public bool IsSpilled => _bytes is null;
 }
