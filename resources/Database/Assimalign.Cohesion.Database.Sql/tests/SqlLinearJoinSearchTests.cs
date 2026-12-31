@@ -86,7 +86,7 @@ public sealed class SqlLinearJoinSearchTests
     /// </summary>
     /// <param name="limit">The rows that the statement reads.</param>
     /// <param name="part">The part of the join that counts.</param>
-    [Theory(DisplayName = "Cohesion Test [Sql] - Linear join search: a statement that stops early pays for the hash and for at least half of the join")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Linear join search: EXISTS pays for the hash and for at least half of the join")]
     [InlineData(1, 0.5)]
     [InlineData(500, 0.5)]
     [InlineData(800, 0.8)]
@@ -97,7 +97,7 @@ public sealed class SqlLinearJoinSearchTests
         var graph = Graph([Table(100, partners: 2), Table(1000, partners: 1)], [Equal((0, 100), (1, 50))], limit: limit);
 
         // Act
-        double cost = SqlLinearJoinSearch.Cost(graph, [new(0, loop), new(1, hash)]);
+        double cost = SqlLinearJoinSearch.Cost(graph, [new(0, loop), new(1, hash)], exists: true);
 
         // Assert
         cost.ShouldBe(part * (500 + 100) + (5000 + 6000 + part * 400) + part * 5000, 1e-6);
@@ -143,7 +143,7 @@ public sealed class SqlLinearJoinSearchTests
         var graph = Graph([Table(first) with { IsSmall = isFirstSmall }, Table(second) with { IsSmall = isSecondSmall }], [], limit: limit);
 
         // Act
-        double cost = SqlLinearJoinSearch.Cost(graph, [new(0, loop), new(1, loop)]);
+        double cost = SqlLinearJoinSearch.Cost(graph, [new(0, loop), new(1, loop)], exists: true);
 
         // Assert
         cost.ShouldBe(part * (first * 5 + first) + chance * (second * 5 + pairs * 3.5 + part * 1000 * 5), 1e-6);

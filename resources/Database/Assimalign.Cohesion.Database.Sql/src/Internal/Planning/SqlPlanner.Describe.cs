@@ -330,7 +330,8 @@ internal sealed partial class SqlPlanner
                                 var treeSeek = treeStep.Access!;
                                 string bounds = string.Join(" AND ", treeSeek.InnerColumns.Select((column, i) =>
                                     $"{column.Name} = {JoinProbeReference(join.Bindings, treeSeek.OuterOrdinals[i])}"));
-                                Index("IndexSeek", next.Parent, join.Bindings[treeSeek.InnerBinding].Source, treeSeek.Index, bounds + PartialProof(treeSeek));
+                                Index("IndexSeek", next.Parent, join.Bindings[treeSeek.InnerBinding].Source, treeSeek.Index,
+                                    bounds + PartialProof(treeSeek), actual: metrics?.ActualCandidates(treeStep));
                                 continue;
                             }
                             int treeId = nodes.Count;
@@ -386,7 +387,8 @@ internal sealed partial class SqlPlanner
                                 estimated: estimated, actual: metrics?.ActualCandidates(step));
                             if (step.Access is { } seek)
                             {
-                                Index("IndexSeek", stepId, binding.Source, seek.Index, JoinBounds(seek) + PartialProof(seek));
+                                Index("IndexSeek", stepId, binding.Source, seek.Index, JoinBounds(seek) + PartialProof(seek),
+                                    actual: metrics?.ActualCandidates(binding));
                             }
                             else { JoinInput(inner, stepId); }
                         }

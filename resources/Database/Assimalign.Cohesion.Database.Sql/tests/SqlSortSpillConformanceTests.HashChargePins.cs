@@ -25,7 +25,7 @@ public sealed partial class SqlSortSpillConformanceTests
 
         // Act
         await using var result = (DatabaseResultSet)await session.ExecuteAsync(distinct
-            ? "SELECT DISTINCT id FROM t LIMIT 0" : "SELECT id,COUNT(*) FROM t GROUP BY id LIMIT 0");
+            ? "SELECT DISTINCT id FROM t OFFSET 2000" : "SELECT id,COUNT(*) FROM t GROUP BY id OFFSET 2000");
 
         // Assert
         (await Rows(result)).ShouldBeEmpty(); session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(peak);

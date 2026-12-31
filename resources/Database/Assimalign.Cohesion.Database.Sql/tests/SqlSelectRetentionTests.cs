@@ -30,7 +30,7 @@ public sealed partial class SqlSelectRetentionTests
 
     public SqlSelectRetentionTests(ITestOutputHelper output) { _output = output; }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - SELECT retention: generated corpus matches the materialized path, including calls and analysis (#1776)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - SELECT retention: generated corpus checks rows, calls and analysis on both paths (#1776)")]
     [InlineData(0, false)]
     [InlineData(1, false)]
     [InlineData(2, false)]
@@ -91,10 +91,28 @@ public sealed partial class SqlSelectRetentionTests
                 var pipelined = await Capture(row, false);
                 if (row.Sql == shuffledProjectionFailure)
                 {
-                    // This failing projection runs before base builds DISTINCT state.
+                    // The staged projection reaches id=2. Streaming needs just its first integer and seen key.
                     Check(() => basePeak.ShouldBe(new long[] { 192, 480, 768 }[seed]));
-                    Check(() => capturedPeak.ShouldBe(new long[] { 448, 896, 1344 }[seed]));
+                    Check(() => capturedPeak.ShouldBe(224));
                     _output.WriteLine($"PEAK_FINDING|seed={seed}|{row.Sql}|base={basePeak}|pipeline={capturedPeak}");
+                }
+                else if (row.Sql.StartsWith("SELECT JSON_VALUE(", StringComparison.Ordinal))
+                {
+                    // Each JSON expression runs while the build and previous output are live.
+                    Check(() => basePeak.ShouldBe(1072));
+                    Check(() => capturedPeak.ShouldBe(1296));
+                }
+                else if (row.Sql == "SELECT DISTINCT id,(SELECT MIN(u.k) FROM u WHERE u.id=t.id) FROM t")
+                {
+                    // Streaming charges each new key while its correlated value is still live.
+                    Check(() => basePeak.ShouldBe(2416));
+                    Check(() => capturedPeak.ShouldBe(2432));
+                }
+                else if (row.Sql.StartsWith("SELECT COUNT(*) FROM t a RIGHT JOIN", StringComparison.Ordinal))
+                {
+                    // The first group overlaps the active join until WHERE fails.
+                    Check(() => basePeak.ShouldBe(2584));
+                    Check(() => capturedPeak.ShouldBe(2648));
                 }
                 else if (row.Sql.StartsWith("SELECT id,(SELECT COUNT(*) FROM u a JOIN u b", StringComparison.Ordinal))
                 {
@@ -110,13 +128,13 @@ public sealed partial class SqlSelectRetentionTests
                 }
                 else { Check(() => capturedPeak.ShouldBeLessThanOrEqualTo(basePeak, row.Sql)); }
                 if (row.Pipelines.Length == 0) { Check(() => capturedPeak.ShouldBe(basePeak, row.Sql)); }
-                Check(() => pipelined.ShouldBe(baseline, $"seed={seed}; transport={transport}; {row.Sql}"));
+                Check(() => CompareExecution(row, seed, baseline, pipelined, analyzed: false));
                 // EXPLAIN ANALYZE refuses CTAS before planning; only executable forms belong here.
                 if (!row.TableAs)
                 {
                     var analyzed = await Capture(row, false, "EXPLAIN ANALYZE ");
                     var baseAnalyzed = await Capture(row, true, "EXPLAIN ANALYZE ");
-                    Check(() => analyzed.ShouldBe(baseAnalyzed, row.Sql));
+                    Check(() => CompareExecution(row, seed, baseAnalyzed, analyzed, analyzed: true));
                 }
                 var explained = await Capture(row, false, "EXPLAIN ");
                 var baseExplained = await Capture(row, true, "EXPLAIN ");
@@ -178,11 +196,11 @@ public sealed partial class SqlSelectRetentionTests
             {
                 var diagnostics = failure is DatabaseException databaseFailure ? databaseFailure.Diagnostics : ((SqlClientException)failure).Diagnostics;
                 code = diagnostics.First(item => item.Severity == DiagnosticSeverity.Error).Code;
-                captured.Add(row.MultipleFailures ? "failure" : "failure=" + code);
+                captured.Add("failure=" + code);
             }
             if (prefix.Length == 0)
             {
-                Check(() => (code is not null).ShouldBe(row.Fails, sql + "; diagnostic=" + code));
+                Check(() => (code is not null).ShouldBe(row.Fails || forceBase && row.Sql == shuffledProjectionFailure, sql + "; diagnostic=" + code));
                 if (row.FailureCode is not null) { Check(() => code.ShouldBe(row.FailureCode, sql)); }
             }
             var delta = observed.Skip(observationStart).ToArray();
@@ -212,14 +230,86 @@ public sealed partial class SqlSelectRetentionTests
         }
     }
 
-    private sealed record RetentionCase(string Sql, string[] Pipelines, bool Fails = false,
-        bool MultipleFailures = false, string? FailureCode = null, bool TableAs = false)
+    // The forced path stages predicates before projections and projects every input before
+    // DISTINCT. Check the exact differences in work, preserving the rest of each result and plan.
+    private static void CompareExecution(RetentionCase row, int seed, string[] staged, string[] streamed, bool analyzed)
     {
+        // DELETE leaves nine invisible heap entries per previous seed. A covering index skips them.
+        string sql = row.Sql;
+        int previous = seed * 9;
+        if (sql == shuffledProjectionFailure)
+        {
+            staged[0].ShouldBe("failure=CS02001");
+            staged[1].ShouldBe($"work={previous + 3 * (seed + 1)}:0:scan:0:0:");
+            streamed.ShouldContain($"work={previous + 1}:0:scan:0:0:");
+            if (analyzed)
+            {
+                streamed.Count(line => line.Contains("|String:dbo.t|", StringComparison.Ordinal)
+                    && line.EndsWith($"|Int64:{previous + 1}", StringComparison.Ordinal)).ShouldBe(2);
+            }
+            else { streamed[2].ShouldBe(seed == 2 ? "Int64:2" : "Int64:1"); }
+            streamed[^4..].ShouldBe(staged[^4..]);
+            return;
+        }
+        if (row.ScanPrefix is { } prefix)
+        {
+            // In the second heap order three NULL keys precede the first IN match.
+            if (seed == 1 && sql.Contains(" IN (", StringComparison.Ordinal)) { prefix += 3; }
+            if (sql == "SELECT DISTINCT nextval('s') FROM t LIMIT 1") { previous = 0; }
+            int child = sql.Contains(" IN (", StringComparison.Ordinal) ? 3 : 0;
+            int full = previous + 9, read = previous + prefix;
+            Replace($"work={full + child}:", $"work={read + child}:");
+            if (analyzed)
+            {
+                for (int i = 0; i < staged.Length; i++)
+                {
+                    if (staged[i].Contains("|String:dbo.t|", StringComparison.Ordinal))
+                    { staged[i] = staged[i].Replace($"|Int64:{full}", $"|Int64:{read}", StringComparison.Ordinal); }
+                }
+                Replace("index_entries_read=9;", "index_entries_read=1;");
+            }
+            if (sql.Contains("nextval", StringComparison.Ordinal))
+            {
+                staged[^1].ShouldBe("Int64:10");
+                staged[^1] = "Int64:2";
+            }
+        }
+        else if (sql.StartsWith("SELECT record_call(a.id) FROM t a JOIN", StringComparison.Ordinal))
+        {
+            // The staged reader either completes both predicates first or fails before projecting.
+            if (sql.Contains("record_call(b.id)", StringComparison.Ordinal))
+            { Replace(seed == 2 ? "calls=1,1,7,4" : "calls=2,2,8,5", seed == 2 ? "calls=1,7,1,4" : "calls=2,8,2,5"); }
+            else if (sql.Contains("10/(a.id-2)", StringComparison.Ordinal))
+            { Replace("calls=", seed == 2 ? "calls=7,4,1,8,5" : "calls=8,5"); }
+        }
+        else if (sql.StartsWith("SELECT 10/(a.id-2)", StringComparison.Ordinal) && sql.Contains("record_call", StringComparison.Ordinal))
+        {
+            // The collector publishes no ordered peak when the projection fails mid-input.
+            int peak = sql.Contains("ORDER BY", StringComparison.Ordinal) ? 2 : 0;
+            int reads = previous + 3 * (seed + 1) + 3;
+            Replace($"work={previous + 12}:6:join-hash:{peak}:", $"work={reads}:{(seed == 2 ? 6 : 3)}:join-hash:0:");
+            Replace("calls=8,5,2,7,4,1", "calls=8,5,2");
+        }
+        else if (sql.StartsWith("SELECT 10/(t.id-2)", StringComparison.Ordinal))
+        { Replace("work=9:3:", "work=8:3:"); }
+        streamed.ShouldBe(staged, $"seed={seed}; {sql}");
+
+        void Replace(string before, string after)
+        {
+            for (int i = 0; i < staged.Length; i++)
+            { staged[i] = staged[i].Replace(before, after, StringComparison.Ordinal); }
+        }
+    }
+
+    private sealed record RetentionCase(string Sql, string[] Pipelines, bool Fails = false,
+        string? FailureCode = null, bool TableAs = false)
+    {
+        internal int? ScanPrefix { get; init; }
         internal string[] BaseOperators { get; init; } = [];
     }
 
-    private static RetentionCase Pipeline(string sql, params string[] operators) => new(sql, operators);
-    private static RetentionCase Fallback(string sql, params string[] operators) => new(sql, []) { BaseOperators = operators };
+    private static RetentionCase Pipeline(string sql, params string[] operators) => new(sql, sql.EndsWith("LIMIT 0", StringComparison.Ordinal) ? [] : operators);
+    private static RetentionCase Fallback(string sql, params string[] operators) => new(sql, []) { BaseOperators = sql.EndsWith("LIMIT 0", StringComparison.Ordinal) ? [] : operators };
 
     private static IEnumerable<RetentionCase> Corpus()
     {
@@ -228,7 +318,17 @@ public sealed partial class SqlSelectRetentionTests
             yield return Pipeline($"SELECT {key},COUNT(*),MIN(b),MAX(b) FROM t GROUP BY {key}", "group-input");
             yield return Pipeline($"SELECT {key},SUM(id) FROM t GROUP BY {key} HAVING COUNT(*)>0 ORDER BY SUM(id) LIMIT @take OFFSET @skip", "group-input");
             foreach (string page in new[] { "", " LIMIT 1", " LIMIT 0", " LIMIT @take OFFSET @skip" })
-            { yield return Pipeline($"SELECT DISTINCT {key} FROM t" + page, "distinct"); }
+            {
+                // Three different keys require three binary rows or seven heap rows.
+                // All CHAR and case-insensitive spellings are equal.
+                int? prefix = page switch
+                {
+                    " LIMIT 1" => 1,
+                    " LIMIT @take OFFSET @skip" when key is not ("c" or "ci") => key == "b" ? 3 : 7,
+                    _ => null,
+                };
+                yield return Pipeline($"SELECT DISTINCT {key} FROM t" + page, "distinct") with { ScanPrefix = prefix };
+            }
         }
         foreach (string join in new[] { "INNER", "LEFT", "RIGHT", "FULL" })
         {
@@ -242,57 +342,57 @@ public sealed partial class SqlSelectRetentionTests
         yield return Pipeline("SELECT COUNT(*) FROM t WHERE id=@key", "group-input");
         yield return Pipeline("SELECT COUNT(*) FROM t WHERE c LIKE 'a%'", "group-input");
         yield return Fallback("SELECT SUM(JSON_VALUE('{\"k\":1}', '$.k' RETURNING INT)) FROM t", "group-input");
-        yield return Fallback("SELECT JSON_VALUE('{\"k\":1}', '$.k' RETURNING INT) FROM t a JOIN u b ON a.k=b.k LIMIT 2", "join-matches");
+        yield return Pipeline("SELECT JSON_VALUE('{\"k\":1}', '$.k' RETURNING INT) FROM t a JOIN u b ON a.k=b.k LIMIT 2", "join-matches");
         yield return Pipeline("SELECT k,COUNT(*) FROM v GROUP BY k", "group-input");
         yield return Pipeline("SELECT k,COUNT(*) FROM (SELECT k FROM t ORDER BY id) d GROUP BY k", "group-input");
         yield return Pipeline("SELECT a.id,b.id,c.id,d.id FROM t a FULL JOIN u b ON a.k=b.k JOIN t c ON c.id=b.id LEFT JOIN u d ON c.k=d.k LIMIT 2", "join-matches");
         yield return Pipeline("SELECT a.id,b.id FROM t a JOIN u b ON a.k>b.k LIMIT 2", "join-matches");
-        yield return Fallback("SELECT a.id,nextval('s') FROM t a JOIN u b ON a.k=b.k LIMIT 2", "join-matches");
+        yield return Pipeline("SELECT a.id,nextval('s') FROM t a JOIN u b ON a.k=b.k LIMIT 2", "join-matches");
         yield return Fallback("SELECT a.id,nextval('s') FROM t a JOIN u b ON a.k=b.k ORDER BY a.id LIMIT 2 OFFSET 1", "join-matches");
         yield return Fallback("SELECT record_call(a.id) FROM t a JOIN u b ON a.k=b.k ORDER BY a.id LIMIT 2", "join-matches");
-        yield return Fallback("SELECT record_call(a.id) FROM t a JOIN u b ON a.k=b.k WHERE record_call(b.id)>0 LIMIT 2", "join-matches");
+        yield return Pipeline("SELECT record_call(a.id) FROM t a JOIN u b ON a.k=b.k WHERE record_call(b.id)>0 LIMIT 2", "join-matches");
         yield return Fallback("SELECT SUM(record_call(id)) FROM t WHERE record_call(id)>0", "group-input");
         yield return Fallback("SELECT sum_calls(id) FROM t WHERE record_call(id)>0", "group-input");
         yield return Pipeline("SELECT SUM(10/(id-2)) FROM t WHERE record_call(id)>0", "group-input") with { Fails = true };
         yield return Fallback("SELECT SUM(record_call(id)) FROM t WHERE 10/(id-2)<>0", "group-input") with { Fails = true };
-        yield return Fallback("SELECT record_call(a.id) FROM t a JOIN u b ON a.k=b.k WHERE 10/(a.id-2)<>0", "join-matches") with { Fails = true };
+        yield return Pipeline("SELECT record_call(a.id) FROM t a JOIN u b ON a.k=b.k WHERE 10/(a.id-2)<>0", "join-matches") with { Fails = true };
         yield return Pipeline("SELECT 10/(a.id-2) FROM t a JOIN u b ON a.k=b.k WHERE record_call(a.id)>0", "join-matches") with { Fails = true };
         yield return Pipeline("SELECT a.id FROM t a JOIN u b ON a.k=b.k WHERE 10/(a.id-2)<>0 ORDER BY a.id LIMIT 2", "join-matches") with { Fails = true };
         yield return Pipeline("SELECT 10/(a.id-2) FROM t a JOIN u b ON a.k=b.k WHERE record_call(a.id)>0 ORDER BY a.id LIMIT 2", "join-matches") with { Fails = true };
-        yield return Pipeline("SELECT 10/(a.id-2) FROM t a JOIN u b ON a.k=b.k WHERE 10/(a.id-5)<>0 ORDER BY a.id LIMIT 2", "join-matches") with { Fails = true, MultipleFailures = true };
+        yield return Pipeline("SELECT 10/(a.id-2) FROM t a JOIN u b ON a.k=b.k WHERE 10/(a.id-5)<>0 ORDER BY a.id LIMIT 2", "join-matches") with { Fails = true, FailureCode = "CS02001" };
         yield return Pipeline("SELECT a.id FROM t a RIGHT JOIN u b ON record_call(a.id)=b.id WHERE 10/(b.id-2)<>0 ORDER BY a.id LIMIT 2", "join-matches") with { Fails = true };
         yield return Pipeline("SELECT COUNT(*) FROM t a RIGHT JOIN u b ON record_call(a.id)=b.id WHERE 10/(b.id-2)<>0", "group-input") with { Fails = true };
-        yield return Fallback("SELECT a.id FROM t a FULL JOIN u b ON 10/(a.id-2)=b.id WHERE record_call(b.id)>0", "join-matches") with { Fails = true };
-        yield return Fallback("SELECT COUNT(*) FROM t a FULL JOIN u b ON 10/(a.id-2)=b.id WHERE record_call(b.id)>0", "group-input") with { Fails = true };
+        yield return Pipeline("SELECT a.id FROM t a FULL JOIN u b ON 10/(a.id-2)=b.id WHERE record_call(b.id)>0", "join-matches") with { Fails = true };
+        yield return Pipeline("SELECT COUNT(*) FROM t a FULL JOIN u b ON 10/(a.id-2)=b.id WHERE record_call(b.id)>0", "join-matches") with { Fails = true, FailureCode = "CS02001" };
         yield return Pipeline("SELECT a.id FROM t a JOIN u b ON a.k=b.k WHERE nextval('s')>0 LIMIT 1", "join-matches");
         yield return Pipeline("SELECT COUNT(*) FROM t WHERE nextval('s')>0", "group-input");
         yield return Pipeline("SELECT DISTINCT NEXT VALUE FOR s FROM t", "distinct");
-        yield return Fallback("SELECT a.id,NEXT VALUE FOR s FROM t a JOIN u b ON a.k=b.k", "join-matches");
+        yield return Pipeline("SELECT a.id,NEXT VALUE FOR s FROM t a JOIN u b ON a.k=b.k", "join-matches");
         // The reference also refuses NEXT VALUE FOR beneath EXISTS; nextval is executable there.
         yield return Fallback("SELECT EXISTS(SELECT NEXT VALUE FOR s FROM t)") with { Fails = true, FailureCode = "CS03076" };
         yield return Pipeline("SELECT EXISTS(SELECT nextval('s') FROM t)", "subquery-body");
         yield return Fallback("SELECT COUNT(*) FROM t WHERE NEXT VALUE FOR s>0") with { Fails = true, FailureCode = "CS03076" };
-        yield return Pipeline("SELECT DISTINCT k FROM t WHERE nextval('s')>0 LIMIT 1", "distinct");
-        // EXISTS stops at its first row and leaves its output out. With OFFSET it reads what the reference reads.
+        yield return Pipeline("SELECT DISTINCT k FROM t WHERE nextval('s')>0 LIMIT 1", "distinct") with { ScanPrefix = 1 };
+        // An explicit OFFSET must be satisfied before EXISTS has an answer.
         yield return Pipeline("SELECT EXISTS(SELECT a.id FROM t a JOIN u b ON a.k=b.k WHERE nextval('s')>0 OFFSET 1)", "subquery-body", "join-matches");
-        yield return Pipeline("SELECT DISTINCT nextval('s') FROM t LIMIT 1", "distinct");
+        yield return Pipeline("SELECT DISTINCT nextval('s') FROM t LIMIT 1", "distinct") with { ScanPrefix = 1 };
         yield return Pipeline("SELECT DISTINCT nextval('s') FROM t LIMIT 0", "distinct");
-        yield return Pipeline(shuffledProjectionFailure, "distinct") with { Fails = true };
+        yield return Pipeline(shuffledProjectionFailure, "distinct");
         // An ordered index already supplies representative order; #1789 keeps only the seen set.
         yield return Pipeline("SELECT DISTINCT k FROM t ORDER BY id DESC LIMIT 1", "distinct");
         yield return Pipeline("SELECT EXISTS(SELECT record_call(id) FROM t)", "subquery-body");
         yield return Pipeline("SELECT EXISTS(SELECT a.id FROM t a JOIN u b ON a.k=b.k WHERE record_call(a.id)>0 OFFSET 1)", "subquery-body", "join-matches");
         yield return Pipeline("SELECT (SELECT a.id FROM t a JOIN u b ON a.k=b.k WHERE record_call(a.id)>0)", "subquery-body", "join-matches") with { Fails = true };
-        yield return Fallback("SELECT EXISTS(SELECT record_call(a.id) FROM t a JOIN u b ON a.k=b.k OFFSET 1)", "subquery-body", "join-matches");
+        yield return Pipeline("SELECT EXISTS(SELECT record_call(a.id) FROM t a JOIN u b ON a.k=b.k OFFSET 1)", "subquery-body", "join-matches");
         yield return Pipeline("SELECT (SELECT record_call(id) FROM t)", "subquery-body") with { Fails = true };
-        yield return Fallback("SELECT (SELECT record_call(a.id) FROM t a JOIN u b ON a.k=b.k)", "subquery-body", "join-matches") with { Fails = true };
+        yield return Pipeline("SELECT (SELECT record_call(a.id) FROM t a JOIN u b ON a.k=b.k)", "subquery-body", "join-matches") with { Fails = true };
         yield return Pipeline("SELECT EXISTS(SELECT id FROM t LIMIT 0)", "subquery-body");
-        yield return Pipeline("SELECT EXISTS(SELECT DISTINCT k FROM t OFFSET 1)", "distinct") with { BaseOperators = ["subquery-body"] };
+        yield return Pipeline("SELECT EXISTS(SELECT DISTINCT k FROM t OFFSET 1)", "distinct") with { ScanPrefix = 4, BaseOperators = ["subquery-body"] };
         yield return Pipeline("SELECT EXISTS(SELECT d.id FROM (SELECT record_call(id) AS id FROM t) d OFFSET 1)", "subquery-body", "join-matches");
         yield return Pipeline("SELECT (SELECT d.id FROM (SELECT record_call(id) AS id FROM t) d)", "subquery-body", "join-matches") with { Fails = true };
         yield return Pipeline("SELECT id,(SELECT COUNT(*) FROM u WHERE u.k=t.k) FROM t", "group-input");
         yield return Pipeline("SELECT id,(SELECT u.id FROM u WHERE u.id=t.id) FROM t", "subquery-body");
-        yield return Pipeline("SELECT DISTINCT id,(SELECT MIN(u.k) FROM u WHERE u.id=t.id) FROM t", "group-input") with { BaseOperators = ["distinct"] };
+        yield return Pipeline("SELECT DISTINCT id,(SELECT MIN(u.k) FROM u WHERE u.id=t.id) FROM t", "group-input", "distinct");
         yield return Pipeline("SELECT id,(SELECT DISTINCT u.k FROM u WHERE u.id=t.id) FROM t", "distinct");
         yield return Pipeline("SELECT id,(SELECT COUNT(*) FROM u a JOIN u b ON a.k=b.k WHERE a.k=t.k) FROM t", "group-input");
         yield return Pipeline("SELECT id,(SELECT COUNT(*) FROM u a JOIN u b ON a.k=b.k WHERE a.k=t.k LIMIT @take) FROM t", "group-input");
@@ -309,11 +409,11 @@ public sealed partial class SqlSelectRetentionTests
         yield return Pipeline("SELECT t.id,u.id FROM t JOIN u ON t.k=u.k WHERE t.id IN (SELECT id FROM u)", "join-matches");
         yield return Pipeline("SELECT t.id,(SELECT MIN(id) FROM u) FROM t JOIN u ON t.k=u.k AND t.id>(SELECT 1) ORDER BY t.id", "join-matches", "group-input");
         yield return Pipeline("SELECT 10/(t.id-2) FROM t JOIN u ON t.k=u.k WHERE t.id IN (SELECT id FROM u)", "join-matches") with { Fails = true };
-        yield return Fallback("SELECT record_call(t.id) FROM t JOIN u ON t.k=u.k WHERE t.id IN (SELECT id FROM u)", "join-matches");
+        yield return Pipeline("SELECT record_call(t.id) FROM t JOIN u ON t.k=u.k WHERE t.id IN (SELECT id FROM u)", "join-matches");
         yield return Pipeline("SELECT DISTINCT t.k FROM t JOIN u ON t.k=u.k WHERE t.id NOT IN (SELECT id FROM u WHERE id>2)", "join-matches", "distinct");
         yield return Pipeline("SELECT DISTINCT k,(SELECT 5) FROM t WHERE id>(SELECT 1)", "distinct");
-        yield return Pipeline("SELECT DISTINCT ci FROM t WHERE k IN (SELECT k FROM u) LIMIT 1", "distinct");
-        yield return Fallback("SELECT DISTINCT record_call(k) FROM t WHERE record_call(id)>(SELECT 1)", "distinct");
+        yield return Pipeline("SELECT DISTINCT ci FROM t WHERE k IN (SELECT k FROM u) LIMIT 1", "distinct") with { ScanPrefix = 1 };
+        yield return Pipeline("SELECT DISTINCT record_call(k) FROM t WHERE record_call(id)>(SELECT 1)", "distinct");
         yield return Fallback("SELECT k,COUNT(*) FROM t GROUP BY ROLLUP(k)");
         yield return Fallback("WITH RECURSIVE r(k) AS (SELECT 1 UNION ALL SELECT k+1 FROM r WHERE k<3) SELECT COUNT(*) FROM r", "group-input");
         yield return Pipeline("SELECT DISTINCT t.ci FROM t JOIN u ON t.k=u.k LIMIT 1 OFFSET 1", "join-matches", "distinct");

@@ -167,12 +167,29 @@ public sealed partial class SqlSortSpillConformanceTests
                 string sql = distinct ? "SELECT DISTINCT " + key + " FROM t" : "SELECT " + key + "," + terms + " FROM t GROUP BY " + key;
                 if (!distinct && test % 5 == 0) { sql += " HAVING COUNT(*)>0"; }
                 if (test % 4 == 0) { sql += distinct ? " ORDER BY 1" : " ORDER BY COUNT(*)"; }
-                if (test % 6 == 0) { sql += $" LIMIT {random.Next(1, 300)} OFFSET {random.Next(30)}"; }
+                int visits = 1600;
+                if (test % 6 == 0)
+                {
+                    int limit = random.Next(1, 300), offset = random.Next(30);
+                    sql += $" LIMIT {limit} OFFSET {offset}";
+                    if (distinct && test % 4 != 0)
+                    {
+                        // In this prefix only NULL keys can repeat. The numeric and
+                        // text projections also distinguish every one of those rows.
+                        bool unique = keys.Contains(expressions[1]) || keys.Contains(expressions[2]) || keys.Contains(expressions[4]);
+                        visits = 0;
+                        for (int found = 0; found < limit + offset; visits++)
+                        { if (unique || visits == 0 || visits % 10 != 0) { found++; } }
+                    }
+                }
                 long fail = test % 31 == 0 ? 1201 : -1;
                 // Generate the complete sequence before selecting this range, preserving every SQL shape.
                 if (test < first || test >= last) { continue; }
                 var expected = await ExecuteCorpusAsync(unlimited, sql, fail);
-                CorpusEqual(expected, await ExecuteCorpusAsync(original, sql, fail)).ShouldBeTrue(customMessage: sql);
+                if (visits < 1600) { expected.Visits.ShouldBe(visits, customMessage: sql); }
+                // The reference projects all rows before eliminating duplicates.
+                var reference = visits < 1600 ? expected with { Visits = 1600 } : expected;
+                CorpusEqual(reference, await ExecuteCorpusAsync(original, sql, fail)).ShouldBeTrue(customMessage: sql);
                 for (int index = 0; index < grants.Length; index++)
                 {
                     if (pinPool)

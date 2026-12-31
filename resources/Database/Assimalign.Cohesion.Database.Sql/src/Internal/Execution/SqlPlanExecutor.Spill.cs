@@ -127,7 +127,14 @@ internal sealed partial class SqlPlanExecutor
             SqlJsonPathExecution.SetAside(metrics, spillOwner);
             var initialized = InitializeWindow(plan, cancellationToken);
             DatabaseResult result;
-            if (initialized is SqlWithPlan with)
+            if (EmptyWindow(initialized, cancellationToken) is { } empty)
+            {
+                // EXPLAIN records permission even when no hash is built.
+                if (metrics.IsAnalyzing && StatementInput(initialized) is SqlJoinPlan skipped)
+                { RecordJoinSpillPolicies(skipped, metrics, spillOwner); }
+                result = empty;
+            }
+            else if (initialized is SqlWithPlan with)
             {
                 foreach (var relation in with.Relations) { await MaterializeRelationAsync(relation, statement, cancellationToken).ConfigureAwait(false); }
                 result = await ExecuteRootAsync(with.Input, statement, cancellationToken, spillOwner, location).ConfigureAwait(false);
@@ -221,10 +228,8 @@ internal sealed partial class SqlPlanExecutor
         _subqueryValues = frame;
         try
         {
-            await FillSubqueryFrameAsync(frame, queries, statement, true, token).ConfigureAwait(false);
-            input = ChooseDeferred(input, access, frame, statement, token);
-            return await (frame.HasRowCounts ? ExecuteCountedAsync(input, statement, token, owner, location)
-                : ExecuteRootAsync(input, statement, token, owner, location)).ConfigureAwait(false);
+            input = await PrepareSubqueryInputAsync(input, frame, queries, access, statement, true, token).ConfigureAwait(false);
+            return await ExecuteRootAsync(input, statement, token, owner, location).ConfigureAwait(false);
         }
         finally { frame.ClearCorrelated(RecursiveState?.Memory); frame.ReleaseMemory(RecursiveState?.Memory); _subqueryValues = parent; }
     }
@@ -287,7 +292,6 @@ internal sealed partial class SqlPlanExecutor
         SqlExpressionEvaluator evaluator, IReadOnlyDictionary<SqlExpression, int>? outputSlots,
         CancellationToken token, bool deferProjection)
     {
-        if (!deferProjection && !distinct && limit?.Count == 0) { return MaterializeProjected(projections, []); }
         source.Seal(token);
         long budget = _definitions.StatementMemoryBudget;
         System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(_metrics!)?.HasOptionalArenas != true);

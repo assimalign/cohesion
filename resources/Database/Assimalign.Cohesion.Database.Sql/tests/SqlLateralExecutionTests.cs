@@ -151,6 +151,14 @@ public sealed class SqlLateralExecutionTests
     public async Task ExecuteAsync_LateralGrantBoundary_ShouldReleaseOnBothSides(bool insert)
     {
         long peak = await Run(65536, true);
+        if (insert)
+        {
+            // A wide grant holds several rows beside the active lateral input.
+            // At the boundary INSERT flushes a batch after each row.
+            long single = await Run(peak, true);
+            single.ShouldBeLessThan(peak);
+            peak = single;
+        }
         (await Run(peak, true)).ShouldBe(peak);
         await Run(peak - 1, false);
 

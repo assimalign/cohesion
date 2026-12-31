@@ -23,6 +23,8 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         await using var engine = await Create("join-close-success", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        // Inject into the consumed source run, leaving the delivered output intact.
+        session.Database.Definitions.ForceSelectRetentionBasePath = true;
         await Seed(session);
         using var events = new EventSourceRecorder(EventSource.GetSources().Single(s => s.Name == "Assimalign.Cohesion.Database.Storage"), EventLevel.Verbose);
         StorageTempRun? matches = null;

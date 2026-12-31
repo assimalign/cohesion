@@ -54,7 +54,13 @@ public sealed partial class SqlSelectRetentionTests
             ("group-input", "SELECT k+(SELECT k FROM u WHERE k=1),COUNT(*) FROM t GROUP BY k+(SELECT k FROM u WHERE k=1)"),
             ("join-matches", "SELECT a.k,(SELECT MIN(k) FROM u) FROM t a CROSS JOIN u b"),
             ("join-matches", "SELECT DISTINCT a.k FROM t a JOIN u b ON a.k=b.k AND b.k<=ALL(SELECT k FROM u WHERE k>1)"),
+            ("distinct", "SELECT DISTINCT k,EXISTS(SELECT 1 FROM u WHERE u.k=t.k) FROM t"),
             ("distinct", "SELECT DISTINCT k,(SELECT MIN(k) FROM u) FROM t WHERE k IN (SELECT k FROM u)"),
+            ("join-matches", "SELECT record_call(a.k) FROM t a JOIN u b ON a.k=b.k WHERE record_call(b.k)>0"),
+            ("join-matches", "SELECT record_call(a.k) FROM t a JOIN u b ON a.k=b.k"),
+            ("join-matches", "SELECT a.k,(SELECT MIN(k) FROM u WHERE u.k>=a.k) FROM t a CROSS JOIN u b"),
+            ("join-matches", "SELECT a.k FROM t a RIGHT JOIN u b ON record_call(a.k)=b.k WHERE record_call(b.k)>0"),
+            ("join-matches", "SELECT a.k FROM t a RIGHT JOIN u b ON a.k=b.k WHERE record_call(b.k)>0"),
             ("group-input", "INSERT INTO u SELECT COUNT(*) FROM t WHERE NOT EXISTS (SELECT 1 FROM u WHERE k<0) RETURNING k"),
         })
         {
@@ -73,15 +79,9 @@ public sealed partial class SqlSelectRetentionTests
             ("group-input", "SELECT SUM(record_call(k)) FROM t"),
             ("group-input", "SELECT sum_calls(k) FROM t"),
             ("group-input", "SELECT SUM(JSON_VALUE('{\"k\":1}', '$.k' RETURNING INT)) FROM t"),
-            ("join-matches", "SELECT record_call(a.k) FROM t a JOIN u b ON a.k=b.k WHERE record_call(b.k)>0"),
-            ("join-matches", "SELECT record_call(a.k) FROM t a JOIN u b ON a.k=b.k"),
-            ("join-matches", "SELECT a.k,(SELECT MIN(k) FROM u WHERE u.k>=a.k) FROM t a CROSS JOIN u b"),
-            ("join-matches", "SELECT a.k FROM t a RIGHT JOIN u b ON record_call(a.k)=b.k WHERE record_call(b.k)>0"),
-            ("join-matches", "SELECT a.k FROM t a RIGHT JOIN u b ON a.k=b.k WHERE record_call(b.k)>0"),
             ("group-input", "SELECT COUNT(*) FROM t a RIGHT JOIN u b ON a.k=b.k WHERE record_call(b.k)>0"),
             ("distinct", "SELECT DISTINCT k FROM t ORDER BY k"),
             ("distinct", "SELECT DISTINCT k FROM t GROUP BY k"),
-            ("distinct", "SELECT DISTINCT k,EXISTS(SELECT 1 FROM u WHERE u.k=t.k) FROM t"),
             // IN supplies a deferred collation even though its independent set is already cached.
             ("distinct", "SELECT DISTINCT k IN (SELECT k FROM u) FROM t"),
             ("subquery-body", "SELECT EXISTS(SELECT DISTINCT k FROM t OFFSET 1)"),
@@ -122,7 +122,7 @@ public sealed partial class SqlSelectRetentionTests
             await Execute(session, $"INSERT INTO {table} VALUES" + string.Join(",", Enumerable.Range(1, 40).Select(i => $"({i})")));
         }
         var sql = grouping ? "SELECT SUM(t.k) FROM t JOIN u ON t.k=u.k WHERE cancel_row(t.k)>0"
-            : "SELECT t.k FROM t JOIN u ON t.k=u.k WHERE cancel_row(t.k)>0 LIMIT 1";
+            : "SELECT t.k FROM t JOIN u ON t.k=u.k WHERE cancel_row(t.k)>0 LIMIT 10";
 
         // Act
         var error = await Should.ThrowAsync<OperationCanceledException>(async () =>

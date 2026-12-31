@@ -203,7 +203,7 @@ public sealed partial class SqlSortSpillConformanceTests
             }
             long reads = 0;
             BeforeRead(engine.TempSpace!, () => reads++);
-            var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT l.id,r.id FROM jl l LEFT JOIN jr r ON l.id=r.id LIMIT 1");
+            var result = (DatabaseResultSet)await session.ExecuteAsync($"SELECT l.id,r.id FROM jl l LEFT JOIN jr r ON l.id=r.id LIMIT 1 OFFSET {count - 1}");
             await result.DisposeAsync(); BeforeRead(engine.TempSpace!, null);
             session.LastStatementMetrics!.JoinCandidatePairs.ShouldBe(count);
             var metrics = SqlHashSpillMetrics.For(session.LastStatementMetrics!)!;
@@ -224,18 +224,18 @@ public sealed partial class SqlSortSpillConformanceTests
     public void ExecuteAsync_JoinFixLayouts_ShouldMatchBase()
     {
         // Arrange / Act
-        foreach (string name in new[] { "EnumerateFilteredRetentionTreeAsync", "ExecuteSpillRootAsync" })
-        {
-            var type = typeof(SqlPlanExecutor).GetNestedTypes(BindingFlags.NonPublic).Single(t => t.Name.StartsWith("<" + name + ">", StringComparison.Ordinal));
-            var fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            // Assert: report every field so the two compiler layouts are reviewable.
-            _output.WriteLine($"JOIN_LAYOUT|{name}|count={fields.Length}|{string.Join(',', fields.Select(f => f.Name))}");
+        var types = typeof(SqlPlanExecutor).GetNestedTypes(BindingFlags.NonPublic);
+        var root = types.Single(t => t.Name.StartsWith("<ExecuteSpillRootAsync>", StringComparison.Ordinal));
+        var fields = root.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+        // Assert: a tree projects directly, without a second iterator to drain failures.
+        types.Any(t => t.Name.StartsWith("<EnumerateFilteredRetentionTreeAsync>", StringComparison.Ordinal)).ShouldBeFalse();
+        _output.WriteLine($"JOIN_LAYOUT|ExecuteSpillRootAsync|count={fields.Length}|{string.Join(',', fields.Select(f => f.Name))}");
 #if !DEBUG
-            fields.Length.ShouldBe(name == "ExecuteSpillRootAsync" ? 16 : 26);
+        fields.Length.ShouldBe(16);
 #else
-            fields.Length.ShouldBe(name == "ExecuteSpillRootAsync" ? 37 : 30);
+        fields.Length.ShouldBe(37);
 #endif
-        }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Hash groups spanning at least five chunks stream skew in every join type (#1789)")]

@@ -44,8 +44,8 @@ public sealed partial class SqlSortSpillConformanceTests
         // Assert
         expected.Code.ShouldBe(cast ? "CS02022" : "CS02001");
         actual.ShouldBe(expected);
-        // A normalized tree finishes its ON phase before running a volatile WHERE.
-        fitting.ShouldBe(build || normalized ? [] : Enumerable.Range(0, 317).Select(i => (long)i).ToArray());
+        // A build failure precedes all pairs. Both readers pass each completed probe to WHERE.
+        fitting.ShouldBe(build ? [] : Enumerable.Range(0, 317).Select(i => (long)i).ToArray());
         spilling.ShouldBe(fitting);
 
         async Task<(string? Code, string? Message, int? Start, int? End)> Run(string name, long grant, List<long> log)

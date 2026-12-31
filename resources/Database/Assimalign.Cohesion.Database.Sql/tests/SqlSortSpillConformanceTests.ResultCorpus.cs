@@ -14,9 +14,9 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 public sealed partial class SqlSortSpillConformanceTests
 {
     [Theory(DisplayName = "Cohesion Test [Sql] - A staged unordered join reports its source run even when final output fits or is empty (#1789)")]
-    [InlineData(0)]
-    [InlineData(1)]
-    public async Task ExecuteAsync_StagedUnorderedExplain_ShouldReportSourceRun(int limit)
+    [InlineData(4000)]
+    [InlineData(3999)]
+    public async Task ExecuteAsync_StagedUnorderedExplain_ShouldReportSourceRun(int offset)
     {
         // Arrange
         await using var engine = await Create("output-source-explain", 262144);
@@ -26,7 +26,7 @@ public sealed partial class SqlSortSpillConformanceTests
 
         // Act
         await using var result = (DatabaseResultSet)await session.ExecuteAsync(
-            $"EXPLAIN ANALYZE SELECT nextval('s'),t.id FROM t CROSS JOIN u LIMIT {limit}");
+            $"EXPLAIN ANALYZE SELECT nextval('s'),t.id FROM t CROSS JOIN u LIMIT 1 OFFSET {offset}");
         string description = string.Join('\n', (await Rows(result)).SelectMany(row => row.Cells.OfType<string>()));
 
         // Assert

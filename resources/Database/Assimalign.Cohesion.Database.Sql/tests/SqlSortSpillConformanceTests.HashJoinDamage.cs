@@ -50,7 +50,7 @@ public sealed partial class SqlSortSpillConformanceTests
         {
             // Act
             var failure = await Should.ThrowAsync<DatabaseException>(async () =>
-                await session.ExecuteAsync("SELECT l.id FROM jl l FULL JOIN jr r ON l.id=r.id LIMIT 1"));
+                await session.ExecuteAsync("SELECT l.id FROM jl l FULL JOIN jr r ON l.id=r.id OFFSET 3512"));
             // Assert
             injected.ShouldBeTrue(); failure.Diagnostics[0].Code.ShouldBe("CK05004");
             failure.Diagnostics[0].Start.ShouldNotBeNull(); failure.Diagnostics[0].End.ShouldNotBeNull();
@@ -251,7 +251,7 @@ public sealed partial class SqlSortSpillConformanceTests
             try
             {
                 using var recorder = storage.RecordCrashPoints();
-                await using var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT l.id,r.id FROM jl l FULL JOIN jr r ON l.id=r.id LIMIT 1");
+                await using var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT l.id,r.id FROM jl l FULL JOIN jr r ON l.id=r.id OFFSET 3512");
                 recorder.Count.ShouldBe(1); images.Count.ShouldBe(5);
             }
             finally { SqlPlanExecutor.ObserveHashSpill = null; }

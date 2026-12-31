@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSequenceGroupingTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sql] - Correlated join documentation: all candidate predicates run before limited projection")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Correlated join documentation: the first pair supplies both calls")]
     public async Task Documentation_CorrelatedJoinFiltering_ShouldDescribeCandidateEvaluation()
     {
         // Arrange
@@ -25,12 +25,11 @@ public sealed partial class SqlSequenceGroupingTests
         var rows = await Rows(session, "SELECT nextval('s'), (SELECT x.k FROM t x WHERE x.k=a.k) FROM t a CROSS JOIN t b WHERE nextval('s')>0 LIMIT 1");
         string design = File.ReadAllText(Path.Combine(DatabaseDirectory(), "Assimalign.Cohesion.Database.Sql", "docs", "DESIGN.md"));
 
-        // Assert: four candidate predicates followed by one reached projection, then the next call.
-        rows.ShouldHaveSingleItem()[0].ShouldBe(5L);
-        (await Rows(session, "SELECT nextval('s')"))[0][0].ShouldBe(6L);
-        design.ShouldContain("Joins, correlated or not, filter every candidate pair before projection", Case.Sensitive);
-        design.ShouldNotContain("Predicate and projection effects therefore interleave per row", Case.Sensitive);
-        _output.WriteLine("candidate pairs=4; WHERE calls=4; LIMIT=1; projection=5; next=6");
+        // Assert: the first predicate and projection finish the page.
+        rows.ShouldHaveSingleItem()[0].ShouldBe(2L);
+        (await Rows(session, "SELECT nextval('s')"))[0][0].ShouldBe(3L);
+        design.ShouldContain("Each pair that passes WHERE reaches the select list before the next pair", Case.Sensitive);
+        _output.WriteLine("candidate pairs=1; WHERE calls=1; LIMIT=1; projection=2; next=3");
     }
 
     private static string DatabaseDirectory([CallerFilePath] string source = "")

@@ -27,7 +27,7 @@ internal sealed partial class SqlPlanExecutor
     private async Task<DatabaseResult> ExecuteLockRowsAsync(SqlLockRowsPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
-        var input = (SqlRelationPlan)InitializeWindow(plan.Input, cancellationToken);
+        var input = plan.Input;
         var (where, ordering, limit, offset) = input is SqlSelectPlan scan
             ? (scan.Where, scan.OrderBy, scan.Limit, scan.Offset)
             : JoinClauses((SqlJoinPlan)input);
@@ -53,7 +53,6 @@ internal sealed partial class SqlPlanExecutor
         { ordering = []; }
         bool skip = plan.Clause.WaitPolicy == SqlLockWaitPolicy.SkipLocked;
         var projections = plan.OutputProjections;
-        if (limit?.Count == 0) { return MaterializeProjected(projections, []); }
         var shared = input is SqlJoinPlan ? new bool[plan.OutputColumns.Count] : null;
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken, shared);
         int width = plan.OutputColumns.Count;

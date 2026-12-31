@@ -38,11 +38,9 @@ internal sealed partial class SqlPlanExecutor
         var evaluator = ExecutionEvaluator(parent, token);
         statement.Metrics.JoinAccessPaths = plan.Steps.MapToArray(step => step is SqlLateralLoopStep ? "lateral-loop" :
             step.Hash is null ? "join-scan" : "join-hash");
-        using var output = new LateralRows(this, "joined");
-        await Fill(plan.Tree!, null, output).ConfigureAwait(false);
-        foreach (var row in output.Rows) { token.ThrowIfCancellationRequested(); yield return row; }
+        await foreach (var row in Read(plan.Tree!, null).ConfigureAwait(false)) { yield return row; }
 
-        async ValueTask Fill(SqlJoinTree node, object?[]? prefix, LateralRows destination)
+        async IAsyncEnumerable<object?[]> Read(SqlJoinTree node, object?[]? prefix)
         {
             RuntimeHelpers.EnsureSufficientExecutionStack();
             token.ThrowIfCancellationRequested();
@@ -53,26 +51,20 @@ internal sealed partial class SqlPlanExecutor
                 {
                     using var inner = new LateralRows(this, "inner");
                     await ReadLateralBodyAsync(lateral, prefix!, cache?.Values ?? parent, statement, inner, token).ConfigureAwait(false);
-                    foreach (var row in inner.Rows) { AddInput(row); }
+                    foreach (var row in inner.Rows) { yield return JoinInput(binding, prefix, row); }
                 }
                 else
                 {
-                    foreach (var row in readInput(node.Binding)) { AddInput(row); }
+                    foreach (var row in readInput(node.Binding)) { yield return JoinInput(binding, prefix, row); }
                 }
-                return;
-
-                void AddInput(object?[] input)
-                {
-                    token.ThrowIfCancellationRequested();
-                    var joined = prefix is null ? new object?[plan.Columns.Count] : (object?[])prefix.Clone();
-                    input.CopyTo(joined, binding.Offset);
-                    destination.Add(joined);
-                }
+                yield break;
             }
 
-            using var left = new LateralRows(this, "joined");
-            await Fill(node.Left!, prefix, left).ConfigureAwait(false);
-            if (left.Rows.Count == 0 && step.Kind != SqlJoinType.FullOuter) { return; }
+            // Keep one left row live at each level. An independent right side is
+            // shared by all left rows. Only FULL needs it when the left is empty.
+            await using var left = Read(node.Left!, prefix).GetAsyncEnumerator(token);
+            bool hasLeft = await left.MoveNextAsync().ConfigureAwait(false);
+            if (!hasLeft && step.Kind != SqlJoinType.FullOuter) { yield break; }
 
             bool dependent = step is SqlLateralLoopStep;
             using var fixedRight = dependent ? null : new LateralRows(this, "joined");
@@ -80,7 +72,7 @@ internal sealed partial class SqlPlanExecutor
                 _definitions.StatementMemoryBudget, trackUnmatched: step.Kind == SqlJoinType.FullOuter, evaluator: evaluator) : null;
             if (fixedRight is not null)
             {
-                await Fill(node.Right!, prefix, fixedRight).ConfigureAwait(false);
+                await foreach (var right in Read(node.Right!, prefix).ConfigureAwait(false)) { fixedRight.Add(right); }
                 if (hash is not null)
                 {
                     foreach (var row in fixedRight.Rows) { hash.Add(row, token); }
@@ -98,50 +90,81 @@ internal sealed partial class SqlPlanExecutor
                     rightEnd = Math.Max(rightEnd, input.Offset + input.FrameWidth);
                 }
             }
-            foreach (var outer in left.Rows)
+            while (hasLeft)
             {
                 token.ThrowIfCancellationRequested();
-                using var perRow = dependent ? new LateralRows(this, "joined") : null;
-                if (perRow is not null) { await Fill(node.Right!, outer, perRow).ConfigureAwait(false); }
-                bool matched = false;
-                if (hash is not null)
+                var outer = left.Current;
+                SqlSelectMemory retained = default;
+                try
                 {
-                    foreach (int entry in hash.ProbeEntries(outer, token))
+                    ReserveSelectRow(ref retained, outer);
+                    using var perRow = dependent ? new LateralRows(this, "joined") : null;
+                    if (perRow is not null) { await FillAsync(node.Right!, outer, perRow).ConfigureAwait(false); }
+                    bool matched = false;
+                    if (hash is not null)
                     {
-                        if (await Match(hash.RowAt(entry)).ConfigureAwait(false))
+                        foreach (int entry in hash.ProbeEntries(outer, token))
                         {
+                            if (await MatchAsync(outer, hash.RowAt(entry)).ConfigureAwait(false) is not { } pair) { continue; }
                             matched = true;
                             if (step.Kind == SqlJoinType.FullOuter) { hash.MarkMatched(entry); }
+                            yield return pair;
                         }
                     }
-                }
-                else
-                {
-                    foreach (var row in (perRow ?? fixedRight!).Rows)
-                    { if (await Match(row).ConfigureAwait(false)) { matched = true; } }
-                }
-                if (!matched && step.Kind is SqlJoinType.LeftOuter or SqlJoinType.RightOuter or SqlJoinType.FullOuter)
-                { destination.Add(outer); }
-
-                async ValueTask<bool> Match(object?[] right)
-                {
-                    token.ThrowIfCancellationRequested();
-                    statement.Metrics.RecordJoinCandidate();
-                    if (statement.Metrics.Analysis(step) is { } work) { work.Candidates++; }
-                    var joined = right;
-                    if (!dependent)
+                    else
                     {
-                        joined = (object?[])outer.Clone();
-                        Array.Copy(right, rightStart, joined, rightStart, rightEnd - rightStart);
+                        foreach (var row in (perRow ?? fixedRight!).Rows)
+                        {
+                            if (await MatchAsync(outer, row).ConfigureAwait(false) is not { } pair) { continue; }
+                            matched = true;
+                            yield return pair;
+                        }
                     }
-                    await PrepareSubqueriesAsync(step.Residual, joined, statement, token).ConfigureAwait(false);
-                    if (!evaluator.Matches(step.Residual, joined)) { return false; }
-                    destination.Add(joined);
-                    return true;
+                    if (!matched && step.Kind is SqlJoinType.LeftOuter or SqlJoinType.RightOuter or SqlJoinType.FullOuter)
+                    { yield return outer; }
                 }
+                finally { ReleaseSelectMemory(ref retained); }
+                hasLeft = await left.MoveNextAsync().ConfigureAwait(false);
             }
             if (step.Kind == SqlJoinType.FullOuter)
-            { foreach (var row in hash!.Unmatched(token)) { destination.Add(row); } }
+            { foreach (var row in hash!.Unmatched(token)) { yield return row; } }
+
+            async ValueTask<object?[]?> MatchAsync(object?[] outer, object?[] right)
+            {
+                token.ThrowIfCancellationRequested();
+                statement.Metrics.RecordJoinCandidate();
+                if (statement.Metrics.Analysis(step) is { } work) { work.Candidates++; }
+                var joined = right;
+                if (!dependent)
+                {
+                    joined = (object?[])outer.Clone();
+                    Array.Copy(right, rightStart, joined, rightStart, rightEnd - rightStart);
+                }
+                await PrepareSubqueriesAsync(step.Residual, joined, statement, token).ConfigureAwait(false);
+                return evaluator.Matches(step.Residual, joined) ? joined : null;
+            }
+        }
+
+        // The right side runs once for each left row. A single LATERAL body fills its list
+        // directly, so that a join that is read to its end makes no iterator for each row.
+        async ValueTask FillAsync(SqlJoinTree node, object?[] outer, LateralRows rows)
+        {
+            if (node.Step is null && plan.Bindings[node.Binding] is { Source.Derived: SqlLateralRelation lateral } binding)
+            {
+                using var inner = new LateralRows(this, "inner");
+                await ReadLateralBodyAsync(lateral, outer, cache?.Values ?? parent, statement, inner, token).ConfigureAwait(false);
+                foreach (var row in inner.Rows) { rows.Add(JoinInput(binding, outer, row)); }
+                return;
+            }
+            await foreach (var row in Read(node, outer).ConfigureAwait(false)) { rows.Add(row); }
+        }
+
+        object?[] JoinInput(SqlRelationBinding binding, object?[]? prefix, object?[] input)
+        {
+            token.ThrowIfCancellationRequested();
+            var joined = prefix is null ? new object?[plan.Columns.Count] : (object?[])prefix.Clone();
+            input.CopyTo(joined, binding.Offset);
+            return joined;
         }
     }
 

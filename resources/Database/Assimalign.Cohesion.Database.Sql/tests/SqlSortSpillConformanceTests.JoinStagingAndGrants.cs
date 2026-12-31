@@ -243,7 +243,8 @@ public sealed partial class SqlSortSpillConformanceTests
         { if (live) { reservations[bytes] = reservations.GetValueOrDefault(bytes) + 1; if (unmatchedGrant < 0) { unmatchedReservation = bytes; } } };
         string sql = shape switch
         {
-            "FULL" => "SELECT l.id,r.id FROM jl l FULL JOIN jr r ON l.id=r.id LIMIT 1",
+            // Keep the last of the 24 x 24 matches live during the unmatched sort.
+            "FULL" => "SELECT l.id,r.id FROM jl l FULL JOIN jr r ON l.id=r.id OFFSET 575",
             "staged" => "SELECT stamp(l.id),r.id FROM jl l LEFT JOIN jr r ON l.id=r.id ORDER BY r.id LIMIT 1",
             _ => "SELECT l.id,r.payload FROM jl l FULL JOIN jr r ON l.id=r.id ORDER BY r.id LIMIT 600",
         };

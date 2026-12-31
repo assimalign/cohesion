@@ -62,6 +62,9 @@ internal sealed partial class SqlPlanExecutor
             catch { ReleaseWorkspace(); throw; }
         }
 
+        // UNION ALL keeps one ordinal per row, including the prefix handed to the file.
+        internal long RowsWritten => _ordinal;
+
         internal void BeginOperand() => ClearUnionSeen();
 
         internal void Append(object?[] row, CancellationToken token)

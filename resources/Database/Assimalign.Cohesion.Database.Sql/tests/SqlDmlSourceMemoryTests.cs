@@ -277,9 +277,11 @@ public sealed class SqlDmlSourceMemoryTests
     [InlineData("ExecuteMaterializedPlainGroupAsync.input", "DELETE FROM dst WHERE EXISTS (SELECT COUNT(*) FROM src GROUP BY k)")]
     [InlineData("ExecuteMaterializedPlainGroupAsync.keyBytes", "DELETE FROM dst WHERE EXISTS (SELECT COUNT(*) FROM src GROUP BY k)")]
     [InlineData("ExecuteMaterializedPlainGroupAsync.retainedBytes", "DELETE FROM dst WHERE EXISTS (SELECT COUNT(*) FROM src GROUP BY k)")]
+    [InlineData("RetainNestedLoopInner.memory", "DELETE FROM dst WHERE id IN (SELECT a.k FROM src a CROSS JOIN src b WHERE a.k<b.k)")]
     [InlineData("RetainNestedLoopInner.memory", "DELETE FROM dst WHERE EXISTS (SELECT a.k FROM src a CROSS JOIN src b WHERE a.k<b.k)")]
     [InlineData("ExecuteJoinAsync.matchBytes", "DELETE FROM dst WHERE EXISTS (SELECT a.k FROM src a JOIN src b ON a.k=b.k)")]
-    [InlineData("EnumerateNormalizedJoinRowsAsync.buffer.Memory", "DELETE FROM dst WHERE EXISTS (SELECT a.k FROM src a FULL JOIN dst b ON a.k=b.id)")]
+    // IN consumes the full input. EXISTS can use a cursor without reserving this buffer.
+    [InlineData("EnumerateNormalizedJoinRowsAsync.buffer.Memory", "DELETE FROM dst WHERE id IN (SELECT a.k FROM src a FULL JOIN dst b ON a.k=b.id)")]
     [InlineData("ProjectAndSortRows.sourceBytes", "DELETE FROM dst WHERE id IN (SELECT observe_value(k) FROM src ORDER BY k)")]
     [InlineData("SortRows.keyBytes", "DELETE FROM dst WHERE id IN (SELECT observe_value(k) FROM src ORDER BY k)")]
     [InlineData("SortRows.sortedBytes", "DELETE FROM dst WHERE id IN (SELECT observe_value(k) FROM src ORDER BY k)")]
@@ -317,6 +319,14 @@ public sealed class SqlDmlSourceMemoryTests
         peak.ShouldBeGreaterThan(1);
         peak = await RunAsync(peak, pressure: false, skip: false, expectRefusal: false);
         await RunAsync(peak - 1, pressure: false, skip: false, expectRefusal: true);
+        if (site == "RetainNestedLoopInner.memory" && sql.Contains("EXISTS", StringComparison.Ordinal))
+        {
+            // EXISTS stops at the first match, so its loop can read the inner rows again when it
+            // finds no room to keep them. IN above needs the room.
+            await RunAsync(peak, pressure: true, skip: false, expectRefusal: false);
+            await RunAsync(peak, pressure: true, skip: true, expectRefusal: false);
+            return;
+        }
 
         // These two hooks select an owner at construction, before its first reservation.
         // A second membership child overlaps the first cached vector for the frame case.

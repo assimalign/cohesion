@@ -21,6 +21,11 @@ internal sealed partial class SqlPlanExecutor
             { cancellationToken.ThrowIfCancellationRequested(); yield return row; }
             yield break;
         }
+        if (lazily)
+        {
+            plan = SkipEmptyWith(plan);
+            if (EmptyWindow(plan, cancellationToken) is not null) { yield break; }
+        }
         var owner = statement.ExecutionSession;
         bool spills = lazily && CanExecuteSpillSelect(plan, owner);
         if (spills)
@@ -53,11 +58,9 @@ internal sealed partial class SqlPlanExecutor
                 var frame = CreateSubqueryFrame(queries, queries.Exists(query => query.IsDeferred));
                 (frames ??= []).Add(frame);
                 _subqueryValues = frame;
-                await FillSubqueryFrameAsync(frame, queries, statement, spills, cancellationToken).ConfigureAwait(false);
-                var access = DeferredAccess(plan);
-                plan = plan is SqlSubqueryPlan subquery ? subquery.Input : ((SqlCorrelatedSubqueryPlan)plan).Input;
-                plan = ChooseDeferred(plan, access, frame, statement, cancellationToken);
-                if (frame.HasRowCounts) { await PrepareSubqueryCountsAsync(plan, statement, cancellationToken).ConfigureAwait(false); }
+                var input = plan is SqlSubqueryPlan subquery ? subquery.Input : ((SqlCorrelatedSubqueryPlan)plan).Input;
+                plan = await PrepareSubqueryInputAsync(input, frame, queries, DeferredAccess(plan), statement, spills,
+                    cancellationToken).ConfigureAwait(false);
             }
 
             bool correlated = _subqueryValues is { HasCorrelatedQueries: true };
@@ -73,7 +76,7 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var (_, values) in candidates)
                 {
                     var output = correlated
-                        ? await ReadCorrelatedInsertRowAsync(values, scan, evaluator, statement, cancellationToken).ConfigureAwait(false)
+                        ? await ReadCorrelatedRowAsync(values, scan.Where, scan.Projections, evaluator, statement, cancellationToken).ConfigureAwait(false)
                         : evaluator.Matches(scan.Where, values)
                             ? ProjectRow(values, scan.Projections, evaluator, cancellationToken) : null;
                     if (output is null) { continue; }
@@ -93,10 +96,10 @@ internal sealed partial class SqlPlanExecutor
                 {
                     var shared = new bool[join.Columns.Count];
                     var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken, shared);
-                    await foreach (var values in EnumerateRetentionJoinRowsAsync(join, statement, shared, derived,
-                        evaluator, cancellationToken, spills ? owner : null).ConfigureAwait(false))
+                    await foreach (var values in EnumerateJoinRowsAsync(join, statement, shared, cancellationToken, derived,
+                        streamRoot: true, spillOwner: spills ? owner : null).ConfigureAwait(false))
                     {
-                        if (join.Tree is null && !evaluator.Matches(join.Where, values)) { continue; }
+                        if (!evaluator.Matches(join.Where, values)) { continue; }
                         var output = ProjectRow(values, join.Projections, evaluator, cancellationToken);
                         if (skip > 0) { skip--; continue; }
                         yield return output;
@@ -163,19 +166,5 @@ internal sealed partial class SqlPlanExecutor
         if (plan.OrderBy.Count != 0 || plan.Access is SqlFullTextPath { TopK: true }) { return false; }
         rows = EnumerateRows(plan.Source, plan.Access, statement, cancellationToken);
         return true;
-    }
-
-    // A sequence call in WHERE shares a row with the projection only for a sequence projection.
-    private async ValueTask<object?[]?> ReadCorrelatedInsertRowAsync(object?[] source, SqlSelectPlan scan,
-        SqlExpressionEvaluator evaluator, SqlStatementContext statement, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        bool sequences = HasSequenceProjection(scan.Projections);
-        using var candidate = sequences ? SqlSequenceExecution.Current?.BeginRow() : null;
-        await PrepareSubqueriesAsync(scan.Where, source, statement, cancellationToken).ConfigureAwait(false);
-        if (!evaluator.Matches(scan.Where, source)) { return null; }
-        using var selected = sequences ? null : SqlSequenceExecution.Current?.BeginRow();
-        return await ProjectCorrelatedRowAsync(source, scan.Projections, evaluator, statement, sequences,
-            cancellationToken).ConfigureAwait(false);
     }
 }

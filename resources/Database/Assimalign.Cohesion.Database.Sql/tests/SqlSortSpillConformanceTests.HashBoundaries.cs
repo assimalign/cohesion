@@ -95,7 +95,8 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var engine = await builder.BuildAsync();
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await Seed(session, rows);
-        string sql = distinct ? "SELECT DISTINCT id FROM t LIMIT 0" : "SELECT id,COUNT(*) FROM t GROUP BY id LIMIT 0";
+        // Exhaust the hash input without retaining any result rows.
+        string sql = distinct ? "SELECT DISTINCT id FROM t OFFSET 2000" : "SELECT id,COUNT(*) FROM t GROUP BY id OFFSET 2000";
 
         // Act
         if (succeeds) { await using var result = (DatabaseResultSet)await session.ExecuteAsync(sql); (await Rows(result)).ShouldBeEmpty(); }

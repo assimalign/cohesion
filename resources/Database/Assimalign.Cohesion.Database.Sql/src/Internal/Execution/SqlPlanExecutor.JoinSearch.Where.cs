@@ -197,9 +197,9 @@ internal sealed partial class SqlPlanExecutor
         bool isRepeated = Array.Exists(inputs, static input => IsOuterKey(input.Access));
         for (int input = 0; input < count; input++) { described[input] = Describe(input); }
 
-        // Only EXISTS ends a join early. A statement with a LIMIT checks the conditions for all rows.
-        double limit = ReferenceEquals(plan.Limit, SqlRowCount.FirstRow) && plan.OrderBy.Count == 0 && !plan.IsDistinct
-            ? 1 + CostCount(plan.Offset, 0) : double.PositiveInfinity;
+        bool exists = ReferenceEquals(plan.Limit, SqlRowCount.FirstRow);
+        double limit = plan.OrderBy.Count == 0 && !plan.IsDistinct
+            ? CostCount(plan.Limit, double.PositiveInfinity) + CostCount(plan.Offset, 0) : double.PositiveInfinity;
         // DISTINCT writes nothing to temporary files. Without them the rows of the result have to fit beside the rows that the
         // join keeps, so those get half of the memory. When no order fits in that half, the best one for the whole memory may
         // still run.
@@ -221,13 +221,13 @@ internal sealed partial class SqlPlanExecutor
 
         var written = new SqlLinearJoinStep[count];
         for (int i = 0; i < count; i++) { written[i] = new(i, SqlLinearJoinSearch.Loop); }
-        double boundCost = SqlLinearJoinSearch.Price(graph, [], written);
+        double boundCost = SqlLinearJoinSearch.Price(graph, [], written, exists);
         if ((group & 2) != 0 || reverseRest)
         {
             var reversed = written.AsSpan().ToArray();
             reversed[0] = new(1, SqlLinearJoinSearch.Loop);
             reversed[1] = new(0, SqlLinearJoinSearch.Loop);
-            double reverseCost = SqlLinearJoinSearch.Price(graph, [], reversed);
+            double reverseCost = SqlLinearJoinSearch.Price(graph, [], reversed, exists);
             if (reverseCost < boundCost) { written = reversed; boundCost = reverseCost; }
         }
         bool accepted = found.Cost < boundCost * (1 - 1e-9) &&
@@ -258,20 +258,20 @@ internal sealed partial class SqlPlanExecutor
         return searched with
         {
             Fallback = fallback, InputSizes = sizes,
-            JoinedRows = SqlLinearJoinSearch.JoinedRows(graph, accepted ? found.Steps : written) * passed,
+            JoinedRows = SqlLinearJoinSearch.JoinedRows(graph) * passed,
         };
 
         bool IsLong(int input) => plan.Bindings[input].Source.Table is not { } table || TableSize(table, null) > SqlOuterSeekPath.AssumedRows;
 
         SqlLinearJoinResult Search(SqlLinearJoinGraph graph)
         {
-            var result = SqlLinearJoinSearch.Find(graph, isGreedy, cancellationToken);
+            var result = SqlLinearJoinSearch.Find(graph, isGreedy, cancellationToken, exists);
             if (length == count) { return result; }
             var all = new SqlLinearJoinStep[count];
             result.Steps.CopyTo(all, 0);
             for (int input = 1, next = length; input < count; input++)
             { if ((group >> input & 1) == 0) { all[next++] = new(input, SqlLinearJoinSearch.Loop); } }
-            return result with { Steps = all, Cost = SqlLinearJoinSearch.Price(graph, result.Steps, all.AsSpan(length)) };
+            return result with { Steps = all, Cost = SqlLinearJoinSearch.Price(graph, result.Steps, all.AsSpan(length), exists) };
         }
 
         ulong References(SqlBoundExpression? expression)

@@ -275,8 +275,7 @@ scalar/EXISTS bodies and CTAS source spools remain internally owned. EXPLAIN ANA
 byte/run fields on the operator that spilled, including beneath a sequence scope. Nested hash
 joins under a permitted spill root print hash_budget=spill_on_refusal even when nothing spills. Temporary files have no
 durable catalog or journal representation; startup sweeping removes crash leftovers.
-Staged unordered join sources report their run even when final output fits or LIMIT 0
-returns no rows.
+Staged unordered join sources report their run even when final output fits.
 
 ## Indexed hash join spilling (#1789, SQ-L3b, #1850, #1851)
 
@@ -4114,45 +4113,36 @@ over the SQL wire protocol (#1100). Negative and non-integer counts retain the
 `<clause> requires a non-negative integer.`
 diagnostics.
 
-For non-DISTINCT queries without ORDER BY, execution stops output evaluation after
-OFFSET + LIMIT qualifying rows (#1523). Stored-table
-and system-view scans also stop reading input. Grouped queries still consume their
-aggregate input, but stop group projection and HAVING evaluation at the window;
-correlated queries stop outer-row evaluation. Join inputs/results and set operands
-are read completely, while their final projection stops at the window. Unvisited
-projections and HAVING predicates raise no errors and make no volatile function
-calls, following PostgreSQL's Limit node (`src/backend/executor/nodeLimit.c:82-124`).
-Non-DISTINCT ORDER BY + a positive LIMIT
-with fixed ordering collations evaluates every input and retains only the best
-OFFSET + LIMIT rows, with stable input order for ties and the same collation/NULL
-placement as a full sort. Deferred collations keep full sorting, using the last
-qualifying row's resolved collations even when later rows fail WHERE or HAVING.
-Non-DISTINCT LIMIT 0, with or without ORDER BY, returns before the scan starts:
-no input row is read and no WHERE predicate, projection or ORDER BY key is
-evaluated. Grouped queries still consume their aggregate input but evaluate no
-group's HAVING or projection; correlated queries evaluate no outer row. Two cases
-do not short-circuit: the independent-volatile ORDER BY fallback below reads and
-sorts every input and projects every row before LIMIT 0 discards them, and a
-grouped query whose ORDER BY is correlated evaluates every group's HAVING and
-projection (but no ORDER BY key).
-DISTINCT still completes
-before pagination. Results remain fully evaluated before delivery; ordered index access removes eligible sorts
-and eligible root sorts spill as described above.
+For non-DISTINCT queries without ORDER BY, a scan or join stops at OFFSET + LIMIT
+qualifying rows in plan order. WHERE runs before the select list, and OFFSET discards
+projected rows. This also applies to correlated subqueries. An unordered scalar subquery
+fails at its second result row. Without ORDER BY, a different plan can return a different
+page. An unvisited row raises no error and calls no function.
 
-For ordinary SELECT ordering without output-alias or ordinal dependencies,
-nonvolatile projections and keys evaluate together in input order, projection
-first. This can change which projection/key error appears first compared with
-sorting all source rows before projection. Independent volatile projections retain
-the full-sort fallback: keys evaluate in input order, then projections evaluate in
-sorted output order before pagination, including without LIMIT. This preserves
-the previous call order and count; PostgreSQL likewise postpones independent volatile
-outputs (`src/backend/optimizer/plan/planner.c:6649-6662`). When ordering references
-outputs, projections still evaluate once per input before keys. Grouped and correlated
-projections retain their existing evaluation before sorting.
-Pipelined grouping inputs, join outputs, bounded EXISTS/scalar bodies and unordered DISTINCT
-retain the same volatile and sequence evaluation; nonvolatile calls may interleave. When a statement
-contains multiple failures, which failure surfaces
-first may change.
+An unordered DISTINCT counts different rows, keeping the first occurrence of each. A
+DISTINCT that writes partitions to temporary files reads the remaining input. An unordered
+UNION ALL asks each operand for at most the rows it still needs. UNION can skip subsequent
+operands after enough different rows. INTERSECT and EXCEPT need both operands. A hash
+build, a derived table, a view or a WITH relation can require a complete input. Grouping,
+aggregates and windows also need their inputs. Unordered grouped output stops evaluating
+HAVING and projections once it fills the page.
+
+LIMIT 0 checks the counts and returns an empty result without reading rows, taking row
+locks or evaluating predicates, projections, grouping or ordering keys. A zero literal
+or parameter also skips WITH relations. A negative OFFSET is an error even with LIMIT 0.
+
+Non-DISTINCT ORDER BY with a positive LIMIT and fixed ordering collations retains only
+the best OFFSET + LIMIT rows, with stable input order for ties and the same collation and
+NULL placement as a full sort. Deferred collations use a full sort and the last qualifying
+row's resolved collations. Ordered index access can supply the order directly. Eligible
+root sorts can spill as described above.
+
+For ordinary SELECT ordering without output-alias or ordinal dependencies, nonvolatile
+projections and keys evaluate together in input order, projection first. Independent
+volatile projections use a full sort. Keys evaluate in input order and projections
+evaluate in sorted order before pagination. When ordering references outputs, projections
+evaluate once per input before keys. Grouped and correlated projections evaluate before
+sorting. A join or unordered DISTINCT stops at the first failure it encounters.
 
 ## INSERT VALUES and counts have no column scope (#1165)
 
