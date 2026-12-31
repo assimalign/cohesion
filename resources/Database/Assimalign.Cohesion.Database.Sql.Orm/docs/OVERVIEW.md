@@ -3,7 +3,7 @@
 ## Summary
 
 Reads and saves the entities of an application in a Cohesion SQL database. The application derives a context
-from `SqlContext`. The context declares which table and columns each entity maps to, and which foreign key or join
+from `SqlOrmContext`. The context declares which table and columns each entity maps to, and which foreign key or join
 table holds each relationship.
 
 The model describes a database that exists. The database project declares the schema that creates it, separately, with
@@ -16,16 +16,16 @@ as a value object over some columns or two classes over one table.
 With the entities from the [overview of the base package](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/OVERVIEW.md):
 
 ```csharp
-public sealed class UserContext : SqlContext
+public sealed class UserContext : SqlOrmContext
 {
     public UserContext(SqlClient client)
         : base(client)
     {
     }
 
-    public IOrmQuerySet<UserEntity> Users => Set<UserEntity>();
+    public SqlOrmEntitySet<UserEntity> Users => Set<UserEntity>();
 
-    public IOrmQuerySet<UserNotificationEntity> Notifications => Set<UserNotificationEntity>();
+    public SqlOrmEntitySet<UserNotificationEntity> Notifications => Set<UserNotificationEntity>();
 
     protected override void ConfigureModel(SqlModelBuilder model)
     {
@@ -54,6 +54,30 @@ UserNotification (Id, Message, UserId -> User) key (Id)
 
 An arrow marks a foreign key and the table it refers to. A class that also stores the key of the related entity, as
 with a `UserId` beside its `User`, needs nothing more: that column is the foreign key. It needs the type of that key.
+
+### The model
+
+`db.Model` is a `SqlOrmModel`: the tables, and for each entity where it is stored. The queries and saves work with the
+same objects. An application can read them too, for example to find the column of a property:
+
+```csharp
+SqlOrmModel model = db.Model;
+
+string[] tables = [.. model.Tables.Select(table => table.Name)]; // User, UserNotification
+
+SqlOrmEntity user = model.Entities.Single(entity => entity.Type == typeof(UserEntity));
+SqlOrmColumn surname = user.Columns.Single(column => column.Member?.Name == "Info.Surname"); // InfoSurname in User
+SqlOrmForeignKey key = user.Navigations.Single().ForeignKey!; // UserId, which refers to Id of User
+```
+
+| Class | [Layer](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#one-neutral-model-and-a-model-of-its-own-for-each-database) | What it adds to the [neutral model](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#the-neutral-model) |
+| --- | --- | --- |
+| `SqlOrmModel` | Both | `Tables`, with the join tables at the end |
+| `SqlOrmEntity` | Application | The `Tables` that store the entity, the first of them as `Table`, and the column of each value in `Columns` |
+| `SqlOrmNavigation` | Application | The `ForeignKey` of the relationship, or the `JoinTable` when it is many-to-many |
+| `SqlOrmTable` | Data | `Name`, `Columns`, `Key`, `ForeignKeys`, and the `Entities` that are in it |
+| `SqlOrmColumn` | Data | `Name`, `Table`, the declared `Type`, and the `Member` of the entity |
+| `SqlOrmForeignKey` | Data | The `Column`, and the `TargetColumn` that it refers to |
 
 ## Queries
 
@@ -85,9 +109,10 @@ These parts of C# work in a `Where`, an `OrderBy` and for the values in a `Selec
 | Related entities | Any path, as in `n.User!.Info!.Surname`, `n.User == user`, `n.User == null` |
 | Related lists | `Any`, `All`, `Count`, `Sum`, `Min`, `Max`, `Average`, also after `Where` and `Select` |
 
-Everything else throws a `NotSupportedException` when the query is sent. Nothing is loaded and filtered in memory
-without the code saying so. What does not use the entity is evaluated before the query is sent, as
-`roles.Contains("admin")` in `u => roles.Contains("admin") || u.Id == me`.
+Everything else throws a `NotSupportedException`: a call of LINQ in the line that makes it, and what a lambda has inside
+when the query is sent. Nothing is loaded and filtered in memory without the code saying so. What does not use the
+entity is evaluated before the query is sent, as `roles.Contains("admin")` in
+`u => roles.Contains("admin") || u.Id == me`.
 
 `Select` can create objects and convert values to any type. The values come from the database, and C# does the rest:
 
@@ -158,8 +183,10 @@ the entity and save again. A query that fails throws the `SqlClientException` of
 | Entity Framework | Here |
 | --- | --- |
 | `AddDbContext`, `IDbContextFactory<T>`, `AddPooledDbContextFactory` | One `SqlClient`, and `new UserContext(client)` |
-| `DbSet<T>` is an `IQueryable<T>` | `IOrmQuerySet<T>` with a LINQ of its own. `Max`, `Sum`, `First`, `join` and `group` of a whole query are not here yet |
+| `DbSet<T>` is an `IQueryable<T>` | So is `SqlOrmEntitySet<T>`. `Max`, `Sum`, `Distinct`, `join` and `group` of a whole query throw, because they are not here yet |
+| `ToList()`, `First()`, `Count()` and `foreach` block the thread | They throw. `ToListAsync()`, `FirstOrDefaultAsync()`, `CountAsync()` and `AsAsyncEnumerable()` do not block |
 | `CountAsync(condition)`, `AnyAsync(condition)` | `Where(condition)`, and then `CountAsync()` or `AnyAsync()` |
+| A query can use a second `DbSet<T>` | It reaches other entities through relationships, as in `u.Notifications!.Any()` |
 | The filter of an included list can be repeated | It is given once, and other calls name the list alone |
 | Lazy loading, `Load` | `Include`, or a query for the related entities |
 | Relationships are found by convention | Each is declared once |

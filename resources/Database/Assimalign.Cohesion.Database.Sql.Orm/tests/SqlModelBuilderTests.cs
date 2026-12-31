@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 using Shouldly;
 using Xunit;
@@ -70,7 +71,7 @@ public class SqlModelBuilderTests
         {
             ConfigureAccount(model);
             model.Table<InvoiceEntity>(invoice => invoice.HasOne(i => i.Account).WithMany());
-        })[2].ShouldBe("Invoice (Id, AccountId, AccountId -> Account) key (Id)");
+        })[1].ShouldBe("Invoice (Id, AccountId, AccountId -> Account) key (Id)");
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - SqlModelBuilder: Should refuse a foreign key to a key of several columns")]
     public void Build_WithForeignKeyToCompositeKey_ShouldThrow()
@@ -190,9 +191,9 @@ public class SqlModelBuilderTests
             "EditorEntity.Published and EditorEntity.Drafts both use the table CATEGORYEDITOR. Name one of them with HasJoinTable.");
         second.ShouldNotBeNull().HasJoinTable("Pending");
 
-        var built = (SqlModel)model.Build();
+        var built = (SqlOrmModel)model.Build();
         built.Tables[2].ToString().ShouldBe("CategoryEditor (PublishedTitle -> Category, PublishedCategoryId -> Category, EditorId -> Editor) key (PublishedTitle, PublishedCategoryId, EditorId)");
-        built.Tables[3].Key.ShouldBe(["DraftsTitle", "DraftsCategoryId", "EditorId"]);
+        built.Tables[3].Key.Select(column => column.Name).ShouldBe(["DraftsTitle", "DraftsCategoryId", "EditorId"]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Build: Should check value and split key names per table without case")]
@@ -238,7 +239,7 @@ public class SqlModelBuilderTests
         var model = Build(builder => builder.Table<BranchEntity>(branch => branch.HasMany(b => b.Children).WithOne(b => b.Parent)));
 
         model.ToString().ShouldBe("Branch (BranchId, ParentId, ParentId -> Branch) key (BranchId)");
-        model.Tables[0].ForeignKeys[0].DefaultColumn.ShouldBe("ParentId");
+        model.Tables[0].ForeignKeys[0].DefaultName.ShouldBe("ParentId");
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Build: Should prefer the navigation and key property over the shorter identifier")]
@@ -270,7 +271,7 @@ public class SqlModelBuilderTests
         });
 
         model.Tables[1].ToString().ShouldBe($"Entry (Id, blog_id, {expected} -> Blog) key (Id)");
-        model.Tables[1].ForeignKeys[0].DefaultColumn.ShouldBe("BlogId");
+        model.Tables[1].ForeignKeys[0].DefaultName.ShouldBe("BlogId");
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Build: Should use a prefixed key for a shadow reference unless a property claims it")]
@@ -463,12 +464,12 @@ public class SqlModelBuilderTests
         {
             ConfigureJoin(model);
             model.Table<LinkEntity>("PostTag", link => link.HasKey(l => l.TagsName, l => l.PostsId));
-        })[2].ShouldBe("PostTag (TagsName, PostsId) key (TagsName, PostsId)");
+        })[2].ShouldBe("PostTag (TagsName, PostsId, PostsId -> Post, TagsName -> Tag) key (TagsName, PostsId)");
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Build: Should name a join column after a reference even when its column was renamed")]
     public void Build_WithRenamedKeyInJoinTable_ShouldKeepTheConvention()
     {
-        SqlModel built = Build(model =>
+        SqlOrmModel built = Build(model =>
         {
             model.Table<CartEntity>(cart => cart.HasMany(c => c.Items).WithMany());
             model.Table<CartItemEntity>(item =>
@@ -478,7 +479,7 @@ public class SqlModelBuilderTests
             });
         });
 
-        SqlTable join = built.Tables[2];
+        SqlOrmTable join = built.Tables[2];
         join.ToString().ShouldBe("CartCartItem (CartId -> Cart, ItemsCartId -> CartItem, ItemsSku -> CartItem) key (CartId, ItemsCartId, ItemsSku)");
         join.ForeignKeys[1].TargetColumn.Name.ShouldBe("basket");
     }
@@ -527,11 +528,11 @@ public class SqlModelBuilderTests
     internal static string Refuse(Action<SqlModelBuilder> configure)
         => Should.Throw<InvalidOperationException>(() => Build(configure)).Message;
 
-    internal static SqlModel Build(Action<SqlModelBuilder> configure)
+    internal static SqlOrmModel Build(Action<SqlModelBuilder> configure)
     {
         SqlModelBuilder builder = new();
         configure(builder);
-        return (SqlModel)builder.Build();
+        return (SqlOrmModel)builder.Build();
     }
 
     internal static string[] Describe(Action<SqlModelBuilder> configure) => Build(configure).ToString().Split(Environment.NewLine);

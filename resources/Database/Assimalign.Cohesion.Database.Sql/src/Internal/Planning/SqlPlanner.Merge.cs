@@ -161,7 +161,7 @@ internal sealed partial class SqlPlanner
             Steps = associations.Steps.MapToArray(existing => ReferenceEquals(existing, boundary) ? step : existing),
             Tree = root is null ? null : root with { Step = step },
         };
-        var input = source with { Associations = PushJoinPredicates(associations) };
+        var input = source with { Associations = PushJoinPredicates(associations, step) };
         return WrapSubqueries(new SqlMergePlan(table, input, actions, on, BindMergeReturning(merge, input), columns.Count)
         { JoinKind = sourceFirst && byTarget ? SqlJoinType.RightOuter : kind }, queries);
 

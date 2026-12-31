@@ -22,7 +22,7 @@ namespace Assimalign.Cohesion.Database.Documents.Orm;
 public sealed class DocumentModelBuilder : OrmModelBuilder
 {
     private readonly Dictionary<Type, EntityAccessor> _accessors = [];
-    private readonly Dictionary<IOrmEntityType, (string Name, object Value)> _discriminators = [];
+    private readonly Dictionary<Type, (string Name, object Value)> _discriminators = [];
 
     /// <summary>
     /// Initializes a builder for document collections and reference fields.
@@ -75,115 +75,140 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
     /// property has a type that a document cannot have.</exception>
     protected override IOrmModel CreateModel(IOrmModel model)
     {
-        List<DocumentCollection> collections = [];
-        foreach (IOrmEntityType entity in model.Entities)
+        DocumentOrmModel built = new(model);
+        List<DocumentOrmCollection> collections = [];
+        foreach (DocumentOrmEntity entity in built.Entities)
         {
-            string name = GetName(entity, type => PluralName.Get(ToCamelCase(type)));
+            AddToCollection(entity, collections);
             EnsureUniqueNames(entity, entity.Values, StoredName, StringComparer.Ordinal);
-            List<DocumentField> fields = [.. entity.Values.Select(member => new DocumentField(member, StoredName(member)))];
+            List<DocumentOrmField> fields = [.. entity.Values.Select(member => new DocumentOrmField(StoredName(member), member))];
+            entity.Fields = fields.AsReadOnly();
             AddDiscriminator(entity, fields);
-
-            // Only the declaring document holds the array of keys in a many-to-many relationship.
-            Dictionary<string, IOrmEntityNavigation> references = new(StringComparer.Ordinal);
-            foreach (IOrmEntityNavigation relationship in model.Relationships)
-            {
-                IOrmEntityNavigation reference = relationship.Inverse.IsOnDependent ? relationship.Inverse : relationship;
-                if (!entity.Navigations.Contains(reference))
-                {
-                    continue;
-                }
-
-                IOrmTypeMember? property = ReferenceValue.Find(reference, GetName, StoredName, StringComparer.Ordinal);
-                string field = property is null
-                    ? GetName(reference) ?? ToCamelCase(reference.Name) + (reference.IsCollection ? "" : "Id")
-                    : StoredName(property);
-                if (!references.TryAdd(field, relationship))
-                {
-                    throw RepeatedField(Describe(references[field]));
-                }
-
-                int index = fields.FindIndex(existing => existing.Name == field);
-                if (index < 0)
-                {
-                    fields.Add(new DocumentField(reference, field, reference));
-                }
-                else if (fields[index].Member is not { } value)
-                {
-                    throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorIsReference,
-                        field, name, Describe(relationship)));
-                }
-                else if (ReferenceValue.CanHold(reference, value, out var mismatch))
-                {
-                    fields[index] = fields[index] with { Reference = reference };
-                }
-                else
-                {
-                    string member = $"{entity.Type.Name}.{value.Name}";
-                    if (mismatch is { } types)
-                    {
-                        throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ReferenceTypeDiffers,
-                            member, Describe(relationship), types.Value.Name, reference.Target.Type.Name, types.Key.Name));
-                    }
-
-                    throw RepeatedField(member);
-                }
-
-                InvalidOperationException RepeatedField(string other) => new(string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.ReferenceFieldRepeated, other, Describe(relationship), field, name));
-            }
-
-            foreach (DocumentField field in fields)
-            {
-                if (fields.Any(other => other.Name.StartsWith(field.Name + ".", StringComparison.Ordinal)))
-                {
-                    string member = field.Member is IOrmEntityNavigation
-                        ? Describe(references[field.Name])
-                        : $"{entity.Type.Name}.{field.Member?.Name ?? field.Name}";
-                    throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.FieldIsObject,
-                        member, field.Name, entity.Type.Name));
-                }
-            }
-
-            DocumentCollection collection = new(entity, name, fields.AsReadOnly());
+            AddReferences(built, entity, fields);
             HashSet<string> key = new(StringComparer.Ordinal);
-            if (collection.Key.FirstOrDefault(field => !key.Add(field.Name)) is { } repeated)
+            if (entity.KeyFields.FirstOrDefault(field => !key.Add(field.Name)) is { } repeated)
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyFieldRepeated, entity.Type.Name, repeated.Name));
             }
-
-            collections.Add(collection);
         }
 
-        foreach (var place in collections.GroupBy(collection => collection.Name))
+        foreach (DocumentOrmCollection collection in collections)
         {
-            DocumentCollection.EnsureDistinct([.. place], model.Entities);
+            EnsureDistinct(collection, built.Entities);
+            collection.Fields = [.. collection.Entities.SelectMany(entity => entity.Fields).DistinctBy(field => (field.Name, field.Member))];
         }
 
-        return new DocumentModel(model, collections.AsReadOnly(), EntityMap.Create(model, collections, _accessors));
+        built.Collections = collections.AsReadOnly();
+        built.Maps = EntityMap.Create(built, _accessors);
+        return built;
     }
 
-    internal void SetDiscriminator(IOrmEntityType entity, string name, object value)
+    internal void SetDiscriminator(IOrmEntity entity, string name, object value)
     {
         EnsureNotBuilt();
-        _discriminators[entity] = (name, value);
+        _discriminators[entity.Type] = (name, value);
     }
 
     private static string Describe(IOrmEntityNavigation navigation) => $"{navigation.Source.Type.Name}.{navigation.Name}";
 
     private static string ToCamelCase(string path) => string.Join('.', path.Split('.').Select(JsonNamingPolicy.CamelCase.ConvertName));
 
-    private string StoredName(IOrmTypeMember value) => GetName(value) ?? ToCamelCase(value.Name);
+    private string StoredName(IOrmEntityMember value) => GetName(value) ?? ToCamelCase(value.Name);
+
+    private void AddToCollection(DocumentOrmEntity entity, List<DocumentOrmCollection> collections)
+    {
+        string name = GetName(entity.Declaration, type => PluralName.Get(ToCamelCase(type)));
+        DocumentOrmCollection? collection = collections.Find(collection => collection.Name == name);
+        if (collection is null)
+        {
+            collection = new DocumentOrmCollection(name);
+            collections.Add(collection);
+        }
+
+        collection.Add(entity);
+        entity.Collection = collection;
+    }
+
+    // Finds the property that holds the key of a related document, or adds a field of its own beside the properties.
+    private void AddReferences(DocumentOrmModel model, DocumentOrmEntity entity, List<DocumentOrmField> fields)
+    {
+        Dictionary<string, DocumentOrmNavigation> references = new(StringComparer.Ordinal);
+        foreach (DocumentOrmNavigation relationship in model.Relationships)
+        {
+            // Only the declaring document holds the array of keys in a many-to-many relationship.
+            DocumentOrmNavigation reference = relationship.Inverse.IsOnDependent ? relationship.Inverse : relationship;
+            if (!entity.Navigations.Contains(reference))
+            {
+                continue;
+            }
+
+            IOrmEntityMember? property = ReferenceValue.Find(reference.Declaration, GetName, StoredName, StringComparer.Ordinal);
+            string name = property is null
+                ? GetName(reference.Declaration) ?? ToCamelCase(reference.Name) + (reference.IsCollection ? "" : "Id")
+                : StoredName(property);
+            if (!references.TryAdd(name, relationship))
+            {
+                throw RepeatedField(Describe(references[name]));
+            }
+
+            DocumentOrmField? field = fields.Find(existing => existing.Name == name);
+            if (field is null)
+            {
+                field = new DocumentOrmField(name, reference);
+                fields.Add(field);
+            }
+            else if (field.Member is not { } value)
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorIsReference,
+                    name, entity.Collection.Name, Describe(relationship)));
+            }
+            else if (!ReferenceValue.CanHold(reference, value, out var mismatch))
+            {
+                string member = $"{entity.Type.Name}.{value.Name}";
+                if (mismatch is { } types)
+                {
+                    throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ReferenceTypeDiffers,
+                        member, Describe(relationship), types.Value.Name, reference.Target.Type.Name, types.Key.Name));
+                }
+
+                throw RepeatedField(member);
+            }
+
+            field.Navigation = reference;
+            if (reference.Source == entity)
+            {
+                reference.Field = field;
+                reference.Inverse.Field = field;
+            }
+
+            InvalidOperationException RepeatedField(string other) => new(string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.ReferenceFieldRepeated, other, Describe(relationship), name, entity.Collection.Name));
+        }
+
+        foreach (DocumentOrmField field in fields)
+        {
+            if (fields.Any(other => other.Name.StartsWith(field.Name + ".", StringComparison.Ordinal)))
+            {
+                string member = field.Member is IOrmEntityNavigation
+                    ? Describe(references[field.Name])
+                    : $"{entity.Type.Name}.{field.Member?.Name ?? field.Name}";
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.FieldIsObject,
+                    member, field.Name, entity.Type.Name));
+            }
+        }
+    }
 
     // Marks the property that holds the discriminator, or adds a field of its own beside the properties.
-    private void AddDiscriminator(IOrmEntityType entity, List<DocumentField> fields)
+    private void AddDiscriminator(DocumentOrmEntity entity, List<DocumentOrmField> fields)
     {
-        if (!_discriminators.TryGetValue(entity, out var discriminator))
+        if (!_discriminators.TryGetValue(entity.Type, out var discriminator))
         {
             return;
         }
 
-        IOrmEntityType root = entity;
-        while (root.BaseType is { } parent)
+        entity.DiscriminatorValue = discriminator.Value;
+        DocumentOrmEntity root = entity;
+        while (root.BaseEntity is { } parent)
         {
             root = parent;
         }
@@ -203,7 +228,8 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
                     entity.Type.Name, other.Name, discriminator.Name));
             }
 
-            fields.Add(new DocumentField(null, discriminator.Name, DiscriminatorValue: discriminator.Value));
+            entity.Discriminator = new DocumentOrmField(discriminator.Name, member: null);
+            fields.Add(entity.Discriminator);
             return;
         }
 
@@ -212,21 +238,76 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorIsKey, root.Type.Name, property.Name));
         }
 
-        Type stored = ((IOrmScalarType)property.Type).StoredType;
+        Type stored = property.StoredType!;
         if (discriminator.Value.GetType() != stored)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorMemberDiffers,
                 entity.Type.Name, property.Name, stored.Name, discriminator.Value, discriminator.Value.GetType().Name));
         }
 
-        int index = fields.FindIndex(field => field.Member == property);
-        fields[index] = fields[index] with { DiscriminatorValue = discriminator.Value };
+        entity.Discriminator = fields.Find(field => field.Member == property);
 
-        IOrmTypeMember? FindProperty(IOrmEntityType type)
+        IOrmEntityMember? FindProperty(DocumentOrmEntity owner)
         {
-            var direct = type.Values.Where(value => !value.Name.Contains('.'));
+            var direct = owner.Values.Where(value => !value.Name.Contains('.'));
             return direct.FirstOrDefault(value => discriminator.Name.Equals(value.Name, StringComparison.OrdinalIgnoreCase))
                 ?? direct.FirstOrDefault(value => discriminator.Name.Equals(GetName(value), StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    // Checks that the documents of every concrete class can be told apart from the others in one collection.
+    private static void EnsureDistinct(DocumentOrmCollection collection, IReadOnlyList<DocumentOrmEntity> entities)
+    {
+        string place = collection.Name;
+        foreach (DocumentOrmEntity entity in collection.Entities.Where(entity => entity.BaseEntity is null))
+        {
+            if (collection.Entities.Any(other => entity.Type.IsSubclassOf(other.Type)))
+            {
+                // Without a name it would be stored with its nearest base. Base classes come first, so that is the last one.
+                DocumentOrmEntity parent = entities.Last(other => entity.Type.IsSubclassOf(other.Type));
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DerivedNameRepeated,
+                    entity.Type.Name, place, parent.Type.Name));
+            }
+        }
+
+        DocumentOrmEntity[] concrete = [.. collection.Entities.Where(entity => !entity.Type.IsAbstract)];
+        if (concrete.Length < 2)
+        {
+            return;
+        }
+
+        DocumentOrmEntity first = concrete[0];
+        if (concrete.FirstOrDefault(entity => entity.Discriminator is null) is { } missing)
+        {
+            DocumentOrmEntity other = missing == first ? concrete[1] : first;
+            DocumentOrmEntity later = missing == first ? other : missing;
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorMissing,
+                missing.Type.Name, other.Type.Name, place, missing.Name, later.Type.Name));
+        }
+
+        string name = first.Discriminator!.Name;
+        Type type = first.DiscriminatorValue!.GetType();
+        Dictionary<object, DocumentOrmEntity> values = [];
+        foreach (DocumentOrmEntity entity in concrete)
+        {
+            object value = entity.DiscriminatorValue!;
+            if (entity.Discriminator!.Name != name)
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorNameDiffers,
+                    first.Type.Name, entity.Type.Name, place, name, entity.Discriminator.Name));
+            }
+
+            if (value.GetType() != type)
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorTypeDiffers,
+                    first.Type.Name, entity.Type.Name, place, type.Name, value.GetType().Name));
+            }
+
+            if (!values.TryAdd(value, entity))
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorValueRepeated,
+                    values[value].Type.Name, entity.Type.Name, place, value));
+            }
         }
     }
 

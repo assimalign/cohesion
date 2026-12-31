@@ -56,10 +56,10 @@ internal static class ReferenceValue
     /// <param name="storedName">The column or field name of a stored value.</param>
     /// <param name="comparer">The database's comparison for explicit names.</param>
     /// <returns>The matching property, or <see langword="null"/> for a separate column or field.</returns>
-    public static IOrmTypeMember? Find(IOrmEntityNavigation reference, Func<IOrmTypeMember, string?> getName,
-        Func<IOrmTypeMember, string> storedName, StringComparer comparer)
+    public static IOrmEntityMember? Find(IOrmEntityNavigation reference, Func<IOrmEntityMember, string?> getName,
+        Func<IOrmEntityMember, string> storedName, StringComparer comparer)
     {
-        IOrmEntityType source = reference.Source;
+        IOrmEntity source = reference.Source;
         if (getName(reference) is { } chosen)
         {
             return source.Values.FirstOrDefault(value => !value.Name.Contains('.') && comparer.Equals(value.Name, chosen));
@@ -80,7 +80,7 @@ internal static class ReferenceValue
 
         // A property named after the relationship is meant to hold its reference. If only the type is wrong,
         // return it so the caller can refuse it instead of adding a second column beside it.
-        IOrmTypeMember? wrongType = null;
+        IOrmEntityMember? wrongType = null;
         foreach (var value in Named(NavigationNames(reference, keyName)))
         {
             if (CanHold(reference, value, out var mismatch))
@@ -96,12 +96,12 @@ internal static class ReferenceValue
 
         return wrongType ?? Named(related).FirstOrDefault(value => CanHold(reference, value, out _) && !Reserved(value));
 
-        IEnumerable<IOrmTypeMember> Named(IEnumerable<string> names) => names.SelectMany(name =>
+        IEnumerable<IOrmEntityMember> Named(IEnumerable<string> names) => names.SelectMany(name =>
             source.Values.Where(value => value.Name.Equals(name, StringComparison.OrdinalIgnoreCase)));
 
         // A property named only after the entity gives way to the reference the application assigned it to.
         // On the many side, using the whole key would allow only one row per related entity.
-        bool Reserved(IOrmTypeMember value)
+        bool Reserved(IOrmEntityMember value)
             => reference.Inverse.IsCollection && source.Key is [var only] && only == value
                 || source.Navigations.Any(other => other.IsOnDependent && getName(other) is { } name
                     && (comparer.Equals(name, value.Name) || comparer.Equals(name, storedName(value))));
@@ -114,51 +114,55 @@ internal static class ReferenceValue
     /// <param name="value">The value using the same storage name.</param>
     /// <param name="mismatch">The two stored types when only their difference prevents sharing.</param>
     /// <returns>Whether the value can store the related key or collection of keys.</returns>
-    public static bool CanHold(IOrmEntityNavigation reference, IOrmTypeMember value, out (Type Value, Type Key)? mismatch)
+    public static bool CanHold(IOrmEntityNavigation reference, IOrmEntityMember value, out (Type Value, Type Key)? mismatch)
     {
         mismatch = null;
-        if (value.Name.Contains('.') || value.Type is not IOrmScalarType scalar)
+        if (value.Name.Contains('.') || value.StoredType is not { } stored)
+        {
+            return false;
+        }
+
+        IOrmEntityMember? key = GetKeyValue(reference.Target);
+        if (key?.StoredType is not { } storedKey)
         {
             return false;
         }
 
         if (reference.IsCollection)
         {
-            Type list = scalar.StoredType;
             // No element can hold a key with several values.
-            if (list == typeof(string) || !typeof(IEnumerable).IsAssignableFrom(list)
-                || GetKeyValue(reference.Target)?.Type is not IOrmScalarType part)
+            if (stored == typeof(string) || !typeof(IEnumerable).IsAssignableFrom(stored))
             {
                 return false;
             }
 
             // A list that can hold null is stored as an array of Nullable<T>.
-            Type? element = list.IsArray ? list.GetElementType() : list.GenericTypeArguments is [var item] ? item : null;
+            Type? element = stored.IsArray ? stored.GetElementType() : stored.GenericTypeArguments is [var item] ? item : null;
             element = element is null ? null : Nullable.GetUnderlyingType(element) ?? element;
-            if (element is not null && element != part.Type && element != part.StoredType)
+            if (element is not null && element != key.Type && element != storedKey)
             {
-                mismatch = (element, part.StoredType);
+                mismatch = (element, storedKey);
                 return false;
             }
 
             return true;
         }
 
-        if (GetKeyValue(reference.Target) is not { Type: IOrmScalarType type } key || key == value)
+        if (key == value)
         {
             return false;
         }
 
-        if (type.StoredType != scalar.StoredType)
+        if (storedKey != stored)
         {
-            mismatch = (scalar.StoredType, type.StoredType);
+            mismatch = (stored, storedKey);
             return false;
         }
 
         return true;
     }
 
-    private static IOrmTypeMember? GetKeyValue(IOrmEntityType entity)
+    private static IOrmEntityMember? GetKeyValue(IOrmEntity entity)
     {
         // The build has already ruled out cycles in keys.
         while (entity.Key is [IOrmEntityNavigation reference])

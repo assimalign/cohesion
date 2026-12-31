@@ -5,7 +5,7 @@ using Assimalign.Cohesion.Orm.Tests.Shop;
 namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 
 // The motto and the photo of a member are in a second table.
-internal sealed class CrewContext : SqlContext
+internal sealed class CrewContext : SqlOrmContext
 {
     public const string Script = """
         CREATE TABLE "Crew" ("Id" INT PRIMARY KEY, "Name" VARCHAR(20) NOT NULL UNIQUE);
@@ -28,11 +28,11 @@ internal sealed class CrewContext : SqlContext
     {
     }
 
-    public IOrmQuerySet<CrewEntity> Crews => Set<CrewEntity>();
+    public IOrmNavigationEntitySet<CrewEntity> Crews => Set<CrewEntity>();
 
-    public IOrmQuerySet<MemberEntity> Members => Set<MemberEntity>();
+    public IOrmNavigationEntitySet<MemberEntity> Members => Set<MemberEntity>();
 
-    public IOrmQuerySet<BadgeEntity> Badges => Set<BadgeEntity>();
+    public IOrmNavigationEntitySet<BadgeEntity> Badges => Set<BadgeEntity>();
 
     protected override void ConfigureModel(SqlModelBuilder model)
     {

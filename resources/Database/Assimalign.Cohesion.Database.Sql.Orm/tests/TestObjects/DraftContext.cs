@@ -3,7 +3,7 @@ using Assimalign.Cohesion.Orm.Tests.Shop;
 
 namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 
-internal sealed class DraftContext : SqlContext
+internal sealed class DraftContext : SqlOrmContext
 {
     public const string Script = """
         CREATE TABLE "Draft" ("Id" INT PRIMARY KEY, "Title" VARCHAR(20) NOT NULL, "Text" VARCHAR(20), "Version" INT NOT NULL);

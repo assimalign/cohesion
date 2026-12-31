@@ -22,8 +22,8 @@ namespace Assimalign.Cohesion.Database.Sql.Orm;
 public sealed class SqlModelBuilder : OrmModelBuilder
 {
     private readonly Dictionary<Type, EntityAccessor> _accessors = [];
-    private readonly Dictionary<IOrmTypeMember, string> _columnTypes = [];
-    private readonly List<(IOrmEntityType Entity, SqlSplitTableBuilder Table)> _splitTables = [];
+    private readonly Dictionary<IOrmEntityMember, string> _columnTypes = [];
+    private readonly List<(Type Entity, SqlSplitTableBuilder Table)> _splitTables = [];
 
     /// <summary>
     /// Initializes a builder for SQL tables, columns, foreign keys and join tables.
@@ -70,49 +70,46 @@ public sealed class SqlModelBuilder : OrmModelBuilder
     /// <exception cref="InvalidOperationException">Keys, foreign keys or split tables are invalid, or a table has conflicting declarations.</exception>
     protected override IOrmModel CreateModel(IOrmModel model)
     {
-        List<SqlTable> tables = [];
-        Dictionary<IOrmEntityType, SqlTable> primary = [];
-        foreach (IOrmEntityType entity in model.Entities)
+        SqlOrmModel built = new(model);
+        List<SqlOrmTable> tables = [];
+        foreach (SqlOrmEntity entity in built.Entities)
         {
-            var remaining = entity.Values.Except(GetSplitTables(entity).SelectMany(split => split.Values)).ToArray();
-            EnsureUniqueNames(entity, remaining, StoredName, StringComparer.OrdinalIgnoreCase);
-            SqlTable table = new(GetName(entity, name => name), entity, [.. remaining.Select(member => CreateColumn(member, StoredName(member)))]);
-            primary.Add(entity, table);
-            tables.Add(table);
-            tables.AddRange(CreateSplitTables(entity, table));
+            AddTables(entity, tables);
         }
 
         // A foreign key can refer to a table declared later. A join can in turn use that foreign key.
-        foreach (SqlTable table in primary.Values)
+        foreach (SqlOrmEntity entity in built.Entities)
         {
-            AddForeignKeys(model, table, primary);
+            AddForeignKeys(built, entity);
         }
 
-        foreach (var place in tables.GroupBy(table => table.Name, StringComparer.OrdinalIgnoreCase))
+        foreach (SqlOrmTable table in tables.Where(table => table.Entities.Count > 1))
         {
-            EnsureOneRow([.. place]);
+            EnsureOneRow(table);
         }
 
-        foreach (SqlTable table in primary.Values)
+        foreach (SqlOrmEntity entity in built.Entities)
         {
-            EnsureKeyEnds(table);
+            EnsureKeyEnds(entity);
         }
 
-        AddJoins(model, tables, primary);
+        AddJoins(built, tables);
         SetPlaces(tables);
-        return new SqlModel(model, tables.AsReadOnly(), EntityMap.Create(model, tables, _accessors));
+        built.Tables = tables.AsReadOnly();
+        built.Maps = EntityMap.Create(built, _accessors);
+        return built;
     }
 
     internal static bool IsManyToMany(IOrmEntityNavigation navigation) => navigation.IsCollection && navigation.Inverse.IsCollection;
 
     internal void CheckMutable() => EnsureNotBuilt();
 
-    internal void SetColumnType(IOrmTypeMember value, string sqlType) => _columnTypes[value] = sqlType;
+    internal void SetColumnType(IOrmEntityMember value, string sqlType) => _columnTypes[value] = sqlType;
 
-    internal IEnumerable<SqlSplitTableBuilder> GetSplitTables(IOrmEntityType entity)
-        => _splitTables.Where(split => split.Entity == entity).Select(split => split.Table);
+    internal IEnumerable<SqlSplitTableBuilder> GetSplitTables(IOrmEntity entity)
+        => _splitTables.Where(split => split.Entity == entity.Type).Select(split => split.Table);
 
-    internal void AddSplitTable(IOrmEntityType entity, SqlSplitTableBuilder table) => _splitTables.Add((entity, table));
+    internal void AddSplitTable(IOrmEntity entity, SqlSplitTableBuilder table) => _splitTables.Add((entity.Type, table));
 
     private static string Describe(IOrmEntityNavigation navigation) => $"{navigation.Source.Type.Name}.{navigation.Name}";
 
@@ -122,7 +119,7 @@ public sealed class SqlModelBuilder : OrmModelBuilder
     private static string GetReferenceColumnName(string reference, string property)
         => property.StartsWith(reference, StringComparison.OrdinalIgnoreCase) ? property : reference + property;
 
-    private string StoredName(IOrmTypeMember value) => GetName(value) ?? GetColumnName(value.Name);
+    private string StoredName(IOrmEntityMember value) => GetName(value) ?? GetColumnName(value.Name);
 
     private static string? RepeatedColumnName(IEnumerable<string> names)
     {
@@ -130,22 +127,39 @@ public sealed class SqlModelBuilder : OrmModelBuilder
         return names.FirstOrDefault(name => !seen.Add(name));
     }
 
-    private SqlColumn CreateColumn(IOrmTypeMember member, string name) => new(name, _columnTypes.GetValueOrDefault(member), member);
-
-    private IEnumerable<SqlTable> CreateSplitTables(IOrmEntityType entity, SqlTable primary)
+    // Two entities with the same name share the table. The build checks later that they can.
+    private static SqlOrmTable GetOrAddTable(List<SqlOrmTable> tables, string name)
     {
-        var splits = GetSplitTables(entity).ToArray();
+        SqlOrmTable? table = tables.Find(table => table.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (table is null)
+        {
+            table = new SqlOrmTable(name);
+            tables.Add(table);
+        }
+
+        return table;
+    }
+
+    private void AddTables(SqlOrmEntity entity, List<SqlOrmTable> tables)
+    {
+        SqlSplitTableBuilder[] splits = [.. GetSplitTables(entity)];
+        IOrmEntityMember[] remaining = [.. entity.Values.Except(splits.SelectMany(split => split.Values))];
+        EnsureUniqueNames(entity, remaining, StoredName, StringComparer.OrdinalIgnoreCase);
+        SqlOrmTable table = GetOrAddTable(tables, GetName(entity.Declaration, name => name));
+        table.Add(entity);
+        Dictionary<IOrmEntityMember, SqlOrmColumn> columns = remaining.ToDictionary(value => value, value => AddColumn(table, StoredName(value), value));
         string type = entity.Type.Name;
         if (splits.Length > 0 && entity.Key.OfType<IOrmEntityNavigation>().FirstOrDefault() is { } reference)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitKeyRelationship, type, reference.Name));
         }
 
-        if (RepeatedColumnName(splits.Select(split => split.Name).Prepend(primary.Name)) is { } taken)
+        if (RepeatedColumnName(splits.Select(split => split.Name).Prepend(table.Name)) is { } taken)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitTableRepeated, type, taken));
         }
 
+        List<SqlOrmTable> stores = [table];
         foreach (SqlSplitTableBuilder split in splits)
         {
             if (split.Values.FirstOrDefault(entity.Key.Contains) is { } selected)
@@ -166,37 +180,53 @@ public sealed class SqlModelBuilder : OrmModelBuilder
                     type, entity.Key.Count, key.Count, split.Name));
             }
 
-            string SplitName(IOrmTypeMember member) => GetName(member) ?? GetColumnName(split.GetPath(member));
+            string SplitName(IOrmEntityMember member) => GetName(member) ?? GetColumnName(split.GetPath(member));
             EnsureUniqueNames(entity, split.Values, SplitName, StringComparer.OrdinalIgnoreCase);
-            SqlColumn[] columns = [.. split.Values.Select(value => CreateColumn(value, SplitName(value)))];
-            if (RepeatedColumnName(columns.Select(column => column.Name).Concat(key)) is { } repeated)
+            if (RepeatedColumnName(split.Values.Select(SplitName).Concat(key)) is { } repeated)
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitKeyColumnRepeated,
                     type, split.Name, repeated));
             }
 
-            yield return new SqlTable(split.Name, entity, columns)
+            SqlOrmTable splitTable = GetOrAddTable(tables, split.Name);
+            splitTable.Add(entity);
+            splitTable.Key = [.. entity.Key.Zip(key, (value, name) => AddColumn(splitTable, name, value))];
+            foreach (IOrmEntityMember value in split.Values)
             {
-                Key = key,
-                KeyColumns = [.. entity.Key.Zip(key, (member, name) => CreateColumn(member, name))]
-            };
+                columns.Add(value, AddColumn(splitTable, SplitName(value), value));
+            }
+
+            stores.Add(splitTable);
         }
+
+        entity.Tables = stores.AsReadOnly();
+        entity.Columns = [.. entity.Values.Select(value => columns[value])];
     }
 
-    private void AddForeignKeys(IOrmModel model, SqlTable table, Dictionary<IOrmEntityType, SqlTable> primary)
+    private SqlOrmColumn AddColumn(SqlOrmTable table, string name, IOrmEntityMember value)
+        => table.GetOrAddColumn(name, _columnTypes.GetValueOrDefault(value), value);
+
+    private void AddForeignKeys(SqlOrmModel model, SqlOrmEntity entity)
     {
-        IOrmEntityType entity = table.Entity!;
-        Dictionary<string, IOrmEntityNavigation> references = new(StringComparer.OrdinalIgnoreCase);
-        foreach (IOrmEntityNavigation reference in entity.Navigations.Where(end => end.IsOnDependent))
+        SqlOrmTable table = entity.Table;
+        Dictionary<string, SqlOrmNavigation> references = new(StringComparer.OrdinalIgnoreCase);
+        foreach (SqlOrmNavigation reference in entity.Navigations.Where(end => end.IsOnDependent))
         {
-            IOrmTypeMember? property = ReferenceValue.Find(reference, GetName, StoredName, StringComparer.OrdinalIgnoreCase);
-            SqlForeignKey key = CreateForeignKey(reference, property, primary[reference.Target]);
-            IOrmEntityNavigation declared = model.Relationships.Contains(reference) ? reference : reference.Inverse;
+            if (reference.Target.Key is not [IOrmEntityMember key] || key is IOrmEntityNavigation)
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ForeignKeyTargetInvalid,
+                    entity.Type.Name, reference.Target.Type.Name));
+            }
+
+            IOrmEntityMember? property = ReferenceValue.Find(reference.Declaration, GetName, StoredName, StringComparer.OrdinalIgnoreCase);
+            string defaultName = property?.Name ?? GetReferenceColumnName(reference.Name, GetColumnName(key.Name));
+            string name = property is null ? GetName(reference.Declaration) ?? defaultName : StoredName(property);
+            SqlOrmNavigation declared = model.Relationships.Contains(reference) ? reference : reference.Inverse;
 
             // Use the full path or explicit name because a second table can drop a prefix from its columns.
             // If only the column name identifies the property, prefer the first table when both have that column.
-            property ??= table.Values.Select(column => column.Value).Concat(entity.Values)
-                .FirstOrDefault(member => key.Column.Equals(StoredName(member), StringComparison.OrdinalIgnoreCase));
+            property ??= entity.Values.Where(value => entity.GetColumn(value).Table == table).Concat(entity.Values)
+                .FirstOrDefault(member => name.Equals(StoredName(member), StringComparison.OrdinalIgnoreCase));
             if (property is { } value)
             {
                 bool canHold = ReferenceValue.CanHold(reference, value, out var mismatch);
@@ -218,193 +248,161 @@ public sealed class SqlModelBuilder : OrmModelBuilder
                 }
             }
 
-            if (!references.TryAdd(key.Column, declared))
+            if (!references.TryAdd(name, declared))
             {
-                throw RepeatedColumn(Describe(references[key.Column]));
+                throw RepeatedColumn(Describe(references[name]));
             }
 
             InvalidOperationException RepeatedColumn(string other) => new(string.Format(CultureInfo.CurrentCulture,
-                ErrorMessages.ForeignKeyColumnRepeated, other, Describe(declared), key.Column, table.Name));
+                ErrorMessages.ForeignKeyColumnRepeated, other, Describe(declared), name, table.Name));
 
-            table.ForeignKeys.Add(key);
+            SqlOrmColumn target = reference.Target.GetColumn(key);
+            reference.ForeignKey = new SqlOrmForeignKey(table.GetOrAddColumn(name, target.Type, reference), target, reference, defaultName);
+            reference.Inverse.ForeignKey = reference.ForeignKey;
+            table.Add(reference.ForeignKey);
         }
 
-        table.Key = [.. GetKeyColumns(table).Select(part => part.Column.Name)];
-        if (RepeatedColumnName(table.Key) is { } repeated)
+        table.Key = entity.KeyColumns;
+        if (RepeatedColumnName(table.Key.Select(column => column.Name)) is { } repeated)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyColumnRepeated, entity.Type.Name, repeated));
         }
     }
 
-    private SqlForeignKey CreateForeignKey(IOrmEntityNavigation reference, IOrmTypeMember? property, SqlTable target)
-    {
-        if (reference.Target.Key is not [IOrmTypeMember key] || key is IOrmEntityNavigation)
-        {
-            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ForeignKeyTargetInvalid,
-                reference.Source.Type.Name, reference.Target.Type.Name));
-        }
-
-        string defaultName = property?.Name ?? GetReferenceColumnName(reference.Name, GetColumnName(key.Name));
-        string name = property is null ? GetName(reference) ?? defaultName : StoredName(property);
-        return new SqlForeignKey(name, defaultName, reference, target, target.GetColumn(key));
-    }
-
     // A table has the rows of one class. A further class has to be a part of the same rows: its key refers to them.
-    private static void EnsureOneRow(IReadOnlyList<SqlTable> place)
+    private static void EnsureOneRow(SqlOrmTable table)
     {
-        string name = place[0].Name;
-        if (place.Count > 1 && place.FirstOrDefault(table => table.IsSecond) is { } second)
+        if (table.Entities.FirstOrDefault(entity => entity.Table != table) is { } split)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitTableShared,
-                second.Entity!.Type.Name, second.Name, place.First(table => table != second).Entity!.Type.Name));
+                split.Type.Name, table.Name, table.Entities.First(entity => entity != split).Type.Name));
         }
 
-        SqlTable[] owners = [.. place.Where(table => table.SharedKey is null)];
+        SqlOrmEntity[] owners = [.. table.Entities.Where(entity => entity.SharedKey is null)];
         if (owners.Length == 0)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RowWithoutOwner,
-                place[0].Entity!.Type.Name, place[1].Entity!.Type.Name, name));
+                table.Entities[0].Type.Name, table.Entities[1].Type.Name, table.Name));
         }
 
-        foreach (var key in owners.SelectMany(table => table.ForeignKeys))
+        foreach (SqlOrmNavigation reference in owners.SelectMany(entity => entity.ForeignKeys).Select(key => key.Navigation))
         {
-            var source = key.Navigation.Source;
-            var target = key.Navigation.Target;
-            if (!key.Navigation.Inverse.IsCollection && source != target && owners.Contains(key.Table)
-                && source.Key.Count == 1 && key.Table.Key is [var id])
+            if (!reference.Inverse.IsCollection && reference.Source != reference.Target && owners.Contains(reference.Target)
+                && reference.Source.Key.Count == 1 && reference.Target.KeyColumns is [var id])
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RowNotShared,
-                    source.Type.Name, target.Type.Name, name, id));
+                    reference.Source.Type.Name, reference.Target.Type.Name, table.Name, id.Name));
             }
         }
 
-        EnsureOneEntity(name, owners.Select(table => table.Entity!));
-        Dictionary<string, SqlTable> columns = new(StringComparer.OrdinalIgnoreCase);
-        foreach (SqlTable table in place)
+        EnsureOneEntity(table.Name, owners);
+        Dictionary<SqlOrmColumn, SqlOrmEntity> columns = [];
+        foreach (SqlOrmEntity entity in table.Entities)
         {
-            if (!table.Key.SequenceEqual(owners[0].Key, StringComparer.OrdinalIgnoreCase))
+            if (!entity.KeyColumns.SequenceEqual(owners[0].KeyColumns))
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RowKeyDiffers,
-                    owners[0].Entity!.Type.Name, table.Entity!.Type.Name, name, owners[0].Key[0], table.Key[0]));
+                    owners[0].Type.Name, entity.Type.Name, table.Name, owners[0].KeyColumns[0].Name, entity.KeyColumns[0].Name));
             }
 
-            foreach (string column in table.Values.Select(value => value.Name).Concat(table.ForeignKeys.Select(key => key.Column))
-                .Except(table.Key, StringComparer.OrdinalIgnoreCase))
+            foreach (SqlOrmColumn column in entity.Columns.Where(column => column.Table == table)
+                .Concat(entity.ForeignKeys.Select(key => key.Column)).Except(table.Key))
             {
-                if (!columns.TryAdd(column, table))
+                if (!columns.TryAdd(column, entity))
                 {
                     throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RowColumnRepeated,
-                        columns[column].Entity!.Type.Name, table.Entity!.Type.Name, column, name));
+                        columns[column].Type.Name, entity.Type.Name, column.Name, table.Name));
                 }
             }
         }
     }
 
     // The key of a row can be the key of another row, which can again be the key of another one, but not in a circle.
-    private static void EnsureKeyEnds(SqlTable table)
+    private static void EnsureKeyEnds(SqlOrmEntity entity)
     {
-        HashSet<SqlTable> seen = [];
-        SqlTable? next = table;
+        HashSet<SqlOrmEntity> seen = [];
+        SqlOrmEntity? next = entity;
         while (next is not null && seen.Add(next))
         {
-            string key = next.Key[0];
-            next = next.Key.Count > 1 ? null : next.ForeignKeys.Find(reference => reference.Column.Equals(key, StringComparison.OrdinalIgnoreCase))?.Table;
+            next = next.KeyColumns is [var key] ? next.ForeignKeys.FirstOrDefault(reference => reference.Column == key)?.Navigation.Target : null;
         }
 
         if (next is not null)
         {
-            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyWithoutEnd, next.Entity!.Type.Name));
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyWithoutEnd, next.Type.Name));
         }
     }
 
     // A row can only be inserted after the rows it refers to, and only be deleted before them.
-    private static void SetPlaces(List<SqlTable> tables)
+    private static void SetPlaces(List<SqlOrmTable> tables)
     {
-        ILookup<string, SqlTable> names = tables.ToLookup(table => table.Name, StringComparer.OrdinalIgnoreCase);
-        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<SqlOrmTable> seen = [];
         int count = 0;
-        foreach (SqlTable table in tables)
-        {
-            Visit(table.Name);
-        }
+        tables.ForEach(Visit);
 
-        void Visit(string name)
+        void Visit(SqlOrmTable table)
         {
-            if (seen.Add(name))
+            if (seen.Add(table))
             {
-                foreach (SqlTable table in names[name])
+                foreach (SqlOrmForeignKey key in table.ForeignKeys)
                 {
-                    table.ForeignKeys.ForEach(key => Visit(key.Table.Name));
+                    Visit(key.TargetColumn.Table);
                 }
 
-                count++;
-                foreach (SqlTable table in names[name])
-                {
-                    table.Place = count;
-                }
+                table.Place = ++count;
             }
         }
     }
 
-    private void AddJoins(IOrmModel model, List<SqlTable> tables, Dictionary<IOrmEntityType, SqlTable> primary)
+    private void AddJoins(SqlOrmModel model, List<SqlOrmTable> tables)
     {
-        Dictionary<string, IOrmEntityNavigation> joins = new(StringComparer.OrdinalIgnoreCase);
-        foreach (IOrmEntityNavigation relationship in model.Relationships.Where(IsManyToMany))
+        Dictionary<string, SqlOrmNavigation> joins = new(StringComparer.OrdinalIgnoreCase);
+        foreach (SqlOrmNavigation relationship in model.Relationships.Where(IsManyToMany))
         {
-            IOrmEntityNavigation first = string.CompareOrdinal(relationship.Source.Name, relationship.Target.Name) <= 0
+            SqlOrmNavigation first = string.CompareOrdinal(relationship.Source.Name, relationship.Target.Name) <= 0
                 ? relationship : relationship.Inverse;
-            string name = GetName(relationship) ?? first.Source.Name + first.Target.Name;
+            string name = GetName(relationship.Declaration) ?? first.Source.Name + first.Target.Name;
             if (!joins.TryAdd(name, relationship))
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.JoinTableRepeated,
                     Describe(joins[name]), Describe(relationship), name));
             }
 
-            SqlTable join = new(name, null, []);
-            HashSet<string> columns = new(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, (SqlOrmColumn Target, SqlOrmNavigation Navigation)> references = new(StringComparer.OrdinalIgnoreCase);
             // The columns for each entity take their names from the property on the other entity that leads to it.
-            foreach (IOrmEntityNavigation reference in new[] { first.Inverse, first })
+            foreach (SqlOrmNavigation reference in new[] { first.Inverse, first })
             {
-                SqlTable target = primary[reference.Target];
-                foreach (var (property, column) in GetKeyColumns(target))
+                foreach (var (part, target) in reference.Target.Key.Zip(reference.Target.KeyColumns))
                 {
-                    string key = GetReferenceColumnName(reference.Name, property);
-                    if (!columns.Add(key))
+                    string property = part is SqlOrmNavigation { ForeignKey: { } key } ? key.DefaultName : GetColumnName(part.Name);
+                    string column = GetReferenceColumnName(reference.Name, property);
+                    if (!references.TryAdd(column, (target, reference)))
                     {
                         throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.JoinColumnRepeated,
-                            Describe(relationship), name, key));
+                            Describe(relationship), name, column));
                     }
-
-                    join.ForeignKeys.Add(new SqlForeignKey(key, key, reference, target, column));
                 }
             }
 
-            // The join names are already unique, so any table with this name belongs to an entity.
-            if (tables.Find(table => table.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && !columns.SetEquals(table.Key)) is { } taken)
+            // The join names are already unique, so any table with this name belongs to an entity. Its rows can be the pairs.
+            SqlOrmTable? taken = tables.Find(table => table.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (taken is not null && !taken.Key.Select(column => column.Name).ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(references.Keys))
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.JoinTableTaken,
-                    Describe(relationship), name, taken.Entity!.Type.Name));
+                    Describe(relationship), name, taken.Entities[0].Type.Name));
             }
 
-            join.Key = [.. join.ForeignKeys.Select(key => key.Column)];
-            tables.Add(join);
-        }
-    }
+            SqlOrmTable join = taken ?? GetOrAddTable(tables, name);
+            SqlOrmForeignKey[] keys = [.. references.Select(reference => new SqlOrmForeignKey(
+                join.GetOrAddColumn(reference.Key, reference.Value.Target.Type, member: null), reference.Value.Target, reference.Value.Navigation, reference.Key))];
+            Array.ForEach(keys, join.Add);
+            if (taken is null)
+            {
+                join.Key = [.. keys.Select(key => key.Column)];
+            }
 
-    private static IEnumerable<(string Property, SqlColumn Column)> GetKeyColumns(SqlTable table)
-    {
-        foreach (IOrmTypeMember part in table.Entity!.Key)
-        {
-            if (part is IOrmEntityNavigation reference)
-            {
-                SqlForeignKey key = table.ForeignKeys.Single(key => key.Navigation == reference);
-                var column = table.FindColumn(key.Column) ?? key.TargetColumn;
-                yield return (key.DefaultColumn, column with { Name = key.Column });
-            }
-            else
-            {
-                yield return (GetColumnName(part.Name), table.GetColumn(part));
-            }
+            relationship.JoinTable = join;
+            relationship.Inverse.JoinTable = join;
         }
     }
 

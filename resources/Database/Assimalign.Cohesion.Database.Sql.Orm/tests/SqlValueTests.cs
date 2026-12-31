@@ -80,7 +80,7 @@ public sealed class SqlValueTests : SaveValueTests<SaveFixture>
             "BookmarkEntity.Address is stored as Uri, and SQL has no type for it. Store it as a text, a number, a date, a GUID or binary data.");
     }
 
-    private sealed class BookmarkContext : SqlContext
+    private sealed class BookmarkContext : SqlOrmContext
     {
         public BookmarkContext(SqlClient client)
             : base(client)

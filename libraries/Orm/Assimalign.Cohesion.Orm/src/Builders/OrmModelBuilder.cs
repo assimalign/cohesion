@@ -17,8 +17,8 @@ namespace Assimalign.Cohesion.Orm;
 [DebuggerTypeProxy(typeof(DebugView))]
 public abstract class OrmModelBuilder
 {
-    private readonly TypeCatalog _types = new();
-    private readonly List<OrmEntityType> _entities = [];
+    private readonly Dictionary<Type, OrmEntity> _classes = [];
+    private readonly List<OrmEntity> _entities = [];
     private readonly List<OrmEntityNavigation> _relationships = [];
     private readonly Dictionary<object, string> _names = [];
     private readonly bool _storesDerivedWithBase;
@@ -51,21 +51,18 @@ public abstract class OrmModelBuilder
         EnsureNotBuilt();
         ResolveRelationships();
         ResolveKeys();
-        OrmEntityType.EnsureConcreteTypes(_entities, _storesDerivedWithBase);
+        OrmEntity.EnsureConcreteTypes(_entities, _storesDerivedWithBase);
 
-        OrmModel model = _types.Model;
-        model.Complete(_entities, _relationships);
-        model.Current = CreateModel(model);
+        IOrmModel model = CreateModel(new OrmModel(_entities, _relationships));
         _isBuilt = true;
-        return model.Current;
+        return model;
     }
 
     /// <summary>
-    /// Adds the database's storage details to the finished model of classes and relationships. Each type belongs
-    /// to the supplied model during this call and to the returned model once this call succeeds.
+    /// Decides what stores the entities, and creates the model of the database.
     /// </summary>
-    /// <param name="model">The validated model of classes and relationships.</param>
-    /// <returns>The model with the database's storage details.</returns>
+    /// <param name="model">The validated entities and relationships. Its <see cref="IOrmModel.StoreObjects"/> is empty.</param>
+    /// <returns>The model of the database with both layers.</returns>
     /// <exception cref="InvalidOperationException">The database cannot store the declared model.</exception>
     protected abstract IOrmModel CreateModel(IOrmModel model);
 
@@ -81,7 +78,7 @@ public abstract class OrmModelBuilder
     /// <returns>The declared key, otherwise the values of <c>Id</c> or of the entity name followed by <c>Id</c>,
     /// ignoring case. An empty result means the entity has no key and the build fails.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    protected virtual IReadOnlyList<IOrmTypeMember> GetKey(IOrmEntityType entity, IReadOnlyList<IOrmTypeMember> declared)
+    protected virtual IReadOnlyList<IOrmEntityMember> GetKey(IOrmEntity entity, IReadOnlyList<IOrmEntityMember> declared)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(declared);
@@ -90,31 +87,31 @@ public abstract class OrmModelBuilder
             return declared;
         }
 
-        return OrmEntityType.FindId(entity) is { } id ? OrmEntityType.GetValues(entity, id) : [];
+        return OrmEntity.FindId(entity) is { } id ? OrmEntity.GetValues(entity, id) : [];
     }
 
     /// <summary>
     /// Gets the name of the place where the entity is stored.
     /// </summary>
-    /// <param name="entity">The declared entity.</param>
+    /// <param name="entity">An entity of the model that <see cref="CreateModel"/> receives.</param>
     /// <param name="convention">Forms the default name from the name of the topmost class stored with the entity.</param>
     /// <returns>The name chosen for that class, or its default name.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    protected string GetName(IOrmEntityType entity, Func<string, string> convention)
+    protected string GetName(IOrmEntity entity, Func<string, string> convention)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(convention);
-        var root = ((OrmEntityType)entity).Root;
+        var root = ((OrmEntity)entity).Root;
         return _names.GetValueOrDefault(root) ?? convention(root.Name);
     }
 
     /// <summary>
     /// Gets the storage name chosen for a value or either side of a relationship.
     /// </summary>
-    /// <param name="member">The stored value or navigation.</param>
+    /// <param name="member">A stored value or a navigation of the model that <see cref="CreateModel"/> receives.</param>
     /// <returns>The chosen name, or <see langword="null"/> to use the database convention.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="member"/> is null.</exception>
-    protected string? GetName(IOrmTypeMember member)
+    protected string? GetName(IOrmEntityMember member)
     {
         ArgumentNullException.ThrowIfNull(member);
         return _names.GetValueOrDefault(member);
@@ -127,7 +124,7 @@ public abstract class OrmModelBuilder
     /// <param name="entities">The entities stored there, in declaration order.</param>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="InvalidOperationException">Two entities are stored in the place.</exception>
-    protected static void EnsureOneEntity(string place, IEnumerable<IOrmEntityType> entities)
+    protected static void EnsureOneEntity(string place, IEnumerable<IOrmEntity> entities)
     {
         ArgumentNullException.ThrowIfNull(place);
         ArgumentNullException.ThrowIfNull(entities);
@@ -147,15 +144,18 @@ public abstract class OrmModelBuilder
     /// <param name="comparer">The database's comparison for names.</param>
     /// <exception cref="ArgumentNullException">An argument or a storage name is null.</exception>
     /// <exception cref="InvalidOperationException">Two values have the same storage name.</exception>
-    protected static void EnsureUniqueNames(IOrmEntityType entity, IEnumerable<IOrmTypeMember> members,
-        Func<IOrmTypeMember, string> getName, StringComparer comparer)
+    protected static void EnsureUniqueNames(
+        IOrmEntity entity,
+        IEnumerable<IOrmEntityMember> members,
+        Func<IOrmEntityMember, string> getName,
+        StringComparer comparer)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(members);
         ArgumentNullException.ThrowIfNull(getName);
         ArgumentNullException.ThrowIfNull(comparer);
-        Dictionary<string, IOrmTypeMember> seen = new(comparer);
-        foreach (IOrmTypeMember value in members)
+        Dictionary<string, IOrmEntityMember> seen = new(comparer);
+        foreach (IOrmEntityMember value in members)
         {
             string name = getName(value);
             if (!seen.TryAdd(name, value))
@@ -178,10 +178,10 @@ public abstract class OrmModelBuilder
         }
     }
 
-    internal OrmEntityType AddEntity<TEntity>(string? name) where TEntity : class, IOrmEntity<TEntity>
+    internal OrmEntity AddEntity<TEntity>(string? name) where TEntity : class, IOrmEntity<TEntity>
     {
         EnsureNotBuilt();
-        OrmEntityType entity = _types.GetEntity<TEntity>();
+        OrmEntity entity = GetEntity<TEntity>();
         if (_entities.Contains(entity))
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.EntityDeclaredTwice, entity.Type.Name));
@@ -211,11 +211,21 @@ public abstract class OrmModelBuilder
         return entity;
     }
 
-    internal OrmEntityType GetEntity<TEntity>() where TEntity : class, IOrmEntity<TEntity> => _types.GetEntity<TEntity>();
+    // A navigation can reach a class before its declaration.
+    internal OrmEntity GetEntity<TEntity>() where TEntity : class, IOrmEntity<TEntity>
+    {
+        if (!_classes.TryGetValue(typeof(TEntity), out OrmEntity? entity))
+        {
+            entity = new OrmEntity(typeof(TEntity), TEntity.Members, TEntity.Navigations);
+            _classes.Add(typeof(TEntity), entity);
+        }
+
+        return entity;
+    }
 
     internal void AddRelationship(OrmEntityNavigation relationship) => _relationships.Add(relationship);
 
-    internal void SetName(IOrmTypeMember member, string name, Type? dependent = null)
+    internal void SetName(IOrmEntityMember member, string name, Type? dependent = null)
     {
         EnsureNotBuilt();
         if (member is OrmEntityNavigation navigation)
@@ -249,7 +259,7 @@ public abstract class OrmModelBuilder
         // Check both ends before a missing declaration on the base can hide the misplaced one.
         foreach (var end in ends.SelectMany(group => group).Where(end => !end.IsShadow))
         {
-            var owner = end.Source.GetOwner(type => type.NavigationNames.Contains(end.Name));
+            var owner = end.Source.GetOwner(entity => entity.NavigationNames.Contains(end.Name));
             if (owner != end.Source)
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.MemberInherited,
@@ -257,7 +267,7 @@ public abstract class OrmModelBuilder
             }
         }
 
-        foreach (OrmEntityType entity in _entities)
+        foreach (OrmEntity entity in _entities)
         {
             entity.SetNavigations(ends[entity], _entities);
         }
@@ -281,15 +291,15 @@ public abstract class OrmModelBuilder
 
     private void ResolveKeys()
     {
-        foreach (OrmEntityType entity in _entities)
+        foreach (OrmEntity entity in _entities)
         {
-            if (entity.BaseType is { } parent)
+            if (entity.BaseEntity is { } parent)
             {
                 entity.Key = parent.Key;
                 continue;
             }
 
-            IReadOnlyList<IOrmTypeMember> declared = [.. entity.KeyPaths.SelectMany(entity.GetKeyPart).Distinct()];
+            IReadOnlyList<IOrmEntityMember> declared = [.. entity.KeyPaths.SelectMany(entity.GetKeyPart).Distinct()];
             entity.Key = [.. GetKey(entity, declared)];
             if (entity.Key.Count == 0)
             {
@@ -302,14 +312,14 @@ public abstract class OrmModelBuilder
             }
         }
 
-        HashSet<IOrmEntityType> checkedKeys = [];
-        foreach (OrmEntityType entity in _entities)
+        HashSet<IOrmEntity> checkedKeys = [];
+        foreach (OrmEntity entity in _entities)
         {
             ValidateKey(entity, [], checkedKeys);
         }
     }
 
-    private static void ValidateKey(IOrmEntityType entity, HashSet<IOrmEntityType> path, HashSet<IOrmEntityType> checkedKeys)
+    private static void ValidateKey(IOrmEntity entity, HashSet<IOrmEntity> path, HashSet<IOrmEntity> checkedKeys)
     {
         if (checkedKeys.Contains(entity))
         {

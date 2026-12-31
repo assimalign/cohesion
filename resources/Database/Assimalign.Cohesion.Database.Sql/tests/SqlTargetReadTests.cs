@@ -61,7 +61,8 @@ public sealed class SqlTargetReadTests : IDisposable
         await Write(merge + change, 2, 5, 2, sample, [[77,1],[78,2]]);
         await Write(merge + change + insert, 3, 5, 2, sample, [[77,1],[78,2],[400001,3]]);
         await Write(merge + insert, 1, 5, 0, sample, [[77,12],[78,0],[400001,3]]);
-        await Write(merge + "WHEN NOT MATCHED BY SOURCE AND l.q>1000000 THEN DELETE", 0, 400002, 0,
+        // Every target needs a match check. The hash reads all three source rows once.
+        await Write(merge + "WHEN NOT MATCHED BY SOURCE AND l.q>1000000 THEN DELETE", 0, 400003, 0,
             "SELECT COUNT(*) FROM l", [[400000L]]);
 
         const string join = "SELECT o.id,l.id FROM o JOIN l ON l.o_id=o.id WHERE o.id=5 FOR UPDATE";

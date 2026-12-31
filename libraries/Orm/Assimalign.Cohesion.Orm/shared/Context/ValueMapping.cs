@@ -20,7 +20,7 @@ internal sealed partial record ValueMapping(Type Type, StoredType Stored)
 
     public Func<object?, object?>? FromStored { get; init; }
 
-    public static ValueMapping Create(OrmEntityMember member, StoredType stored) => new(member.Type, stored)
+    public static ValueMapping Create(OrmMemberInfo member, StoredType stored) => new(member.Type, stored)
     {
         StoredPath = member.StoredPath,
         ToStored = member.ToStored,

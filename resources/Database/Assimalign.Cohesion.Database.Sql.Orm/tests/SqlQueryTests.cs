@@ -131,7 +131,7 @@ public class SqlQueryTests : ShopQueryTests, IClassFixture<ShopFixture>
         (await crews.Crews.Where(c => c.Name != "Green" && c.Members!.Any(m => m.Motto == "Onward")).Select(c => c.Name).ToListAsync()).ShouldBe(["Red"]);
     }
 
-    private Task CheckAsync<T>(Func<IOrmContext, IOrmQuery<T>> query, string statement) => CheckAsync(shop => query(shop).ToListAsync(), statement);
+    private Task CheckAsync<T>(Func<IOrmContext, IQueryable<T>> query, string statement) => CheckAsync(shop => query(shop).ToListAsync(), statement);
 
     private async Task CheckAsync<T>(Func<IOrmContext, ValueTask<T>> send, string statement)
     {

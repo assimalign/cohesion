@@ -166,7 +166,7 @@ internal sealed partial class QueryPart
         List<(Expression Key, bool IsDescending)> order = [];
         foreach (QueryStep step in steps)
         {
-            if (Select.HasPage && step is QueryStep.Where or QueryStep.OrderBy)
+            if (Select.HasPage && step is QueryStep.Where or QueryStep.OrderBy or QueryStep.Find)
             {
                 ClosePage();
             }

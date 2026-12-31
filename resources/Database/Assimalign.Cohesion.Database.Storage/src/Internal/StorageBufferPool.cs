@@ -57,7 +57,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
     }
 
     public int Capacity => Volatile.Read(ref _capacity);
-    public int Count { get { lock (_syncRoot) { return _entries.Count; } } }
+    public int Count { get { lock (_syncRoot) { return _accessOrder.Count; } } }
 
     private static void ValidateCapacity(int capacity)
     {
@@ -108,7 +108,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
                 }
                 else
                 {
-                    if (_entries.Count + _loadingFrames < _capacity)
+                    if (_accessOrder.Count + _loadingFrames < _capacity)
                     {
                         frame = TakeEntryLocked();
                         _loadingFrames++;
@@ -379,13 +379,13 @@ internal sealed unsafe class StorageBufferPool : IDisposable
                     {
                         throw new StorageIOException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageBufferPoolResizeStorageIO, capacity, pinned));
                     }
-                    int needed = Math.Max(0, _entries.Count - capacity);
+                    int needed = Math.Max(0, _accessOrder.Count - capacity);
                     // Reserve the entire shrink before releasing mapping ownership.
                     while (victims.Count < needed)
                     {
                         var victim = ReserveVictimLocked();
                         if (victim is not null) { victims.Add(victim); }
-                        else { throw new StorageIOException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageBufferPoolResizeStorageIO, capacity, _entries.Count - victims.Count)); }
+                        else { throw new StorageIOException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageBufferPoolResizeStorageIO, capacity, _accessOrder.Count - victims.Count)); }
                     }
                     drainingFinished = true;
                 }
@@ -404,12 +404,12 @@ internal sealed unsafe class StorageBufferPool : IDisposable
                     EnterCleanup(out var interruption);
                     try
                     {
-                        if (drainingFinished) { Volatile.Write(ref _capacity, Math.Max(capacity, _entries.Count)); }
+                        if (drainingFinished) { Volatile.Write(ref _capacity, Math.Max(capacity, _accessOrder.Count)); }
                         foreach (var entry in victims)
                         {
                             if (!entry.IsRecycled) { entry.WriteInProgress = false; entry.AllowPins(); }
                         }
-                        while (_recycled.Count > _capacity - _entries.Count) { _recycled.Pop(); }
+                        while (_recycled.Count > _capacity - _accessOrder.Count) { _recycled.Pop(); }
                         _maintenance = false;
                         Monitor.PulseAll(_syncRoot);
                         AssertInvariantsLocked();
@@ -468,7 +468,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
             {
                 if (pair.Value.IsDirty && (!skipPinned || pair.Value.PinCount == 0))
                 {
-                    (dirty ??= new List<KeyValuePair<long, BufferEntry>>(Math.Min(_entries.Count, maximum))).Add(pair);
+                    (dirty ??= new List<KeyValuePair<long, BufferEntry>>(Math.Min(_accessOrder.Count, maximum))).Add(pair);
                     if (dirty.Count == maximum) { break; }
                 }
             }

@@ -151,7 +151,7 @@ public class GraphQueryTests : ShopQueryTests, IClassFixture<ShopFixture>
             """MATCH (n0:"Order") WHERE n0."total" > @p0 WITH n0 LIMIT @p1 RETURN COUNT(*)""")).ShouldBeTrue();
     }
 
-    private async Task<int> CheckAsync<T>(Func<IOrmContext, IOrmQuery<T>> query, string? statement = null)
+    private async Task<int> CheckAsync<T>(Func<IOrmContext, IQueryable<T>> query, string? statement = null)
         => (await CheckAsync(shop => query(shop).ToListAsync(), statement)).Count;
 
     private async Task<T> CheckAsync<T>(Func<IOrmContext, ValueTask<T>> send, string? statement = null)

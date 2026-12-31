@@ -33,7 +33,7 @@ internal sealed partial class ChapterEntity
 
 internal readonly record struct Revision(long Value);
 
-internal sealed class HandbookContext : SqlContext
+internal sealed class HandbookContext : SqlOrmContext
 {
     public const string Script = """
         CREATE TABLE "Handbook" ("Id" INT PRIMARY KEY, "Title" VARCHAR(20) NOT NULL, "Revision" BIGINT NOT NULL, "Heading" VARCHAR(20), "Edition" INT);
@@ -47,7 +47,7 @@ internal sealed class HandbookContext : SqlContext
     {
     }
 
-    public IOrmQuerySet<HandbookEntity> Handbooks => Set<HandbookEntity>();
+    public IOrmNavigationEntitySet<HandbookEntity> Handbooks => Set<HandbookEntity>();
 
     protected override void ConfigureModel(SqlModelBuilder model)
     {

@@ -168,7 +168,7 @@ public class DocumentQueryTests : ShopQueryTests, IClassFixture<ShopFixture>
             """SELECT RAW [COUNT(*)] FROM (SELECT 1 FROM "orders" AS t0 WHERE t0."total" > @p0 LIMIT @p1) AS t0""");
     }
 
-    private Task CheckAsync<T>(Func<IOrmContext, IOrmQuery<T>> query, string statement) => CheckAsync(shop => query(shop).ToListAsync(), statement);
+    private Task CheckAsync<T>(Func<IOrmContext, IQueryable<T>> query, string statement) => CheckAsync(shop => query(shop).ToListAsync(), statement);
 
     private async Task CheckAsync<T>(Func<IOrmContext, ValueTask<T>> send, string statement)
     {

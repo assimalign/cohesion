@@ -72,7 +72,11 @@ public sealed class SqlBinaryOwnershipTests
         await session.ExecuteAsync("CREATE TABLE r (id INT, b BINARY);");
         await session.ExecuteAsync("INSERT INTO l VALUES (1, X'00FF'), (2, X'00FF');");
         await session.ExecuteAsync("INSERT INTO r VALUES (1, X'00FF'), (1, X'00FF'), (2, X'00FF');");
-        if (indexed) { await session.ExecuteAsync("CREATE INDEX ix_r ON r(id);"); }
+        if (indexed)
+        {
+            await session.ExecuteAsync("CREATE INDEX count_l ON l(b);");
+            await session.ExecuteAsync("CREATE INDEX ix_r ON r(id);");
+        }
 
         // Act
         var values = await ValuesAsync(session, "SELECT l.b, COALESCE(NULL, l.b), r.b FROM l JOIN r ON l.id = r.id;");

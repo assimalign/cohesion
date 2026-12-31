@@ -354,8 +354,8 @@ public sealed partial class SqlPlanCacheTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await ExecuteAsync(session, "CREATE TABLE a(id INT PRIMARY KEY,k INT,x INT)", "CREATE INDEX ix ON a(x)",
             "CREATE TABLE b(id INT PRIMARY KEY,k INT)",
-            "INSERT INTO a VALUES (1,1,1)," + string.Join(',', Enumerable.Range(2, 40).Select(i => $"({i},{i % 20},2)")),
-            "INSERT INTO b VALUES " + string.Join(',', Enumerable.Range(1, 20).Select(i => $"({i},{i % 20})")));
+            "INSERT INTO a VALUES (1,1,1)," + string.Join(',', Enumerable.Range(2, 400).Select(i => $"({i},{i % 100},2)")),
+            "INSERT INTO b VALUES " + string.Join(',', Enumerable.Range(1, 10).Select(i => $"({i},{i})")));
         if (indexed) { await ExecuteAsync(session, "CREATE INDEX ak ON a(k)", "CREATE INDEX bk ON b(k)"); }
         const string sql = "SELECT a.id,b.id FROM a JOIN b ON a.k=b.k WHERE a.x=@p";
         var hits = new List<bool>();

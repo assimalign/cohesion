@@ -205,13 +205,13 @@ public sealed partial class SqlSelectRetentionTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - SELECT retention: parenthesized corpus joins execute searched normalized slot copies (#1776)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - SELECT retention: parenthesized corpus joins keep the written slots in the searched order (#1776)")]
     [InlineData("SELECT a.id,b.id,c.id FROM t a JOIN (u b JOIN t c ON c.k=b.k) ON a.k=b.k WHERE b.id=2 LIMIT 3", "join-matches")]
     [InlineData("SELECT COUNT(*) FROM t a JOIN (u b JOIN t c ON c.k=b.k) ON a.k=b.k WHERE b.id=2", "group-input")]
-    public async Task ExecuteAsync_ParenthesizedCorpusJoin_ShouldUseSearchedTree(string sql, string pipeline)
+    public async Task ExecuteAsync_ParenthesizedCorpusJoin_ShouldUseFlatOrder(string sql, string pipeline)
     {
         // Arrange: match the corpus's nine rows and selective middle binding.
-        await using var engine = SqlDatabaseEngine.Create("retention-searched-tree", new());
+        await using var engine = SqlDatabaseEngine.Create("retention-flat-order", new());
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await Execute(session, "CREATE TABLE t(id INT PRIMARY KEY,k INT)");
@@ -231,16 +231,16 @@ public sealed partial class SqlSelectRetentionTests
             // Act: execute the same costed plan whose physical branch is asserted below.
             var selected = executor.Cost(written, context, CancellationToken.None);
             var join = (selected is SqlGroupPlan group ? group.Input : selected).ShouldBeOfType<SqlSearchedJoinPlan>();
-            var tree = join.Tree.ShouldNotBeNull();
-            tree.Step.ShouldNotBeNull().Access.ShouldBeNull();
-            tree.Right.ShouldNotBeNull().Step.ShouldNotBeNull();
+            join.Tree.ShouldBeNull();
+            join.ChosenOrder.ShouldBe("((b,a),c)");
+            join.Steps[0].Access.ShouldBeNull();
+            join.Steps[1].Hash.ShouldNotBeNull();
             await using var result = (DatabaseResultSet)await executor.ExecuteAsync(selected, context, CancellationToken.None);
             var rows = new List<object?[]>();
             await foreach (var row in result.GetRowsAsync(CancellationToken.None))
             { rows.Add(Enumerable.Range(0, row.FieldCount).Select(row.GetValue).ToArray()); }
 
-            // Assert: the root has a non-seek right subtree and produces rows, reaching the
-            // SqlSearchedJoinPlan slot-copy branch in EnumerateNormalizedJoinRowsAsync.
+            // Assert: b drives the join while the output columns still belong to a, b and c.
             observed.ShouldContain((pipeline, true));
             if (pipeline == "group-input") { rows.ShouldBe(new object?[][] { [9L] }); }
             else

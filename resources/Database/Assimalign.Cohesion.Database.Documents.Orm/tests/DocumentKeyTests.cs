@@ -109,7 +109,7 @@ public class DocumentKeyTests
             }
             """);
         await using CartContext context = new(database.Client);
-        IOrmQuerySet<ItemNoteEntity> notes = context.Set<ItemNoteEntity>();
+        IOrmNavigationEntitySet<ItemNoteEntity> notes = context.Set<ItemNoteEntity>();
 
         ItemNoteEntity? note = await notes.FindAsync([new object[] { _cart, "a|b" }, "gift"]);
 
@@ -164,7 +164,7 @@ public class DocumentKeyTests
             "WishListEntity.ItemIds and WishListEntity.Items both use the field itemIds of wishLists. Give each relationship its own field with HasField.");
     }
 
-    internal sealed class WishContext : DocumentContext
+    internal sealed class WishContext : DocumentOrmContext
     {
         public WishContext(DocumentClient client)
             : base(client)
@@ -179,7 +179,7 @@ public class DocumentKeyTests
         }
     }
 
-    internal sealed class CartContext : DocumentContext
+    internal sealed class CartContext : DocumentOrmContext
     {
         public CartContext(DocumentClient client)
             : base(client)

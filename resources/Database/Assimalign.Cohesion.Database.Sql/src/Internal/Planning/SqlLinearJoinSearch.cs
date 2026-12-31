@@ -14,6 +14,9 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// </remarks>
 internal static class SqlLinearJoinSearch
 {
+    internal const int ExactRelationLimit = 8;
+    internal const int RelationLimit = 64;
+
     /// <summary>
     /// The method of a table that is read once and whose kept rows are compared with each row of the join so far.
     /// </summary>
@@ -77,28 +80,82 @@ internal static class SqlLinearJoinSearch
     /// Gets the cost of an order that was not found by the search, with the same estimates.
     /// </summary>
     internal static double Cost(SqlLinearJoinGraph graph, ReadOnlySpan<SqlLinearJoinStep> steps)
+        => Price(graph, steps, []);
+
+    // Keep the methods of the searched prefix and choose them for the rest. With an
+    // empty prefix this prices the written order, including its optional steps.
+    internal static double Price(SqlLinearJoinGraph graph, ReadOnlySpan<SqlLinearJoinStep> prefix, Span<SqlLinearJoinStep> rest)
     {
-        double fraction = Fraction(graph), cost = 0, rows = 0, kept = 0, filled = 1, chance = 1;
+        double fraction = Fraction(graph), cost = 0, log = 0, kept = 0, filled = 1, chance = 1;
         ulong set = 0;
-        foreach (var step in steps)
+        for (int i = 0; i < prefix.Length + rest.Length; i++)
         {
-            ulong before = set;
-            set |= 1ul << step.Input;
-            double log = LogRows(graph, set), joined = Rows(log);
-            cost += before == 0 ? fraction * (graph.Inputs[step.Input].ReadCost + joined * firstRowCost)
-                : chance * (StepCost(graph, step.Input, step.Method, before, kept, fraction, rows, Refused(graph, before, set, log)) +
-                    fraction * joined * rowCost);
-            if (before != 0) { kept = Kept(graph, step, kept); }
-            rows = joined;
-            filled *= graph.Inputs[step.Input].Chance;
+            bool choose = i >= prefix.Length;
+            var step = choose ? rest[i - prefix.Length] : prefix[i];
+            ulong before = set, bit = 1ul << step.Input;
+            set |= bit;
+            double rows = Rows(log);
+            // Group cardinality depends on the set alone. Each remaining step
+            // contributes only its own matches, in either candidate order.
+            double next = before == 0 ? graph.Inputs[step.Input].LogKept :
+                log + graph.Inputs[step.Input].LogKept + LogChange(graph, before, set);
+            double refused = Refused(graph, before, set, next);
+            if ((graph.Optional & bit) != 0) { next = Math.Max(log, next); }
+            else { filled *= graph.Inputs[step.Input].Chance; }
+            log = next;
+            if (before == 0) { cost = fraction * (graph.Inputs[step.Input].ReadCost + Rows(log) * firstRowCost); }
+            else
+            {
+                double work;
+                if (choose)
+                {
+                    step = Cheapest(graph, step.Input, before, kept, fraction, rows, refused, keepsRows: true, out work);
+                    rest[i - prefix.Length] = step;
+                }
+                else { work = StepCost(graph, step.Input, step.Method, before, kept, fraction, rows, refused); }
+                cost += chance * (work + fraction * Rows(log) * rowCost);
+                kept = Kept(graph, step, kept);
+            }
             chance = Chance(log, filled);
         }
         return cost;
     }
 
+    /// <summary>
+    /// Gets the rows that all tables of a join give together.
+    /// </summary>
+    internal static double JoinedRows(SqlLinearJoinGraph graph, ReadOnlySpan<SqlLinearJoinStep> steps)
+    {
+        double log = 0;
+        ulong set = 0;
+        foreach (var step in steps)
+        {
+            ulong before = set, bit = 1ul << step.Input;
+            set |= bit;
+            double next = graph.Inputs[step.Input].LogKept;
+            if (before != 0) { next += log + LogChange(graph, before, set); }
+            log = (graph.Optional & bit) != 0 ? Math.Max(log, next) : next;
+        }
+        return Rows(log);
+    }
+
+    private static double LogChange(SqlLinearJoinGraph graph, ulong before, ulong after)
+    {
+        double share = 0;
+        foreach (var columns in graph.Classes) { share += LogShare(columns, after) - LogShare(columns, before); }
+        foreach (var condition in graph.Conditions) { if (condition.Joins(before, after)) { share += condition.LogShare; } }
+        return share;
+    }
+
     private static SqlLinearJoinResult FindExact(SqlLinearJoinGraph graph, double fraction, CancellationToken cancellationToken)
     {
-        int count = graph.Inputs.Length, sets = 1 << count, evaluations = 0;
+        int count = BitOperations.PopCount(graph.Group), sets = 1 << count, evaluations = 0;
+        // The memo has 2^count entries even when the last member is binding 63.
+        Span<int> members = stackalloc int[count];
+        ulong group = graph.Group;
+        for (int i = 0; i < count; i++, group &= group - 1) { members[i] = BitOperations.TrailingZeroCount(group); }
+        Span<ulong> masks = stackalloc ulong[sets];
+        masks[0] = 0;
         double bytes = 0;
         foreach (var input in graph.Inputs) { bytes += input.Bytes; }
         // While all tables fit in memory, the cheapest way to a set of tables is the best one for every table that follows.
@@ -112,8 +169,9 @@ internal static class SqlLinearJoinSearch
         for (int set = 1; set < sets; set++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            int first = BitOperations.TrailingZeroCount(set);
-            logs[set] = LogRows(graph, (ulong)set);
+            int first = members[BitOperations.TrailingZeroCount(set)];
+            masks[set] = masks[set & (set - 1)] | 1ul << first;
+            logs[set] = LogRows(graph, masks[set]);
             filled[set] = filled[set & (set - 1)] * graph.Inputs[first].Chance;
             chances[set] = Chance(logs[set], filled[set]);
             double joined = fraction * Rows(logs[set]);
@@ -125,19 +183,19 @@ internal static class SqlLinearJoinSearch
             }
             // From the last table to the first one, so that of equal orders the written one stays.
             int number = 0;
-            for (int inner = count - 1; inner >= 0; inner--)
+            for (int index = count - 1; index >= 0; index--)
             {
-                int before = set & ~(1 << inner);
+                int before = set & ~(1 << index), inner = members[index];
                 if (before == set || !isTight && number > 0 && found[before].Cost >= here[0].Cost) { continue; }
-                double rows = Rows(logs[before]), chance = chances[before], refused = Refused(graph, (ulong)before, (ulong)set, logs[set]);
+                double rows = Rows(logs[before]), chance = chances[before], refused = Refused(graph, masks[before], masks[set], logs[set]);
                 for (int way = before * ways, end = way + counts[before]; way < end; way++)
                 {
                     var (last, kept) = (found[way].Cost, found[way].Kept);
-                    var step = Cheapest(graph, inner, (ulong)before, kept, fraction, rows, refused, keepsRows: true, out double cost);
+                    var step = Cheapest(graph, inner, masks[before], kept, fraction, rows, refused, keepsRows: true, out double cost);
                     evaluations++;
                     number = Add(here, number, new(last + chance * (cost + joined * rowCost), isTight ? Kept(graph, step, kept) : 0, step, way));
                     if (!isTight || step.Method >= 0) { continue; }
-                    step = Cheapest(graph, inner, (ulong)before, kept, fraction, rows, refused, keepsRows: false, out cost);
+                    step = Cheapest(graph, inner, masks[before], kept, fraction, rows, refused, keepsRows: false, out cost);
                     evaluations++;
                     if (double.IsFinite(cost)) { number = Add(here, number, new(last + chance * (cost + joined * rowCost), kept, step, way)); }
                 }
@@ -168,17 +226,17 @@ internal static class SqlLinearJoinSearch
 
     private static SqlLinearJoinResult FindGreedy(SqlLinearJoinGraph graph, double fraction, CancellationToken cancellationToken)
     {
-        int count = graph.Inputs.Length, states = 0, evaluations = 0;
-        var classes = ByInput(count, graph.Classes.Length, number =>
+        int count = BitOperations.PopCount(graph.Group), states = 0, evaluations = 0;
+        var classes = ByInput(graph.Inputs.Length, graph.Classes.Length, number =>
         {
             ulong inputs = 0;
             foreach (int input in graph.Classes[number].Inputs) { inputs |= 1ul << input; }
             return inputs;
         });
-        var conditions = ByInput(count, graph.Conditions.Length, number => graph.Conditions[number].Inputs);
+        var conditions = ByInput(graph.Inputs.Length, graph.Conditions.Length, number => graph.Conditions[number].Inputs);
         SqlLinearJoinStep[] best = new SqlLinearJoinStep[count], steps = new SqlLinearJoinStep[count];
         double least = double.PositiveInfinity;
-        ulong started = 0;
+        ulong started = ~graph.Group;
         for (int number = 0; number < Math.Min(count, greedyStarts); number++)
         {
             int start = Start(number);
@@ -199,7 +257,7 @@ internal static class SqlLinearJoinSearch
         int Start(int number)
         {
             int start = -1;
-            for (int input = 0; input < count; input++)
+            for (int input = 0; input < graph.Inputs.Length; input++)
             {
                 if ((started >> input & 1) != 0) { continue; }
                 if (start < 0 || number == 1 && graph.Inputs[input].Kept > graph.Inputs[start].Kept ||
@@ -220,12 +278,12 @@ internal static class SqlLinearJoinSearch
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 double lowest = double.PositiveInfinity, added = 0, next = 0, before = fraction * Rows(log);
-                for (int inner = 0; inner < count; inner++)
+                for (int inner = 0; inner < graph.Inputs.Length; inner++)
                 {
-                    if ((set >> inner & 1) != 0) { continue; }
+                    if (((set | ~graph.Group) >> inner & 1) != 0) { continue; }
                     double found = Add(inner, set, log, 1, kept, out var step, out double cost), after = fraction * Rows(found);
                     // Each later step works on every row that this one leaves. The rate leaves out what the step costs at any place.
-                    double rank = byRate ? 1 + (after - before) / (cost - StepCost(graph, inner, step.Method, set, kept, fraction, 0, 0))
+                    double rank = byRate ? 1 + (after - before) / Math.Max(tie, cost - StepCost(graph, inner, step.Method, set, kept, fraction, 0, 0))
                         : cost + after * probeCost * (count - position - 1);
                     if (rank < lowest * (1 - tie)) { lowest = rank; added = cost; next = found; order[position] = step; }
                 }
@@ -311,7 +369,7 @@ internal static class SqlLinearJoinSearch
                 var condition = graph.Conditions[number];
                 if (!condition.Joins(set, joined)) { continue; }
                 left += condition.LogShare;
-                if (condition.LogShare > 0) { found += condition.LogShare; }
+                if (condition.LogShare > 0 || condition.HashInput == (1ul << inner)) { found += condition.LogShare; }
             }
             if (set == 0) { step = new(inner, Loop); cost = fraction * (graph.Inputs[inner].ReadCost + Rows(left) * firstRowCost); }
             else
@@ -340,6 +398,14 @@ internal static class SqlLinearJoinSearch
     {
         ref readonly var input = ref graph.Inputs[inner];
         bool hashes = keepsRows && (input.Partners & before) != 0;
+        if (keepsRows && !hashes)
+        {
+            ulong bit = 1ul << inner;
+            foreach (var condition in graph.Conditions)
+            {
+                if (condition.HashInput == bit && condition.Joins(before, before | bit)) { hashes = true; break; }
+            }
+        }
         int method = Loop;
         cost = double.PositiveInfinity;
         // A hash stays good when more rows come than expected. A loop does not, so it needs a proof that one of its sides is small.
@@ -436,7 +502,7 @@ internal static class SqlLinearJoinSearch
     private static double Refused(SqlLinearJoinGraph graph, ulong before, ulong set, double log)
     {
         double share = 0;
-        foreach (var condition in graph.Conditions) { if (condition.LogShare < 0 && condition.Joins(before, set)) { share += condition.LogShare; } }
+        foreach (var condition in graph.Conditions) { if (condition.LogShare < 0 && condition.HashInput != (set ^ before) && condition.Joins(before, set)) { share += condition.LogShare; } }
         return share < 0 ? Rows(log - share) - Rows(log) : 0;
     }
 

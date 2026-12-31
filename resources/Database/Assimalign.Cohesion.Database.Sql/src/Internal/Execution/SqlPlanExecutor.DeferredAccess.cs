@@ -115,8 +115,10 @@ internal sealed partial class SqlPlanExecutor
         long bytes = 0;
         var bound = Bind(input);
         if (bytes != 0 && !TryReserveKeys()) { bound = input; }
+        // The readers of a recursive query are counted for the bound order. The join of a write keeps all the rows that it reads.
+        bool keepsOrder = access.IsRepeated || RecursiveState is not null && input is SqlRelationPlan;
         return access.Keep(CostCore(bound, statement, token, relations: null, access.CanSpill,
-            queryKeys: access.IsRepeated ? QueryKeys.FixedOrder : QueryKeys.Unbound), frame.StatementValues);
+            queryKeys: keepsOrder ? QueryKeys.FixedOrder : QueryKeys.Unbound), frame.StatementValues);
 
         // Keys take at most a sixteenth of the memory. Without room for them the level reads as without its subqueries.
         bool TryReserveKeys()
@@ -171,10 +173,10 @@ internal sealed partial class SqlPlanExecutor
             SqlSelectPlan p => p with { Access = Keys(p.Table, p.Access, p.Where, source: p.Source) },
             SqlUpdatePlan { Source: null } p => p with { Access = Keys(p.Table, p.Access, p.Where) },
             SqlDeletePlan { Source: null } p => p with { Access = Keys(p.Table, p.Access, p.Where) },
-            SqlUpdatePlan { Source: { } source } p => p with { Source = source with { Associations = Join(source.Associations, routes: !access.IsRepeated) } },
-            SqlDeletePlan { Source: { } source } p => p with { Source = source with { Associations = Join(source.Associations, routes: !access.IsRepeated) } },
-            SqlMergePlan p => p with { Source = p.Source with { Associations = Join(p.Source.Associations, routes: !access.IsRepeated) } },
-            SqlJoinPlan join => Join(join, routes: !access.IsRepeated),
+            SqlUpdatePlan { Source: { } source } p => p with { Source = source with { Associations = Join(source.Associations) } },
+            SqlDeletePlan { Source: { } source } p => p with { Source = source with { Associations = Join(source.Associations) } },
+            SqlMergePlan p => p with { Source = p.Source with { Associations = Join(p.Source.Associations) } },
+            SqlJoinPlan join => Join(join),
             SqlGroupPlan p => p with { Input = Bind(p.Input) },
             SqlWindowAggregatePlan p => p with { Input = Bind(p.Input) },
             SqlLockRowsPlan p => p with { Input = (SqlRelationPlan)Bind(p.Input) },
@@ -182,23 +184,19 @@ internal sealed partial class SqlPlanExecutor
             _ => plan,
         };
 
-        SqlJoinPlan Join(SqlJoinPlan plan, bool routes = false)
+        SqlJoinPlan Join(SqlJoinPlan plan)
         {
             var inputs = plan.Inputs.CopyToArray();
-            var optional = new bool[inputs.Length];
             for (int i = 0; i < inputs.Length; i++)
             {
                 var binding = plan.Bindings[i];
-                bool added = i != 0 && plan.Steps[i - 1].Kind == SqlJoinType.LeftOuter;
-                optional[i] = added && !SqlPlanner.RequiresPartner(plan, i);
                 if (binding.Source.Table is not { } table) { continue; }
-                var filter = added ? plan.Steps[i - 1].Condition : inputs[i].Filter;
-                var condition = optional[i] ? filter : SqlPlanner.JoinCondition(plan, filter);
+                var condition = plan.AddingStep(i) is { Kind: SqlJoinType.LeftOuter } added
+                    ? added.Condition : SqlPlanner.JoinCondition(plan, inputs[i].Filter);
                 inputs[i] = inputs[i] with { Access = Keys(table, inputs[i].Access, condition, binding.Offset, binding.Source) };
             }
             if (planner.EmptyJoin(plan, inputs, frame, evaluator, budget) is { } empty) { return empty; }
-            var chosen = SqlPlanner.WithoutEmptyProbes(plan with { Inputs = inputs });
-            return routes ? planner.DeferredRoutes(chosen, optional) : chosen;
+            return SqlPlanner.WithoutEmptyProbes(plan with { Inputs = inputs });
         }
     }
 }

@@ -5,17 +5,17 @@ internal static class ShopExtensions
 {
     extension(IOrmContext shop)
     {
-        public IOrmQuerySet<CustomerEntity> Customers => shop.Query<CustomerEntity>();
+        public IOrmNavigationEntitySet<CustomerEntity> Customers => shop.Query<CustomerEntity>();
 
-        public IOrmQuerySet<OrderEntity> Orders => shop.Query<OrderEntity>();
+        public IOrmNavigationEntitySet<OrderEntity> Orders => shop.Query<OrderEntity>();
 
-        public IOrmQuerySet<OrderLineEntity> Lines => shop.Query<OrderLineEntity>();
+        public IOrmNavigationEntitySet<OrderLineEntity> Lines => shop.Query<OrderLineEntity>();
 
-        public IOrmQuerySet<ProductEntity> Products => shop.Query<ProductEntity>();
+        public IOrmNavigationEntitySet<ProductEntity> Products => shop.Query<ProductEntity>();
 
-        public IOrmQuerySet<TopicEntity> Topics => shop.Query<TopicEntity>();
+        public IOrmNavigationEntitySet<TopicEntity> Topics => shop.Query<TopicEntity>();
 
         // Only some databases have sets that can be queried.
-        public IOrmQuerySet<T> Query<T>() where T : class, IOrmEntity<T> => (IOrmQuerySet<T>)shop.Set<T>();
+        public IOrmNavigationEntitySet<T> Query<T>() where T : class, IOrmEntity<T> => (IOrmNavigationEntitySet<T>)shop.Set<T>();
     }
 }

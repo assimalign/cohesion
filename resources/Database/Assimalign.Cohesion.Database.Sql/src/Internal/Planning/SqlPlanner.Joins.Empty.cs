@@ -28,8 +28,7 @@ internal sealed partial class SqlPlanner
         }
         for (int i = 0; i < inputs.Length; i++)
         {
-            var binding = plan.Bindings[i];
-            var step = i == 0 ? null : plan.Steps[i - 1];
+            var step = plan.AddingStep(i);
             if (step?.Kind != SqlJoinType.LeftOuter)
             {
                 if (inputs[i].Access is SqlEmptyPath) { return Empty(plan, inputs); }
@@ -44,7 +43,7 @@ internal sealed partial class SqlPlanner
                 {
                     var source = plan.Bindings[left];
                     if (source.Source.Table is not { } table ||
-                        left != 0 && plan.Steps[left - 1].Kind == SqlJoinType.LeftOuter &&
+                        plan.AddingStep(left)?.Kind == SqlJoinType.LeftOuter &&
                         !RejectsAddedRow(step.Condition, source)) { continue; }
                     if (SelectAccessPath(table, step.Condition, source.Offset, restrictions: [], frame: frame,
                         evaluator: evaluator, budget: budget) is not SqlEmptyPath) { continue; }
@@ -52,11 +51,6 @@ internal sealed partial class SqlPlanner
                     break;
                 }
             }
-            if (!RequiresPartner(plan, i)) { continue; }
-            if (inputs[i].Access is SqlEmptyPath || frame is null && binding.Source.Table is { } added &&
-                SelectAccessPath(added, JoinCondition(plan, step.Condition), binding.Offset, restrictions: [],
-                    frame: frame, evaluator: evaluator, budget: budget) is SqlEmptyPath)
-            { return Empty(plan, inputs); }
         }
         return null;
 

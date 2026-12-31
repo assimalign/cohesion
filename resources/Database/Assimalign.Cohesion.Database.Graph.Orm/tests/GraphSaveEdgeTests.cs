@@ -242,22 +242,22 @@ public class GraphSaveEdgeTests : IAsyncLifetime
 
     private RouteContext CreateContext() => new(_database.Client);
 
-    private sealed class RouteContext : GraphContext
+    private sealed class RouteContext : GraphOrmContext
     {
         public RouteContext(GraphClient client)
             : base(client)
         {
         }
 
-        public IOrmQuerySet<CityEntity> Cities => Set<CityEntity>();
+        public IOrmNavigationEntitySet<CityEntity> Cities => Set<CityEntity>();
 
-        public IOrmQuerySet<RailRouteEntity> Routes => Set<RailRouteEntity>();
+        public IOrmNavigationEntitySet<RailRouteEntity> Routes => Set<RailRouteEntity>();
 
-        public IOrmQuerySet<FlightEntity> Flights => Set<FlightEntity>();
+        public IOrmNavigationEntitySet<FlightEntity> Flights => Set<FlightEntity>();
 
-        public IOrmQuerySet<ParcelEntity> Parcels => Set<ParcelEntity>();
+        public IOrmNavigationEntitySet<ParcelEntity> Parcels => Set<ParcelEntity>();
 
-        public IOrmQuerySet<VisitEntity> Visits => Set<VisitEntity>();
+        public IOrmNavigationEntitySet<VisitEntity> Visits => Set<VisitEntity>();
 
         protected override void ConfigureModel(GraphModelBuilder model)
         {

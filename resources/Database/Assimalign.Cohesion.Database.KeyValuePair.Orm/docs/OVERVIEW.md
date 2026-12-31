@@ -3,7 +3,7 @@
 ## Summary
 
 Reads and saves the entities of an application in a Cohesion Key-Value database. The application derives a context from
-`KeyValueContext`. The context declares the key of each entity. What belongs to an entity is stored under its key, so
+`KeyValueOrmContext`. The context declares the key of each entity. What belongs to an entity is stored under its key, so
 one request reads a cart with all of its items.
 
 The database finds entries by their keys and in no other way. So the sets of this package have no `Where`.
@@ -33,16 +33,16 @@ public sealed partial class CartItemEntity
 ```
 
 ```csharp
-public sealed class ShopContext : KeyValueContext
+public sealed class ShopContext : KeyValueOrmContext
 {
     public ShopContext(KeyValueClient client)
         : base(client)
     {
     }
 
-    public KeyValueSet<CartEntity> Carts => Set<CartEntity>();
+    public KeyValueOrmEntitySet<CartEntity> Carts => Set<CartEntity>();
 
-    public KeyValueSet<CartItemEntity> Items => Set<CartItemEntity>();
+    public KeyValueOrmEntitySet<CartItemEntity> Items => Set<CartItemEntity>();
 
     protected override void ConfigureModel(KeyValueModelBuilder model)
     {
@@ -82,6 +82,25 @@ not an object of its own there. Its properties have joined names, such as `infoG
 
 **An entry can have 8,070 bytes**, its key included. A long text or a picture needs another place, such as a Blob
 database.
+
+### The model
+
+`db.Model` is a `KeyValueOrmModel`. The entry of each entity says how its key is written and what is in it. The context
+works with the same objects, and an application can read them too:
+
+```csharp
+KeyValueOrmEntity item = db.Model.Entities.Single(entity => entity.Type == typeof(CartItemEntity));
+
+string pattern = item.Entry.KeyPattern; // carts/{id}/items/{sku}
+string[] names = [.. item.Entry.Properties.Select(property => property.Name)]; // sku, quantity
+```
+
+| Class | [Layer](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#one-neutral-model-and-a-model-of-its-own-for-each-database) | What it adds to the [neutral model](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#the-neutral-model) |
+| --- | --- | --- |
+| `KeyValueOrmEntity` | Application | The `Entry` that stores the entity |
+| `KeyValueOrmNavigation` | Application | Nothing, because the key of the parent is the start of the other key |
+| `KeyValueOrmEntry` | Data | `KeyPattern`, and the `Properties` of the JSON object |
+| `KeyValueOrmProperty` | Data | `Name`, the `Member` of the entity, and the `Navigation` when it repeats the key of the parent |
 
 ## Finding
 

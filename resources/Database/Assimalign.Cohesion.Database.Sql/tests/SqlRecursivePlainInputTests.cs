@@ -135,8 +135,8 @@ public sealed class SqlRecursivePlainInputTests
         string inside = string.Join('|', await ReadAsync(session, "EXPLAIN " + read));
 
         // Assert
-        beside.ShouldContain("KeyListSeek,dbo.a,a_by_v");
-        inside.ShouldNotContain("KeyListSeek");
+        beside.ShouldContain("IndexSeek,dbo.a,a_by_v");
+        inside.ShouldContain("join_search=bound");
         (await ReadAsync(session, $"{recursion} {join}")).ShouldBe(["2"]);
         (await ReadAsync(session, read)).ShouldBe(["2,2"]);
     }

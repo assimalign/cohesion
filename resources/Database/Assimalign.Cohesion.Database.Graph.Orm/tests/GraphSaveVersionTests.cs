@@ -104,18 +104,18 @@ public sealed class GraphSaveVersionTests : SaveVersionTests<SaveFixture>
         return new LeaseContext(Database.Client);
     }
 
-    private sealed class LeaseContext : GraphContext
+    private sealed class LeaseContext : GraphOrmContext
     {
         public LeaseContext(GraphClient client)
             : base(client)
         {
         }
 
-        public IOrmQuerySet<TenantEntity> Tenants => Set<TenantEntity>();
+        public IOrmNavigationEntitySet<TenantEntity> Tenants => Set<TenantEntity>();
 
-        public IOrmQuerySet<FlatEntity> Flats => Set<FlatEntity>();
+        public IOrmNavigationEntitySet<FlatEntity> Flats => Set<FlatEntity>();
 
-        public IOrmQuerySet<LeaseEntity> Leases => Set<LeaseEntity>();
+        public IOrmNavigationEntitySet<LeaseEntity> Leases => Set<LeaseEntity>();
 
         protected override void ConfigureModel(GraphModelBuilder model)
         {

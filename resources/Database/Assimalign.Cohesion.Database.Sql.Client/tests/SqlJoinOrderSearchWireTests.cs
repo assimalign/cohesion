@@ -10,11 +10,11 @@ namespace Assimalign.Cohesion.Database.Sql.Client.Tests;
 public sealed class SqlJoinOrderSearchWireTests
 {
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - Large join search: results, heuristic name and work counts survive InMemory and TCP (#1629)")]
-    [InlineData(false, false, "reordered=false", "search_pairs=187")]
-    [InlineData(true, false, "reordered=false", "search_pairs=187")]
-    [InlineData(false, true, "reordered=true", "search_pairs=1072")]
-    [InlineData(true, true, "reordered=true", "search_pairs=1072")]
-    public async Task QueryAsync_HeuristicJoinSearch_ShouldExposeChosenOrder(bool tcp, bool inWhere, string order, string work)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task QueryAsync_HeuristicJoinSearch_ShouldExposeChosenOrder(bool tcp, bool inWhere)
     {
         // Arrange
         await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
@@ -37,7 +37,7 @@ public sealed class SqlJoinOrderSearchWireTests
         row[0].ShouldBe(1); row[1].ShouldBe(1); row[2].ShouldBe(1);
         explain.Select(plan => Convert.ToString(plan[5])).ShouldContain(detail => detail != null &&
             detail.Contains("join_search=greedy_connected", StringComparison.Ordinal) && detail.Contains("collapse_limit=8", StringComparison.Ordinal) &&
-            detail.Contains(order, StringComparison.Ordinal) && detail.Contains(work, StringComparison.Ordinal));
+            detail.Contains("reordered=true", StringComparison.Ordinal) && detail.Contains("search_pairs=1072", StringComparison.Ordinal));
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - Join search: reordered results and EXPLAIN survive InMemory and TCP (#1629)")]

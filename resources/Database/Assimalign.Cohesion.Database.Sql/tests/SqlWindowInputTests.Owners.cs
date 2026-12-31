@@ -106,8 +106,9 @@ public sealed partial class SqlWindowInputTests
     [Theory(DisplayName = "Cohesion Test [Sql] - A window that stays in memory can read its rows from a file")]
     [InlineData("SELECT doubled(id)" + sizeRank + " FROM t WHERE id<540 GROUP BY id")]
     [InlineData("SELECT doubled(id),s" + sizeRank + " FROM h WHERE id<460 GROUP BY id,s")]
-    [InlineData("SELECT doubled(t.id),RANK() OVER(ORDER BY t.id) FROM t JOIN k ON k.id=t.id WHERE t.id<600")]
-    [InlineData("SELECT doubled(h.id),h.s,RANK() OVER(ORDER BY h.id) FROM h JOIN k ON k.id=h.id WHERE h.id<500")]
+    // Restrict the pair so neither input shrinks before the hash. Equal ids give 600 and 500 window rows.
+    [InlineData("SELECT doubled(t.id),RANK() OVER(ORDER BY t.id) FROM t JOIN k ON k.id=t.id WHERE t.id+k.id<1200")]
+    [InlineData("SELECT doubled(h.id),h.s,RANK() OVER(ORDER BY h.id) FROM h JOIN k ON k.id=h.id WHERE h.id+k.id<1000")]
     public async Task ExecuteAsync_RowsBesideSqlFunction_ShouldWaitInFile(string sql)
     {
         // Arrange
@@ -132,6 +133,8 @@ public sealed partial class SqlWindowInputTests
         // Assert
         refusal.Diagnostics[0].Code.ShouldBe("CS05067");
         await ShouldAnswerAlikeAsync(spilling, large, sql);
+        if (sql.Contains(" JOIN ", StringComparison.Ordinal))
+        { SqlHashSpillMetrics.For(spilling.LastStatementMetrics!)!.Runs.ShouldBeGreaterThan(0); }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - A window that reads its rows back ends as soon as they cannot fit")]

@@ -5,6 +5,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Orm.Tests;
+using Assimalign.Cohesion.Orm;
 using static Assimalign.Cohesion.Database.Documents.Orm.Tests.DocumentModelBuilderTests;
 
 namespace Assimalign.Cohesion.Database.Documents.Orm.Tests;

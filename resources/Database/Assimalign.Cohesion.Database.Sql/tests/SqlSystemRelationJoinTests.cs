@@ -107,7 +107,9 @@ public sealed class SqlSystemRelationJoinTests
         await SeedAsync(session);
         await session.ExecuteAsync("CREATE TABLE names (name TEXT, id INT)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO names VALUES ('parent', 1), ('child', 2), ('missing', 3)", cancellationToken: CancellationToken.None);
-        await session.ExecuteAsync("CREATE INDEX by_name ON names(name)", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("INSERT INTO names SELECT 'extra' || CAST(n AS TEXT), n FROM GENERATE_SERIES(4,20000) g(n)",
+            cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("CREATE UNIQUE INDEX by_name ON names(name)", cancellationToken: CancellationToken.None);
         string from = storedFirst ? "names n JOIN INFORMATION_SCHEMA.TABLES t" : "INFORMATION_SCHEMA.TABLES t JOIN names n";
         string query = $"SELECT n.id, t.TABLE_NAME FROM {from} ON n.name = t.TABLE_NAME ORDER BY n.id";
 

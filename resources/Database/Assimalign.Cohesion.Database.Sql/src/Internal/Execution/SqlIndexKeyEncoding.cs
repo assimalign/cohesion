@@ -122,6 +122,31 @@ internal static class SqlIndexKeyEncoding
         for (int i = 0; i < component.Length; i++) { component[i] = (byte)~component[i]; }
     }
 
+    /// <summary>
+    /// Gets how many bytes the first columns of a complete key take.
+    /// </summary>
+    internal static int PrefixLength(ReadOnlySpan<byte> key, IReadOnlyList<SqlCatalogIndexKeyOrder> orders, int columns)
+    {
+        if (columns == orders.Count) { return key.Length; }
+        Span<byte> reversed = stackalloc byte[key.Length];
+        int offset = 0;
+        for (int i = 0; i < columns; i++)
+        {
+            int order = (int)orders[i];
+            // The mark of a NULL is one byte, and it has no direction.
+            if (key[offset] == ((order & 1) == 0 ? (byte)0 : (byte)255)) { offset++; continue; }
+            scoped ReadOnlySpan<byte> rest = key[offset..];
+            if ((order & 2) != 0)
+            {
+                rest.CopyTo(reversed);
+                ReverseNonNull(reversed[..rest.Length]);
+                rest = reversed[..rest.Length];
+            }
+            offset += SqlRowCodec.ComponentLength(rest);
+        }
+        return offset;
+    }
+
     // Encodes an index key or its first columns. Positions gives the place of each column's value;
     // without it the values stand in the index's own order.
     internal static byte[] EncodeKey(DatabaseKeyWriter writer, SqlCatalogTable table, IReadOnlyList<SqlCatalogIndexKeyOrder>? orders,

@@ -33,7 +33,8 @@ public sealed partial class SqlCombinedSpillTests : IDisposable
     private static string Query(int shape) => shape switch
     {
         0 => "SELECT id,tag,n,RPAD(CAST(id AS TEXT),256,'x') AS wide FROM (SELECT DISTINCT id,tag,ROW_NUMBER() OVER(PARTITION BY id%32 ORDER BY tag,id) AS n FROM (SELECT tap(t.id) AS id,nextval('s') AS tag FROM o CROSS JOIN t UNION ALL SELECT tap(id),nextval('s') AS tag FROM t) u) w ORDER BY id DESC,tag LIMIT 2700",
-        1 => "WITH c AS (SELECT tap(id) AS id FROM t UNION ALL SELECT tap(id) FROM t) SELECT c.id,o.id AS tag,ROW_NUMBER() OVER(PARTITION BY c.id%32 ORDER BY c.id,o.id) AS n FROM o CROSS JOIN c UNION ALL SELECT id,3 AS tag,ROW_NUMBER() OVER(PARTITION BY id%32 ORDER BY id) AS n FROM c",
+        // A LEFT JOIN keeps the rows of c at every grant. The search could keep those of the smaller o in a CROSS JOIN.
+        1 => "WITH c AS (SELECT tap(id) AS id FROM t UNION ALL SELECT tap(id) FROM t) SELECT c.id,o.id AS tag,ROW_NUMBER() OVER(PARTITION BY c.id%32 ORDER BY c.id,o.id) AS n FROM o LEFT JOIN c ON TRUE UNION ALL SELECT id,3 AS tag,ROW_NUMBER() OVER(PARTITION BY id%32 ORDER BY id) AS n FROM c",
         2 => "CREATE TABLE copied AS SELECT id,ROW_NUMBER() OVER(PARTITION BY id%32 ORDER BY id) AS n,tap(id) AS v,nextval('s') AS seq FROM (SELECT id FROM t UNION ALL SELECT id FROM t) u",
         3 => "INSERT INTO sink " + Query(5),
         4 => "INSERT INTO sink " + Query(6),
@@ -149,7 +150,22 @@ public sealed partial class SqlCombinedSpillTests : IDisposable
             while (units.MoveNext())
             {
                 var cells = SqlRowCodec.Decode(units.Current.Data.Span, table, out _, out _, out _);
-                rows.Add(string.Join(';', cells.Select(Cell)));
+                if (shape == 4)
+                {
+                    // The CROSS JOIN has no ORDER BY. Either table can drive it.
+                    // Check each inserted pair against the call and its sequence
+                    // position before comparing the ids as a multiset.
+                    cells[0].ShouldBe(calls[rows.Count]);
+                    cells[1].ShouldBe(rows.Count + 1L);
+                    rows.Add(Cell(cells[0]));
+                }
+                else { rows.Add(string.Join(';', cells.Select(Cell))); }
+            }
+            if (shape == 4)
+            {
+                rows.Count.ShouldBe(calls.Count);
+                rows.Sort(StringComparer.Ordinal);
+                calls.Sort();
             }
         }
         string sequence = session.SequenceState.Last == 0 ? "none" : Cell(session.SequenceState.Values[session.SequenceState.Last]);

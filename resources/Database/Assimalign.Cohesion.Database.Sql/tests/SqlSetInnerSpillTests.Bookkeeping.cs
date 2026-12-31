@@ -37,7 +37,9 @@ public sealed partial class SqlSetInnerSpillTests
 
         owners.Sort(StringComparer.Ordinal);
         owners.ShouldBe([
-            "SqlDeferredForeignKeys.cs", "SqlJsonPathExecution.cs", "SqlPlanExecutor.DistinctOn.cs",
+            "SqlDeferredForeignKeys.cs", "SqlJsonPathExecution.cs",
+            "SqlPlanExecutor.Cardinality.cs", // looks at an index, taken only by a join search that needs them
+            "SqlPlanExecutor.DistinctOn.cs",
             "SqlPlanExecutor.cs", "SqlPlanExecutor.cs", // partial indexes and null-key deletes
             "SqlSpillLifetime.cs", "SqlSpillLifetime.cs", // session and engine cleanup
             "SqlSpilledResultSet.cs", // retained relation lists, gated by this statement

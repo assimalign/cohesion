@@ -1281,6 +1281,49 @@ internal sealed partial class SqlExpressionEvaluator
     }
 
     /// <summary>
+    /// Counts the rows of a built-in table function from its fixed arguments.
+    /// </summary>
+    /// <returns>The number of rows, or <see langword="null"/> when only the scan can tell it.</returns>
+    internal long? CountRows(SqlTableFunction function, bool isStrict)
+    {
+        if (function.Count is not { } count) { return null; }
+        var values = new object?[function.Arguments.Length];
+        try
+        {
+            for (int i = 0; i < values.Length; i++)
+            {
+                if (!TryGetFixed(function.Arguments[i], out values[i])) { return null; }
+            }
+            return isStrict && Array.IndexOf(values, null) >= 0 ? 0 : count(values);
+        }
+        catch (DatabaseException)
+        {
+            // The scan reports the failure, and only when it runs.
+            return null;
+        }
+    }
+
+    // A cast around a parameter can still stand here, and a view keeps every expression as it was written.
+    private bool TryGetFixed(SqlBoundExpression argument, out object? value)
+    {
+        switch (argument)
+        {
+            case SqlBoundConstant constant:
+                value = constant.Value;
+                return true;
+            case SqlBoundParameter parameter:
+                value = parameter.Value;
+                return true;
+            case SqlBoundCast cast when TryGetFixed(cast.Operand, out value) && SqlCastConverter.UsesBuiltin(cast, value):
+                value = EvaluateCore(cast, []);
+                return true;
+            default:
+                value = null;
+                return false;
+        }
+    }
+
+    /// <summary>
     /// Computes an immutable expression over fixed inputs once. A failure stays
     /// on the original node and is raised only when evaluation reaches it.
     /// </summary>

@@ -3,22 +3,22 @@ using Assimalign.Cohesion.Orm;
 
 namespace Assimalign.Cohesion.Database.Documents.Orm.AotSample;
 
-internal sealed class ShopContext : DocumentContext
+internal sealed class ShopContext : DocumentOrmContext
 {
     public ShopContext(DocumentClient client)
         : base(client)
     {
     }
 
-    public IOrmQuerySet<CustomerEntity> Customers => Set<CustomerEntity>();
+    public DocumentOrmEntitySet<CustomerEntity> Customers => Set<CustomerEntity>();
 
-    public IOrmQuerySet<OrderEntity> Orders => Set<OrderEntity>();
+    public DocumentOrmEntitySet<OrderEntity> Orders => Set<OrderEntity>();
 
-    public IOrmQuerySet<ProductEntity> Products => Set<ProductEntity>();
+    public DocumentOrmEntitySet<ProductEntity> Products => Set<ProductEntity>();
 
-    public IOrmQuerySet<CategoryEntity> Categories => Set<CategoryEntity>();
+    public DocumentOrmEntitySet<CategoryEntity> Categories => Set<CategoryEntity>();
 
-    public IOrmQuerySet<NoteEntity> Notes => Set<NoteEntity>();
+    public DocumentOrmEntitySet<NoteEntity> Notes => Set<NoteEntity>();
 
     /// <inheritdoc />
     protected override void ConfigureModel(DocumentModelBuilder model)

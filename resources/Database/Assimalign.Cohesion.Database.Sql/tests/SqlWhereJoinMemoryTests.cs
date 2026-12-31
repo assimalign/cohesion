@@ -35,7 +35,7 @@ public sealed class SqlWhereJoinMemoryTests
     [InlineData(300000, "SELECT COUNT(*), SUM(kind.id) FROM mark a, kind, mark c WHERE kind.id = a.k AND c.v = kind.v",
         "c scan, kind hash, a hash", "274,2852")]
     [InlineData(45000, "SELECT COUNT(*), SUM(kind.id) FROM mark a, kind, mark c WHERE kind.id = a.k AND c.v = kind.v",
-        "a scan, kind by key, c hash", "274,2852")]
+        "c scan, kind hash, a hash", "274,2852")]
     [InlineData(300000, "SELECT COUNT(*), SUM(note.id) FROM note, mark b, mark c WHERE c.k = note.id AND b.k = note.id",
         "b scan, note hash, c hash", "336,9930")]
     [InlineData(60000, "SELECT COUNT(*), SUM(note.id) FROM note, mark b, mark c WHERE c.k = note.id AND b.k = note.id",
@@ -60,7 +60,7 @@ public sealed class SqlWhereJoinMemoryTests
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join memory: an order that needs more than half of the memory still runs when none needs less")]
     [InlineData(75000, "SELECT COUNT(*), SUM(a.id) FROM mark a, mark c, mark b WHERE a.k = b.k AND b.v = c.v", "a scan, b hash, c hash", "1920,135360")]
-    [InlineData(45000, "SELECT COUNT(*), SUM(a.id) FROM mark a, mark b, note WHERE a.k = b.k AND note.id = b.v", "a scan, b hash, note by key", "328,23140")]
+    [InlineData(45000, "SELECT COUNT(*), SUM(a.id) FROM mark a, mark b, note WHERE a.k = b.k AND note.id = b.v", "b scan, note hash (unused), a hash (unused) >> mark scan, mark hash, note by key", "328,23140")]
     [InlineData(33000, "SELECT COUNT(*), SUM(a.id) FROM mark a, mark b, note WHERE a.k = b.k AND note.id = b.v", "b scan, note by key, a hash", "328,23140")]
     public Task Execute_NothingFitsInHalf_ShouldChooseForTheWholeMemory(int memory, string sql, string plan, string expected)
         => CheckAsync(memory, false, sql, plan, expected);
@@ -103,7 +103,7 @@ public sealed class SqlWhereJoinMemoryTests
     [InlineData(60000, "SELECT COUNT(*), SUM(note.id) FROM note, mark WHERE note.k = mark.k AND 100 / (note.k + 1) > 9",
         "mark scan, note hash (unused) >> note scan, mark loop", "31,1079")]
     [InlineData(60000, "SELECT COUNT(*), SUM(note.id) FROM note, mark, kind WHERE note.k = mark.k AND mark.v = kind.v AND 100 / " +
-        "(note.k + 1) > 9", "mark scan, kind hash, note hash (unused) >> mark scan, note hash (unused), kind hash", "24,736")]
+        "(note.k + 1) > 9", "mark scan, kind hash, note hash (unused) >> note scan, mark loop, kind hash", "24,736")]
     [InlineData(60000, "SELECT COUNT(*), SUM(note.id) FROM note, mark WHERE note.k = mark.k AND note.id > mark.v",
         "mark scan, note hash (unused) >> note scan, mark loop", "138,5596")]
     [InlineData(60000, "SELECT COUNT(*), SUM(note.id) FROM note, mark WHERE note.k = mark.k AND note.id + mark.id > 100",
@@ -123,15 +123,40 @@ public sealed class SqlWhereJoinMemoryTests
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join memory: a written join without a second order reads its hash as a loop")]
     [InlineData(25400, "SELECT COUNT(*), SUM(kind.id) FROM note LEFT JOIN kind ON kind.id = note.k, mark WHERE note.k = mark.k",
-        "bound: note scan, kind by key, mark hash (unused)", "164,709")]
+        "mark scan, note hash (unused), kind hash (unused) >> note scan, kind by key, mark hash (unused)", "164,709")]
     [InlineData(22000, "SELECT COUNT(*), SUM(note.id) FROM note, mark WHERE COALESCE(note.k, 0) = mark.k AND mark.v < 20",
         "note scan, mark hash (unused)", "136,4743")]
     [InlineData(25400, "SELECT COUNT(*), SUM(kind.id) FROM mark a, kind, mark c WHERE kind.id = a.k AND c.v = kind.v",
-        "a scan, kind by key, c hash (unused)", "274,2852")]
+        "c scan, kind hash, a hash (unused) >> mark scan, kind by key, mark hash (unused)", "274,2852")]
     [InlineData(25400, "SELECT COUNT(*), SUM(mark.id) FROM part LEFT JOIN kind ON kind.id = part.nr, note, mark WHERE part.note = " +
-        "note.id AND note.id BETWEEN 3 AND 9 AND mark.k = part.v", "bound: part by listed keys, kind by key, note by key, mark hash (unused)", "50,3581")]
+        "note.id AND note.id BETWEEN 3 AND 9 AND mark.k = part.v", "mark scan, note loop by key, part by key, kind hash", "50,3581")]
     public Task Execute_WrittenHashThatDoesNotFit_ShouldCompareThePairs(int memory, string sql, string plan, string expected)
         => CheckAsync(memory, false, sql, plan, expected);
+
+    /// <summary>
+    /// Joins a table through WHERE to an outer join, which keeps its written order. No hash fits, neither in the memory nor in parts from a file.
+    /// </summary>
+    /// <param name="sql">The statement.</param>
+    /// <param name="pairs">The number of pairs that loops compare at both steps.</param>
+    /// <param name="expected">The rows, those of PostgreSQL 16.</param>
+    /// <returns>A task representing the test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join memory: an outer join that WHERE joins to a table reads its hashes as loops")]
+    [InlineData("SELECT COUNT(*), SUM(w.id) FROM mark m, wide w RIGHT JOIN wide v ON v.k = w.k WHERE w.id = m.id", 412000, "640,44720")]
+    [InlineData("SELECT COUNT(*), SUM(a.id) FROM kind m, big a RIGHT JOIN big b ON b.x = a.x WHERE a.v = m.id", 1464000, "960,574080")]
+    public Task Execute_OuterJoinWhoseHashesDoNotFit_ShouldCompareThePairs(string sql, long pairs, string expected)
+        => RunAsync(262144, hasFiles: true, async session =>
+        {
+            // Arrange
+            session.Database.Catalog.ReadAllColumnsForTest = false;
+
+            // Act
+            string rows = await RowsAsync(session, sql);
+            long compared = session.LastStatementMetrics.ShouldNotBeNull().JoinCandidatePairs;
+
+            // Assert
+            rows.ShouldBe(expected, sql);
+            compared.ShouldBeGreaterThanOrEqualTo(pairs, sql);
+        });
 
     /// <summary>
     /// Keeps rows with a long text, far more than fit. The engine has a folder for temporary files, so the join goes on with the hash in a file.
@@ -150,7 +175,7 @@ public sealed class SqlWhereJoinMemoryTests
     [InlineData(300000, "SELECT COUNT(*), SUM(wide.id) FROM part, wide, kind WHERE wide.k = part.v AND kind.id = part.nr",
         "part scan, kind hash, wide hash (file)", "1202,238958")]
     [InlineData(300000, "SELECT COUNT(*), SUM(mark.id) FROM mark LEFT JOIN kind ON kind.id = mark.k, wide WHERE wide.k = mark.k AND mark.v > 5",
-        "bound: mark scan, kind by key, wide hash (file)", "469,33685")]
+        "mark scan, kind hash, wide hash (file)", "469,33685")]
     [InlineData(300000, "SELECT a.id, b.id FROM wide a, wide b WHERE a.k = b.k AND a.id + 350 < b.id ORDER BY 1, 2 LIMIT 3",
         "a scan, b hash (file)", "1,361;2,362;3,363")]
     public Task Execute_TemporaryFiles_ShouldWriteTheHashThatDoesNotFit(int memory, string sql, string plan, string expected)
@@ -166,11 +191,11 @@ public sealed class SqlWhereJoinMemoryTests
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join memory: a hash beside an index step can go to a file too")]
     [InlineData(300000, "SELECT COUNT(*), SUM(note.k) FROM part LEFT JOIN wide ON wide.k = part.v JOIN note ON note.id = part.note",
-        "bound: part scan, wide hash (file), note by key", "939,23266")]
+        "part scan, note hash, wide hash (file)", "939,23266")]
     [InlineData(300000, "SELECT COUNT(*), SUM(note.k) FROM part JOIN note ON note.id = part.note LEFT JOIN wide ON wide.k = part.v",
-        "bound: part scan, note by key, wide hash (file)", "939,23266")]
+        "part scan, note hash, wide hash (file)", "939,23266")]
     [InlineData(300000, "SELECT COUNT(*), SUM(wide.id) FROM part CROSS JOIN kind JOIN wide ON wide.k = part.v AND kind.id = part.nr",
-        "part scan, kind loop, wide hash (file)", "1202,238958")]
+        "part scan, kind hash, wide hash (file)", "1202,238958")]
     [InlineData(300000, "SELECT COUNT(*), SUM(note.k) FROM part JOIN note ON note.id = part.note, wide WHERE wide.k = part.v",
         "part scan, note hash, wide hash (file)", "939,23266")]
     public Task Execute_IndexStepBesideAHash_ShouldStillWriteTheHash(int memory, string sql, string plan, string expected)
@@ -264,7 +289,7 @@ public sealed class SqlWhereJoinMemoryTests
     [InlineData(40000, "SELECT SUM(n) FROM (SELECT (SELECT COUNT(*) FROM note a, kind b WHERE a.k = b.v AND b.id < o.v AND a.k = " +
         "o.id AND b.id = o.v) AS n FROM kind o) q", "b by key, a loop by value", "0")]
     [InlineData(40000, "SELECT SUM(n) FROM (SELECT (SELECT COUNT(*) FROM mark a, part b WHERE a.k = b.v AND a.k = o.v AND b.v = " +
-        "o.id) AS n FROM kind o) q", "b by value, a hash by value", "45")]
+        "o.id) AS n FROM kind o) q", "a by value, b hash by value", "45")]
     [InlineData(40000, "SELECT SUM(n) FROM (SELECT (SELECT COUNT(*) FROM part a, mark b WHERE a.note <= o.v AND a.nr = b.k AND b.id " +
         "= o.id AND a.nr = o.v) AS n FROM kind o) q", "b by key, a loop by value", "1")]
     public Task Execute_JoinForEachEnclosingRow_ShouldKeepTheRowsOfItsKeys(int memory, string sql, string plan, string expected)

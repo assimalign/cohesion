@@ -73,11 +73,12 @@ public sealed class SqlJoinIndexSemanticsTests
         await using var engine = SqlDatabaseEngine.Create("join-decimal-probes", new SqlDatabaseEngineOptions());
         var database = await engine.CreateDatabaseAsync("join-decimal-probes");
         await using var session = await database.CreateSessionAsync(cancellationToken: CancellationToken.None);
-        await ExecuteAsync(session, "CREATE TABLE outer_rows (id INT, key_value DECIMAL)");
+        await ExecuteAsync(session, "CREATE TABLE outer_rows (id INT PRIMARY KEY, key_value DECIMAL)");
         await ExecuteAsync(session, "CREATE TABLE inner_rows (id INT, key_value INT)");
         await ExecuteAsync(session, "CREATE INDEX ix_key ON inner_rows (key_value)");
         await ExecuteAsync(session, "INSERT INTO outer_rows VALUES (1, 1.000), (2, 1.5), (3, 2147483648), (4, -2147483649), (5, NULL), (6, 2.000)");
         await ExecuteAsync(session, "INSERT INTO inner_rows VALUES (10, 1), (20, 2), (30, NULL)");
+        await ExecuteAsync(session, "INSERT INTO inner_rows SELECT n,n FROM GENERATE_SERIES(40,80) g(n)");
         const string sql = "SELECT l.id, r.id FROM outer_rows l INNER JOIN inner_rows r ON l.key_value = r.key_value ORDER BY l.id, r.id";
 
         // Act.
@@ -100,7 +101,7 @@ public sealed class SqlJoinIndexSemanticsTests
         await using var engine = SqlDatabaseEngine.Create("join-integer-probes", new SqlDatabaseEngineOptions());
         var database = await engine.CreateDatabaseAsync("join-integer-probes");
         await using var session = await database.CreateSessionAsync(cancellationToken: CancellationToken.None);
-        await ExecuteAsync(session, "CREATE TABLE outer_rows (id INT, key_value INT)");
+        await ExecuteAsync(session, "CREATE TABLE outer_rows (id INT PRIMARY KEY, key_value INT)");
         await ExecuteAsync(session, "CREATE TABLE inner_rows (id INT, key_value DECIMAL)");
         await ExecuteAsync(session, "CREATE INDEX ix_key ON inner_rows (key_value)");
         await ExecuteAsync(session, "INSERT INTO outer_rows VALUES (1, 1), (2, 2), (3, NULL)");
@@ -127,7 +128,7 @@ public sealed class SqlJoinIndexSemanticsTests
         await using var engine = SqlDatabaseEngine.Create("join-boolean-paths", new SqlDatabaseEngineOptions());
         var database = await engine.CreateDatabaseAsync("join-boolean-paths");
         await using var session = await database.CreateSessionAsync(cancellationToken: CancellationToken.None);
-        await ExecuteAsync(session, "CREATE TABLE outer_rows (id INT, key_value INT, marker INT)");
+        await ExecuteAsync(session, "CREATE TABLE outer_rows (id INT PRIMARY KEY, key_value INT, marker INT)");
         await ExecuteAsync(session, "CREATE TABLE inner_rows (id INT, key_value INT, marker INT)");
         await ExecuteAsync(session, "CREATE INDEX ix_key ON inner_rows (key_value)");
         await ExecuteAsync(session, "INSERT INTO outer_rows VALUES (1, 1, 100), (2, 2, 200)");
@@ -327,7 +328,7 @@ public sealed class SqlJoinIndexSemanticsTests
         await using var engine = SqlDatabaseEngine.Create("join-equality-fallback", new SqlDatabaseEngineOptions());
         var database = await engine.CreateDatabaseAsync("join-equality-fallback");
         await using var session = await database.CreateSessionAsync(cancellationToken: CancellationToken.None);
-        await ExecuteAsync(session, $"CREATE TABLE outer_rows (id INT, key_value {type})");
+        await ExecuteAsync(session, $"CREATE TABLE outer_rows (id INT PRIMARY KEY, key_value {type})");
         await ExecuteAsync(session, $"CREATE TABLE inner_rows (id INT, key_value {type})");
         await ExecuteAsync(session, "CREATE INDEX ix_key ON inner_rows (key_value)");
         await ExecuteAsync(session, "INSERT INTO outer_rows VALUES (1, @left)", new Dictionary<string, object?> { ["left"] = left });
@@ -365,6 +366,7 @@ public sealed class SqlJoinIndexSemanticsTests
         MetricsOf(session).JoinAccessPaths.ShouldBe(["join-hash"]);
         expected.ShouldBe(new[] { (1, 2), (1, 3) });
 
+        await ExecuteAsync(session, "CREATE INDEX count_outer ON outer_rows(id)");
         PlanOf(database, seek).Steps[0].Access.ShouldNotBeNull().Index.Name.ShouldBe("ix_key");
         (await ReadPairsAsync(session, seek)).ShouldBe(expected);
         MetricsOf(session).JoinAccessPaths.ShouldBe(["join-seek:ix_key"]);

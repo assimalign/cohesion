@@ -59,7 +59,7 @@ public abstract class ShopData : IAsyncLifetime
     /// <param name="known">All entities.</param>
     /// <param name="conditions">The conditions.</param>
     /// <returns>A task for the comparison.</returns>
-    internal async Task CompareAsync<T>(Func<IOrmContext, IOrmQuery<T>> query, List<T> known, params Expression<Func<T, bool>>[] conditions)
+    internal async Task CompareAsync<T>(Func<IOrmContext, IQueryable<T>> query, List<T> known, params Expression<Func<T, bool>>[] conditions)
     {
         List<string> differences = [];
         foreach (Expression<Func<T, bool>> condition in conditions)

@@ -93,7 +93,7 @@ public sealed class SqlCostDefinitionTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Costing: a definition that changes while the keys of a join are found does not change its rows")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Costing: a definition that changes while the inputs of a join are counted does not change its rows")]
     [InlineData("DROP INDEX order_customer ON orders", "CREATE INDEX order_customer ON orders(customer)")]
     [InlineData("DROP INDEX line_order ON lines", "CREATE INDEX line_order ON lines(order_id)")]
     [InlineData("DROP INDEX customer_name ON customers", "CREATE INDEX customer_name ON customers(name)")]
@@ -151,7 +151,7 @@ public sealed class SqlCostDefinitionTests
                 finally { SqlPlanExecutor.CostProbeCompleted = null; }
             }
         }
-        changes.ShouldBeGreaterThan(5);
+        changes.ShouldBe(3); // One observation for each input of the flat join.
 
         async Task<List<object?>> ReadAsync()
         {

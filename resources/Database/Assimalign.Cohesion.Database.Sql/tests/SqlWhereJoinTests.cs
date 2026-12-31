@@ -60,13 +60,13 @@ public sealed class SqlWhereJoinTests
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join: an outer join beside the condition keeps its rows")]
     [InlineData("SELECT COUNT(*), COUNT(r.id), SUM(p.id * t.id) FROM person p LEFT JOIN trip r ON r.person = p.id, town t WHERE " +
-        "t.id = p.town", "50,50,8318", 117, "join-seek:trip_person join-seek:PrimaryKey_town_id_0")]
+        "t.id = p.town", "50,50,8318", 72, "join-hash join-hash")]
     [InlineData("SELECT COUNT(*), COUNT(r.id), SUM(p.id * t.id) FROM person p LEFT JOIN trip r ON r.person = p.id, town t WHERE " +
-        "t.id = r.town", "60,60,9827", 127, "join-seek:trip_person join-seek:PrimaryKey_town_id_0")]
+        "t.id = r.town", "60,60,9827", 127, "join-hash join-hash")]
     [InlineData("SELECT COUNT(*), COUNT(r.id), SUM(p.id * t.id) FROM person p, town t LEFT JOIN trip r ON r.town = t.id AND " +
-        "r.days = 1 WHERE p.town = t.id", "22,15,3583", 37, "join-seek:PrimaryKey_town_id_0 join-hash")]
+        "r.days = 1 WHERE p.town = t.id", "22,15,3583", 37, "join-hash join-hash")]
     [InlineData("SELECT COUNT(*), COUNT(r.id), SUM(p.id * t.id) FROM person p CROSS JOIN town t LEFT JOIN trip r ON r.town = " +
-        "t.id AND r.days = 1 WHERE p.town = t.id", "22,15,3583", 37, "join-seek:PrimaryKey_town_id_0 join-hash")]
+        "t.id AND r.days = 1 WHERE p.town = t.id", "22,15,3583", 37, "join-hash join-hash")]
     [InlineData("SELECT COUNT(*), COUNT(r.id), SUM(p.id * t.id) FROM (person p CROSS JOIN town t) LEFT JOIN trip r ON r.town = " +
         "t.id AND r.days = 1 WHERE p.town = t.id", "22,15,3583", 108, "join-seek:PrimaryKey_town_id_0 join-hash")]
     [InlineData("SELECT COUNT(*), COUNT(p.id), SUM(p.id * t.id) FROM person p CROSS JOIN town t RIGHT JOIN trip r ON r.town = " +
@@ -80,14 +80,14 @@ public sealed class SqlWhereJoinTests
     [InlineData("SELECT COUNT(*), COUNT(p.id), SUM(p.id * t.id) FROM trip r LEFT JOIN (person p CROSS JOIN town t) ON r.town = " +
         "t.id AND p.id = r.person WHERE p.town = t.id", "2,2,549", 660, "join-scan join-hash")]
     [InlineData("SELECT COUNT(*), COUNT(t.id), SUM(p.id * r.id) FROM person p LEFT JOIN town t ON p.town = t.id CROSS JOIN trip " +
-        "r WHERE r.person = p.id AND (t.id IS NULL OR t.size > 5)", "58,41,42044", 89, "join-seek:PrimaryKey_town_id_0 join-seek:trip_person")]
+        "r WHERE r.person = p.id AND (t.id IS NULL OR t.size > 5)", "58,41,42044", 89, "join-hash join-hash")]
     [InlineData("SELECT COUNT(*), COUNT(b.id), SUM(p.id * t.id) FROM (person p CROSS JOIN town t) CROSS JOIN (trip r LEFT JOIN " +
         "person b ON b.id = r.person) WHERE p.town = t.id AND r.id = p.id",
         "22,15,3583", 111, "join-seek:PrimaryKey_town_id_0 join-seek:PrimaryKey_person_id_0 join-hash")]
     [InlineData("SELECT COUNT(*), COUNT(t.id), SUM(p.id * g.id) FROM person p LEFT JOIN town t ON t.id = p.town, tag g WHERE " +
-        "(t.id > p.id OR t.id IS NULL) AND g.person = p.id", "10,4,1663", 43, "join-seek:PrimaryKey_town_id_0 join-hash")]
+        "(t.id > p.id OR t.id IS NULL) AND g.person = p.id", "10,4,1663", 36, "join-hash join-hash")]
     [InlineData("SELECT COUNT(*), COUNT(r.id), SUM(p.id) FROM person p LEFT JOIN trip r ON r.person = p.id WHERE " +
-        "COALESCE(r.town, 5) = p.town", "3,3,47", 67, "join-seek:trip_person")]
+        "COALESCE(r.town, 5) = p.town", "3,3,47", 67, "join-hash")]
     public Task Execute_OuterJoinBesideTheCondition_ShouldKeepItsRows(string sql, string expected, long pairs, string paths)
         => CheckAsync(sql, expected, pairs, paths);
 
@@ -103,7 +103,7 @@ public sealed class SqlWhereJoinTests
     [InlineData("SELECT COUNT(*), SUM(p.id * g.n) FROM person p, (SELECT town, COUNT(*) AS n FROM trip GROUP BY town) AS g " +
         "WHERE g.town = p.town", "26,1565", 26, "join-hash")]
     [InlineData("SELECT COUNT(*), SUM(t.id) FROM (SELECT DISTINCT town FROM person) AS d, town t WHERE t.id = d.town",
-        "19,207", 19, "join-seek:PrimaryKey_town_id_0")]
+        "19,207", 19, "join-hash")]
     [InlineData("SELECT COUNT(*), SUM(p.id * t.id) FROM person p, LATERAL (SELECT r.town FROM trip r WHERE r.person = p.id) AS " +
         "l, town t WHERE t.id = l.town", "60,9827", 1407, "lateral-loop join-scan")]
     [InlineData("SELECT COUNT(*), SUM(p.id * l.id) FROM person p, LATERAL (SELECT r.town, r.id FROM trip r WHERE r.days < 3) AS " +
@@ -113,7 +113,7 @@ public sealed class SqlWhereJoinTests
     [InlineData("SELECT COUNT(*), SUM(p.id * t.id) FROM person p, LATERAL (SELECT p.id + 1 AS n) AS l, town t WHERE l.n > " +
         "p.town AND t.id = l.n", "7,1594", 350, "lateral-loop join-scan")]
     [InlineData("SELECT COUNT(*), SUM(p.id * v.n) FROM (VALUES (1, 'n1'), (2, 'n2'), (3, 'n3')) AS v(n, name), person p WHERE " +
-        "p.name = v.name", "9,258", 90, "join-scan")]
+        "p.name = v.name", "9,258", 9, "join-hash")]
     [InlineData("SELECT COUNT(*), SUM(p.id * s.n) FROM GENERATE_SERIES(1, 60) AS s(n), person p WHERE p.boss = s.n", "29,7690", 29, "join-hash")]
     [InlineData("WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 40) SELECT COUNT(*), SUM(p.id * s.n) " +
         "FROM s, person p WHERE p.boss = s.n", "29,7690", 1200, "")]
@@ -122,7 +122,7 @@ public sealed class SqlWhereJoinTests
     [InlineData("WITH RECURSIVE s(id) AS (SELECT p.id FROM person p, town t WHERE p.town = t.id AND t.size < 3 UNION SELECT " +
         "p.id FROM s, person p WHERE p.boss = s.id) SELECT COUNT(*), SUM(id) FROM s", "7,71", 212, "join-scan")]
     [InlineData("WITH near AS (SELECT p.id, t.size FROM person p, town t WHERE p.town = t.id) SELECT COUNT(*), SUM(near.id * " +
-        "r.id) FROM near, trip r WHERE r.person = near.id", "50,34398", 72, "join-seek:trip_person")]
+        "r.id) FROM near, trip r WHERE r.person = near.id", "50,34398", 72, "join-hash")]
     public Task Execute_DerivedInput_ShouldJoinByTheCondition(string sql, string expected, long pairs, string paths)
         => CheckAsync(sql, expected, pairs, paths);
 
@@ -136,10 +136,11 @@ public sealed class SqlWhereJoinTests
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join: a view with a comma joins by the condition in its WHERE")]
     [InlineData("SELECT COUNT(*), SUM(id * town) FROM home", "22,3583", 22, "join-hash")]
-    [InlineData("SELECT COUNT(*), SUM(h.id * r.id) FROM home h, trip r WHERE r.person = h.id AND h.size > 4", "43,29695", 65, "join-seek:trip_person")]
+    [InlineData("SELECT COUNT(*), SUM(h.id * r.id) FROM home h, trip r WHERE r.person = h.id AND h.size > 4", "43,29695", 65,
+        "join-seek:trip_person")]
     [InlineData("SELECT COUNT(*), SUM(h.id * g.id) FROM home h, home g WHERE h.town = g.town", "28,6954", 72, "join-hash")]
     [InlineData("SELECT COUNT(*), SUM(id * trip) FROM visit", "50,34398", 72, "join-hash")]
-    [InlineData("SELECT COUNT(*), SUM(v.id * v.trip + t.id) FROM visit v, town t WHERE t.id = v.id", "36,18968", 108, "join-seek:PrimaryKey_town_id_0")]
+    [InlineData("SELECT COUNT(*), SUM(v.id * v.trip + t.id) FROM visit v, town t WHERE t.id = v.id", "36,18968", 108, "join-hash")]
     public Task Execute_ViewWithComma_ShouldJoinByTheCondition(string sql, string expected, long pairs, string paths)
         => CheckAsync(sql, expected, pairs, paths);
 
@@ -159,7 +160,7 @@ public sealed class SqlWhereJoinTests
     [InlineData("SELECT COUNT(*), SUM(p.id) FROM person p WHERE p.id IN (SELECT r.person FROM trip r, town t WHERE t.id = " +
         "r.town AND t.name = p.name)", "4,96", 203, "join-hash")]
     [InlineData("SELECT SUM(p.id * (SELECT COUNT(*) FROM trip r, town t WHERE r.town = t.id AND r.person = p.id)) FROM person p",
-        "946", 60, "join-seek:PrimaryKey_town_id_0")]
+        "946", 60, "join-hash")]
     [InlineData("SELECT COUNT(*), SUM(p.id) FROM person p, town t WHERE p.town = t.id AND t.size > (SELECT AVG(r.town) FROM " +
         "trip r WHERE r.person = p.id)", "11,177", 22, "join-hash")]
     public Task Execute_SubqueryWithComma_ShouldJoinByTheCondition(string sql, string expected, long pairs, string paths)
@@ -228,7 +229,7 @@ public sealed class SqlWhereJoinTests
     [InlineData("SELECT COUNT(*), SUM(p.id * t.id + r.id) FROM person p, town t, trip r WHERE COALESCE(p.town, 1) = t.id AND " +
         "r.person = p.id", "54,10854", 78, "join-hash join-seek:trip_person")]
     [InlineData("SELECT COUNT(*), SUM(p.id * t.id + r.id) FROM person p, trip r, town t WHERE r.person = p.id AND " +
-        "COALESCE(p.town, r.town) = t.id", "53,10948", 120, "join-seek:PrimaryKey_person_id_0 join-hash")]
+        "COALESCE(p.town, r.town) = t.id", "53,10948", 120, "join-hash join-hash")]
     [InlineData("SELECT COUNT(*), SUM(p.id * t.id + r.id) FROM person p JOIN town t ON COALESCE(p.town, 1) = t.id, trip r WHERE " +
         "r.person = p.id AND p.id < t.size", "18,3311", 42, "join-hash join-seek:trip_person")]
     [InlineData("SELECT COUNT(*), SUM(p.id * t.id + r.id) FROM person p JOIN town t ON UPPER(p.name) = UPPER(t.name), trip r " +
@@ -267,7 +268,7 @@ public sealed class SqlWhereJoinTests
         "SELECT COUNT(*), SUM(id) FROM person", "17,270", 26)]
     [InlineData("UPDATE person SET boss = t.id FROM town t JOIN trip r ON r.town = t.id JOIN tag g ON TRUE WHERE g.person = " +
         "r.person AND r.id = person.id",
-        "SELECT COUNT(boss), SUM(id * boss) FROM person", "29,6032", 89)]
+        "SELECT COUNT(boss), SUM(id * boss) FROM person", "29,6032", 65)]
     [InlineData("INSERT INTO town SELECT 100 + p.id, MAX(t.name), 'x', COUNT(*) FROM person p, town t, trip r WHERE p.name = " +
         "t.name AND r.person = p.id GROUP BY p.id",
         "SELECT COUNT(*), SUM(id * size) FROM town", "46,16066.00", 166)]

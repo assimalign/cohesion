@@ -11,14 +11,14 @@ internal partial class SettingEntity
     public string? Value { get; set; }
 }
 
-internal sealed class SettingContext : SqlContext
+internal sealed class SettingContext : SqlOrmContext
 {
     public SettingContext(SqlClient client)
         : base(client)
     {
     }
 
-    public IOrmQuerySet<SettingEntity> Settings => Set<SettingEntity>();
+    public IOrmNavigationEntitySet<SettingEntity> Settings => Set<SettingEntity>();
 
     protected override void ConfigureModel(SqlModelBuilder model) => model.Table<SettingEntity>();
 }

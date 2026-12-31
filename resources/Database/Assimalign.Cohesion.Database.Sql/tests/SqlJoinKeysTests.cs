@@ -23,8 +23,7 @@ public sealed class SqlJoinKeysTests
 {
     private const string orders = "orders o LEFT JOIN customers c ON c.id = o.customer";
     private const string lines = "lines l LEFT JOIN orders o ON o.id = l.order_id LEFT JOIN customers c ON c.id = o.customer";
-    private const string byCustomer = "KeyListSeek order_customer < IndexSeek customer_name";
-    private const string byOrder = "KeyListSeek PrimaryKey_lines_order_id_line_0 < " + byCustomer;
+    private const string byCustomer = "IndexSeek customer_name";
 
     private readonly ITestOutputHelper _output;
 
@@ -33,43 +32,64 @@ public sealed class SqlJoinKeysTests
         _output = output;
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - An independent subquery can supply the first key of a join")]
+    [InlineData("c.name = (SELECT name FROM customers WHERE id=7)")]
+    [InlineData("c.name IN (SELECT name FROM customers WHERE id=7)")]
+    [InlineData("c.name = ANY (SELECT name FROM customers WHERE id=7)")]
+    public async Task Join_DeferredRestriction_ShouldStartAtCustomer(string condition)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("deferred-join", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await ShopAsync(database);
+
+        // Act
+        var rows = await RowsAsync(session, $"SELECT o.id FROM {orders} WHERE {condition}");
+
+        // Assert
+        rows.ShouldBe(["207", "407", "607", "7", "807"]);
+        session.LastStatementMetrics!.RecordsExamined.ShouldBe(7);
+        session.LastStatementMetrics.JoinAccessPaths.ShouldBe(["join-seek:order_customer"]);
+    }
+
     /// <summary>
     /// The five orders of one customer are read, or their fifteen lines, or the customer of one order, and not the whole table.
     /// </summary>
     /// <param name="from">The joined tables.</param>
     /// <param name="where">A condition that an index of a joined table serves.</param>
-    /// <param name="start">The first part of the plan, from the first table to the condition.</param>
+    /// <param name="start">Access to the first table.</param>
+    /// <param name="examined">Total rows read, including probes.</param>
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: a condition on a joined row reads only the rows that lead to it")]
-    [InlineData(orders, "c.name = 'n7'", byCustomer)]
-    [InlineData(orders, "c.name = @name", byCustomer)]
-    [InlineData(orders, "c.name LIKE 'n7'", byCustomer)]
-    [InlineData(orders, "c.name = 'n7' AND o.note IS NOT NULL", byCustomer)]
-    [InlineData(orders, "c.name = 'n7' AND o.total + 1 > 5 AND c.city || 'x' = 'c7x'", byCustomer)]
-    [InlineData(orders, "c.name BETWEEN 'n7' AND 'n7' AND c.id IS NOT NULL", byCustomer)]
-    [InlineData(orders, "c.id = 7", "KeyListSeek order_customer < IndexSeek PrimaryKey_customers_id_0")]
-    [InlineData(orders + " AND c.city <> 'none'", "c.name = 'n7'", byCustomer)]
-    [InlineData("orders o INNER JOIN customers c ON c.id = o.customer", "c.name = 'n7'", byCustomer)]
-    [InlineData("customers c INNER JOIN orders o ON o.customer = c.id", "c.name = 'n7'", byCustomer)]
-    [InlineData("customers c INNER JOIN orders o ON o.customer = c.id INNER JOIN lines l ON l.order_id = o.id", "c.name = 'n7'", byCustomer)]
-    [InlineData("customers c INNER JOIN orders o ON o.customer = c.id LEFT JOIN lines l ON l.order_id = o.id", "c.name = 'n7'", byCustomer)]
-    [InlineData("customers c INNER JOIN profiles p ON p.customer = c.id", "c.name = 'n7'", "KeyListSeek PrimaryKey_profiles_customer_0 < IndexSeek customer_name")]
-    [InlineData(orders + " LEFT JOIN lines l ON l.order_id = o.id", "c.name = 'n7'", byCustomer)]
-    [InlineData(orders + " LEFT JOIN (SELECT order_id, COUNT(*) AS n FROM lines GROUP BY order_id) s ON s.order_id = o.id", "c.name = 'n7'", byCustomer)]
-    [InlineData(lines, "c.name = 'n7'", byOrder)]
-    [InlineData(lines, "c.name = 'n7' AND o.total = 7", byOrder)]
-    [InlineData(lines, "o.id = 7", "KeyListSeek PrimaryKey_lines_order_id_line_0 < IndexSeek PrimaryKey_orders_id_0")]
-    [InlineData("lines l INNER JOIN orders o ON o.id = l.order_id INNER JOIN customers c ON c.id = o.customer", "c.name = 'n7'", byOrder)]
-    [InlineData("lines l INNER JOIN orders o ON o.id = l.order_id LEFT JOIN customers c ON c.id = o.customer", "c.name = 'n7'", byOrder)]
-    [InlineData("lines l LEFT JOIN orders o ON o.id = l.order_id INNER JOIN customers c ON c.id = o.customer", "c.name = 'n7'", byOrder)]
-    [InlineData("profiles p LEFT JOIN customers c ON c.id = p.customer", "c.name = 'n7'", "KeyListSeek PrimaryKey_profiles_customer_0 < IndexSeek customer_name")]
-    [InlineData("orders o INNER JOIN customers c ON c.id = o.customer INNER JOIN lines l ON l.order_id = o.id", "c.name = 'n7' AND l.product = 20", byCustomer)]
-    [InlineData("customers c INNER JOIN orders o ON o.customer = c.id INNER JOIN lines l ON l.order_id = o.id", "c.name = 'n7' AND l.product = 20", byCustomer)]
-    [InlineData("orders o INNER JOIN lines l ON l.order_id = o.id INNER JOIN customers c ON c.id = o.customer", "c.name = 'n7'", byCustomer)]
-    [InlineData("customers c LEFT JOIN orders o ON o.customer = c.id", "o.id = 7", "KeyListSeek PrimaryKey_customers_id_0 < IndexSeek PrimaryKey_orders_id_0")]
-    [InlineData("customers c LEFT JOIN orders o ON o.customer = c.id LEFT JOIN lines l ON l.order_id = o.id", "l.order_id = 7", "KeyListSeek PrimaryKey_customers_id_0 < KeyListSeek PrimaryKey_orders_id_0 < IndexSeek PrimaryKey_lines_order_id_line_0")]
-    [InlineData("orders o LEFT JOIN orders p ON p.customer = o.customer", "p.id = 7", "KeyListSeek order_customer < IndexSeek PrimaryKey_orders_id_0")]
-    public async Task Join_ConditionOnAJoinedRow_ShouldReadWhatLeadsToIt(string from, string where, string start)
+    [InlineData(orders, "c.name = 'n7'", byCustomer, 6)]
+    [InlineData(orders, "c.name = @name", byCustomer, 6)]
+    [InlineData(orders, "c.name LIKE 'n7'", byCustomer, 6)]
+    [InlineData(orders, "c.name = 'n7' AND o.note IS NOT NULL", byCustomer, 6)]
+    [InlineData(orders, "c.name = 'n7' AND o.total + 1 > 5 AND c.city || 'x' = 'c7x'", byCustomer, 6)]
+    [InlineData(orders, "c.name BETWEEN 'n7' AND 'n7' AND c.id IS NOT NULL", byCustomer, 6)]
+    [InlineData(orders, "c.id = 7", "IndexSeek PrimaryKey_customers_id_0", 6)]
+    [InlineData(orders + " AND c.city <> 'none'", "c.name = 'n7'", byCustomer, 6)]
+    [InlineData("orders o INNER JOIN customers c ON c.id = o.customer", "c.name = 'n7'", byCustomer, 6)]
+    [InlineData("customers c INNER JOIN orders o ON o.customer = c.id", "c.name = 'n7'", byCustomer, 6)]
+    [InlineData("customers c INNER JOIN orders o ON o.customer = c.id INNER JOIN lines l ON l.order_id = o.id", "c.name = 'n7'", byCustomer, 21)]
+    [InlineData("customers c INNER JOIN orders o ON o.customer = c.id LEFT JOIN lines l ON l.order_id = o.id", "c.name = 'n7'", byCustomer, 21)]
+    [InlineData("customers c INNER JOIN profiles p ON p.customer = c.id", "c.name = 'n7'", "IndexSeek customer_name", 2)]
+    [InlineData(orders + " LEFT JOIN lines l ON l.order_id = o.id", "c.name = 'n7'", byCustomer, 21)]
+    [InlineData(orders + " LEFT JOIN (SELECT order_id, COUNT(*) AS n FROM lines GROUP BY order_id) s ON s.order_id = o.id", "c.name = 'n7'", byCustomer, 3006)]
+    [InlineData(lines, "c.name = 'n7'", byCustomer, 21)]
+    [InlineData(lines, "c.name = 'n7' AND o.total = 7", byCustomer, 21)]
+    [InlineData(lines, "o.id = 7", "IndexSeek PrimaryKey_orders_id_0", 7)]
+    [InlineData("lines l INNER JOIN orders o ON o.id = l.order_id INNER JOIN customers c ON c.id = o.customer", "c.name = 'n7'", byCustomer, 21)]
+    [InlineData("lines l INNER JOIN orders o ON o.id = l.order_id LEFT JOIN customers c ON c.id = o.customer", "c.name = 'n7'", byCustomer, 21)]
+    [InlineData("lines l LEFT JOIN orders o ON o.id = l.order_id INNER JOIN customers c ON c.id = o.customer", "c.name = 'n7'", byCustomer, 21)]
+    [InlineData("profiles p LEFT JOIN customers c ON c.id = p.customer", "c.name = 'n7'", "IndexSeek customer_name", 2)]
+    [InlineData("orders o INNER JOIN customers c ON c.id = o.customer INNER JOIN lines l ON l.order_id = o.id", "c.name = 'n7' AND l.product = 20", byCustomer, 21)]
+    [InlineData("customers c INNER JOIN orders o ON o.customer = c.id INNER JOIN lines l ON l.order_id = o.id", "c.name = 'n7' AND l.product = 20", byCustomer, 21)]
+    [InlineData("orders o INNER JOIN lines l ON l.order_id = o.id INNER JOIN customers c ON c.id = o.customer", "c.name = 'n7'", byCustomer, 21)]
+    [InlineData("customers c LEFT JOIN orders o ON o.customer = c.id", "o.id = 7", "IndexSeek PrimaryKey_orders_id_0", 2)]
+    [InlineData("customers c LEFT JOIN orders o ON o.customer = c.id LEFT JOIN lines l ON l.order_id = o.id", "l.order_id = 7", "IndexSeek PrimaryKey_orders_id_0", 5)]
+    [InlineData("orders o LEFT JOIN orders p ON p.customer = o.customer", "p.id = 7", "IndexSeek PrimaryKey_orders_id_0", 6)]
+    public async Task Join_ConditionOnAJoinedRow_ShouldReadWhatLeadsToIt(string from, string where, string start, int examined)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("join-keys", new());
@@ -78,7 +98,6 @@ public sealed class SqlJoinKeysTests
         var parameters = new Dictionary<string, object?> { ["name"] = "n7" };
         string sql = $"SELECT * FROM {from} WHERE {where}";
         string written = $"SELECT * FROM {from} WHERE COALESCE(({where}), FALSE)";
-        (await StartAsync(session, written, parameters)).ShouldStartWith("TableScan");
         var expected = await RowsAsync(session, written, parameters);
 
         // Act
@@ -87,7 +106,7 @@ public sealed class SqlJoinKeysTests
         // Assert
         rows.ShouldBe(expected);
         rows.ShouldNotBeEmpty();
-        session.LastStatementMetrics.ShouldNotBeNull().RecordsExamined.ShouldBeLessThan(from.Contains("COUNT", StringComparison.Ordinal) ? 3100 : 60);
+        session.LastStatementMetrics.ShouldNotBeNull().RecordsExamined.ShouldBe(examined);
         (await StartAsync(session, sql, parameters)).ShouldBe(start);
     }
 
@@ -125,30 +144,31 @@ public sealed class SqlJoinKeysTests
             session.LastStatementMetrics!.RecordsExamined.ShouldBe(0);
             (await StartAsync(session, sql)).ShouldBe("EmptyResult ~");
         }
-        else { (await StartAsync(session, sql)).ShouldBe("TableScan ~"); }
+        else { (await StartAsync(session, sql)).ShouldBe(where.StartsWith("NOT ", StringComparison.Ordinal) ? byCustomer : "TableScan ~"); }
     }
 
     /// <summary>
-    /// The first table is read by its own path where no index leads to its rows, or where they are too many.
+    /// The driver can scan or seek even when another input has no usable index.
     /// </summary>
+    /// <param name="start">Access to the first table.</param>
     /// <param name="setup">Statements before the query.</param>
     /// <param name="from">The joined tables.</param>
     /// <param name="where">The condition.</param>
     /// <returns>A task representing the test.</returns>
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: without an index on the way, or with too many rows on it, the first table is read as before")]
-    [InlineData("DROP INDEX order_customer ON orders", orders, "c.name = 'n7'")]
-    [InlineData("DROP INDEX order_customer ON orders", orders, "c.id = 7")]
-    [InlineData("DROP INDEX order_customer ON orders", lines, "c.name = 'n7'")]
-    [InlineData("DROP INDEX customer_name ON customers", orders, "c.name = 'n7'")]
-    [InlineData("DELETE FROM orders WHERE id > 16", orders, "c.name = 'n7'")]
-    [InlineData("SELECT 1", orders, "c.id > 0")]
-    [InlineData("SELECT 1", "orders o LEFT JOIN (SELECT id, name FROM customers) c ON c.id = o.customer", "c.name = 'n7'")]
-    [InlineData("SELECT 1", "orders o LEFT JOIN customers c ON c.id = o.customer + 0", "c.name = 'n7'")]
-    [InlineData("SELECT 1", "orders o LEFT JOIN customers c ON c.id = o.customer OR c.id = 1", "c.name = 'n7'")]
-    [InlineData("SELECT 1", orders + " AND c.name = 'n7'", "o.note IS NOT NULL")]
-    [InlineData("DROP INDEX order_customer ON orders; CREATE INDEX some_orders ON orders(customer) WHERE total > 5", orders, "c.name = 'n7' AND o.total + 0 > 5")]
-    [InlineData("DROP INDEX customer_name ON customers; CREATE INDEX some_customers ON customers(name) WHERE city = 'c7'", orders, "c.name = 'n7' AND c.city || '' = 'c7'")]
-    public async Task Join_NoWayOfFewRows_ShouldReadTheFirstTable(string setup, string from, string where)
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: missing or broad indexes still allow a restricted driver")]
+    [InlineData("DROP INDEX order_customer ON orders", orders, "c.name = 'n7'", byCustomer)]
+    [InlineData("DROP INDEX order_customer ON orders", orders, "c.id = 7", "IndexSeek PrimaryKey_customers_id_0")]
+    [InlineData("DROP INDEX order_customer ON orders", lines, "c.name = 'n7'", byCustomer)]
+    [InlineData("DROP INDEX customer_name ON customers", orders, "c.name = 'n7'", "TableScan ~")]
+    [InlineData("DELETE FROM orders WHERE id > 16", orders, "c.name = 'n7'", byCustomer)]
+    [InlineData("SELECT 1", orders, "c.id > 0", "TableScan ~")]
+    [InlineData("SELECT 1", "orders o LEFT JOIN (SELECT id, name FROM customers) c ON c.id = o.customer", "c.name = 'n7'", "TableScan ~")]
+    [InlineData("SELECT 1", "orders o LEFT JOIN customers c ON c.id = o.customer + 0", "c.name = 'n7'", "TableScan ~")]
+    [InlineData("SELECT 1", "orders o LEFT JOIN customers c ON c.id = o.customer OR c.id = 1", "c.name = 'n7'", byCustomer)]
+    [InlineData("SELECT 1", orders + " AND c.name = 'n7'", "o.note IS NOT NULL", "TableScan ~")]
+    [InlineData("DROP INDEX order_customer ON orders; CREATE INDEX some_orders ON orders(customer) WHERE total > 5", orders, "c.name = 'n7' AND o.total + 0 > 5", byCustomer)]
+    [InlineData("DROP INDEX customer_name ON customers; CREATE INDEX some_customers ON customers(name) WHERE city = 'c7'", orders, "c.name = 'n7' AND c.city || '' = 'c7'", "TableScan ~")]
+    public async Task Join_LimitedIndexes_ShouldChooseTheDriver(string setup, string from, string where, string start)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("join-keys-none", new());
@@ -162,24 +182,24 @@ public sealed class SqlJoinKeysTests
         // Assert
         rows.ShouldBe(await RowsAsync(session, $"SELECT * FROM {from} WHERE COALESCE(({where}), FALSE)"));
         rows.ShouldNotBeEmpty();
-        (await StartAsync(session, $"SELECT * FROM {from} WHERE {where}")).ShouldBe("TableScan ~");
+        (await StartAsync(session, $"SELECT * FROM {from} WHERE {where}")).ShouldBe(start);
     }
 
     /// <summary>
-    /// The start with the fewest rows is followed first, and the way that costs less is taken.
+    /// The cost of the whole join decides which restriction supplies the first rows.
     /// </summary>
     /// <param name="where">A condition on the customer and on the product.</param>
     /// <param name="start">The first part of the plan.</param>
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: of several conditions on referenced rows the cheapest one leads")]
-    [InlineData("c.name = 'n7' AND p.name = 'p3'", byOrder)]
-    [InlineData("c.city = 'c7' AND p.name = 'p3'", "KeyListSeek line_product < IndexSeek product_name")]
-    [InlineData("c.id > 0 AND p.name = 'p3'", "KeyListSeek line_product < IndexSeek product_name")]
-    [InlineData("c.name = 'n7' AND p.id > 0", byOrder)]
-    [InlineData("c.name = 'nobody' AND p.name = 'p3'", byOrder)]
-    [InlineData("c.city = 'c7' AND o.id BETWEEN 101 AND 130", "KeyListSeek PrimaryKey_lines_order_id_line_0 < KeyListSeek order_customer < IndexSeek customer_city")]
-    [InlineData("c.id > 0 AND o.id BETWEEN 101 AND 130", "KeyListSeek PrimaryKey_lines_order_id_line_0 < IndexSeek PrimaryKey_orders_id_0")]
-    public async Task Join_SeveralConditions_ShouldTakeTheCheapestWay(string where, string start)
+    [InlineData("c.name = 'n7' AND p.name = 'p3'", byCustomer)]
+    [InlineData("c.city = 'c7' AND p.name = 'p3'", "IndexSeek product_name")]
+    [InlineData("c.id > 0 AND p.name = 'p3'", "IndexSeek product_name")]
+    [InlineData("c.name = 'n7' AND p.id > 0", byCustomer)]
+    [InlineData("c.name = 'nobody' AND p.name = 'p3'", byCustomer)]
+    [InlineData("c.city = 'c7' AND o.id BETWEEN 101 AND 130", "IndexSeek customer_city")]
+    [InlineData("c.id > 0 AND o.id BETWEEN 101 AND 130", "IndexSeek PrimaryKey_orders_id_0")]
+    public async Task Join_SeveralConditions_ShouldChooseTheCheapestStart(string where, string start)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("join-keys-several", new());
@@ -202,9 +222,9 @@ public sealed class SqlJoinKeysTests
     /// <param name="where">The condition.</param>
     /// <param name="start">The first part of the plan.</param>
     /// <returns>A task representing the test.</returns>
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: a better start than the way from a joined row stays")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: the first table can still give the cheapest start")]
     [InlineData(orders, "o.id = 7 AND c.name = 'n7'", "IndexSeek PrimaryKey_orders_id_0")]
-    [InlineData(orders, "o.total = 7 AND c.city = 'c7'", "KeyListSeek order_customer < IndexSeek customer_city")]
+    [InlineData(orders, "o.total = 7 AND c.city = 'c7'", "IndexSeek customer_city")]
     [InlineData(orders, "o.note = 'note 7' AND c.city = 'c7'", "IndexSeek order_note")]
     [InlineData("customers c INNER JOIN orders o ON o.customer = c.id", "o.note = 'note 7' AND c.city = 'c7'", "IndexSeek order_note")]
     [InlineData("customers c INNER JOIN orders o ON o.customer = c.id", "c.id = 7", "IndexSeek PrimaryKey_customers_id_0")]
@@ -212,11 +232,11 @@ public sealed class SqlJoinKeysTests
     [InlineData("lines l INNER JOIN orders o ON o.id = l.order_id INNER JOIN customers c ON c.id = o.customer", "o.note = 'note 7' AND c.city = 'c7'", "IndexSeek order_note")]
     [InlineData("orders o INNER JOIN customers c ON c.id = o.customer", "c.id = 7", "IndexSeek PrimaryKey_customers_id_0")]
     [InlineData("profiles p INNER JOIN orders o ON o.customer = p.customer", "p.about = 'about 7'", "IndexSeek profile_about")]
-    [InlineData(orders, "o.id BETWEEN 1 AND 12 AND c.name = 'n7'", "IndexSeek PrimaryKey_orders_id_0")]
+    [InlineData(orders, "o.id BETWEEN 1 AND 12 AND c.name = 'n7'", byCustomer)]
     [InlineData(orders, "o.id BETWEEN 1 AND 30 AND c.name = 'n7'", byCustomer)]
     [InlineData("orders o INNER JOIN orders p ON p.customer = o.customer", "p.note = 'note 7'", "IndexSeek order_note")]
     [InlineData("orders o INNER JOIN orders p ON p.customer = o.customer INNER JOIN customers c ON c.id = o.customer", "p.note = 'note 7' AND c.city = 'c7'", "IndexSeek order_note")]
-    [InlineData("orders o INNER JOIN cities t ON t.name = o.note INNER JOIN customers c ON c.id = o.customer", "c.city = 'c7'", "TableScan ~")]
+    [InlineData("orders o INNER JOIN cities t ON t.name = o.note INNER JOIN customers c ON c.id = o.customer", "c.city = 'c7'", "IndexSeek customer_city")]
     public async Task Join_BetterStart_ShouldStay(string from, string where, string start)
     {
         // Arrange
@@ -245,7 +265,7 @@ public sealed class SqlJoinKeysTests
     /// <param name="method">How they are joined with the 700 orders of one customer.</param>
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: the number of rows at the start decides how the next table is joined")]
-    [InlineData(1000, "LeftOuter; HashJoin")]
+    [InlineData(1000, "LeftOuter; IndexNestedLoop")]
     [InlineData(7000, "LeftOuter; IndexNestedLoop")]
     public async Task Join_ManyKeys_ShouldChooseTheMethodOfTheNextTable(int lines, string method)
     {
@@ -269,8 +289,9 @@ public sealed class SqlJoinKeysTests
         var rows = await RowsAsync(session, sql);
 
         // Assert
-        plan[1].ShouldStartWith("1|0|KeyListSeek|dbo.orders|order_customer|customer = c.id; keys=1;");
-        plan.First(row => row.Contains("JoinStep", StringComparison.Ordinal)).ShouldContain($"|{method};");
+        plan[1].ShouldStartWith("1|0|IndexSeek|dbo.customers|customer_name|name = 'n3';");
+        plan.Last(row => row.Contains("JoinStep", StringComparison.Ordinal)).ShouldContain($"|{method};");
+        session.LastStatementMetrics!.RecordsExamined.ShouldBe(lines == 1000 ? 901 : 2101);
         rows.Count.ShouldBe(Math.Max(700, lines / 5));
     }
 
@@ -279,7 +300,7 @@ public sealed class SqlJoinKeysTests
     /// </summary>
     /// <param name="table">A name of the first table before and after the name of the second one.</param>
     /// <returns>A task representing the test.</returns>
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: the names of the indexes do not matter for the way to an INNER JOIN's first table")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: the cost of indexed probes is independent of index names")]
     [InlineData("a_lines")]
     [InlineData("z_lines")]
     public async Task Join_InnerWithTwoUniqueIndexes_ShouldReadWhatLeadsToTheRow(string table)
@@ -331,11 +352,11 @@ public sealed class SqlJoinKeysTests
         // Assert
         rows.ShouldBe(await RowsAsync(session, $"SELECT * FROM {from} || '' = 'a30'"));
         rows.Count.ShouldBe(10);
-        (await StartAsync(session, $"SELECT * FROM {from} = 'a30'")).ShouldBe("KeyListSeek payment_account < IndexSeek account_name");
+        (await StartAsync(session, $"SELECT * FROM {from} = 'a30'")).ShouldBe("IndexSeek account_name");
     }
 
     /// <summary>
-    /// A table that refers to itself is on the way as often as the join names it.
+    /// A self join can probe an index for each reference to the same table.
     /// </summary>
     /// <returns>A task representing the test.</returns>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - JOIN: a condition leads over a table that refers to itself")]
@@ -356,17 +377,17 @@ public sealed class SqlJoinKeysTests
 
         // Assert
         rows.ShouldBe(Enumerable.Range(200, 100).Select(id => id.ToString(CultureInfo.InvariantCulture)));
-        (await StartAsync(session, sql)).ShouldBe("KeyListSeek person_boss < KeyListSeek person_boss < IndexSeek person_name");
+        (await StartAsync(session, sql)).ShouldBe("IndexSeek person_name");
     }
 
     /// <summary>
-    /// The keys take only so much memory. A way with longer keys is given up.
+    /// A nullable reference can be probed even with very long keys.
     /// </summary>
     /// <param name="length">The length of each key.</param>
     /// <param name="start">The first part of the plan.</param>
     /// <returns>A task representing the test.</returns>
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: a way whose keys need too much memory is given up")]
-    [InlineData(20, "KeyListSeek paper_author < IndexSeek author_city")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: long keys probe the non-null part of a reference")]
+    [InlineData(20, "TableScan ~")]
     [InlineData(900, "TableScan ~")]
     public async Task Join_LongKeys_ShouldTakeLimitedMemory(int length, string start)
     {
@@ -386,6 +407,7 @@ public sealed class SqlJoinKeysTests
         var rows = await RowsAsync(session, sql);
 
         // Assert
+        session.LastStatementMetrics!.RecordsExamined.ShouldBe(1400);
         rows.Count.ShouldBe(700);
         (await StartAsync(session, sql)).ShouldBe(start);
     }
@@ -397,7 +419,7 @@ public sealed class SqlJoinKeysTests
     /// <param name="check">A query for what it wrote.</param>
     /// <param name="expected">The result of that query.</param>
     /// <returns>A task representing the test.</returns>
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: a statement that writes follows the same way in its query")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: a writing statement can start at the restricted table")]
     [InlineData($"UPDATE orders SET note = 'found' WHERE id IN (SELECT o.id FROM {orders} WHERE c.name = 'n7')", "SELECT COUNT(*) FROM orders WHERE note = 'found'", "5")]
     [InlineData($"UPDATE orders SET customer = 8 WHERE id IN (SELECT o.id FROM {orders} WHERE c.name = 'n7')", "SELECT COUNT(*) FROM orders WHERE customer = 8", "10")]
     [InlineData($"DELETE FROM orders WHERE id IN (SELECT o.id FROM {orders} WHERE c.name = 'n7')", "SELECT COUNT(*) FROM orders", "995")]
@@ -475,7 +497,7 @@ public sealed class SqlJoinKeysTests
         // Assert
         now.ShouldBe(Enumerable.Range(0, 10).Select(i => (i * 50 + 7).ToString(CultureInfo.InvariantCulture)).Order(StringComparer.Ordinal));
         rows.ShouldBe(now.SelectMany(id => new[] { id, id }));
-        (await StartAsync(old, sql)).ShouldBe("KeyListSeek order_customer < IndexSeek customer_name");
+        (await StartAsync(old, sql)).ShouldBe("IndexSeek customer_name");
     }
 
     /// <summary>
@@ -527,7 +549,7 @@ public sealed class SqlJoinKeysTests
             var context = new SqlStatementContext(transaction, database.Coordinator);
             var executor = new SqlPlanExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions);
             var plan = executor.Cost(Plan(database, $"SELECT o.id FROM {orders} WHERE c.name = 'n7'"), context, CancellationToken.None);
-            plan.ShouldBeOfType<SqlRoutedJoinPlan>().Inputs[0].Access.ShouldBeOfType<SqlJoinKeysPath>().Keys.ShouldHaveSingleItem().ShouldBe([7]);
+            plan.ShouldBeOfType<SqlSearchedJoinPlan>().Steps[0].Access.ShouldNotBeNull().Index.Name.ShouldBe("order_customer");
             await RowsAsync(session, "DROP INDEX order_customer ON orders");
 
             // Act
@@ -540,11 +562,11 @@ public sealed class SqlJoinKeysTests
     }
 
     /// <summary>
-    /// EXPLAIN shows the way back from the condition, and how many rows it leads to.
+    /// EXPLAIN counts the rows of each lookup starting with the customer.
     /// </summary>
     /// <returns>A task representing the test.</returns>
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - JOIN: EXPLAIN ANALYZE shows each step of the way to the first table")]
-    public async Task Explain_KeysOfAJoin_ShouldShowTheWay()
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - JOIN: EXPLAIN ANALYZE shows each probe from the restricted customer")]
+    public async Task Explain_KeysOfAJoin_ShouldShowEachProbe()
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("join-keys-explain", new());
@@ -556,13 +578,11 @@ public sealed class SqlJoinKeysTests
 
         // Assert
         plan.Skip(1).ShouldBe([
-            "1|0|IndexOnlyScan|dbo.lines|PrimaryKey_lines_order_id_line_0|order_id = o.id; keys=3; estimate_kind=exact_probe; probe_entries=12; probe_pages=6; index_entries_read=9; base_rows_fetched=0|9|9",
-            "2|1|KeyListSeek|dbo.orders|order_customer|customer = c.id|~|~",
-            "3|2|IndexSeek|dbo.customers|customer_name|name = 'n7'; estimate_kind=exact_probe; probe_entries=2; probe_pages=1|1|~",
-            "4|0|JoinStep|dbo.orders|~|LeftOuter; IndexNestedLoop; estimate_kind=heuristic; hash_budget=no_spill|~|9",
-            "5|4|IndexSeek|dbo.orders|PrimaryKey_orders_id_0|id = l.order_id|~|~",
-            "6|0|JoinStep|dbo.customers|~|LeftOuter; IndexNestedLoop; estimate_kind=heuristic; hash_budget=no_spill|~|9",
-            "7|6|IndexSeek|dbo.customers|PrimaryKey_customers_id_0|id = o.customer|~|~",
+            "1|0|IndexSeek|dbo.customers|customer_name|name = 'n7'; estimate_kind=exact_probe; probe_entries=2; probe_pages=1|1|1",
+            "2|0|JoinStep|dbo.orders|~|Inner; IndexNestedLoop; estimate_kind=heuristic; hash_budget=no_spill|499|3",
+            "3|2|IndexSeek|dbo.orders|order_customer|customer = c.id|~|~",
+            "4|0|JoinStep|dbo.lines|~|Inner; IndexNestedLoop; estimate_kind=heuristic; hash_budget=no_spill|~|9",
+            "5|4|IndexOnlyScan|dbo.lines|PrimaryKey_lines_order_id_line_0|order_id = o.id; index_entries_read=9; base_rows_fetched=0|~|~",
         ]);
     }
 
@@ -570,13 +590,14 @@ public sealed class SqlJoinKeysTests
     /// The keys do not change the rows of random joins of two to four tables.
     /// </summary>
     /// <param name="seed">The seed of the tables and the conditions.</param>
+    /// <param name="budget">The read ceiling for the hundred joins of this seed, including costing.</param>
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: random conditions on referenced rows return the rows of the whole first table")]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(3)]
-    [InlineData(4)]
-    public async Task Join_RandomConditions_ShouldReturnTheRowsOfTheWholeTable(int seed)
+    [InlineData(1, 45545)]
+    [InlineData(2, 35429)]
+    [InlineData(3, 47799)]
+    [InlineData(4, 29392)]
+    public async Task Join_RandomConditions_ShouldReturnTheRowsOfTheWholeTable(int seed, long budget)
     {
         // Arrange: each table refers to the next one by k.
         var random = new Random(seed);
@@ -592,7 +613,8 @@ public sealed class SqlJoinKeysTests
             await RowsAsync(session, $"CREATE INDEX {table}_n ON {table}(n)");
             if (random.Next(2) == 0) { await RowsAsync(session, $"CREATE INDEX {table}_s ON {table}(s)"); }
         }
-        int limited = 0;
+        int reordered = 0;
+        long examined = 0;
         var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
         try
         {
@@ -609,7 +631,9 @@ public sealed class SqlJoinKeysTests
                 }
                 sql += $" WHERE {Term(tables[random.Next(1, count)])}{(random.Next(2) == 0 ? $" {(random.Next(6) == 0 ? "OR" : "AND")} {Term(tables[random.Next(count)])}" : "")}";
                 var plan = Plan(database, sql);
+                long start = context.Metrics.RecordsExamined;
                 var chosen = executor.Cost(plan, context, CancellationToken.None).ShouldBeAssignableTo<SqlJoinPlan>()!;
+                examined += context.Metrics.RecordsExamined - start;
                 var written = plan with
                 {
                     FirstBinding = 0,
@@ -619,16 +643,19 @@ public sealed class SqlJoinKeysTests
 
                 // Act
                 var expected = await ReadAsync((DatabaseResultSet)await executor.ExecuteAsync(written, context, CancellationToken.None));
+                start = context.Metrics.RecordsExamined;
                 var actual = await ReadAsync((DatabaseResultSet)await executor.ExecuteAsync(chosen, context, CancellationToken.None));
 
                 // Assert
                 actual.ShouldBe(expected, sql);
-                limited += chosen.Inputs[0].Access is SqlJoinKeysPath ? 1 : 0;
+                examined += context.Metrics.RecordsExamined - start;
+                reordered += chosen.FirstBinding != 0 ? 1 : 0;
             }
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
-        _output.WriteLine($"limited={limited}");
-        limited.ShouldBeGreaterThan(20);
+        _output.WriteLine($"reordered={reordered} examined={examined}");
+        examined.ShouldBeLessThanOrEqualTo(budget);
+        reordered.ShouldBeGreaterThan(20);
 
         string Value(object value) => random.Next(12) == 0 ? "NULL" : Convert.ToString(value, CultureInfo.InvariantCulture)!;
 

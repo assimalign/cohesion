@@ -59,12 +59,12 @@ public sealed class SqlJoinSearchCostingTests
 
             // Assert: the written order stays. A loop compares the forty rows of a tail for less than a hash of them
             // costs. Each condition stands at the first step that can check it, so none is left for a WHERE.
-            selected.Accepted.ShouldBeTrue();
+            selected.Accepted.ShouldBeFalse();
             selected.Reordered.ShouldBeFalse();
             selected.FirstBinding.ShouldBe(0);
             selected.Steps.Select(step => step.Binding).ShouldBe(Enumerable.Range(1, 15));
             selected.Where.ShouldBeNull();
-            selected.CandidateCost.ShouldBeLessThan(selected.BoundCost);
+            selected.CandidateCost.ShouldBe(selected.BoundCost);
             _output.WriteLine($"bound={selected.BoundCost:R}; candidate={selected.CandidateCost:R}; before={before.Metrics.JoinCandidatePairs}; pairs={after.Metrics.JoinCandidatePairs}; examined={after.Metrics.RecordsExamined}; peak={after.Metrics.PeakHashMemoryBytes}; order={selected.ChosenOrder}");
             after.Metrics.JoinCandidatePairs.ShouldBe(54);
             before.Metrics.JoinCandidatePairs.ShouldBe(inWhere ? 93 : 1653);
@@ -108,15 +108,9 @@ public sealed class SqlJoinSearchCostingTests
             // Act
             var selected = executor.Cost(written, context, CancellationToken.None).ShouldBeAssignableTo<SqlJoinPlan>();
 
-            // Assert: the old driver has 100,000 decoded rows; each retained inner has one.
+            // Assert. The driver streams while each retained input has one decoded row.
             selected.Tree.ShouldBeNull();
             selected.FirstBinding.ShouldBe(0);
-            if (selected is SqlHeuristicJoinPlan heuristic)
-            {
-                heuristic.BoundMemory.ShouldBeGreaterThan(0);
-                heuristic.CandidateMemory.ShouldBeLessThanOrEqualTo(heuristic.BoundMemory);
-                heuristic.CandidateMemory.ShouldBe((count - 1) * 216d); // one decoded row and list/growth storage per inner
-            }
             (await DrainAsync(executor, selected, context)).ShouldBe(new[] { "1" });
             context.Metrics.PeakHashMemoryBytes.ShouldBe((count - 1) * 104L + 96L);
             _output.WriteLine($"relations={count}; big_rows={bigRows}; probe={selected.InputEstimates![0]}; pairs={context.Metrics.JoinCandidatePairs}; examined={context.Metrics.RecordsExamined}; retained_inner_rows={count - 1}; retained_payload_bytes={(count - 1) * 72}; estimated_peak_retained_bytes={(count - 1) * 216}; peak_hash={context.Metrics.PeakHashMemoryBytes}");
@@ -131,9 +125,8 @@ public sealed class SqlJoinSearchCostingTests
     [InlineData(true, true)]
     public async Task Cost_UnboundedDriverWithUnknownInners_ShouldKeepStreamingEvenWhenMemoryLooksSmaller(bool indexed, bool inWhere)
     {
-        // Arrange: the three-relation BETWEEN cannot seed the connected component.
-        // Unindexed singleton inners estimate 4096, above the indexed driver's 1024
-        // lower-bound estimate. Moving that driver last appears to SAVE memory.
+        // Arrange. The BETWEEN needs three tables. The unindexed inputs each have
+        // one row but cost as 4,096. Only an index can reveal the large driver's size.
         await using var engine = SqlDatabaseEngine.Create("search-unbounded-driver", new() { StatementMemoryBudget = 5000 });
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
@@ -160,13 +153,11 @@ public sealed class SqlJoinSearchCostingTests
             selected.InputEstimates!.Skip(1).ShouldAllBe(estimate => estimate == null);
             selected.FirstBinding.ShouldBe(0);
             selected.Accepted.ShouldBeTrue();
-            // The search in the WHERE form reads the two tables of the range first. In ON the certified identity pushdown is all.
-            if (inWhere) { selected.ChosenOrder.ShouldBe("((((((((b,c7),c8),c6),c5),c4),c3),c2),c1)"); }
-            else { selected.CandidateMemory.ShouldBe(selected.BoundMemory); }
+            selected.ChosenOrder.ShouldBe("((((((((b,c7),c8),c6),c5),c4),c3),c2),c1)");
             (await DrainAsync(executor, selected, context)).ShouldBe(new[] { "1" });
-            context.Metrics.JoinCandidatePairs.ShouldBe(inWhere ? 200_006 : 800_000);
-            // Eight rows are kept. In WHERE seven of them have a hash, in ON only the last one.
-            context.Metrics.PeakHashMemoryBytes.ShouldBe(inWhere ? 4008 : 1368);
+            context.Metrics.JoinCandidatePairs.ShouldBe(200_006);
+            // Eight rows are kept. Seven of them have a hash.
+            context.Metrics.PeakHashMemoryBytes.ShouldBe(4008);
             _output.WriteLine($"probe={selected.InputEstimates![0]}; retained_estimate={selected.CandidateMemory:R}; pairs={context.Metrics.JoinCandidatePairs}; examined={context.Metrics.RecordsExamined}; peak_hash={context.Metrics.PeakHashMemoryBytes}");
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
@@ -199,80 +190,15 @@ public sealed class SqlJoinSearchCostingTests
             join.Bindings.Count.ShouldBe(10);
             if (insert)
             {
-                join.ShouldBeOfType<SqlJoinPlan>();
+                join.ShouldBeOfType<SqlHeuristicJoinPlan>();
                 join.Steps[^1].Kind.ShouldBe(SqlJoinType.LeftOuter);
                 join.Steps[^1].Binding.ShouldBe(selected.Source.TargetBinding);
             }
             else
             {
-                var evidence = join.ShouldBeOfType<SqlHeuristicJoinPlan>();
-                evidence.Accepted.ShouldBeTrue();
-                evidence.States.ShouldBe(19);
-                evidence.ComponentPairs.ShouldBe(126);
-                evidence.CostEvaluations.ShouldBe(144);
-                _output.WriteLine($"order={evidence.ChosenOrder}; states={evidence.States}; pairs={evidence.ComponentPairs}; evaluations={evidence.CostEvaluations}");
+                join.ShouldBeOfType<SqlHeuristicJoinPlan>();
+                join.Steps.ShouldAllBe(step => step.Kind != SqlJoinType.LeftOuter);
             }
-        }
-        finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - Join search: near costs use memory then ordinals on every platform (#1629)")]
-    public void Find_NearTies_ShouldUseDeterministicSecondaryKeys()
-    {
-        // Arrange: both differences are below the documented relative cost tolerance.
-        double[] rows = [1, 1, 1];
-
-        // Act
-        var greedy = SqlGreedyJoinSearch.Find(rows, (_, inner) => (inner == 1 ? 1 + 1e-13 : 1, 0, true), CancellationToken.None);
-        var exact = SqlJoinSearch.Find(2, _ => 1, (left, _) => (new(0, SqlJoinType.Inner, null, null), left == 1 ? 1 + 1e-13 : 1), CancellationToken.None);
-
-        // Assert
-        greedy.Order.ShouldBe(new[] { 0, 1, 2 });
-        exact.Tree.Leaves().ShouldBe(new[] { 0, 1 });
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - Join search: old index and hash paths avoid comparison allocations (#1629)")]
-    public async Task Cost_OldPhysicalPaths_ShouldBoundPlanningAllocation()
-    {
-        // Arrange
-        await using var engine = SqlDatabaseEngine.Create("search-old-paths", new());
-        var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        foreach (string name in new[] { "a", "b", "c" })
-        {
-            await session.ExecuteAsync($"CREATE TABLE {name}(id INT PRIMARY KEY,k INT)", cancellationToken: CancellationToken.None);
-            await InsertAsync(session, name, 80);
-        }
-        await session.ExecuteAsync("CREATE TABLE s(id INT PRIMARY KEY,k INT)", cancellationToken: CancellationToken.None);
-        await session.ExecuteAsync("INSERT INTO s VALUES(1,1)", cancellationToken: CancellationToken.None);
-        var written = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql(
-            "SELECT a.id FROM a JOIN b ON a.k=b.k JOIN c ON b.id=c.id" + string.Concat(Enumerable.Range(0, 6).Select(i => $" CROSS JOIN s r{i}"))).Statement.SqlExpression);
-        var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
-        try
-        {
-            var executor = new SqlPlanExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions);
-            var context = new SqlStatementContext(transaction, database.Coordinator);
-            _ = executor.Cost(written, context, CancellationToken.None);
-            long minimum = long.MaxValue;
-            SqlHeuristicJoinPlan? chosen = null;
-
-            // Act
-            for (int round = 0; round < 3; round++)
-            {
-                long before = GC.GetAllocatedBytesForCurrentThread();
-                chosen = (SqlHeuristicJoinPlan)executor.Cost(written, context, CancellationToken.None);
-                minimum = Math.Min(minimum, GC.GetAllocatedBytesForCurrentThread() - before);
-            }
-
-            // Assert
-            chosen!.Steps.ShouldContain(step => step.Hash != null);
-            chosen.Steps.ShouldContain(step => step.Access != null);
-            _output.WriteLine($"old_paths_planning_bytes={minimum}; accepted={chosen.Accepted}; pairs={chosen.ComponentPairs}; evaluations={chosen.CostEvaluations}");
-#if DEBUG
-            minimum.ShouldBeLessThanOrEqualTo(21_976);
-#else
-            minimum.ShouldBeLessThanOrEqualTo(21_328);
-#endif
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }

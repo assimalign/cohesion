@@ -47,11 +47,8 @@ internal sealed partial class SqlPlanExecutor
         return found ? RestrictDerivedText(plan) : plan;
     }
 
-    // A nested loop spools its inner rows, or reads a function again, where a hash cannot spill:
-    // below DISTINCT and in a tree with a function. Every hash is complete before the first row
-    // of the join, so a join on derived text or CHAR whose hash does not fit starts again as a loop.
-    // So does a join with conditions of the WHERE: the loop needs no memory that the hash asked for.
-    // Such a join first turns to the order in which the statement names its tables, where it left that.
+    // The first move completes every required build. A refusal here can retry
+    // the bound order or a smaller plan without delivering a row twice.
     private async IAsyncEnumerable<object?[]> EnumerateJoinRowsWithRestartAsync(SqlJoinPlan plan, SqlStatementContext statement,
         bool[] sharedColumns, [EnumeratorCancellation] CancellationToken cancellationToken,
         IReadOnlyDictionary<SqlDerivedRelation, List<object?[]>>? derivedRows,
@@ -81,6 +78,7 @@ internal sealed partial class SqlPlanExecutor
                     else
                     {
                         // The caller checks the WHERE of the plan that it started, which leaves these conditions to its steps.
+                        smaller = CheckDerivedText(smaller, statement, derivedRows, cancellationToken);
                         moved = smaller.Where;
                         evaluator = ExecutionEvaluator(null, cancellationToken);
                         if (statement.Metrics.Analysis(plan) is { } work) { work.WrittenOrderRuns++; }
@@ -109,15 +107,14 @@ internal sealed partial class SqlPlanExecutor
         if (plan is SqlSearchedJoinPlan { Fallback: not null } || KeepsFirstInput(plan)) { return true; }
         bool found = false;
         for (int i = 0; i < plan.Steps.Count; i++) { found |= LeavesOutPairs(plan.Steps[i]); }
-        if (!found || HasWhereConditions(plan)) { return found; }
+        if (!found || CanCompareEveryPair(plan)) { return found; }
         for (int i = 0; i < plan.Columns.Count; i++) { if (IsFixedText(plan.Columns[i].Type)) { return true; } }
         return HasDerivedText(plan);
     }
 
-    // A join with conditions of the WHERE may start at its second table and keep the rows of the first one. Started
-    // at the first table it keeps only rows of the others.
+    // A bound plan can swap the first pair and retain its original driver.
     private static bool KeepsFirstInput(SqlJoinPlan plan)
-        => plan is { Tree: null, FirstBinding: 1 } and not SqlSearchedJoinPlan && plan.Steps[0].Access is null && HasWhereConditions(plan);
+        => plan is { Tree: null, FirstBinding: 1 } and not SqlSearchedJoinPlan && plan.Steps[0].Access is null;
 
     // The hash of the first step holds the rows of the first table, so that step compares pairs. Later steps keep theirs.
     private static SqlJoinPlan StartAtFirstInput(SqlJoinPlan plan, SqlStatementMetrics? metrics)
@@ -128,8 +125,10 @@ internal sealed partial class SqlPlanExecutor
         return plan with { FirstBinding = 0, Steps = steps };
     }
 
-    private static bool HasWhereConditions(SqlJoinPlan plan)
+    // A loop can take the place of every hash in a flat join, and in a tree with conditions of the WHERE at its steps.
+    private static bool CanCompareEveryPair(SqlJoinPlan plan)
     {
+        if (plan.Tree is null) { return true; }
         for (int i = 0; i < plan.Steps.Count; i++) { if (plan.Steps[i] is SqlWhereJoinStep) { return true; } }
         return false;
     }
@@ -187,17 +186,17 @@ internal sealed partial class SqlPlanExecutor
 
     // Runs the hash steps that read derived text as nested loops, and the steps that got a condition on such
     // text from the WHERE as they are written. A hash that does not fit starts again with fixedText: then the
-    // text is valid, and the steps that read a CHAR column are loops as well, or every step when conditions of
-    // the WHERE are among them. Returns the plan itself when no step changes.
+    // text is valid, and the steps that read a CHAR column are loops as well, or every step where a loop can take
+    // the place of each hash. Returns the plan itself when no step changes.
     private static SqlJoinPlan ComparePairs(SqlJoinPlan plan, SqlStatementMetrics metrics, bool fixedText = false)
     {
-        bool changed = false;
+        bool changed = false, everyPair = fixedText && CanCompareEveryPair(plan);
         var compared = new Dictionary<SqlJoinStep, SqlJoinStep>(ReferenceEqualityComparer.Instance);
         foreach (var step in plan.Steps)
         {
             var kept = step;
             if (!fixedText && step is SqlWhereJoinStep { Text.Count: > 0 } added) { kept = metrics.CompareAsWritten(step, added.Written); }
-            else if (LeavesOutPairs(step) && (fixedText && HasWhereConditions(plan) || ReadsDerivedText(plan, step.Condition!, fixedText)))
+            else if (LeavesOutPairs(step) && (everyPair || ReadsDerivedText(plan, step.Condition!, fixedText)))
             { kept = metrics.CompareInsteadOfHash(step); }
             changed |= !ReferenceEquals(kept, step);
             compared.Add(step, kept);

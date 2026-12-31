@@ -24,7 +24,7 @@ public sealed class SqlJoinSearchSafetyTests
         _output = output;
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Join search: concurrent small hash builds preserve the old memory grant (#1629)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Join search: concurrent small hash builds fit the shared memory grant (#1629)")]
     public async Task ExecuteAsync_AsymmetricHashInputs_ShouldBuildSmallSides()
     {
         // Arrange
@@ -231,8 +231,8 @@ public sealed class SqlJoinSearchSafetyTests
         calls.ShouldBe(where ? 9 : 5);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Join search: noncontiguous masks prove expression hash membership (#1629)")]
-    public async Task HashKeys_ExpressionWithNoncontiguousMask_ShouldRetainExpressionVectors()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Join search: a flattened join retains expression keys (#1629)")]
+    public async Task HashKeys_FlattenedExpression_ShouldRetainExpressionVectors()
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("search-expression-mask", new());
@@ -242,14 +242,14 @@ public sealed class SqlJoinSearchSafetyTests
         { await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None); }
         var plan = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql(
             "SELECT a.id FROM a JOIN (b CROSS JOIN c) ON CHAR_LENGTH(a.k)=b.n").Statement.SqlExpression).ShouldBeOfType<SqlJoinPlan>();
-        var condition = plan.Tree!.Step!.Condition;
+        plan.Tree.ShouldBeNull();
+        var condition = plan.Steps[0].Condition;
 
         // Act / Assert
-        SqlPlanner.HashKeys(condition, plan.Bindings, plan.Columns, 0, fullFrame: true, innerMask: 5)
+        SqlPlanner.HashKeys(condition, plan.Bindings, plan.Columns, 0, fullFrame: true)
             .ShouldNotBeNull().InnerExpressions.ShouldNotBeNull();
-        SqlPlanner.HashKeys(condition, plan.Bindings, plan.Columns, 1, fullFrame: true, innerMask: 2)
+        SqlPlanner.HashKeys(condition, plan.Bindings, plan.Columns, 1, fullFrame: true)
             .ShouldNotBeNull().OuterExpressions.ShouldNotBeNull();
-        SqlPlanner.HashKeys(condition, plan.Bindings, plan.Columns, 0, fullFrame: true, innerMask: 3).ShouldBeNull();
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Join search: unproven hash builds keep the written loop plan with charged buffers (#1629)")]
@@ -261,10 +261,10 @@ public sealed class SqlJoinSearchSafetyTests
     [InlineData(8, 5000L, true, true)]
     [InlineData(0, 11904L, false, true)]
     [InlineData(8, 12672L, false, true)]
-    public async Task ExecuteAsync_UnprovenHashBuilds_ShouldKeepOldLoopPlan(int singletonInputs, long budget, bool refuses, bool inWhere)
+    public async Task ExecuteAsync_UnprovenHashBuilds_ShouldChargeBuffers(int singletonInputs, long budget, bool refuses, bool inWhere)
     {
         // Arrange
-        await using var engine = SqlDatabaseEngine.Create("search-bushy-width", new() { StatementMemoryBudget = budget });
+        await using var engine = SqlDatabaseEngine.Create("search-width", new() { StatementMemoryBudget = budget });
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
@@ -287,10 +287,11 @@ public sealed class SqlJoinSearchSafetyTests
             var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None));
             failure.Diagnostics.ShouldContain(item => item.Code == "CS05067");
             Evidence(session.LastStatementMetrics!, 0);
-            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(inWhere ? 4976 : 4928);
+            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(4976);
             session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
-            // The hashes of the WHERE form do not fit either, and then the join starts again with loops.
-            session.LastStatementMetrics.RecordsExamined.ShouldBe(inWhere ? 60 : 30);
+            // With ON on d, the written order has two loops and a hash on d. It gets
+            // its own attempt before the last retry with loops at every step.
+            session.LastStatementMetrics.RecordsExamined.ShouldBe(!inWhere && singletonInputs == 0 ? 90 : 60);
             return;
         }
         int rows = 0;
@@ -304,10 +305,10 @@ public sealed class SqlJoinSearchSafetyTests
         // Assert
         rows.ShouldBe(16);
         // The grants are what a loop at every step needs. They also hold the rows that the hashes keep.
-        session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(singletonInputs == 0 ? inWhere ? 10760 : 10840 : inWhere ? 11272 : 11392);
+        session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(singletonInputs == 0 ? 10760 : 11272);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Join search: an empty old prefix avoids activating later hash builds (#1629)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Join search: an empty prefix avoids activating later hash builds (#1629)")]
     [InlineData(0)]
     [InlineData(9)]
     public async Task ExecuteAsync_EmptyJoinPrefix_ShouldPreserveBuildActivation(int extraInputs)

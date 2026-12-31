@@ -72,9 +72,10 @@ gives the same key in both. Such a model needs a segment that no key can have.
 
 ### There are sets, and no queries
 
-Without a query language, a `Where` on anything but the key would read every entry. So the set of this package is an
-`IOrmEntitySet<T>` and no `IOrmQuerySet<T>`. It is a class of its own, `KeyValueSet<T>`, because it has one method more:
-`FindWithChildrenAsync`.
+Without a query language, a `Where` on anything but the key would read every entry. So the set of this package is only
+an `IOrmEntitySet<T>`, and [LINQ does not work on
+it](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-a-set-can-do-is-in-its-interfaces) (decided
+2026-12-29). `KeyValueOrmEntitySet<T>` has one method more, `FindWithChildrenAsync`.
 
 - **Why it is not an `Include`.** A scan returns everything under a key. To leave out one of the lists would take a
   request for each of the others, and these would see different states of the database.
@@ -94,13 +95,13 @@ Without a query language, a `Where` on anything but the key would read every ent
 
 ## The context
 
-`KeyValueContext` has the members of `SqlContext`, and for the same reasons: it is [an abstract
+`KeyValueOrmContext` has the members of `SqlOrmContext`, and for the same reasons: it is [an abstract
 class](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#an-abstract-class-as-in-entity-framework), it needs [no
 factory and no pool](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#no-factory-and-no-pool-of-contexts)
 because `KeyValueClient` keeps the connections, and it [remembers what it
 loaded](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#the-context-remembers-what-it-loaded). Most of the
 code behind it is [source that the packages
-share](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the-contexts-share-is-source-and-not-a-base-class).
+share](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the-contexts-share-is-mostly-source).
 
 ### How keys and values are written
 

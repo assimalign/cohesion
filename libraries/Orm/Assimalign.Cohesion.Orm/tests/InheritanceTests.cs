@@ -22,14 +22,13 @@ public class InheritanceTests
         var vehicle = model.Entities[1];
         var car = model.Entities[2];
         var race = model.Entities[3];
-        vehicle.BaseType.ShouldBeNull();
-        car.BaseType.ShouldBeSameAs(vehicle);
-        race.BaseType.ShouldBeSameAs(car);
-        race.Members.Select(m => m.Name).ShouldBe(["VehicleId", "Name", "Size", "Doors", "Power", "Team"]);
-        race.Members[2].ShouldBeSameAs(vehicle.Members[2]);
-        race.Values[2].ShouldBeSameAs(vehicle.Values[2]);
+        vehicle.BaseEntity.ShouldBeNull();
+        car.BaseEntity.ShouldBeSameAs(vehicle);
+        race.BaseEntity.ShouldBeSameAs(car);
+        race.Values.Select(value => value.Name).ShouldBe(["VehicleId", "Name", "Size.Width", "Size.Height", "Doors", "Power", "Team"]);
+        race.Values.Take(4).ShouldBe(vehicle.Values);
+        race.Values.Take(5).ShouldBe(car.Values);
         model.Names[race.Values[2]].ShouldBe("width");
-        race.Members[3].ShouldBeSameAs(car.Members[3]);
         race.Key.ShouldBeSameAs(vehicle.Key);
         model.Relationships.Single().Target.ShouldBeSameAs(car);
         race.Navigations.Single().ShouldBeSameAs(car.Navigations.Single());
@@ -52,7 +51,7 @@ public class InheritanceTests
         });
 
         var bolt = model.Entities[2];
-        bolt.BaseType.ShouldBeNull();
+        bolt.BaseEntity.ShouldBeNull();
         bolt.Key.Single().Name.ShouldBe("Length");
         bolt.Navigations.Single().Source.ShouldBeSameAs(bolt);
         bolt.Values[0].ShouldNotBeSameAs(model.Entities[1].Values[0]);
@@ -157,7 +156,7 @@ public class InheritanceTests
 
         builder.Entity<MotorCarEntity>("Machines").HasKey(c => c.VehicleId);
 
-        builder.Build().Entities[1].BaseType.ShouldBeNull();
+        builder.Build().Entities[1].BaseEntity.ShouldBeNull();
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Entity: Should refuse a relationship that the derived class cannot restore")]
@@ -236,7 +235,7 @@ public class InheritanceTests
 
         var bolt = model.Entities[1];
         var part = model.Entities[2];
-        bolt.BaseType.ShouldBeNull();
+        bolt.BaseEntity.ShouldBeNull();
         bolt.Key.Single().Name.ShouldBe("Length");
         bolt.Navigations.Single().Source.ShouldBeSameAs(bolt);
         part.Navigations.Single().Source.ShouldBeSameAs(part);

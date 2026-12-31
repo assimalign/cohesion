@@ -23,7 +23,7 @@ public sealed class SqlPlannerCostingTests
 
     public SqlPlannerCostingTests(ITestOutputHelper output) { _output = output; }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Plan costing: costing reads latched indexes without metadata grants and skips joins without alternatives")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Plan costing: costing reads latched indexes without metadata grants for joins and seeks")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Cost_UnneededMetadataLocks_ShouldAvoidManagerAcquisitions(bool nonEquality)
@@ -41,8 +41,7 @@ public sealed class SqlPlannerCostingTests
         int probes = 0;
         try
         {
-            if (!nonEquality)
-            { database.Coordinator.LockManager.TryAcquire(blocker.Sequence, LockResource.Object(table.ObjectId), LockMode.Exclusive).ShouldBeTrue(); }
+            database.Coordinator.LockManager.TryAcquire(blocker.Sequence, LockResource.Object(table.ObjectId), LockMode.Exclusive).ShouldBeTrue();
             var request = SqlQueryRequest.FromSql(nonEquality ? "SELECT a.id FROM t a JOIN t b ON a.k>b.k" : "SELECT id FROM t WHERE k=1");
             var plan = new SqlPlanner(database.Catalog, null, database.Definitions.Functions).Plan(request.Statement.SqlExpression);
             var executor = new SqlPlanExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions);
@@ -51,8 +50,8 @@ public sealed class SqlPlannerCostingTests
             // Act
             executor.Cost(plan, new SqlStatementContext(reader, database.Coordinator), CancellationToken.None);
 
-            // Assert: an X grant cannot block this safe tree read; a nonequality needs no estimates.
-            probes.ShouldBe(nonEquality ? 0 : 1);
+            // Assert: both inputs of a nonequijoin are counted under the same exclusive grant.
+            probes.ShouldBe(nonEquality ? 2 : 1);
         }
         finally
         {
@@ -63,20 +62,20 @@ public sealed class SqlPlannerCostingTests
     }
 
     /// <summary>
-    /// A way to the rows that a join starts at takes few counts, and no second search for the order of the tables.
+    /// The search counts the inputs once and reuses the observations when it compares orders.
     /// </summary>
     /// <param name="from">The join and its condition.</param>
     /// <param name="counts">The number of counted ranges.</param>
     /// <param name="searches">The number of searches for the order of the tables.</param>
     /// <returns>A task representing the test.</returns>
-    [Theory(DisplayName = "Cohesion Test [Sql] - Plan costing: the way to the start of a join takes few counts and no second search")]
-    [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.name='n7'", 3, 0)]
-    [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.name='n7' AND o.id=7", 0, 0)]
-    [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.name='n7' AND o.id BETWEEN 1 AND 9", 1, 0)]
-    [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.id BETWEEN 1 AND 90 AND o.id BETWEEN 1 AND 90", 3, 0)]
-    [InlineData("orders o JOIN customers c ON c.id=o.customer JOIN lines l ON l.id=o.id WHERE c.name='n7'", 7, 1)]
-    [InlineData("orders o JOIN customers c ON c.id=o.customer JOIN lines l ON l.id=o.id WHERE c.id BETWEEN 1 AND 90", 6, 1)]
-    public async Task Cost_WayToTheStartOfAJoin_ShouldBoundProbeWork(string from, int counts, int searches)
+    [Theory(DisplayName = "Cohesion Test [Sql] - Plan costing: direct joins use bounded counts and at most one search")]
+    [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.name='n7'", 2, 1)]
+    [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.name='n7' AND o.id=7", 1, 0)]
+    [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.name='n7' AND o.id BETWEEN 1 AND 9", 2, 1)]
+    [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.id BETWEEN 1 AND 90 AND o.id BETWEEN 1 AND 90", 3, 1)]
+    [InlineData("orders o JOIN customers c ON c.id=o.customer JOIN lines l ON l.id=o.id WHERE c.name='n7'", 3, 1)]
+    [InlineData("orders o JOIN customers c ON c.id=o.customer JOIN lines l ON l.id=o.id WHERE c.id BETWEEN 1 AND 90", 3, 1)]
+    public async Task Cost_RestrictedJoin_ShouldBoundProbeWork(string from, int counts, int searches)
     {
         // Arrange: 100 customers with ten orders each, and one line for each order.
         await using var engine = SqlDatabaseEngine.Create("review-join-keys", new());
@@ -198,7 +197,7 @@ public sealed class SqlPlannerCostingTests
 
             // Act / Assert: first prove the original loop throws, then compare the costed plan.
             var nested = await Should.ThrowAsync<DatabaseTypeException>(() => executor.ExecuteAsync(plan, context, CancellationToken.None));
-            var costed = executor.Cost(plan, context, CancellationToken.None).ShouldBeOfType<SqlJoinPlan>();
+            var costed = executor.Cost(plan, context, CancellationToken.None).ShouldBeOfType<SqlSearchedJoinPlan>();
             var optimized = await Should.ThrowAsync<DatabaseTypeException>(() => executor.ExecuteAsync(costed, context, CancellationToken.None));
             optimized.Message.ShouldBe(nested.Message);
             costed.Steps[0].Hash.ShouldNotBeNull(); // the executor sets it aside once it has seen the text

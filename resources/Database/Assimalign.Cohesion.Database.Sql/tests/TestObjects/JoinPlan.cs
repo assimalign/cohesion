@@ -13,7 +13,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 /// </summary>
 /// <remarks>
 /// The line names the tables in the order of the join. "scan" reads the whole table, "by" names the index that finds its rows and "key" is the
-/// primary key, "listed keys" are those that another table gives, "hash" and "loop" keep its rows, "value" keeps them by the value of the
+/// primary key, "hash" and "loop" keep its rows, "value" keeps them by the value of the
 /// enclosing row, "for each row" is a second input that runs once for each row of the first one, and "rows" is an input that is no table.
 /// "bound" is a join that is not searched, "greedy" one of more than eight tables. After a run a hash is "(file)" when its rows went to a
 /// temporary file and "(unused)" when it did not fit. Behind ">>" stands the order that took the place of the first one then, with the names of
@@ -83,10 +83,8 @@ internal static class JoinPlan
             "TableScan" => "scan",
             "KeyedTableScan" => "by value",
             "IndexOnlyScan" when node[5].Contains("keeps_rows=", StringComparison.Ordinal) => "by value",
-            "IndexOnlyScan" when node[5].Contains("; keys=", StringComparison.Ordinal) => "by listed keys",
             "IndexOnlyScan" when node[5].Length == 0 || node[5][0] == ';' => "scan",
             "IndexOnlyScan" or "IndexSeek" => "by " + (node[4].StartsWith("PrimaryKey_", StringComparison.Ordinal) ? "key" : node[4]),
-            "KeyListSeek" => "by listed keys",
             _ => "rows",
         };
     }

@@ -64,7 +64,7 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
     /// <returns>The declared or conventional key with the parent prepended if missing, or an empty list if no key was found.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="InvalidOperationException">An entry has multiple parents or is under its own key.</exception>
-    protected override IReadOnlyList<IOrmTypeMember> GetKey(IOrmEntityType entity, IReadOnlyList<IOrmTypeMember> declared)
+    protected override IReadOnlyList<IOrmEntityMember> GetKey(IOrmEntity entity, IReadOnlyList<IOrmEntityMember> declared)
     {
         var key = base.GetKey(entity, declared);
         IOrmEntityNavigation? parent = GetParent(entity);
@@ -74,7 +74,7 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
         }
 
         // Follow navigations because an ancestor's key may still be undecided.
-        HashSet<IOrmEntityType> path = [entity];
+        HashSet<IOrmEntity> path = [entity];
         for (var reference = parent; reference is not null; reference = GetParent(reference.Target))
         {
             if (!path.Add(reference.Target))
@@ -104,8 +104,9 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
                 many.Source.Type.Name, many.Target.Type.Name));
         }
 
-        List<KeyValueEntry> entries = [];
-        foreach (IOrmEntityType entity in model.Entities)
+        KeyValueOrmModel built = new(model);
+        Dictionary<KeyValueOrmEntity, string> prefixes = [];
+        foreach (KeyValueOrmEntity entity in built.Entities)
         {
             // Only now are all parent keys known, including those declared after their children.
             if (GetParent(entity) is { } parent)
@@ -119,25 +120,29 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
                 }
             }
 
-            string prefix = GetPrefix(entity);
+            prefixes.Add(entity, GetPrefix(entity.Declaration));
             EnsureUniqueNames(entity, entity.Values, StoredName, StringComparer.Ordinal);
-            IOrmTypeMember? repeated = FindParentKey(entity);
-            entries.Add(new KeyValueEntry(entity, GetSegment(entity), prefix, GetPath(entity, prefix),
-                [.. entity.Values.Select(member => new KeyValueProperty(member, StoredName(member))
-                {
-                    Reference = member == repeated ? GetParent(entity) : null
-                })]));
+            IOrmEntityMember? repeated = FindParentKey(entity);
+            entity.Segment = GetSegment(entity.Declaration);
+            entity.Entry = new KeyValueOrmEntry(GetPath(entity.Declaration, prefixes[entity]), entity,
+                [.. entity.Values.Select(member => new KeyValueOrmProperty(StoredName(member), member,
+                    member == repeated ? (KeyValueOrmNavigation?)GetParent(entity) : null))]);
         }
 
-        foreach (var place in entries.GroupBy(entry => entry.GetPlace()))
+        foreach (var place in prefixes.GroupBy(entry => GetPlace(entry.Value)))
         {
-            EnsureOneEntity(place.First().Prefix, place.Select(entry => entry.Entity));
+            EnsureOneEntity(place.First().Value, place.Select(entry => entry.Key));
         }
 
-        return new KeyValueModel(model, entries.AsReadOnly(), EntityMap.Create(model, entries, _accessors));
+        built.Maps = EntityMap.Create(built, _accessors);
+        return built;
     }
 
-    private static IOrmEntityNavigation? GetParent(IOrmEntityType entity)
+    // Placeholder names do not distinguish keys, even when they share a segment with literal text.
+    private static string GetPlace(string prefix)
+        => string.Join("{}", prefix.Split('{').Select(static (part, index) => index == 0 ? part : part[(part.IndexOf('}') + 1)..]));
+
+    private static IOrmEntityNavigation? GetParent(IOrmEntity entity)
     {
         return entity.Navigations.Where(end => end.IsOnDependent).ToArray() switch
         {
@@ -149,7 +154,7 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
     }
 
     // An entity can repeat the key of its parent in a property, such as CartId beside Cart.
-    private IOrmTypeMember? FindParentKey(IOrmEntityType entity)
+    private IOrmEntityMember? FindParentKey(IOrmEntity entity)
     {
         // HasSegment names the parent's place in the key, and not a property.
         if (GetParent(entity) is not { } parent || ReferenceValue.Find(parent, _ => null, StoredName, StringComparer.Ordinal) is not { } value)
@@ -161,10 +166,10 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
             ErrorMessages.ParentKeyTypeDiffers, entity.Type.Name, value.Name, mismatch?.Value.Name, parent.Target.Type.Name, mismatch?.Key.Name));
     }
 
-    private string GetPrefix(IOrmEntityType entity)
+    private string GetPrefix(IOrmEntity entity)
         => GetParent(entity) is { } parent ? $"{GetPath(parent.Target)}/{GetSegment(entity)}" : GetSegment(entity);
 
-    private string GetSegment(IOrmEntityType entity)
+    private string GetSegment(IOrmEntity entity)
     {
         IOrmEntityNavigation? parent = GetParent(entity);
         return (parent is null ? null : GetName(parent)) ?? GetName(entity, name =>
@@ -172,14 +177,14 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
     }
 
     // The prefix already includes the entire key of the parent.
-    private string GetPath(IOrmEntityType entity, string? prefix = null)
+    private string GetPath(IOrmEntity entity, string? prefix = null)
         => string.Join('/', entity.Key.Where(part => part is not IOrmEntityNavigation)
             .Select(part => $"{{{StoredName(part)}}}").Prepend(prefix ?? GetPrefix(entity)));
 
     private static string Describe(IOrmEntityNavigation reference)
         => reference.IsShadow ? $"{reference.Target.Type.Name}.{reference.Inverse.Name}" : reference.Name;
 
-    private string StoredName(IOrmTypeMember value)
+    private string StoredName(IOrmEntityMember value)
         => GetName(value) ?? JsonNamingPolicy.CamelCase.ConvertName(value.Name.Replace(".", "", StringComparison.Ordinal));
 
     private static string ToKebabCase(string name) => JsonNamingPolicy.KebabCaseLower.ConvertName(name);

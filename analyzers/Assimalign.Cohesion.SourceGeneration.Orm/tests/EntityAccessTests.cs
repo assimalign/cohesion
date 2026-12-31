@@ -272,7 +272,7 @@ public sealed class EntityAccessTests
 
                 private static void Fill<T>(T entity, int index, object? value) where T : class, IOrmEntity<T> => T.SetNavigation(entity, index, value);
 
-                private static OrmEntityMember Member<T>(string path) where T : class, IOrmEntity<T> => T.Members.Single(member => member.Path == path);
+                private static OrmMemberInfo Member<T>(string path) where T : class, IOrmEntity<T> => T.Members.Single(member => member.Path == path);
 
                 private static string Text(System.Collections.IEnumerable values) => string.Join("|", values.Cast<object?>().Select(Format));
 

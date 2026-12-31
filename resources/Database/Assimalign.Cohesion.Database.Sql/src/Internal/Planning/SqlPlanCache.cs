@@ -319,16 +319,12 @@ internal sealed class SqlPlanCache
         }
         else if (input is SqlJoinPlan join)
         {
-            if (join.Tree is not null || join.Bindings.Count > SqlGreedyJoinSearch.RelationLimit) { return false; }
+            if (join.Tree is not null || join.Bindings.Count > SqlLinearJoinSearch.RelationLimit) { return false; }
             for (int i = 0; i < join.Bindings.Count; i++)
             {
                 if (join.Bindings[i].Source.Table is not { } table || !shape.Table(table, catalog)) { return false; }
             }
             first = join.Bindings[0].Source;
-            if (join is SqlRoutedJoinPlan routed)
-            {
-                for (int i = 0; i < routed.Routes.Count; i++) { shape.Size += 256L * (routed.Routes[i].Steps.Count + 1); }
-            }
         }
         if (shape.Size > bucketWeight) { return false; }
         weight = (int)shape.Size;

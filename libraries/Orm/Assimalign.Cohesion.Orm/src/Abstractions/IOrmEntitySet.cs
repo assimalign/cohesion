@@ -1,21 +1,22 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Orm;
 
+
 /// <summary>
 /// Finds entities by key and notes changes for the context to save.
 /// </summary>
 /// <typeparam name="T">The entity class.</typeparam>
-public interface IOrmEntitySet<T>
-    where T : class, IOrmEntity<T>
+public interface IOrmEntitySet<T> where T : class, IOrmEntity<T>
 {
     /// <summary>
     /// Finds an entity by key without loading its relationships.
     /// </summary>
     /// <param name="keys">
-    /// The parts in the order of <see cref="IOrmEntityType.Key"/>. A value takes the type of its property,
+    /// The parts in the order of <see cref="IOrmEntity.Key"/>. A value takes the type of its property,
     /// such as <c>UserId</c>, even if it is stored as another type. Supply the key of the related entity
     /// for a part that is a relationship. A related key with several values takes its own <c>object[]</c>.
     /// </param>

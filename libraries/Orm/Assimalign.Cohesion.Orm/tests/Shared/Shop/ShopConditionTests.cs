@@ -492,7 +492,7 @@ public abstract class ShopConditionTests
             (p => (float)p.Weight > 0.3f, "Convert(entity.Weight, Single)."));
     }
 
-    private async Task FindAsync<T>(Func<IOrmContext, IOrmQuery<T>> query, params (Expression<Func<T, bool>> Condition, string Expected)[] conditions)
+    private async Task FindAsync<T>(Func<IOrmContext, IQueryable<T>> query, params (Expression<Func<T, bool>> Condition, string Expected)[] conditions)
     {
         foreach (var (condition, expected) in conditions)
         {
@@ -506,7 +506,7 @@ public abstract class ShopConditionTests
         }
     }
 
-    private async Task RefuseAsync<T>(Func<IOrmContext, IOrmQuery<T>> query, params (Expression<Func<T, bool>> Condition, string Message)[] conditions)
+    private async Task RefuseAsync<T>(Func<IOrmContext, IQueryable<T>> query, params (Expression<Func<T, bool>> Condition, string Message)[] conditions)
     {
         foreach (var (condition, message) in conditions)
         {
