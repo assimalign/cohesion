@@ -9,5 +9,5 @@ internal sealed partial record EntitySlot
 {
     public required SqlOrmColumn Column { get; init; }
 
-    public partial string Place => $"{Column.Table.Name}.{Column.Name}";
+    public partial string Place => $"{Column.Table.FullName}.{Column.Name}";
 }

@@ -17,19 +17,39 @@ namespace Assimalign.Cohesion.Database.Sql.Orm;
 /// without the <c>Entity</c> suffix and a column after the path to its value (<c>InfoSurname</c>). A foreign key
 /// is the stored property named after the relationship or the related entity (<c>UserId</c>), or else a column
 /// of its own named after the relationship. A join table is named after both entities in alphabetical order
-/// (<c>PostTag</c>).
+/// (<c>PostTag</c>). The tables are in the default schema of the database, unless the model names another one.
 /// </remarks>
 public sealed class SqlModelBuilder : OrmModelBuilder
 {
     private readonly Dictionary<Type, EntityAccessor> _accessors = [];
     private readonly Dictionary<IOrmEntityMember, string> _columnTypes = [];
     private readonly List<(Type Entity, SqlSplitTableBuilder Table)> _splitTables = [];
+    private readonly Dictionary<Type, string> _schemas = [];
+    private readonly Dictionary<IOrmEntityNavigation, string?> _joinSchemas = [];
+    private string? _defaultSchema;
 
     /// <summary>
     /// Initializes a builder for SQL tables, columns, foreign keys and join tables.
     /// </summary>
     public SqlModelBuilder()
     {
+    }
+
+    /// <summary>
+    /// Selects the schema of every table that does not name one of its own.
+    /// </summary>
+    /// <remarks>
+    /// It also counts for the tables that are already declared.
+    /// </remarks>
+    /// <param name="schema">The name of the schema in the database.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="schema"/> is null.</exception>
+    /// <exception cref="ArgumentException">The name is empty or white space.</exception>
+    /// <exception cref="InvalidOperationException">The model is already built.</exception>
+    public void HasDefaultSchema(string schema)
+    {
+        EnsureNotBuilt();
+        ArgumentException.ThrowIfNullOrWhiteSpace(schema);
+        _defaultSchema = schema;
     }
 
     /// <summary>
@@ -106,6 +126,12 @@ public sealed class SqlModelBuilder : OrmModelBuilder
 
     internal void SetColumnType(IOrmEntityMember value, string sqlType) => _columnTypes[value] = sqlType;
 
+    internal void SetSchema(IOrmEntity entity, string schema) => _schemas[entity.Type] = schema;
+
+    // Either side of the relationship can be the one that the build asks for.
+    internal void SetSchema(IOrmEntityNavigation relationship, string? schema)
+        => _joinSchemas[relationship] = _joinSchemas[relationship.Inverse] = schema;
+
     internal IEnumerable<SqlSplitTableBuilder> GetSplitTables(IOrmEntity entity)
         => _splitTables.Where(split => split.Entity == entity.Type).Select(split => split.Table);
 
@@ -128,9 +154,9 @@ public sealed class SqlModelBuilder : OrmModelBuilder
     }
 
     // Two entities with the same name share the table. The build checks later that they can.
-    private static SqlOrmTable GetOrAddTable(List<SqlOrmTable> tables, string name)
+    private static SqlOrmTable GetOrAddTable(List<SqlOrmTable> tables, SqlTableName name)
     {
-        SqlOrmTable? table = tables.Find(table => table.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        SqlOrmTable? table = tables.Find(table => table.FullName.Equals(name));
         if (table is null)
         {
             table = new SqlOrmTable(name);
@@ -145,7 +171,8 @@ public sealed class SqlModelBuilder : OrmModelBuilder
         SqlSplitTableBuilder[] splits = [.. GetSplitTables(entity)];
         IOrmEntityMember[] remaining = [.. entity.Values.Except(splits.SelectMany(split => split.Values))];
         EnsureUniqueNames(entity, remaining, StoredName, StringComparer.OrdinalIgnoreCase);
-        SqlOrmTable table = GetOrAddTable(tables, GetName(entity.Declaration, name => name));
+        string? schema = _schemas.GetValueOrDefault(entity.Type) ?? _defaultSchema;
+        SqlOrmTable table = GetOrAddTable(tables, new SqlTableName(schema, GetName(entity.Declaration, name => name)));
         table.Add(entity);
         Dictionary<IOrmEntityMember, SqlOrmColumn> columns = remaining.ToDictionary(value => value, value => AddColumn(table, StoredName(value), value));
         string type = entity.Type.Name;
@@ -154,7 +181,9 @@ public sealed class SqlModelBuilder : OrmModelBuilder
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitKeyRelationship, type, reference.Name));
         }
 
-        if (RepeatedColumnName(splits.Select(split => split.Name).Prepend(table.Name)) is { } taken)
+        HashSet<SqlTableName> names = [table.FullName];
+        SqlTableName[] repeatedNames = [.. splits.Select(GetSplitName).Where(name => !names.Add(name))];
+        if (repeatedNames is [var taken, ..])
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitTableRepeated, type, taken));
         }
@@ -164,12 +193,12 @@ public sealed class SqlModelBuilder : OrmModelBuilder
         {
             if (split.Values.FirstOrDefault(entity.Key.Contains) is { } selected)
             {
-                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitKeySelected, type, selected.Name, split.Name));
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitKeySelected, type, selected.Name, GetSplitName(split)));
             }
 
             if (entity.Version is { } version && split.Values.Contains(version))
             {
-                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitVersionSelected, type, version.Name, split.Name));
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitVersionSelected, type, version.Name, GetSplitName(split)));
             }
 
             IReadOnlyList<string> key = split.KeyColumns.Count > 0 ? split.KeyColumns
@@ -177,7 +206,7 @@ public sealed class SqlModelBuilder : OrmModelBuilder
             if (key.Count != entity.Key.Count)
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitKeyCount,
-                    type, entity.Key.Count, key.Count, split.Name));
+                    type, entity.Key.Count, key.Count, GetSplitName(split)));
             }
 
             string SplitName(IOrmEntityMember member) => GetName(member) ?? GetColumnName(split.GetPath(member));
@@ -185,10 +214,10 @@ public sealed class SqlModelBuilder : OrmModelBuilder
             if (RepeatedColumnName(split.Values.Select(SplitName).Concat(key)) is { } repeated)
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitKeyColumnRepeated,
-                    type, split.Name, repeated));
+                    type, GetSplitName(split), repeated));
             }
 
-            SqlOrmTable splitTable = GetOrAddTable(tables, split.Name);
+            SqlOrmTable splitTable = GetOrAddTable(tables, GetSplitName(split));
             splitTable.Add(entity);
             splitTable.Key = [.. entity.Key.Zip(key, (value, name) => AddColumn(splitTable, name, value))];
             foreach (IOrmEntityMember value in split.Values)
@@ -201,6 +230,8 @@ public sealed class SqlModelBuilder : OrmModelBuilder
 
         entity.Tables = stores.AsReadOnly();
         entity.Columns = [.. entity.Values.Select(value => columns[value])];
+
+        SqlTableName GetSplitName(SqlSplitTableBuilder split) => new(split.Schema ?? schema, split.Name);
     }
 
     private SqlOrmColumn AddColumn(SqlOrmTable table, string name, IOrmEntityMember value)
@@ -254,7 +285,7 @@ public sealed class SqlModelBuilder : OrmModelBuilder
             }
 
             InvalidOperationException RepeatedColumn(string other) => new(string.Format(CultureInfo.CurrentCulture,
-                ErrorMessages.ForeignKeyColumnRepeated, other, Describe(declared), name, table.Name));
+                ErrorMessages.ForeignKeyColumnRepeated, other, Describe(declared), name, table.FullName));
 
             SqlOrmColumn target = reference.Target.GetColumn(key);
             reference.ForeignKey = new SqlOrmForeignKey(table.GetOrAddColumn(name, target.Type, reference), target, reference, defaultName);
@@ -275,14 +306,14 @@ public sealed class SqlModelBuilder : OrmModelBuilder
         if (table.Entities.FirstOrDefault(entity => entity.Table != table) is { } split)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitTableShared,
-                split.Type.Name, table.Name, table.Entities.First(entity => entity != split).Type.Name));
+                split.Type.Name, table.FullName, table.Entities.First(entity => entity != split).Type.Name));
         }
 
         SqlOrmEntity[] owners = [.. table.Entities.Where(entity => entity.SharedKey is null)];
         if (owners.Length == 0)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RowWithoutOwner,
-                table.Entities[0].Type.Name, table.Entities[1].Type.Name, table.Name));
+                table.Entities[0].Type.Name, table.Entities[1].Type.Name, table.FullName));
         }
 
         foreach (SqlOrmNavigation reference in owners.SelectMany(entity => entity.ForeignKeys).Select(key => key.Navigation))
@@ -291,18 +322,18 @@ public sealed class SqlModelBuilder : OrmModelBuilder
                 && reference.Source.Key.Count == 1 && reference.Target.KeyColumns is [var id])
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RowNotShared,
-                    reference.Source.Type.Name, reference.Target.Type.Name, table.Name, id.Name));
+                    reference.Source.Type.Name, reference.Target.Type.Name, table.FullName, id.Name));
             }
         }
 
-        EnsureOneEntity(table.Name, owners);
+        EnsureOneEntity(table.FullName.ToString(), owners);
         Dictionary<SqlOrmColumn, SqlOrmEntity> columns = [];
         foreach (SqlOrmEntity entity in table.Entities)
         {
             if (!entity.KeyColumns.SequenceEqual(owners[0].KeyColumns))
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RowKeyDiffers,
-                    owners[0].Type.Name, entity.Type.Name, table.Name, owners[0].KeyColumns[0].Name, entity.KeyColumns[0].Name));
+                    owners[0].Type.Name, entity.Type.Name, table.FullName, owners[0].KeyColumns[0].Name, entity.KeyColumns[0].Name));
             }
 
             foreach (SqlOrmColumn column in entity.Columns.Where(column => column.Table == table)
@@ -311,7 +342,7 @@ public sealed class SqlModelBuilder : OrmModelBuilder
                 if (!columns.TryAdd(column, entity))
                 {
                     throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RowColumnRepeated,
-                        columns[column].Type.Name, entity.Type.Name, column.Name, table.Name));
+                        columns[column].Type.Name, entity.Type.Name, column.Name, table.FullName));
                 }
             }
         }
@@ -356,12 +387,13 @@ public sealed class SqlModelBuilder : OrmModelBuilder
 
     private void AddJoins(SqlOrmModel model, List<SqlOrmTable> tables)
     {
-        Dictionary<string, SqlOrmNavigation> joins = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<SqlTableName, SqlOrmNavigation> joins = [];
         foreach (SqlOrmNavigation relationship in model.Relationships.Where(IsManyToMany))
         {
             SqlOrmNavigation first = string.CompareOrdinal(relationship.Source.Name, relationship.Target.Name) <= 0
                 ? relationship : relationship.Inverse;
-            string name = GetName(relationship.Declaration) ?? first.Source.Name + first.Target.Name;
+            SqlTableName name = new(_joinSchemas.GetValueOrDefault(relationship.Declaration) ?? GetSharedSchema(relationship),
+                GetName(relationship.Declaration) ?? first.Source.Name + first.Target.Name);
             if (!joins.TryAdd(name, relationship))
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.JoinTableRepeated,
@@ -385,7 +417,7 @@ public sealed class SqlModelBuilder : OrmModelBuilder
             }
 
             // The join names are already unique, so any table with this name belongs to an entity. Its rows can be the pairs.
-            SqlOrmTable? taken = tables.Find(table => table.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            SqlOrmTable? taken = tables.Find(table => table.FullName.Equals(name));
             if (taken is not null && !taken.Key.Select(column => column.Name).ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(references.Keys))
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.JoinTableTaken,
@@ -404,6 +436,13 @@ public sealed class SqlModelBuilder : OrmModelBuilder
             relationship.JoinTable = join;
             relationship.Inverse.JoinTable = join;
         }
+    }
+
+    // The rows of a join table belong to both entities, so it is in their schema when they have the same one.
+    private string? GetSharedSchema(SqlOrmNavigation relationship)
+    {
+        string? schema = relationship.Source.Table.Schema;
+        return string.Equals(schema, relationship.Target.Table.Schema, StringComparison.OrdinalIgnoreCase) ? schema : _defaultSchema;
     }
 
     private void AddTable<TEntity>(string? name, Action<SqlTableBuilder<TEntity>>? configure)

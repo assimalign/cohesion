@@ -14,11 +14,13 @@ namespace Assimalign.Cohesion.Database.Sql.Orm;
 [DebuggerTypeProxy(typeof(SqlRelationshipBuilder.DebugView))]
 public sealed class SqlRelationshipBuilder
 {
+    private readonly SqlModelBuilder _model;
     private readonly IOrmEntityNavigation _navigation;
     private readonly Action<string, Type?> _setName;
 
-    internal SqlRelationshipBuilder(IOrmEntityNavigation navigation, Action<string, Type?> setName)
+    internal SqlRelationshipBuilder(SqlModelBuilder model, IOrmEntityNavigation navigation, Action<string, Type?> setName)
     {
+        _model = model;
         _navigation = navigation;
         _setName = setName;
     }
@@ -64,13 +66,22 @@ public sealed class SqlRelationshipBuilder
     /// Names the join table.
     /// </summary>
     /// <param name="table">The table name to use.</param>
+    /// <param name="schema">
+    /// The schema of the table, or <see langword="null"/> for the one that both entities are in. When they are in different ones,
+    /// it is the default schema of the model.
+    /// </param>
     /// <returns>This builder.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="table"/> is null.</exception>
-    /// <exception cref="ArgumentException">The name is empty or white space.</exception>
+    /// <exception cref="ArgumentException">A name is empty or white space.</exception>
     /// <exception cref="InvalidOperationException">The relationship is not many-to-many or the model is already built.</exception>
-    public SqlRelationshipBuilder HasJoinTable(string table)
+    public SqlRelationshipBuilder HasJoinTable(string table, string? schema = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        if (schema is not null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(schema);
+        }
+
         if (!SqlModelBuilder.IsManyToMany(_navigation))
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.JoinTableOnForeignKey,
@@ -78,6 +89,7 @@ public sealed class SqlRelationshipBuilder
         }
 
         _setName(table, null);
+        _model.SetSchema(_navigation, schema);
         return this;
     }
 
