@@ -58,6 +58,8 @@ internal sealed partial class SqlCatalog
 {
     // Per-database differential tests and fixtures that deliberately retain complete rows.
     internal bool ReadAllColumnsForTest { get; set; }
+    internal bool ForceValueSortForTest { get; set; }
+    internal Action<string>? ObserveSortForTest { get; set; }
     internal bool ForceRowWindowsForTest { get; set; }
     internal Action<string>? ObserveWindowForTest { get; set; }
 

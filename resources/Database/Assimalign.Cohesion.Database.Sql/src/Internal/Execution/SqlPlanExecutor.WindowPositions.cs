@@ -131,6 +131,7 @@ internal sealed partial class SqlPlanExecutor
 
         internal int Count { get; }
         internal SqlWindowMemory.Positional Memory { get; }
+        internal long SortBudget => Memory.SortBudget / _groups.Length;
         internal SqlExpressionEvaluator Evaluator { get; }
         internal CancellationToken Token { get; }
         internal bool InMemory => _input is SqlMaterializedResultSet;
@@ -186,6 +187,7 @@ internal sealed partial class SqlPlanExecutor
                 ordinal++;
             }
             if (ordinal != Count) { throw Damaged(); }
+            foreach (var group in _groups) { group.Order?.DropReferences(); }
 
             if (_groups[0].Order is not null)
             {
@@ -231,16 +233,17 @@ internal sealed partial class SqlPlanExecutor
         private static SqlExecutionException Damaged() => new(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged);
         internal static long Align(long bytes) => (bytes + 7) & ~7L;
 
-        private void MarkStarts(SqlWindowGroup group, SqlPositionOrder order)
+        private void MarkStarts(SqlWindowGroup group, SqlByteOrder order)
         {
             int partition = order.Prefix(group.Partition.Count);
             int peer = order.Prefix(group.KeyTypes.Length);
-            int first = 0;
+            int first = 0, partitionLength = 0, peerLength = 0;
             for (int at = 0; at < Count; at++)
             {
                 Token.ThrowIfCancellationRequested();
-                bool split = at == 0 || partition != 0 && !order.Same(at, partition);
-                bool next = split || partition != peer && !order.Same(at, peer);
+                bool split = at == 0 || partition != 0 && !order.Same(at, partition, ref partitionLength);
+                if (split) { peerLength = 0; }
+                bool next = split || partition != peer && !order.Same(at, peer, ref peerLength);
                 _starts[at] = split ? (byte)2 : next ? (byte)1 : (byte)0;
                 if (next && group.OrderPeersByOrdinal)
                 {

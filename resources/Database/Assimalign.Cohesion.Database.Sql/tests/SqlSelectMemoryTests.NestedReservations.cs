@@ -156,6 +156,7 @@ public sealed partial class SqlSelectMemoryTests
         await using var engine = await builder.BuildAsync(CancellationToken.None);
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string statement in setup) { await session.ExecuteAsync(statement, cancellationToken: CancellationToken.None); }
         database.Definitions.ForceSelectRetentionBasePath = forceBase;

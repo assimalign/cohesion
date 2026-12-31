@@ -64,6 +64,7 @@ public sealed class SqlLanguageConformanceTests
         await using var engine = await builder.BuildAsync(CancellationToken.None);
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await ExecuteAsync(session, "CREATE TABLE t(k INT)");
         await ExecuteAsync(session, "INSERT INTO t VALUES(3),(2),(1)");

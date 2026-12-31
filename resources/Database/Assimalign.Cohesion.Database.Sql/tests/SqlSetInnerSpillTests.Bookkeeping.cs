@@ -62,6 +62,7 @@ public sealed partial class SqlSetInnerSpillTests
         await using var engine = await builder.BuildAsync();
         SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db");
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync();
         await SeedAsync(session, 64);
         await session.ExecuteAsync("CREATE TABLE big(id INT)");

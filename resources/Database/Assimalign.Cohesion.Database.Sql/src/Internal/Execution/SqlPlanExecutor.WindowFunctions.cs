@@ -27,7 +27,7 @@ internal sealed partial class SqlPlanExecutor
             _keys = plan.SortShared ? [] : [.. plan.Partition, .. plan.Ordering];
             _leader = plan.SortShared ? previous!._leader : this;
             Order = plan.SortShared ? previous!.Order : _keys.Length == 0 ? null
-                : new SqlPositionOrder(plan.KeyTypes, window.Count, memory.Reserve, memory.Release, window.Token);
+                : new SqlByteOrder(plan.KeyTypes, window.Count, memory.Reserve, memory.Release, window.Token);
             Functions = new PositionFunction[plan.Functions.Count];
             for (int i = 0; i < Functions.Length; i++)
             {
@@ -49,7 +49,7 @@ internal sealed partial class SqlPlanExecutor
 
         internal PositionWindow Window { get; }
         internal SqlWindowGroup Plan { get; }
-        internal SqlPositionOrder? Order { get; }
+        internal SqlByteOrder? Order { get; }
         internal PositionFunction[] Functions { get; }
         internal int[] PeerStarts { get; private set; } = [];
         internal int PeerCount { get; private set; }
@@ -63,7 +63,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 var key = _keys[k];
                 var value = Window.Evaluator.Evaluate(key.Key, source);
-                if (!Order!.Append(k, value, key)) { return false; }
+                if (!Order!.Append(k, value, key, Window.SortBudget)) { return false; }
                 // A shorter shared ordering can have a RANGE offset on a key
                 // which is just a partition or prefix component of this ordering.
                 if (_range is not null && k == Plan.Partition.Count) { SaveRange(row, value); }

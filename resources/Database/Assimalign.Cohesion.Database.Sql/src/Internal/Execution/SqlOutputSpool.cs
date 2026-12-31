@@ -38,7 +38,7 @@ internal sealed class SqlOutputSpool : IDisposable
     }
 
     internal static SqlSpilledResultSet SpillMaterialized(SqlMaterializedResultSet source, SqlStatementMetrics metrics,
-        long budget, SqlDatabaseSession owner, ref long reserved, CancellationToken token)
+        long budget, SqlDatabaseSession owner, ref long reserved, CancellationToken token, long offset = 0, long limit = -1)
     {
         using var output = new SqlOutputSpool(owner, metrics, budget);
         try
@@ -47,7 +47,7 @@ internal sealed class SqlOutputSpool : IDisposable
             for (int i = 0; i < source.Rows.Count; i++)
             { output.Append(source.Rows[i], token); source.ClearRow(i); }
             source.ClearRows(); metrics.ReleasePlainSelectMemory(reserved); reserved = 0;
-            return output.Take(source.Columns, token);
+            return output.Take(source.Columns, token, offset, limit);
         }
         catch (Exception failure) { output.DisposeAfterFailure(failure); throw; }
     }

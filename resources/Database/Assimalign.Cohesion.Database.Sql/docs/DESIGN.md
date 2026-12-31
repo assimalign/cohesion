@@ -1871,11 +1871,132 @@ EXPLAIN names the operator DistinctOn. ANALYZE reports rows_in presented to the 
 groups_out accepted before pagination. Equal sort keys keep their encounter order for a given
 input path. Callers can specify a final unique tie-breaker to select a particular row.
 
+## Byte keys for ORDER BY
+
+`SqlBoundOrdering` records the static key type, the collation, direction, NULL placement
+and any projection that supplies the same value: the same column, also behind `COLLATE`,
+the same group key or aggregate, or the output column that ORDER BY names. A collector
+evaluates the output first, then the keys into one reusable array. DISTINCT ON copies its
+group keys into private output slots before reuse. A single row with projected keys needs
+no encoded record. A sort of an existing source list evaluates its keys directly against
+that list.
+
+Fixed collations and supported static types allow `SqlByteOrder`. Recursive comparisons,
+deferred collations, opaque application keys, unknown types and row-window collectors
+use `SqlValueComparer`. A mismatched component in memory can return the collector to
+value comparisons. Each key then takes its value from the projection that supplies it, and
+the others are decoded from the records. The input ordinals stay, and no expression runs
+again. Window evaluation can restart from its retained input.
+
+The 24-byte record contains two unsigned big-endian words, a row slot and a suffix
+offset. A negative offset encodes the length of a key of at most 16 bytes. Longer keys
+store a suffix in a buffer that all records share. An ordinary suffix is a length followed
+by bytes.
+Equal words lead to a span comparison of the suffixes. When all keys share a long prefix
+and the varying part fits in two words, a final in-memory sort of ordinary suffixes can
+move just that part into the records.
+
+An encoded column of at least 112 bytes can occupy a segment in the buffer. Each row
+stores the first 16 bytes of that column locally, wherever the column starts. A link
+supplies the rest. A linked suffix starts with the complement of its logical length.
+Positive lengths introduce literal bytes. A complemented offset identifies a segment
+holding a user count, byte length, table index, column number and the complete column.
+Comparisons skip identical ranges of the same segment and compare other ranges as spans.
+
+The suffix buffer doubles until it holds 128 KiB. After that the order adds blocks of this
+size and copies nothing, so a sort can fill its grant. The high bits of an offset select
+the block. The bytes of one append stay together: an append of more than a quarter of a
+block gets an array of exactly its size. A refused block is halved, down to the bytes that
+the append needs.
+
+An open-addressed table finds segments by column and encoded bytes. Equal values that each
+row decoded for itself therefore share one segment per key column. When a second row
+brings the same bytes, the table can retain that row's object under its identity. Later
+rows with this object take the length and the first 16 bytes from the segment and skip the
+encoding. Each column has its own direction and collation. If the table cannot grow,
+existing entries still work and new columns can use ordinary suffix bytes. Recovery into
+value comparisons gives every user of a segment the same object.
+
+A NULL marker alone decides placement in a sort. Non-NULL components compare in byte
+order and descending components complement the bytes. Signed integers flip the sign bit.
+Floating keys normalize signed zero and NaNs. The scalar numeric marker can represent
+zero, infinity or NaN by itself. Decimal digits come from the 96-bit coefficient. A sign
+and exponent byte precedes base-100 digits offset by one and a zero terminator. Trailing
+zero pairs disappear. Negative numbers complement the entire sequence. Enumeration labels
+supply their catalog order bytes. Text uses escaped collation bytes, CHAR uses its trimmed
+value and JSONB supplies its comparison key. Arrays use nonzero element markers, NULL
+last and NaN above infinity. A zero marker ends the sequence.
+
+Binary text without zeros converts directly to UTF-8 with invalid sequences rejected.
+ASCII runs in either folding collation convert to lowercase in bulk. The encoder builds
+pages of 256 mappings from the pinned Unicode data on demand. Single BMP results use
+the page directly. Empty, multiple and supplementary mappings use the scalar writer.
+Each embedded zero becomes 00 FF. Two zeros end a nonempty text component.
+
+The collector grows in blocks of 3, 5, 8, 16 and successively doubled sizes up to 2,048
+records. Each additional full block has 2,048 records. Ordered input skips sorting. A
+single block sorts in place. Otherwise the order reserves a contiguous array and releases
+each block as it copies it. If this reservation fails, heap sort works across the blocks.
+The resulting slot permutation moves output references around cycles in the same list.
+OFFSET removes leading rows. The input ordinal decides ties in every comparison.
+
+A finite bound retains up to OFFSET + LIMIT records. On overflow a max-heap places the
+worst record first. A parallel vector of 64-bit input ordinals follows the reusable slots.
+The collector compares a candidate against the root as it encodes the prefix and then
+pieces of up to 64 text characters, keeping surrogate pairs together. A losing prefix
+ends encoding. Only a winner needs the complete key. The new record acquires its links
+before the old root gives up its own. Segments with no users count as garbage and can
+be used again until compaction. When garbage exceeds half of the stored bytes, compaction
+copies the live ones into one array, each segment once, fixes links and rebuilds the table
+in place.
+
+The statement charges projected arrays and their payloads, eight bytes per list slot,
+24 bytes per record, array headers, block references, scratch, ordinals and suffix capacity.
+The first suffix buffer and the scratch buffer grow by copying, and both copies count until
+the copy completes. A refused growth of the scratch buffer can retry with the required
+length plus one eighth. The first long column admits the lookup table and scratch
+descriptors. Cached references include the value and its ledger entry.
+Their allowance is one sixteenth of the grant, divided among concurrent window groups.
+A memory refusal releases cached references before retrying and disables further caching.
+Shared wide output values use the output identity map.
+
+A byte sort considers a file when the grant can hold the smallest arena. At refusal it
+adds the full encoded key lengths to the output sizes and 16 bytes of framing per row.
+Each expanded record must fit in a two-way merge. A pending key that lacks a complete
+encoding uses a width estimate from its evaluated values. The sorter allows at most
+half of the smaller statement and engine quotas after deducting bytes
+written by the statement. This leaves room for further input and merge writes. A zero
+quota rules out this handoff. A staged list applies the same test with its source rows.
+When the file cannot take the prefix, a collector with all keys projected can return
+its suffixes, lookup table and scratch and compare the output cells directly. With a hidden
+key it can return to the value collector and its identity map. A key that the output holds
+comes from there, so its text counts once. A hidden long value larger
+than half the grant can take that path directly to avoid keeping a decoded copy beside
+the original. The value collector can still request a file on its own refusal.
+
+On a file handoff the collector writes retained records in stable order, joining their
+words and expanded suffixes in a reusable buffer. Links never appear in the file.
+The initial merge width allows for three decoded
+rows alongside the read heads, using the largest output seen through the refused row. The
+reader has two of them, and DISTINCT ON keeps the keys of a third.
+Further rows pass their encoded bytes to the sorter. The sorted prefix precedes later
+runs on a tie. A staged list carries evaluated keys across refusal. It moves to a file only
+when the arena can take its widest record. Otherwise the value sort decides. It evaluates keys
+without volatile calls and subqueries again, because a shared wide value counts once there.
+If value admission fails inside the evaluated prefix, the file writer recovers that
+entire prefix in sorted order and consumes the pending key vector before evaluating
+another row. This preserves sequence and application calls through both refusals.
+Rows that a staged list sorts in place leave one by one as they are projected. A file of the
+output counts on the memory of the rows that still wait.
+The value path, file DISTINCT and row-window operators use `SqlTempSortKeyCodec`.
+It checks the value family of each column and encodes numbers across numeric widths.
+
 ## Root SELECT sort spilling (#1789, SQ-L2b)
 
 A root plain SELECT may spill ORDER BY, its bounded OFFSET + LIMIT heap, and ordered
-DISTINCT when the existing reservation refuses CS05067. A fitting collector keeps its existing representation; application-binary provenance
-accounting is described below. Permission starts with an explicit root argument and independent nested SELECT bodies inherit it. Grouping sets and non-membership correlated/deferred frames retain their existing operator paths. CTAS grants permission to its source as described below.
+DISTINCT on CS05067. Permission starts with an explicit root argument. Independent
+nested SELECT bodies inherit it. Grouping sets and non-membership correlated or
+deferred frames retain their own operator paths. CTAS grants permission to its source.
 INSERT SELECT sources use SELECT operator spill (#1880). LockRows allows temporary
 runs for its input sort. The joins of UPDATE, DELETE and MERGE can spill their
 buffers. Retained associations and selected writes use the statement grant (#1828).
@@ -1887,7 +2008,7 @@ already evaluated source rows in input order on refusal, finishing all predicate
 keys and projections at their original evaluation boundary. Its temporary input and output
 share one statement quota. If SortRows key scratch refuses first, the refusal carries the rows
 and keys evaluated so far. The spooled sort drains that prefix and spools the unevaluated suffix
-before allocating the arena. Previously evaluated keys are never evaluated again.
+before allocating the arena. The handoff preserves the evaluated volatile keys.
 
 No TempSpace, a nonfixed ordering collation, an unsupported codec value, a second key
 family or insufficient remaining sort and reader workspace keeps CS05067.
@@ -1969,6 +2090,10 @@ StorageTempSorter preserves that order across merges. Staged sorts follow the sa
 A deferred projection runs once per sorted row before DISTINCT. The first arrival of each
 class wins even when its ORDER BY key is absent from the projection or differs from the
 keys of later duplicates. OFFSET and LIMIT apply only when reading the final result.
+
+Sorted rows that fit stay in memory, and the set that finds equal rows is charged beside
+them. When that set does not fit, the rows move to a run in their order, their charge ends
+and the same pass reads that run. Without temporary space the statement reports CS05067.
 
 SqlSpilledResultSet initially charges the same GroupKeyComparer set and appends each
 first arrival's encoded row to a run. When a new entry would exceed the grant, the pass
@@ -2131,23 +2256,12 @@ statement budget. CK05002 reports a physical statement quota shortfall once a
 chain is admitted, including in operators that otherwise preserve an initial
 memory refusal. The durable record limit and catalog format are unchanged.
 
-For (INTEGER id, TEXT value) ORDER BY value at default settings, the measured run stream
-includes the 16-byte sorter record header and 4-byte run length. SqlSelectMemory.EntryBytes
-charges 32 B entry overhead + 40 B output array + 32 B key array + 32 B boxed id + twice
-align8(24 + 2 * characters) for these narrow strings, yielding 264/392 B. The 256 MiB physical
-quota provides 32,768 pages x 8,160 B payload = 267,386,880 B:
+For (INTEGER id, TEXT value) ORDER BY value, the run stream includes a 16-byte sorter
+header and a 4-byte run length. The 256 MiB physical quota provides 32,768 pages of
+8,160 payload bytes each. Payload capacities exclude per-run tail-page rounding and
+merge rewrites. Merge inputs and outputs both consume the physical quota.
 
-| Text | Run stream B/row | Memory charge B/row | Rows in 256 MiB quota | Multiple of 64 MiB grant |
-| --- | ---: | ---: | ---: | ---: |
-| 20 ASCII characters | 78 | 264 | 3,428,036 | 13.49x |
-| 50 ASCII characters | 138 | 392 | 1,937,586 | 11.32x |
-| 20 three-byte characters (界) | 158 | 264 | 1,692,322 | 6.66x |
-
-These payload capacities precede per-run tail-page rounding and assume no merge rewrite;
-these shapes fit at most 16 initial runs. Merge inputs and outputs both consume the existing
-physical-byte quota. The 50-ASCII-character shape previously used raw UTF-16 (188 B/row,
-8.3x); UTF-8 raises it to 11.3x. Three-byte scripts still fall below 10x; the temporary-space quota is
-unchanged. Seeded differential pairs and row round trips cover every supported value family,
+Seeded differential pairs and row round trips cover every supported value family,
 JSONB keys and row values, mixed-domain composites, stable collations, wide keys, all direction/
 NULL combinations and stable multi-run merging. Non-text domains run under one collation;
 identical (ordered row representations, flags, effective collation) evaluations count once.
@@ -2852,7 +2966,7 @@ aggregate argument. An offset RANGE frame also keeps its ordering value by row n
 On a nonempty input, the evaluator validates frame offsets before the first key and shares
 the bindings across partitions and retries.
 
-`SqlPositionOrder` stores a 24-byte record per row. Two unsigned words hold the first
+`SqlByteOrder` stores a 24-byte record per row. Two unsigned words hold the first
 16 bytes of the ordered key. Two integers identify the input row and any suffix in a
 shared byte buffer. A marker locates NULL. Fixed-width components keep their width for
 NULL. Signed numbers use sign-adjusted big-endian bytes. Floating zeros compare equal
@@ -2861,6 +2975,10 @@ bytes. An array encodes its elements with NULL last and NaN above positive infin
 then escapes and terminates the sequence as one key component.
 Descending order complements each non-NULL component. An ordered input skips the sort.
 Adjacent encoded prefixes identify partitions and peers for each group sharing the sort.
+Long columns use the segments described in [Byte keys for ORDER BY](#byte-keys-for-order-by).
+A partition boundary search scans literal runs for terminators and skips to the end of
+a linked column. Adjacent rows that agree through a known prefix use its length again.
+The evaluator releases cached key references after the first pass.
 
 One evaluator per function advances through positions in each partition. Only GROUPS
 frames need a numbered peer index. Moving intervals and monotonic queues reuse their
@@ -4572,7 +4690,7 @@ failures, cancellation and abandoned enumeration. Cache reservations hold no row
 | Join output | Each enumerator owns its open cursors, buffered inputs and hash builds. The projection owns the retained output. | `ProjectJoinRowsAsync` sends rows to its output list or ordered collector. `ExecuteJoinAsync` can stage qualifying matches until projection. A flat loop reuses the inner rows of its first pass when it kept them. A normalized join can read the first leaf directly and release its other child buffers as each parent finishes. Closing the root also disposes any active probe, hash, spool or LATERAL frame. |
 | Bounded body | Projection method until return, then subquery materializer until copying finishes. | `ExecuteBoundedSubqueryBodyAsync` passes its explicit retention argument to `ProjectAndSortRows` or `ProjectJoinRowsAsync`; their output-list additions retain at most two rows. The unordered `ProjectAndSortRows` addition is shared by every unordered SELECT using the materialized projection path, including unbounded scans and fallbacks. `rows` passes to the result set; bounded-body rows are cleared in `MaterializePlainSubqueryAsync` after copying values into the existing statement/frame cache. |
 | Unordered DISTINCT | The projection owns the seen keys and output list until return. | `ProjectUnorderedDistinct`, `ProjectCorrelatedDistinctAsync` and `ProjectJoinRowsAsync` retain the first representative of each key. They stop on a full page or at the end of the input. A spilled hash finishes its partitions before pagination. The forced collector uses `Deduplicate` over the projected list. |
-| Ordering and output | Collector until Finish/disposal; explicit sources, selected lists and outputs until their consumer returns; SortRows owns evaluated keys until sorting returns. | All plain scan, system-view, constant, join and group outputs retain lists in `ProjectAndSortRows`, `ProjectJoinRowsAsync` or `SqlRowCollector.Add`. The collector keeps output rows, ordering-key arrays and stable-sort entries in `_rows`/`_ordered` until `Finish`, which clears entries and transfers output rows to the result set; the collector's backing-array capacity lives until its consumer returns. Unbounded or deferred-collation sorts keep every entry; bounded sorts keep at most OFFSET + LIMIT. Volatile and sequence fallbacks also retain source/completed-group lists (`sources`, `selected`, `matches`) through projection. `SortRows` keeps evaluated keys and the array of row positions it sorts until the sort returns; its sorted list lives through its consumer. Output list capacity survives pagination but is never an admission cost; only the kept row count is charged. |
+| Ordering and output | The collector owns output rows until Finish or disposal. Source lists live through projection. A list that was sorted in place gives up each row that is projected. | Ordered collectors retain row slots and byte records or value entries. Bounded heaps retain at most OFFSET + LIMIT rows. Deferred collations require the full input. A byte sort reserves array capacities and permutes the list in place. Value sorting retains key arrays and stable ordinals. Volatile and sequence paths can retain sources or completed groups through projection. |
 | Correlated and sequence output | Each materialization method until return; collector entries until Finish/disposal. | `MaterializeOrdinaryCorrelatedSelectAsync` and `MaterializeSequenceSelectAsync` retain the same collector rows/keys; the latter keeps augmented source rows until its final projection completes. Their output lists, and `MaterializeUnorderedSequenceSelectAsync`'s `returned`, pass to the result set. The enclosing frame's current `Row` and prepared-expression `Evaluated` values survive until the next row or frame release. |
 | Materialized relations and subqueries | RelationRows.Reserved until executor exit (nested view scope until restoration); frame value reservations until frame release, correlated vectors until BeginRow. | `MaterializeRelationAsync` copies derived/view rows into lists cached in `_materializedRelations`; independent relation and CTE caches live for the statement executor, with catalog-view scopes restored after materialization. Join-local `derivedRows` references last through the join consumer. `MaterializePlainSubqueryAsync` copies scalar/EXISTS/IN values into statement/frame arrays: independent values live for the statement, correlated values until the frame advances or clears; child result rows and temporary copy lists also overlap during materialization. |
 | Set operands | Operand method until return, then set consumer until it returns; seen/counts have the set consumer lifetime. | `MaterializeSetOperandAsync` retains converted operand rows; `ExecuteSetOperationAsync` retains output `rows`, a UNION DISTINCT `seen`, or INTERSECT/EXCEPT `left`, `right`, `counts` and optional `seen` through the set consumer. Its final `MaterializeSelect` can overlap these with projected/sorted output; that output passes to the result set. |
@@ -4584,7 +4702,7 @@ hash input, or when a later projection failure prevents base from reaching DISTI
 
 | Shape | Charge comparison between pipelined and forced base |
 |---|---|
-| Unordered scan and ordered collector | Equal for the same retained rows, keys and identities within each owner; a wide output/key alias charges once. Finish transfers kept output without a second row charge. |
+| Unordered scan and ordered collector | The same value collector charges a shared wide output and key once. A byte collector charges encoded key storage separately. Finish transfers kept output without a second row charge. |
 | Plain groups | Equal keys, state, native payload and aggregate inputs; base also holds the complete projected input. Pipeline state can overlap an input hash build. DISTINCT/ordered state includes its comparer and ordering records. |
 | Join projection and DISTINCT join | Equal inner/child/hash buffers and output costs; base additionally stages all qualifying matches. |
 | Unordered DISTINCT scan | Equal per retained output and seen entry; base holds every projected input, including duplicates. A failing projection can make its peak lower before DISTINCT runs. |
@@ -4623,7 +4741,8 @@ characters; 112 characters still cost 248 B per reference. Each distinct wide ce
 fixed 64 B map-entry charge, independent of map capacity; the fixed map header is uncharged.
 Further references cost only their array slots. Equal values in different objects charge
 separately, including detached binary clones and separately constructed CHAR cells. A collector
-uses one map across output and ordering keys. A narrow buffer never allocates the dictionary.
+uses one map across values retained in output and key arrays. Encoded suffixes and shared
+segments charge their buffer capacity. A narrow buffer never allocates the dictionary.
 Each live buffer charges independently, including a relation cache and its collector; the
 remaining payload overcharge is bounded by simultaneously live buffer owners, rather than row
 count or repeated columns. Maps never lend values or transfer with byte-only reservations.
@@ -8069,18 +8188,17 @@ project reference or InternalsVisibleTo change is required.
   input before pagination. Each reached row reports its expression failures,
   while unvisited rows are not evaluated. ORDER BY with a positive non-DISTINCT LIMIT
   evaluates every input but retains a max-heap of at most OFFSET + LIMIT outputs
-  and fixed key tuples, then sorts that heap. The input ordinal breaks key ties
+  and their sort records, then sorts that heap. The input ordinal breaks key ties
   to preserve the full sort's stability, collations and independent NULL placement.
   Deferred ordering collations retain full sorting; ordering and DISTINCT capture
   resolved collations from qualifying rows before a later rejected row clears the
-  correlated frame. Empty grouped/correlated sorts still resolve collations, as
-  before; ordinary empty SELECTs skip ordering resolution as their base path did.
+  correlated frame. Empty grouped and correlated sorts resolve collations while
+  ordinary empty SELECTs skip ordering resolution.
   Independent volatile outputs in ordinary SELECTs without output ordering dependencies
   retain full source sorting followed by projection in sorted order before pagination,
   preserving the base's call order/count (PostgreSQL
   `src/backend/optimizer/plan/planner.c:6649-6662` postpones independent volatile outputs).
-  Other projections and keys evaluate together in input order, projection first;
-  errors can therefore precede errors a sort-first path used to report.
+  Other projections and keys evaluate together in input order, projection first.
   The final projection checks the statement token before early stop completes,
   preserving caller cancellation and statement-deadline translation.
   The heap follows the reversed-bound principle in PostgreSQL
@@ -8093,13 +8211,9 @@ project reference or InternalsVisibleTo change is required.
   decode/projection allocations. DISTINCT keeps the full ordering
   and deduplication path before pagination. Group and set operators share bounded
   final ordering, but aggregation states, set operands, join inputs/results and
-  correlated grouped outputs still materialize. A full sort remains in memory.
-  `SqlMaterializedResultSet` contains completed output rows before delivery;
-  snapshot, locks and reader-epoch ownership remain statement-scoped. Ordered index
-  access, pull/batch result delivery, mid-stream errors and granted spilling are
-  deferred slices; this change adds no public option, visibility grant or wire frame.
-  Per-input decode, projection and key arrays remain; decode column pruning and
-  reusable key scratch/admission-only allocation are follow-ups.
+  correlated grouped outputs still materialize. Granted sorts can spill to temporary files.
+  `SqlMaterializedResultSet` contains completed output rows before delivery.
+  Snapshot, locks and reader-epoch ownership remain statement-scoped.
 - **Row-window counts retain Int64 semantics (#1100).** The planner accepts
   nonnegative integers through `Int64.MaxValue`, as PostgreSQL evaluates its
   offset and limit as Int64 (`src/backend/executor/nodeLimit.c:369-399`). After
@@ -14328,16 +14442,21 @@ inputs reserve their own rows and entry slots. `AdmitNativeAggregateState` reser
 excess of a retained MIN/MAX value over its 32 B scalar allowance and credits a
 displaced winner. Wide cells use the position's shared identity map. String aggregates
 reserve character growth separately, and array and JSON builders keep their own ledger.
-A collector entry costs 32 + RowBytes(output) + RowBytes(keys), including bounded top-N heaps;
-its slot covers kept output through Finish, without a second row charge. Full SortRows key
-scratch costs 64 + RowBytes(keys) per row, plus 32 + RowBytes(row) for its sorted list. Each
-retained buffer pays independently. Within one buffer each wide identity costs one payload plus
-64 B. Narrow references keep the formulas above.
+A value collector entry costs 32 + RowBytes(output) + RowBytes(keys), including bounded
+top-N heaps. Its slot covers kept output through Finish. The full value sort reserves
+64 + RowBytes(keys) per row and 32 + RowBytes(row) for each row in its sorted list.
+A byte sort charges the output rows, list capacity, record blocks, ordinal vector and
+encoding buffers described in [Byte keys for ORDER BY](#byte-keys-for-order-by).
+Sorting an existing list in place uses its existing row reservations. Each retained
+buffer pays independently. Within one buffer each wide identity costs one payload
+plus 64 B. A long key column can share one encoded segment across many rows. Its
+lookup table, literal and link bytes, and any cached objects have separate reservations.
+The order releases that storage when it releases its records or borrows the output.
 
 Unordered output lists, staged join matches, flat nested-loop inners, normalized child lists,
 volatile source sorts, completed group lists, result consumers, relation caches, independent
 subquery values, correlated vectors, set operands and set hash state all share this grant.
-Charges follow retained rows, never capacity or growth history. CTAS admits only the rows
+Row charges follow actual retention. Byte sorts also reserve capacity. CTAS admits the rows
 kept after pagination. Sequence deferral retains its original source shape and evaluation;
 sorting charges can therefore differ with source width, while CTAS admission of equal kept
 outputs is equal. CTAS sources charge like every SELECT, including group/sort state and

@@ -22,6 +22,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange: both converted inputs fit; only final output or ordering spools.
         await using var engine = await Create("set-output-cache-review", 262144, quota: 134217728);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync(); await Seed(session, ordered ? 480 : 900);
+        session.Database.Catalog.ForceValueSortForTest = true;
         bool output = false, injected = false; int stageAppends = 0;
         SqlRowCollector.ObserveBuffer = (phase, _) => { if (phase == "set-append") { stageAppends++; } };
         SqlRowCollector.ObserveSpill = phase => { if (phase is "output-spool" or "complete") { output = true; } };

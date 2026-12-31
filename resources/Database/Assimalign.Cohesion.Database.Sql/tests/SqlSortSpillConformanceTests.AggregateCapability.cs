@@ -47,6 +47,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange: all comparisons use no temp space and therefore no temp quota.
         await using var fitting = SqlDatabaseEngine.Create("aggregate-fit", new() { StatementMemoryBudget = 67108864 });
         await using var expectedSession = await (await fitting.CreateDatabaseAsync("db")).CreateSessionAsync();
+        expectedSession.Database.Catalog.ForceValueSortForTest = true;
         await Setup(expectedSession);
         await using var expected = (DatabaseResultSet)await expectedSession.ExecuteAsync(sql);
         var expectedRows = await Rows(expected);
@@ -57,6 +58,7 @@ public sealed partial class SqlSortSpillConformanceTests
             await using var engine = await builder.BuildAsync(CancellationToken.None);
             TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
             await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+            session.Database.Catalog.ForceValueSortForTest = true;
             await Setup(session);
             // Act / Assert
             if (grant == boundary)
@@ -102,6 +104,7 @@ public sealed partial class SqlSortSpillConformanceTests
                 if (temp) { builder.Options.TempDirectory = System.IO.Path.Combine(_root, "min-" + budget); }
                 await using var engine = await builder.BuildAsync(CancellationToken.None);
                 await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+                session.Database.Catalog.ForceValueSortForTest = true;
                 await session.ExecuteAsync("CREATE TABLE g(k INT,v INT)");
                 for (int first = 0; first < groups; first += 1000)
                 { await session.ExecuteAsync("INSERT INTO g VALUES" + string.Join(',', Enumerable.Range(first, Math.Min(1000, groups - first)).Select(i => $"({i},{i})"))); }

@@ -22,7 +22,8 @@ internal sealed partial class SqlPlanner
                 projections[i].Metadata?.Collation.Require();
             }
         }
-        return select.DistinctOn.Count == 0 ? BindOrdering(select.OrderBy, scope.ForOrdering(projections, outputs, width))
+        return select.DistinctOn.Count == 0 ? BindOrdering(select.OrderBy, scope.ForOrdering(projections, outputs, width),
+            projections: projections, width: width)
             : BindDistinctOnOrdering(select, projections, outputs, scope, width);
     }
 
@@ -71,7 +72,10 @@ internal sealed partial class SqlPlanner
             if (orderingScope.HasOutputValues) { ValidateOrderingCalls(expression, orderingScope); }
             var value = orderingScope.Bind(expression, out var collation);
             orderingScope.RequireComparable(expression, value);
-            result.Add(new SqlBoundOrdering(value, descending, nullsFirst, collation));
+            int slot = OutputKey(value, projections, width);
+            result.Add(new SqlBoundOrdering(value, descending, nullsFirst, collation,
+                orderingScope.StaticTypeOf(expression), slot,
+                SqlPlanExecutor.ApplicationKey(slot < 0 ? value : projections[slot].Value)));
             result.HasComputedColumn |= value is SqlBoundColumn && UnwrapCollation(expression) is not SqlColumnReferenceExpression;
         }
 

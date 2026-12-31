@@ -46,6 +46,7 @@ public sealed partial class SqlSequenceGroupingTests
         await using var engine = SqlDatabaseEngine.Create("fifth-pass", new() { StatementMemoryBudget = Math.Max(ordinaryPeak, sequencePeak) });
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        db.Catalog.ForceValueSortForTest = true;
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         await Exec(session, "CREATE SEQUENCE s");
         await Exec(session, "CREATE TABLE staging(k INT)");

@@ -114,6 +114,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         await using var engine = await Create("fitting-handoff", 1048576);
         var db = await engine.CreateDatabaseAsync("db");
+        db.Catalog.ForceValueSortForTest = true;
         var executor = new SqlPlanExecutor(db.DataStorage, db.Catalog, db.IndexManager, db.Definitions);
         var metrics = new SqlStatementMetrics(); ExecutorMetrics(executor) = metrics;
         var rows = Enumerable.Range(0, 100).Select(i => new object?[] { i }).ToList();
@@ -145,7 +146,7 @@ public sealed partial class SqlSortSpillConformanceTests
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "SortRows")]
     private static extern List<object?[]> Sort(SqlPlanExecutor executor, List<object?[]> rows, IReadOnlyList<SqlBoundOrdering> ordering,
-        SqlExpressionEvaluator evaluator, CancellationToken token, bool capture);
+        SqlExpressionEvaluator evaluator, CancellationToken token, bool capture, SqlByteOrder? prefix = null);
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_metrics")]
     private static extern ref SqlStatementMetrics? ExecutorMetrics(SqlPlanExecutor executor);
 }

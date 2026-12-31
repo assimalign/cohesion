@@ -59,7 +59,7 @@ public sealed partial class SqlSortSpillConformanceTests : IDisposable
             "SELECT stamp(id) AS observed,k FROM t ORDER BY observed DESC LIMIT 2500 OFFSET 9",
             "SELECT stamp(id),k FROM t ORDER BY k DESC LIMIT 2500 OFFSET 9",
             "SELECT stamp(id),k FROM t WHERE id<200 ORDER BY wide(id)",
-            "SELECT stamp(id),k FROM t WHERE id<1000 ORDER BY nextval('s')",
+            "SELECT stamp(id),k FROM t WHERE id<2500 ORDER BY nextval('s')",
             "SELECT DISTINCT stamp(k) FROM t ORDER BY id DESC LIMIT 2 OFFSET 1",
             "SELECT id FROM t ORDER BY stamp(k) DESC",
             "SELECT nextval('s') AS serial,id FROM t ORDER BY serial DESC LIMIT 2500",

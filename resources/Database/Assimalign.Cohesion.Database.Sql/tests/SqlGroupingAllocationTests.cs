@@ -30,6 +30,7 @@ public sealed class SqlGroupingAllocationTests
         SqlDatabaseEventSource.Log.IsEnabled().ShouldBeFalse();
         await using var engine = SqlDatabaseEngine.Create("group-alloc", new() { TempDirectory = SqlAllocationTemp.Directory });
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE t(a INT,b INT)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO t VALUES(1,2),(1,3),(2,4)", cancellationToken: CancellationToken.None);

@@ -284,13 +284,13 @@ internal static class Program
             Check("unordered CTAS completion", (await session.ExecuteAsync("CREATE TABLE unordered_archive AS SELECT * FROM t")).AffectedCount, 4000L);
             Check("unordered CTAS physical order", await RowsAsync(session, "SELECT id,k FROM unordered_archive LIMIT 3", CancellationToken.None), [[0, 3999], [1, 3998], [2, 3997]]);
             Check("unordered CTAS releases files", Directory.GetFiles(Path.Combine(root, ".cohesion-temp"), "*.ctmp").Length, 0);
-            await using (var deferred = (DatabaseResultSet)await session.ExecuteAsync("SELECT observe_value(id),id FROM t WHERE id<1000 ORDER BY id"))
+            await using (var deferred = (DatabaseResultSet)await session.ExecuteAsync("SELECT observe_value(id),id FROM t ORDER BY id"))
             {
                 Check("deferred ORDER BY spills", Directory.GetFiles(Path.Combine(root, ".cohesion-temp"), "*.ctmp").Length > 0, true);
                 int count = 0;
                 await foreach (var row in deferred.GetRowsAsync())
                 { if (row.GetInt32(1) != count++) { throw new InvalidOperationException("deferred ORDER BY changed a row"); } }
-                Check("deferred ORDER BY rows", count, 1000);
+                Check("deferred ORDER BY rows", count, 4000);
             }
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, true); } }

@@ -58,6 +58,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // under an already initialized outer CTAS metrics owner.
         await using var engine = await Create("ctas-fitting", 1048576);
         var database = await engine.CreateDatabaseAsync("db");
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync(); await Seed(session, 100);
         var transaction = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         try

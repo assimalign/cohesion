@@ -140,7 +140,7 @@ internal static class SqlTempRowCodec
         return WriteMeasured(row, metrics, destination, out written);
     }
 
-    private static bool WriteMeasured(ReadOnlySpan<object?> row, SqlStatementMetrics metrics, Span<byte> destination, out int written)
+    internal static bool WriteMeasured(ReadOnlySpan<object?> row, SqlStatementMetrics metrics, Span<byte> destination, out int written)
     {
         written = 0;
         destination[0] = version;

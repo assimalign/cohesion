@@ -60,7 +60,7 @@ public sealed partial class SqlSetInnerSpillTests : IDisposable
     public async Task ExecuteAsync_SetAndInnerDifferential_ShouldPreserveResults(int shape)
     {
         // Arrange
-        var expected = await ExecuteAsync(shape, 67108864, 134217728, 32768, "reference");
+        var expected = await ExecuteAsync(shape, 67108864, 134217728, 32768, "reference", forceValues: true);
 
         // Act
         var actual = await ExecuteAsync(shape, 262144, 134217728, 32768, "spilled");
@@ -80,14 +80,14 @@ public sealed partial class SqlSetInnerSpillTests : IDisposable
     {
         // Arrange
         long[] grants = [8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 16777216];
-        var reference = await ExecuteAsync(shape, 67108864, 134217728, shape == 19 ? 32768 : 1024, "fitting");
+        var reference = await ExecuteAsync(shape, 67108864, 134217728, shape == 19 ? 32768 : 1024, "fitting", forceValues: true);
         reference.Code.ShouldBe("ok", reference.Detail);
         foreach (long quota in new long[] { 134217728, 0 })
         {
             foreach (long grant in grants)
             {
                 // Act
-                var actual = await ExecuteAsync(shape, grant, quota, shape == 19 ? 32768 : 1024, $"sweep-{quota}-{grant}");
+                var actual = await ExecuteAsync(shape, grant, quota, shape == 19 ? 32768 : 1024, $"sweep-{quota}-{grant}", forceValues: true);
 
                 // Assert: recorded outcomes are assertions in the companion baseline source.
                 _output.WriteLine($"SET_INNER_SWEEP|{shape}|{quota}|{grant}|{actual.Code}|{actual.Semantics}|{actual.Peak}|{actual.SpillBytes}");
@@ -102,7 +102,7 @@ public sealed partial class SqlSetInnerSpillTests : IDisposable
         }
     }
 
-    private async Task<Outcome> ExecuteAsync(int shape, long grant, long quota, int count, string name)
+    private async Task<Outcome> ExecuteAsync(int shape, long grant, long quota, int count, string name, bool forceValues = false)
     {
         var calls = new List<long>();
         var builder = SqlDatabaseEngine.CreateBuilder("set-inner");
@@ -113,6 +113,7 @@ public sealed partial class SqlSetInnerSpillTests : IDisposable
         await using var engine = await builder.BuildAsync(CancellationToken.None);
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceValueSortForTest = forceValues;
         await SeedAsync(session, count);
         string code = "ok", detail = "";
         var rows = new List<string>();

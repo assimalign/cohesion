@@ -26,6 +26,7 @@ public sealed partial class SqlSelectRetentionTests
 {
     // Every seeded doc is non-null. Reading it keeps the failing projection in shuffled heap order.
     private const string shuffledProjectionFailure = "SELECT DISTINCT 10/(id-2) FROM t WHERE doc IS NOT NULL LIMIT 1";
+    private const string failedOrderedJoin = "SELECT 10/(a.id-2) FROM t a JOIN u b ON a.k=b.k WHERE 10/(a.id-5)<>0 ORDER BY a.id LIMIT 2";
     private readonly ITestOutputHelper _output;
 
     public SqlSelectRetentionTests(ITestOutputHelper output) { _output = output; }
@@ -86,6 +87,8 @@ public sealed partial class SqlSelectRetentionTests
             foreach (var row in Corpus())
             {
                 // Act / Assert: each executed statement proves its own operator choices.
+                // Keep the measured overlap of the live hash build and the failing projection.
+                database.Catalog.ForceValueSortForTest = row.Sql == failedOrderedJoin;
                 var baseline = await Capture(row, true);
                 long basePeak = capturedPeak;
                 var pipelined = await Capture(row, false);
@@ -359,7 +362,7 @@ public sealed partial class SqlSelectRetentionTests
         yield return Pipeline("SELECT 10/(a.id-2) FROM t a JOIN u b ON a.k=b.k WHERE record_call(a.id)>0", "join-matches") with { Fails = true };
         yield return Pipeline("SELECT a.id FROM t a JOIN u b ON a.k=b.k WHERE 10/(a.id-2)<>0 ORDER BY a.id LIMIT 2", "join-matches") with { Fails = true };
         yield return Pipeline("SELECT 10/(a.id-2) FROM t a JOIN u b ON a.k=b.k WHERE record_call(a.id)>0 ORDER BY a.id LIMIT 2", "join-matches") with { Fails = true };
-        yield return Pipeline("SELECT 10/(a.id-2) FROM t a JOIN u b ON a.k=b.k WHERE 10/(a.id-5)<>0 ORDER BY a.id LIMIT 2", "join-matches") with { Fails = true, FailureCode = "CS02001" };
+        yield return Pipeline(failedOrderedJoin, "join-matches") with { Fails = true, FailureCode = "CS02001" };
         yield return Pipeline("SELECT a.id FROM t a RIGHT JOIN u b ON record_call(a.id)=b.id WHERE 10/(b.id-2)<>0 ORDER BY a.id LIMIT 2", "join-matches") with { Fails = true };
         yield return Pipeline("SELECT COUNT(*) FROM t a RIGHT JOIN u b ON record_call(a.id)=b.id WHERE 10/(b.id-2)<>0", "group-input") with { Fails = true };
         yield return Pipeline("SELECT a.id FROM t a FULL JOIN u b ON 10/(a.id-2)=b.id WHERE record_call(b.id)>0", "join-matches") with { Fails = true };
