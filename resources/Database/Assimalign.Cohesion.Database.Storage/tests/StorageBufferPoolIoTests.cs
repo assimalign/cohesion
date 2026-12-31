@@ -15,6 +15,76 @@ namespace Assimalign.Cohesion.Database.Storage.Tests;
 [Collection(StorageRaceCollection.Name)]
 public sealed partial class StorageBufferPoolIoTests
 {
+    [Theory(DisplayName = "Cohesion Test [Storage] - Eight writers share capacity with cold loads and failed reads")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pin_ConcurrentLoadsAndWrites_ShouldCountReservedFrames(bool failReads)
+    {
+        // Arrange: seven residents and eight simultaneous misses leave room for just one new frame.
+        const int workers = 8;
+        const int pages = 3 * workers;
+        var file = new BlockingHandle();
+        using var stream = new StorageStream(file);
+        stream.SetLength(pages * (long)Page.Size);
+        using var pool = new StorageBufferPool(workers);
+        for (long id = 0; id < workers - 1; id++) { pool.Pin((PageId)id, stream).Dispose(); }
+        using var loading = new Barrier(workers);
+        int reads = 0, failures = 0;
+        file.BeforeRead = _ =>
+        {
+            int number = Interlocked.Increment(ref reads);
+            if (number <= workers && !loading.SignalAndWait(TimeSpan.FromSeconds(30)))
+            { throw new TimeoutException(); }
+            if (failReads && number % 10 == 0) { throw new IOException("Injected read failure"); }
+        };
+
+        // Act: each writer owns three pages and checks every previous write on reload.
+        var tasks = new Task[workers];
+        for (int i = 0; i < workers; i++)
+        {
+            int worker = i;
+            tasks[i] = DedicatedTestTask.Run(() =>
+            {
+                for (int turn = 0; turn < 600; turn++)
+                {
+                    long id = worker + workers * ((turn + 1) % 3);
+                    try
+                    {
+                        using var pin = pool.Pin((PageId)id, stream);
+                        var page = pin.Page;
+                        page.AsBodySpan()[0].ShouldBe((byte)(turn / 3));
+                        page.Id = id;
+                        page.Type = PageType.Data;
+                        page.AsBodySpan()[0]++;
+                        pin.MarkDirty();
+                    }
+                    catch (IOException error) when (error.Message == "Injected read failure")
+                    {
+                        Interlocked.Increment(ref failures);
+                        turn--; // retry the same write
+                    }
+                    pool.Count.ShouldBeLessThanOrEqualTo(workers);
+                    if (turn % 16 == 0) { pool.CheckInvariants(); }
+                }
+            });
+        }
+        await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(60));
+
+        // Assert
+        file.BeforeRead = null;
+        reads.ShouldBeGreaterThan(10);
+        failures.ShouldBe(failReads ? reads / 10 : 0);
+        pool.FlushAll(stream);
+        using var verify = new StorageBufferPool(workers);
+        for (long id = 0; id < pages; id++)
+        {
+            using var pin = verify.Pin((PageId)id, stream);
+            pin.Page.AsBodySpan()[0].ShouldBe((byte)200);
+        }
+        pool.CheckInvariants();
+        pool.Count.ShouldBe(workers);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Storage] - Buffer pool I/O: unrelated cached pins progress before blocked foreground I/O resumes (#1541)")]
     [InlineData("Read")]
     [InlineData("Length")]
