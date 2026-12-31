@@ -1,0 +1,15 @@
+<Project Sdk="Assimalign.Cohesion.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>NameOnlyReferenceConsumer</RootNamespace>
+    <CohesionProjectReferences Condition="'$(ListProjects)' != 'false'">..\*\*.csproj</CohesionProjectReferences>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="NameOnlyReferenceLibrary" PrivateAssets="all" />
+    <ProjectReference Include="..\SdkPinValidationConsumer\SdkPinValidationConsumer.csproj" />
+  </ItemGroup>
+
+  <Target Name="ReadProjectReferences" Returns="@(ProjectReference)" />
+
+</Project>

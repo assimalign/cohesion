@@ -267,6 +267,9 @@ internal sealed class ConsumerWorkspace : IDisposable
         startInfo.Environment["DOTNET_NOLOGO"] = "1";
         startInfo.Environment["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1";
         startInfo.Environment["DOTNET_GENERATE_ASPNET_CERTIFICATE"] = "false";
+        // A build of several projects starts MSBuild worker nodes. A node kept for reuse holds the
+        // redirected output open, and reading it to the end would wait until the node times out.
+        startInfo.Environment["MSBUILDDISABLENODEREUSE"] = "1";
         startInfo.Environment["NUGET_PACKAGES"] = Path.Combine(RootDirectory, ".nuget", "packages");
 
         using Process process = Process.Start(startInfo)

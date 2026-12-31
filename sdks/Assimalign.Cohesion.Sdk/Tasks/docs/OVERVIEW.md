@@ -37,7 +37,7 @@ The package owns these behaviors:
 - strongly typed settings generation from `appconfig*.json`, enabled by
   `CohesionAppConfigClass`;
 - value objects from `ValueType` items;
-- name-only `CohesionProjectReference` resolution;
+- `ProjectReference` items that name a project, resolved through `CohesionProjectReferences`;
 - agreement validation for Cohesion SDK pins in the nearest `global.json`;
 - Cohesion framework registration without an implicit framework reference;
 - common language, target-framework, AOT, and build defaults.
@@ -80,6 +80,24 @@ For example, the project tree shows `OrderId.generated.cs` under `ValueObjects`.
 Command-line `Clean` deletes the generated value types, including files from design-time
 builds. Visual Studio regenerates the current items after `Clean` to keep IntelliSense
 working. Removing the last item also removes its source on the next build.
+
+## Name-only project references
+
+List the solution's projects once, usually in `Directory.Build.props`, and then reference them by name.
+
+```xml
+<PropertyGroup>
+    <CohesionProjectReferences>$(MSBuildThisFileDirectory)src\**\*.csproj</CohesionProjectReferences>
+</PropertyGroup>
+```
+
+```xml
+<ItemGroup>
+    <ProjectReference Include="Orders.Contracts" />
+</ItemGroup>
+```
+
+The name is the project's file name without its extension. References written as paths keep working.
 
 ## Program images
 
