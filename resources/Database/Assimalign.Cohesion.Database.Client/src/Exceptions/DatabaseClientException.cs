@@ -1,12 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
-
-using Assimalign.Cohesion.Database.Types;
-
-using Assimalign.Cohesion.Database.Protocol;
 
 using Assimalign.Cohesion.Database.Client.Internal;
+using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Client;
 
@@ -25,54 +22,38 @@ namespace Assimalign.Cohesion.Database.Client;
 /// exception too. No server sends <see cref="ProtocolErrorCode.ConnectionFailure"/>: an error
 /// frame that carries it is a <see cref="ProtocolErrorCode.ProtocolViolation"/>.
 /// </remarks>
-public sealed class DatabaseClientException : Exception
+// Deviates from the repo interface-first rule per design decision: Database engines are concrete-first — abstract bases with protected cores and sealed model leaves (owner, 2026-10-04; database-area.md).
+public abstract class DatabaseClientException : Exception
 {
-    /// <summary>Gets the complete read-only diagnostic snapshot, ordered by source offset; empty when none were supplied.</summary>
-    public IReadOnlyList<Diagnostic> Diagnostics { get; } = Array.Empty<Diagnostic>();
-
     /// <summary>
-    /// Initializes a new <see cref="DatabaseClientException"/>.
+    /// Initializes a client failure with a snapshot of the server diagnostics.
     /// </summary>
-    /// <param name="code">The wire error code the failure maps to.</param>
-    /// <param name="message">The error message.</param>
-    public DatabaseClientException(ProtocolErrorCode code, string message)
-        : base(message)
+    /// <param name="code">The server or client-local protocol code.</param>
+    /// <param name="message">The failure description.</param>
+    /// <param name="diagnostics">The diagnostics, empty when none were supplied.</param>
+    /// <param name="innerException">The underlying cause, if any.</param>
+    /// <exception cref="ArgumentNullException">The diagnostics are null.</exception>
+    protected DatabaseClientException(ProtocolErrorCode code, string message,
+        IReadOnlyList<Diagnostic> diagnostics, Exception? innerException)
+        : base(message, innerException is DatabaseClientException client ? client.InnerException : innerException)
     {
+        ArgumentNullException.ThrowIfNull(diagnostics);
         Code = code;
-    }
-
-    /// <summary>
-    /// Initializes a new <see cref="DatabaseClientException"/> with an inner exception.
-    /// </summary>
-    /// <param name="code">The wire error code the failure maps to.</param>
-    /// <param name="message">The error message.</param>
-    /// <param name="innerException">The underlying cause.</param>
-    public DatabaseClientException(ProtocolErrorCode code, string message, Exception? innerException)
-        : base(message, innerException)
-    {
-        Code = code;
-    }
-
-    /// <summary>Creates a statement failure with its structured diagnostics.</summary>
-    /// <param name="code">The wire error category.</param>
-    /// <param name="message">The unchanged Error frame text.</param>
-    /// <param name="diagnostics">The complete wire diagnostics.</param>
-    /// <param name="innerException">The underlying cause, when available.</param>
-    public DatabaseClientException(ProtocolErrorCode code, string message, IReadOnlyList<ProtocolDiagnostic> diagnostics, Exception? innerException)
-        : base(message, innerException)
-    {
-        Code = code;
-        Diagnostics = ClientDiagnostics.Snapshot(diagnostics.Select(entry => new Diagnostic
+        Diagnostics = diagnostics.Count switch
         {
-            Code = entry.Code, Message = entry.Message,
-            Severity = entry.Severity == ProtocolDiagnosticSeverity.Warning ? DiagnosticSeverity.Warning : DiagnosticSeverity.Error,
-            Start = entry.Start, End = entry.End, Line = entry.Line,
-            Location = entry.Start.HasValue ? DiagnosticLocation.Absolute : null,
-        }));
+            0 => [],
+            1 => Array.AsReadOnly(new[] { diagnostics[0] }),
+            _ => ClientDiagnostics.Snapshot(diagnostics),
+        };
     }
 
     /// <summary>
     /// Gets the wire error code of the failure.
     /// </summary>
     public ProtocolErrorCode Code { get; }
+
+    /// <summary>
+    /// Gets the read-only diagnostics in source order, empty when none were supplied.
+    /// </summary>
+    public IReadOnlyList<Diagnostic> Diagnostics { get; }
 }

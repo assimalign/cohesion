@@ -21,7 +21,8 @@ public sealed class SqlSpatialWireTests
         // By hand, identical payloads with distinct family tags are still different wire types.
         static void Reject(byte[] bytes, DatabaseType header)
             => Should.Throw<ProtocolException>(() =>
-                SqlExecuteExchange.DecodeRow(bytes, [new DatabaseClientColumn("g", header, null, null)]));
+                SqlExecuteExchange.DecodeRow(bytes,
+                    [new SqlProtocolColumn("g", header, null, null)]));
         Reject(point, DatabaseType.Geography);
         Reject(earth, DatabaseType.Geometry);
         Reject(point, DatabaseType.Binary);

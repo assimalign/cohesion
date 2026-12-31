@@ -15,10 +15,9 @@ using Assimalign.Cohesion.Database.Protocol;
 namespace Assimalign.Cohesion.Database.Graph.Client.Tests;
 
 /// <summary>
-/// Owner decision 39 of 2026-10-07: a failed transport dial reaches <see cref="GraphClient.ConnectAsync"/>
-/// callers as a <see cref="GraphClientException"/> carrying <see cref="ProtocolErrorCode.ConnectionFailure"/>,
-/// translated from the core's <see cref="DatabaseClientException"/>, which keeps the transport's
-/// exception. A canceled dial still throws <see cref="OperationCanceledException"/>.
+/// A failed dial reaches the caller as a <see cref="GraphClientException"/> with
+/// <see cref="ProtocolErrorCode.ConnectionFailure"/> and the transport error as its direct cause.
+/// A canceled dial still throws <see cref="OperationCanceledException"/>.
 /// </summary>
 public sealed class GraphClientDialFailureTests
 {
@@ -34,11 +33,12 @@ public sealed class GraphClientDialFailureTests
         var exception = await Should.ThrowAsync<GraphClientException>(async () => await client.ConnectAsync(timeout.Token));
 
         // Assert
-        exception.Code.ShouldBe(ProtocolErrorCode.ConnectionFailure);
         exception.Message.ShouldContain(unreachable.EndPoint.ToString(), Case.Sensitive);
-        var core = exception.InnerException.ShouldBeOfType<DatabaseClientException>();
-        core.Code.ShouldBe(ProtocolErrorCode.ConnectionFailure);
-        core.InnerException.ShouldBeOfType<SocketException>().SocketErrorCode.ShouldBe(SocketError.ConnectionRefused);
+        DatabaseClientException failure = exception;
+        failure.Code.ShouldBe(ProtocolErrorCode.ConnectionFailure);
+        failure.Diagnostics.ShouldBeEmpty();
+        failure.InnerException.ShouldBeOfType<SocketException>().SocketErrorCode
+            .ShouldBe(SocketError.ConnectionRefused);
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph.Client] - Connect: a canceled dial throws OperationCanceledException")]

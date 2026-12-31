@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -18,7 +19,6 @@ internal sealed class DatabaseDownloadStream : Stream
     // Retain the rental lease, never its pooled connector. Late cleanup cannot reach a later rent.
     private readonly DatabaseConnection _connection;
     private readonly string _database;
-    private readonly bool _ownsConnection;
     private readonly CancellationTokenSource _operation;
     private readonly CancellationToken _cancellationToken;
     private readonly Channel<byte[]> _chunks = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(1)
@@ -29,44 +29,24 @@ internal sealed class DatabaseDownloadStream : Stream
     });
     private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _disposedCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly TaskCompletionSource _releasedCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task _completion = Task.CompletedTask;
     private ExceptionDispatchInfo? _failure;
     private ReadOnlyMemory<byte> _current;
     private int _disposed;
-    private int _released;
     private int _reading;
 
-    private DatabaseDownloadStream(DatabaseConnection connection, CancellationToken cancellationToken, bool ownsConnection)
+    private DatabaseDownloadStream(DatabaseConnection connection, CancellationToken cancellationToken)
     {
         _connection = connection;
         _database = connection.Database;
-        _ownsConnection = ownsConnection;
         _operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _cancellationToken = _operation.Token;
     }
 
     internal static async ValueTask<Stream> CreateAsync(DatabaseConnection connection,
-        DatabaseStreamingExchange exchange, CancellationToken cancellationToken, bool ownsConnection = false)
+        DatabaseStreamingExchange exchange, CancellationToken cancellationToken)
     {
-        try
-        {
-            ArgumentNullException.ThrowIfNull(exchange);
-            if (!ReferenceEquals(connection.Family, exchange.Family))
-            {
-                throw new ArgumentException(ErrorMessages.ClientExecuteStreamingAsyncArgument, nameof(exchange));
-            }
-        }
-        catch
-        {
-            if (ownsConnection)
-            {
-                await connection.DisposeAsync().ConfigureAwait(false);
-            }
-            throw;
-        }
-
-        var stream = new DatabaseDownloadStream(connection, cancellationToken, ownsConnection);
+        var stream = new DatabaseDownloadStream(connection, cancellationToken);
         stream._completion = stream.RunAsync(exchange);
         try
         {
@@ -96,10 +76,18 @@ internal sealed class DatabaseDownloadStream : Stream
     public override int Read(Span<byte> buffer)
     {
         // Stream's default span implementation may rent the caller's entire requested length.
-        byte[] temporary = new byte[Math.Min(buffer.Length, chunkSize)];
-        int count = Read(temporary, 0, temporary.Length);
-        temporary.AsSpan(0, count).CopyTo(buffer);
-        return count;
+        int length = Math.Min(buffer.Length, chunkSize);
+        byte[] temporary = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            int count = Read(temporary, 0, length);
+            temporary.AsSpan(0, count).CopyTo(buffer);
+            return count;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(temporary);
+        }
     }
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
@@ -182,10 +170,6 @@ internal sealed class DatabaseDownloadStream : Stream
                 await _operation.CancelAsync().ConfigureAwait(false);
             }
             await _completion.ConfigureAwait(false);
-            if (_ownsConnection && Volatile.Read(ref _failure) is null)
-            {
-                await ReleaseConnectionAsync().ConfigureAwait(false);
-            }
         }
         catch (Exception exception)
         {
@@ -213,16 +197,16 @@ internal sealed class DatabaseDownloadStream : Stream
         var operation = new StreamingExchange(this, exchange);
         try
         {
-            await _connection.ExecuteAsync(operation, _cancellationToken).ConfigureAwait(false);
+            await _connection.RunDownloadAsync(operation, _cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
             // Preserve the operation's original failure even if teardown also fails.
-            if (operation.Entered || _ownsConnection)
+            if (operation.Entered)
             {
                 try
                 {
-                    await ReleaseConnectionAsync().ConfigureAwait(false);
+                    await _connection.DisposeAsync().ConfigureAwait(false);
                 }
                 catch (Exception releaseFailure)
                 {
@@ -238,23 +222,6 @@ internal sealed class DatabaseDownloadStream : Stream
         {
             _chunks.Writer.TryComplete();
         }
-    }
-
-    private async ValueTask ReleaseConnectionAsync()
-    {
-        if (Interlocked.Exchange(ref _released, 1) == 0)
-        {
-            try
-            {
-                await _connection.DisposeAsync().ConfigureAwait(false);
-                _releasedCompletion.TrySetResult();
-            }
-            catch (Exception exception)
-            {
-                _releasedCompletion.TrySetException(exception);
-            }
-        }
-        await _releasedCompletion.Task.ConfigureAwait(false);
     }
 
     private void Cancel()

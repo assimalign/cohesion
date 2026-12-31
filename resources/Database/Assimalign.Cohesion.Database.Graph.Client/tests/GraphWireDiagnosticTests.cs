@@ -27,7 +27,9 @@ public sealed class GraphWireDiagnosticTests
         // Assert
         expected.Length.ShouldBeGreaterThanOrEqualTo(2);
         parse.Diagnostics.Select(Value).ShouldBe(expected.Select(Value));
-        parse.InnerException.ShouldBeOfType<DatabaseClientException>().Diagnostics.Select(Value).ShouldBe(expected.Select(Value));
+        DatabaseClientException failure = parse;
+        failure.InnerException.ShouldBeNull();
+        failure.Diagnostics.ShouldBeSameAs(parse.Diagnostics);
         plan.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG05001");
         await connection.QueryAsync("SHOW LABELS", cancellationToken: harness.Token);
         harness.Server.Sessions.Count.ShouldBe(1);

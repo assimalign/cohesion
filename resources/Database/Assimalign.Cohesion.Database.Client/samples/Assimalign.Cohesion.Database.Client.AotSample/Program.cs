@@ -55,12 +55,11 @@ internal static class Program
         Check(BlobWriteMessage.Decode(new BlobWriteMessage("files", "one").Encode()).Name == "one");
         Check(BlobChunkMessage.Decode(new BlobChunkMessage(new byte[] { 1, 2 }).ToFrame().Payload).Content.Length == 2);
 
-        var wire = new[] { new ProtocolDiagnostic(ProtocolDiagnosticSeverity.Warning, "CANARY", "text", 1, 2, 1) };
-        var shared = new DatabaseClientException(ProtocolErrorCode.ExecutionFailure, "shared", wire, null);
+        DatabaseClientException shared = new CanaryException();
         var sqlError = new SqlClientException(SqlClientErrorKind.ExecutionFailure, shared.Code, "sql", shared);
         var graphError = new GraphClientException(shared.Code, "graph", shared);
         var documentError = new DocumentClientException(shared.Code, "documents", shared, shared.Diagnostics);
-        Check(sqlError.Diagnostics.Count == 1 && sqlError.ConnectionUsable);
+        Check(sqlError.Diagnostics.Count == 1 && sqlError.ConnectionUsable && sqlError.InnerException is null);
         Check(graphError.Diagnostics[0].Location == DiagnosticLocation.Absolute);
         Check(documentError.Diagnostics[0].Severity == DiagnosticSeverity.Warning);
         Check(new KeyValueClientException(KeyValueClientErrorKind.ExecutionFailure, shared.Code, "kv", shared).Diagnostics.Count == 1);
@@ -69,6 +68,16 @@ internal static class Program
         await RunPathExchangeAsync(graph, listener, pathTimeout.Token);
         await RunFunctionExchangeAsync(keyValue, listener, pathTimeout.Token);
         Console.WriteLine("Client-only NativeAOT canary passed: five clients, five wire codecs, six diagnostic exception paths, twenty batched graph paths and three key-value function exchanges.");
+    }
+
+    private sealed class CanaryException : DatabaseClientException
+    {
+        internal CanaryException()
+            : base(ProtocolErrorCode.ExecutionFailure, "canary",
+                [new Diagnostic("CANARY", "text", 1, 2, DiagnosticSeverity.Warning)
+                    { Location = DiagnosticLocation.Absolute }], null)
+        {
+        }
     }
 
     private static async Task RunPathExchangeAsync(GraphClient graph, InMemoryConnectionListener listener,

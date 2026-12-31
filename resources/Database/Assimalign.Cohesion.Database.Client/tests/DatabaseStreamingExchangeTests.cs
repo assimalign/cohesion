@@ -25,13 +25,15 @@ public sealed class DatabaseStreamingExchangeTests
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = new StreamingClientTestHarness();
-        var original = await harness.Client.RentAsync(timeout.Token);
+        var original = await harness.Client.ConnectAsync(timeout.Token);
         await original.DisposeAsync();
 
         // Act: metadata makes a live stream available while the peer is still gated mid-response.
-        await using var stream = await harness.Client.ExecuteStreamingAsync(StreamingClientTestHarness.CreateExchange(), timeout.Token);
+        await using var connection = await harness.Client.ConnectAsync(timeout.Token);
+        await using var stream = await connection.ExecuteStreamingAsync(
+            StreamingClientTestHarness.CreateExchange(), timeout.Token);
         await harness.FirstChunkSent.Task.WaitAsync(timeout.Token);
-        Task<DatabaseConnection> pending = harness.Client.RentAsync(timeout.Token).AsTask();
+        Task<TestConnection> pending = harness.Client.ConnectAsync(timeout.Token).AsTask();
         pending.IsCompleted.ShouldBeFalse();
         harness.TransferSent.Task.IsCompleted.ShouldBeFalse();
         stream.CanRead.ShouldBeTrue();
@@ -53,8 +55,11 @@ public sealed class DatabaseStreamingExchangeTests
         (await stream.ReadAsync(new byte[1], timeout.Token)).ShouldBe(0);
         pending.IsCompleted.ShouldBeFalse();
         await stream.DisposeAsync();
+        pending.IsCompleted.ShouldBeFalse();
+        await connection.DisposeAsync();
         await using var next = await pending;
         next.ShouldNotBeSameAs(original);
+        next.ShouldNotBeSameAs(connection);
         harness.AcceptedConnections.ShouldBe(1);
         (await next.ExecuteAsync(StreamingClientTestHarness.CreatePing(), timeout.Token)).ShouldBe(ProtocolMessageType.Pong);
     }
@@ -65,9 +70,11 @@ public sealed class DatabaseStreamingExchangeTests
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = new StreamingClientTestHarness();
-        await using var stream = await harness.Client.ExecuteStreamingAsync(StreamingClientTestHarness.CreateExchange(), timeout.Token);
+        await using var connection = await harness.Client.ConnectAsync(timeout.Token);
+        await using var stream = await connection.ExecuteStreamingAsync(
+            StreamingClientTestHarness.CreateExchange(), timeout.Token);
         (await stream.ReadAsync(new byte[1024], timeout.Token)).ShouldBeGreaterThan(0);
-        Task<DatabaseConnection> pending = harness.Client.RentAsync(timeout.Token).AsTask();
+        Task<TestConnection> pending = harness.Client.ConnectAsync(timeout.Token).AsTask();
         pending.IsCompleted.ShouldBeFalse();
 
         // Act
@@ -86,9 +93,11 @@ public sealed class DatabaseStreamingExchangeTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var request = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         await using var harness = new StreamingClientTestHarness();
-        await using var stream = await harness.Client.ExecuteStreamingAsync(StreamingClientTestHarness.CreateExchange(), request.Token);
+        await using var connection = await harness.Client.ConnectAsync(timeout.Token);
+        await using var stream = await connection.ExecuteStreamingAsync(
+            StreamingClientTestHarness.CreateExchange(), request.Token);
         await stream.ReadExactlyAsync(new byte[StreamingClientTestHarness.ChunkLength], timeout.Token);
-        Task<DatabaseConnection> pending = harness.Client.RentAsync(timeout.Token).AsTask();
+        Task<TestConnection> pending = harness.Client.ConnectAsync(timeout.Token).AsTask();
         pending.IsCompleted.ShouldBeFalse();
 
         // Act: cancellation must release the pool even if the caller never reads or disposes again.
@@ -108,11 +117,13 @@ public sealed class DatabaseStreamingExchangeTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var readCancellation = new CancellationTokenSource();
         await using var harness = new StreamingClientTestHarness();
-        await using var stream = await harness.Client.ExecuteStreamingAsync(StreamingClientTestHarness.CreateExchange(), timeout.Token);
+        await using var connection = await harness.Client.ConnectAsync(timeout.Token);
+        await using var stream = await connection.ExecuteStreamingAsync(
+            StreamingClientTestHarness.CreateExchange(), timeout.Token);
         await stream.ReadExactlyAsync(new byte[StreamingClientTestHarness.ChunkLength], timeout.Token);
         Task<int> read = stream.ReadAsync(new byte[1], readCancellation.Token).AsTask();
         read.IsCompleted.ShouldBeFalse();
-        Task<DatabaseConnection> pending = harness.Client.RentAsync(timeout.Token).AsTask();
+        Task<TestConnection> pending = harness.Client.ConnectAsync(timeout.Token).AsTask();
 
         // Act
         readCancellation.Cancel();
@@ -133,22 +144,24 @@ public sealed class DatabaseStreamingExchangeTests
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = new StreamingClientTestHarness(response);
-        await using var stream = await harness.Client.ExecuteStreamingAsync(StreamingClientTestHarness.CreateExchange(), timeout.Token);
+        await using var connection = await harness.Client.ConnectAsync(timeout.Token);
+        await using var stream = await connection.ExecuteStreamingAsync(
+            StreamingClientTestHarness.CreateExchange(), timeout.Token);
         await stream.ReadExactlyAsync(new byte[StreamingClientTestHarness.ChunkLength], timeout.Token);
-        Task<DatabaseConnection> pending = harness.Client.RentAsync(timeout.Token).AsTask();
+        Task<TestConnection> pending = harness.Client.ConnectAsync(timeout.Token).AsTask();
 
         // Act
         harness.ContinueResponse.TrySetResult();
-        var exception = await Should.ThrowAsync<DatabaseClientException>(async () => { _ = await stream.ReadAsync(new byte[1], timeout.Token); });
+        var exception = await Should.ThrowAsync<TestClientException>(async () => { _ = await stream.ReadAsync(new byte[1], timeout.Token); });
         await using var next = await pending;
 
-        // Assert: the shared Error is never translated into a model exception to control pool health.
+        // Assert: a failed transfer retains its error and discards its session.
         if (response == "error")
         {
             exception.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
             exception.Message.ShouldBe("Document transfer failed after a storage error.");
         }
-        await Should.ThrowAsync<DatabaseClientException>(async () => { _ = await stream.ReadAsync(new byte[1], timeout.Token); });
+        await Should.ThrowAsync<TestClientException>(async () => { _ = await stream.ReadAsync(new byte[1], timeout.Token); });
         harness.AcceptedConnections.ShouldBe(2);
         (await next.ExecuteAsync(StreamingClientTestHarness.CreatePing(), timeout.Token)).ShouldBe(ProtocolMessageType.Pong);
     }
@@ -161,9 +174,11 @@ public sealed class DatabaseStreamingExchangeTests
         await using var harness = new StreamingClientTestHarness("header-error");
 
         // Act
-        var exception = await Should.ThrowAsync<DatabaseClientException>(async () =>
-            await harness.Client.ExecuteStreamingAsync(StreamingClientTestHarness.CreateExchange(), timeout.Token));
-        await using var next = await harness.Client.RentAsync(timeout.Token);
+        await using var connection = await harness.Client.ConnectAsync(timeout.Token);
+        var exception = await Should.ThrowAsync<TestClientException>(async () =>
+            await connection.ExecuteStreamingAsync(
+                StreamingClientTestHarness.CreateExchange(), timeout.Token));
+        await using var next = await harness.Client.ConnectAsync(timeout.Token);
 
         // Assert
         exception.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
@@ -172,21 +187,25 @@ public sealed class DatabaseStreamingExchangeTests
         (await next.ExecuteAsync(StreamingClientTestHarness.CreatePing(), timeout.Token)).ShouldBe(ProtocolMessageType.Pong);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Client] - Streaming: a client-owned stream of another family is rejected before a connection is dialed")]
-    public async Task ExecuteStreamingAsync_DifferentFamily_ShouldRejectBeforeRenting()
+    [Fact(DisplayName = "Cohesion Test [Database.Client] - Streaming: the connection rejects another family before starting its transfer")]
+    public async Task ExecuteStreamingAsync_DifferentFamily_ShouldRejectBeforeSending()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = new StreamingClientTestHarness();
         var other = StreamingClientTestHarness.CreateExchange(new ProtocolMessageFamily("another-document-transfer", 64, 65, 66, 67));
 
+        await using var connection = await harness.Client.ConnectAsync(timeout.Token);
+
         // Act
         await Should.ThrowAsync<ArgumentException>(async () =>
-            await harness.Client.ExecuteStreamingAsync(other, timeout.Token));
+            await connection.ExecuteStreamingAsync(other, timeout.Token));
 
         // Assert
-        harness.AcceptedConnections.ShouldBe(0);
-        await using var stream = await harness.Client.ExecuteStreamingAsync(StreamingClientTestHarness.CreateExchange(), timeout.Token);
+        harness.FirstChunkSent.Task.IsCompleted.ShouldBeFalse();
+        connection.IsOpen.ShouldBeTrue();
+        await using var stream = await connection.ExecuteStreamingAsync(
+            StreamingClientTestHarness.CreateExchange(), timeout.Token);
         harness.AcceptedConnections.ShouldBe(1);
     }
 
@@ -196,15 +215,18 @@ public sealed class DatabaseStreamingExchangeTests
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = new StreamingClientTestHarness();
-        await using var stream = await harness.Client.ExecuteStreamingAsync(StreamingClientTestHarness.CreateExchange(), timeout.Token);
+        await using var connection = await harness.Client.ConnectAsync(timeout.Token);
+        await using var stream = await connection.ExecuteStreamingAsync(
+            StreamingClientTestHarness.CreateExchange(), timeout.Token);
         harness.ContinueResponse.TrySetResult();
         await stream.CopyToAsync(Stream.Null, timeout.Token);
-        Task<DatabaseConnection> pending = harness.Client.RentAsync(timeout.Token).AsTask();
+        Task<TestConnection> pending = harness.Client.ConnectAsync(timeout.Token).AsTask();
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task[] disposing = Enumerable.Range(0, 16).Select(_ => DedicatedTestTask.Run(async () =>
         {
             await start.Task.WaitAsync(timeout.Token);
             await stream.DisposeAsync();
+            await connection.DisposeAsync();
         }, timeout.Token)).ToArray();
 
         // Act
@@ -215,7 +237,7 @@ public sealed class DatabaseStreamingExchangeTests
 
         // Assert: no duplicate return may admit another renter or shut down the new owner's session.
         using var excessCancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
-        Task<DatabaseConnection> excess = harness.Client.RentAsync(excessCancellation.Token).AsTask();
+        var excess = harness.Client.ConnectAsync(excessCancellation.Token).AsTask();
         excess.IsCompleted.ShouldBeFalse();
         excessCancellation.Cancel();
         await Should.ThrowAsync<OperationCanceledException>(async () => await excess);
@@ -229,7 +251,7 @@ public sealed class DatabaseStreamingExchangeTests
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = new StreamingClientTestHarness();
-        var original = await harness.Client.RentAsync(timeout.Token);
+        var original = await harness.Client.ConnectAsync(timeout.Token);
         await using var stream = await original.ExecuteStreamingAsync(StreamingClientTestHarness.CreateExchange(), timeout.Token);
 
         // Act / Assert
@@ -241,7 +263,7 @@ public sealed class DatabaseStreamingExchangeTests
         await stream.CopyToAsync(Stream.Null, timeout.Token);
         await stream.DisposeAsync();
         (await original.ExecuteAsync(StreamingClientTestHarness.CreatePing(), timeout.Token)).ShouldBe(ProtocolMessageType.Pong);
-        Task<DatabaseConnection> pending = harness.Client.RentAsync(timeout.Token).AsTask();
+        Task<TestConnection> pending = harness.Client.ConnectAsync(timeout.Token).AsTask();
         pending.IsCompleted.ShouldBeFalse();
         await original.DisposeAsync();
         await using var next = await pending;
@@ -255,10 +277,10 @@ public sealed class DatabaseStreamingExchangeTests
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = new StreamingClientTestHarness();
-        var original = await harness.Client.RentAsync(timeout.Token);
+        var original = await harness.Client.ConnectAsync(timeout.Token);
         await using var stream = await original.ExecuteStreamingAsync(StreamingClientTestHarness.CreateExchange(), timeout.Token);
         (await stream.ReadAsync(new byte[1], timeout.Token)).ShouldBe(1);
-        Task<DatabaseConnection> pending = harness.Client.RentAsync(timeout.Token).AsTask();
+        Task<TestConnection> pending = harness.Client.ConnectAsync(timeout.Token).AsTask();
 
         // Act
         await original.DisposeAsync();
@@ -279,7 +301,7 @@ public sealed class DatabaseStreamingExchangeTests
         await using var harness = new StreamingClientTestHarness("large-frame");
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var original = await harness.Client.RentAsync(timeout.Token);
+        var original = await harness.Client.ConnectAsync(timeout.Token);
         var exchange = StreamingClientTestHarness.CreateUntokenedExchange(synchronous, started, completed);
         await using var stream = await original.ExecuteStreamingAsync(exchange, timeout.Token);
         await started.Task.WaitAsync(timeout.Token);
@@ -287,7 +309,7 @@ public sealed class DatabaseStreamingExchangeTests
 
         // Act: after one byte, stop consuming; the large producer write must remain bounded.
         completed.Task.IsCompleted.ShouldBeFalse();
-        Task<DatabaseConnection> pending = harness.Client.RentAsync(timeout.Token).AsTask();
+        Task<TestConnection> pending = harness.Client.ConnectAsync(timeout.Token).AsTask();
         await original.DisposeAsync().AsTask().WaitAsync(timeout.Token);
         await using var next = await pending;
 

@@ -5,7 +5,7 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 
-using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Client.Internal;
 
 namespace Assimalign.Cohesion.Database.Client;
 
@@ -150,7 +150,7 @@ public sealed class DatabaseConnectionSettings
                 case "database":
                     if (DatabaseFileNames.GetRefusalMessage(value) is { } refusal)
                     {
-                        throw new DatabaseClientException(ProtocolErrorCode.Internal, refusal);
+                        throw new DatabaseSettingsException(refusal);
                     }
                     settings.Database = value;
                     break;
@@ -162,7 +162,7 @@ public sealed class DatabaseConnectionSettings
                 case "password":
                     if (!IsPassword(value))
                     {
-                        throw new DatabaseClientException(ProtocolErrorCode.Internal, ErrorMessages.PasswordInvalid);
+                        throw new DatabaseSettingsException(ErrorMessages.PasswordInvalid);
                     }
                     settings.Password = value;
                     break;
@@ -174,7 +174,7 @@ public sealed class DatabaseConnectionSettings
                 case "maxpoolsize":
                     if (!int.TryParse(value, out int poolSize) || poolSize <= 0)
                     {
-                        throw new DatabaseClientException(ProtocolErrorCode.Internal, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectionSettingsParseDatabaseClient2, value));
+                        throw new DatabaseSettingsException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectionSettingsParseDatabaseClient2, value));
                     }
 
                     settings.MaxPoolSize = poolSize;
@@ -182,7 +182,7 @@ public sealed class DatabaseConnectionSettings
 
                 default:
                     // Behind a password the key may be the end of it, after a semicolon without quotes.
-                    throw new DatabaseClientException(ProtocolErrorCode.Internal, settings.Password is null
+                    throw new DatabaseSettingsException(settings.Password is null
                         ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.ConnectionSettingsParseDatabaseClient3, key)
                         : string.Format(CultureInfo.CurrentCulture, ErrorMessages.ConnectionStringKeyUnknown, part));
             }
@@ -250,8 +250,8 @@ public sealed class DatabaseConnectionSettings
         return rest.IsEmpty || rest[0] == ';' ? value.ToString() : throw Malformed(part);
     }
 
-    private static DatabaseClientException Malformed(int part)
-        => new(ProtocolErrorCode.Internal, string.Format(CultureInfo.CurrentCulture, ErrorMessages.ConnectionSettingsParseDatabaseClient, part));
+    private static DatabaseSettingsException Malformed(int part)
+        => new(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ConnectionSettingsParseDatabaseClient, part));
 
     private static DnsEndPoint ParseEndPoint(string value)
     {
@@ -279,7 +279,7 @@ public sealed class DatabaseConnectionSettings
 
             if (!int.TryParse(value[(portSeparator + 1)..], out port) || port is <= 0 or > ushort.MaxValue)
             {
-                throw new DatabaseClientException(ProtocolErrorCode.Internal, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SettingsParseEndPointDatabaseClient, value));
+                throw new DatabaseSettingsException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SettingsParseEndPointDatabaseClient, value));
             }
         }
         else
@@ -289,7 +289,7 @@ public sealed class DatabaseConnectionSettings
 
         if (host.Length == 0)
         {
-            throw new DatabaseClientException(ProtocolErrorCode.Internal, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SettingsParseEndPointDatabaseClient2, value));
+            throw new DatabaseSettingsException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SettingsParseEndPointDatabaseClient2, value));
         }
 
         return new DnsEndPoint(host, port);

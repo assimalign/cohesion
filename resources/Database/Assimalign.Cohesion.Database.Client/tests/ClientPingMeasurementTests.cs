@@ -33,7 +33,7 @@ public sealed class ClientPingMeasurementTests
         // both sides regardless of which thread resumes them. The collection is nonparallel.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         await using var harness = new StreamingClientTestHarness();
-        await using var connection = await harness.Client.RentAsync(timeout.Token);
+        await using var connection = await harness.Client.ConnectAsync(timeout.Token);
         var exchange = StreamingClientTestHarness.CreatePing();
         var allocatedBytes = new long[sampleCount];
         var elapsedTicks = new long[sampleCount];

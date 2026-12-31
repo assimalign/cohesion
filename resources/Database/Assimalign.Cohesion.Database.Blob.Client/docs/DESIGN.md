@@ -9,7 +9,8 @@ lifetime cancellation and session disposal can also end it. Upload admission che
 transaction identity under the existing operation reservation and refuses a stale host with
 CK04005 instead of starting autocommit. Every failed upload aborts the destination's own operation
 before buffered stream disposal, including protocol validation failures with a live lifetime token.
-Pre-operation protocol failures also abort the host before terminal I/O, retaining their exact cause.
+Pre-operation protocol failures also abort the host before
+terminal I/O, retaining their exact cause.
 
 Downloads select metadata and content from one catalog record and pinned operation snapshot,
 including READ COMMITTED during a concurrent replacement. EOF releases the operation before
@@ -18,7 +19,8 @@ acknowledgement failures abort the borrowed read operation before disposal and r
 Only an automatically created envelope is committed/disposed by the server. No monitor spans a
 transport await; the XT-4 admission and end ordering, public API and storage format 5 are unchanged.
 Deterministic tests cover both transports, stale host COMMIT/ROLLBACK, wrong-length completion
-while the lifetime is live, pre-operation failure, failed downloads, immediate commit, and replacement
+while the lifetime is live, pre-operation failure, failed
+downloads, immediate commit, and replacement
 of a 20,000-byte version by a 30,000-byte version while the original download remains pinned.
 
 Wire adapter recovery covers target, outer and root over InMemory and TCP, including index
@@ -31,7 +33,8 @@ session's host-owned transaction and kernel savepoint, following the existing tr
 corpus. The Blob protocol retains its existing lack of transaction-control messages. The shared
 failure schedule exercises index erase/clear, memory restoration before/after mutation and
 three physical undo brackets; target/outer retry or whole rollback must permit an exact subsequent
-commit. Test-only accessors reach the existing coordinator/context; shipped boundaries do not change.
+commit. Test-only accessors reach the existing
+coordinator/context; shipped boundaries do not change.
 
 ## Terminal TCP conformance (#1087)
 
@@ -41,21 +44,30 @@ tests assert DatabaseNotFound and reuse a one-slot pool to expose leaked failed 
 
 ## Contract-only dependencies
 
-Direct references are Database.Client, Blob.Protocol, Database.Types, Database.Protocol and Connections. Wire contracts live in each model Protocol assembly, shared by client and engine. This client has no engine, area-root, storage, transaction, indexing, model parser or schema reference. Cache.Client remains an empty placeholder. Engine-free trimming and NativeAOT coverage lives in Database.Client/samples/Assimalign.Cohesion.Database.Client.AotSample.
+Direct references are Database.Client, Blob.Protocol, Database.Types, Database.Protocol and
+Connections. Wire contracts live in each model Protocol assembly, shared by client and engine. This
+client has no engine, area-root, storage, transaction, indexing, model parser or schema reference.
+Cache.Client remains an empty placeholder. Engine-free trimming and NativeAOT coverage lives in
+Database.Client/samples/Assimalign.Cohesion.Database.Client.AotSample.
 
 ## Client exception ownership
 
-`BlobClientException` derives directly from `System.Exception`. It preserves constructors, wire codes,
-inner exception and connection-usability behavior. Its locally declared `Diagnostics` is always an
-empty, read-only collection: this model does not populate structured diagnostics or copy them from
-an inner exception. Engine-side `DatabaseException` remains in the area root; catching it no longer
-catches remote client failures.
+`BlobClient` derives from `DatabaseClient`. Its `Create` factory takes `BlobClientOptions`,
+which inherits `Settings` and `ConnectionFactory` from `DatabaseClientOptions`.
+`BlobClient.ConnectAsync` awaits the base method and casts once to `BlobConnection`.
+`BlobConnection` runs uploads and listings through `DatabaseConnection.ExecuteAsync`
+and uses `DatabaseConnection.ExecuteStreamingAsync` for downloads.
+
+`BlobClientException` derives from `DatabaseClientException`. The shared client calls
+`BlobClient.CreateExceptionCore` for its own failures. The inherited `Code` gives the
+protocol category and `Diagnostics` holds a read-only snapshot, empty when the server supplies
+none. A transport failure is the direct `InnerException`.
 
 ## Ownership and family
 
-The typed client binds `Database.Client` to the exact `BlobProtocol.Family` instance.
-`BlobClient.ConnectAsync` rents an authenticated shared connection and wraps its lease in
-the sealed `BlobConnection`. Database selection happens in the shared handshake and is immutable;
+The typed client binds its pool to the exact `BlobProtocol.Family` instance.
+The handshake fixes `Database`, `Principal`, `ServerVersion` and `Capabilities`.
+They remain readable on `BlobConnection` after disposal.
 Blob requests carry container and object names only. The client never chooses a concrete
 transport and owns no parallel handshake, frame parser, or connection pool.
 
@@ -83,11 +95,8 @@ flowchart LR
 `Blob.Protocol` owns only the wire contracts and transfer mechanics. The Blob engine and server
 remain in `Assimalign.Cohesion.Database.Blob`, which this client does not reference.
 
-Public APIs are a sealed client with its `Create` factory, a sealed connection, options, and a typed exception.
-Blob consumes the shared streaming exchange contract without changing its own caller-facing
-connection contract or its model's wire protocol. Explicit codecs and ordinary generic
+Blob uses the shared streaming exchange contract. Explicit codecs and ordinary generic
 delegates keep the implementation compatible with `net11.0` and NativeAOT without reflection.
-The streaming migration adds no dependencies or shipped-library `InternalsVisibleTo` grants.
 
 ## Upload and atomic publication
 
@@ -112,9 +121,8 @@ return is stronger: it confirms receipt of the matching upload acknowledgement.
 
 ## Streaming downloads and bounded memory
 
-The typed connection captures its immutable database name when it receives the shared lease
-(#1313). Diagnostics can finish after streaming cleanup returns that lease, whose members then
-refuse access. The cached name preserves diagnostics without reaching a disposed rental.
+The connection's immutable database name remains available for diagnostics after stream
+cleanup has returned the session.
 
 Downloads derive from `DatabaseStreamingExchange`. Its `OpenCoreAsync` phase sends the Blob read
 request and validates `TransferStart`; `DownloadAsync` returns only after that validation,
@@ -122,7 +130,7 @@ so errors before startup fail the method itself. Its `CopyToCoreAsync` phase pas
 frame adapters, and borrowed destination stream to `BlobProtocolTransfer.ReceiveAsync`, which
 verifies chunks, counts, acknowledgements, and terminal completion. This is Blob-specific wire
 work. The shared client runs the producer and owns the content stream and its lifetime.
-`BlobDownloadStream` is only an exception facade over that shared stream.
+`DownloadAsync` returns that stream directly.
 
 The shared content stream reads from a single-slot bounded queue. The shared destination
 adapter copies received content into entries no larger than 65,536 bytes because incoming
@@ -151,7 +159,7 @@ sequenceDiagram
     loop Bounded content flow
         S-->>E: Chunk
         E->>E: Await bounded destination write
-        A->>E: ReadAsync through Blob facade
+        A->>E: ReadAsync
         E-->>S: ChunkAcknowledgement
     end
     S-->>E: TransferComplete
@@ -176,11 +184,12 @@ Normal verified completion releases the operation slot, even if some verified by
 in the download's bounded local queue. Dispose downloads before starting subsequent work.
 
 The download-start token remains active on the returned stream. Disposing the connection
-cancels and joins an active producer. A token passed to any asynchronous read cancels the whole transfer, including
+cancels and joins the active download exchange. `AbortAsync` also cancels and joins that
+exchange, then discards the session even if completion wins the race. Repeated
+disposal or abort awaits the same task. A read token cancels the whole transfer, including
 a producer blocked on a full queue or awaiting a wire frame. Synchronous or asynchronous stream
 disposal cancels an unfinished producer, waits for its completion and connection teardown, and
-discards remaining
-queued bytes. It suppresses already-recorded transfer failures; reads are the error surface.
+discards remaining queued bytes. Reads surface any recorded transfer failures.
 Disposing a fully completed stream leaves the connection healthy. Connection disposal cancels
 and joins any current operation before returning its lease. Disposing a pooled client follows
 the shared ownership rule: dispose rented connections first.
@@ -192,20 +201,15 @@ closure wakes the server and causes unfinished uploads to roll back. No retry or
 
 ## Errors and metadata operations
 
-A model reader adapter recognizes shared `Error` frames and throws `DatabaseClientException`
-with their original code and message before `BlobProtocolTransfer` can collapse them into
-`ProtocolException`. Preserving the wire error code and message at that helper boundary remains necessary, but
-the adapter no longer changes the exception type to force pool invalidation. The shared pool
-uses the exchange's completion evidence instead of inspecting the error code. Blob failures
-never certify that the session is reusable: every Blob server error terminates its session,
-and an abandoned transfer may retain unread frames.
+A model reader adapter recognizes shared `Error` frames before `BlobProtocolTransfer`
+processes them. It throws `BlobClientException` with the wire code, plain message and
+structured diagnostics. The pool checks the exchange's completion evidence. Blob failures
+never certify that the session is reusable. Every Blob server error terminates its session,
+and an abandoned transfer can leave unread frames.
 
-The typed operation boundary and the download stream facade translate shared client errors to
-`BlobClientException` only after shared health processing. This retains the existing Blob error
-surface, original wire code, and sticky read failures. Ordinary Blob operations also retain their
-frame-only adapters for completed transport pipes that report `InvalidOperationException`:
-these preserve existing Blob upload and metadata error codes and messages without changing SQL or Key-Value
-transport behavior. Downloads use the shared streaming frame adapters for that normalization.
+Frame adapters normalize `InvalidOperationException` from completed transport pipes.
+Ordinary operations use Blob adapters and downloads use the shared streaming adapters.
+
 These adapters do not control connection health or intercept errors from caller-owned streams.
 `Blob.Protocol` owns wire codecs, transfer validation, acknowledgements and metadata shapes.
 `Blob.Client` owns upload-acknowledgement checks and typed exception mapping. Producer
@@ -232,17 +236,17 @@ The caller's cancellation token covers the entire exchange.
 
 Every server error closes the connection. An operation on a missing container returns
 `ExecutionFailure` and closes its connection. Rent another connection to continue. Missing blob
-properties and deletion misses are normal null/false results; downloading a missing blob is an error. Local malformed frames,
+properties and deletion misses are normal null/false results; downloading a
+missing blob is an error. Local malformed frames,
 ordering mistakes, and truncation map to `ProtocolViolation`; transport failures map to `Internal`.
 Deadline behavior comes from supplied cancellation tokens and server lifecycle options.
 
-Container listing and statistics are available on every Blob session. Both requests are scoped to the database selected by Startup.
+Container listing and statistics are available on every Blob session. Both requests are
+scoped to the database selected by Startup.
 
-A failed dial is the one transport failure with its own code. It reaches `ConnectAsync` as the
-core's `DatabaseClientException` with `ProtocolErrorCode.ConnectionFailure` (owner decision 39;
-the core's `DESIGN.md`, "Lifecycle and errors"). `BlobClientException` keeps that code, and the
-core exception, which keeps the transport's exception, is its inner exception. A canceled dial
-throws `OperationCanceledException` unchanged (`BlobClientDialFailureTests`).
+A failed dial causes `ConnectAsync` to throw `BlobClientException` with
+`ProtocolErrorCode.ConnectionFailure` and the transport exception as its direct cause.
+Caller cancellation propagates as `OperationCanceledException` (`BlobClientDialFailureTests`).
 
 ## Diagnostics
 
@@ -272,7 +276,9 @@ failure, `ProtocolViolation` for malformed frames, `Internal` otherwise), `Cance
 caller disposes the stream early or cancels it. Each failure is captured by an exception filter
 that declines it and written once the throwing call unwound, so it reaches the caller unchanged.
 As `RequestStop`, `TransferStop` is written only for a transfer whose `TransferStart` was written
-(the download exchange carries that flag to its copy); event 3 is written either way.
+(the download exchange carries that flag to its copy); event 3 is written either way. Its
+`exceptionType` names the failure itself: the reader of a download's stream can get a malformed
+frame's `ProtocolException` inside a `BlobClientException`.
 
 Event 4 reports a failure the listing's cleanup swallows only when its consumer never saw it (it
 stopped reading early): the failure the enumeration already surfaced, and the cancellation the
@@ -308,24 +314,13 @@ or expose a buffered byte-array content API. Tests use `Connections.InMemory`, i
 nonseekable content, interrupted uploads, cancellation in both directions, server errors,
 scoping, pooling, and a file-backed transfer materially larger than a child process's managed heap.
 
-The shared streaming contract also supports test-level consumers from a second model, so
-future Documents and Graph clients can supply their own startup and content protocol without
-copying Blob's former queue, producer, cancellation, or rental-release machinery. Listings
-remain a Blob-owned bounded typed enumeration: they produce metadata items rather than a
-content stream and validate Blob-specific prefix and item-count rules.
+Listings use a bounded typed enumeration with Blob-specific prefix and item-count checks.
 
-## Concrete types (concrete-types plan, phase 5, #1261)
+## Blob exchanges
 
-The package exposes the following concrete types.
-
-| Type | Shape | Was |
-|---|---|---|
-| `BlobClient` | sealed; `Create(BlobClientOptions)` over a private constructor | the static `BlobClient` factory, `IBlobClient` and the internal `DefaultBlobClient` |
-| `BlobConnection` | sealed; internal constructor; moved out of `Internal/` | `IBlobConnection` and the internal `BlobConnection` |
-
-The connection's private exchanges are leaves of the shared bases: the materialized operations'
-`BlobExchange<TResult>` of `DatabaseProtocolExchange<TResult>`, and the download's
-`BlobDownloadExchange` of `DatabaseStreamingExchange`. `BlobExchange` never calls
+Materialized operations use `BlobExchange<TResult>`, derived from
+`DatabaseProtocolExchange<TResult>`. Downloads use `BlobDownloadExchange`, derived from
+`DatabaseStreamingExchange`. `BlobExchange` never calls
 `MarkResponseComplete`, so every failed Blob exchange still discards its connection: a transfer
 can leave unread frames even when its error code is `ExecutionFailure`.
 
@@ -341,7 +336,8 @@ when the pool closes; transport disposal has signaled `ConnectionClosed` before 
 
 Exception and diagnostic templates use the project's build-generated `ErrorMessages` resources.
 Parameterized templates format with the current culture; abort/cancellation templates used in
-normal cleanup are cached. The [Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
+normal cleanup are cached. The
+[Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
 assigns this family its two-letter prefix and categorized five-digit identities.
 Existing SQLSTATE meanings, numeric wire error kinds, frame layouts and disk formats are preserved.
 Structured diagnostics keep their code outside the message. Compiler diagnostic identifiers and
@@ -349,14 +345,13 @@ standard .NET argument guards retain their own contracts.
 
 ## Host transaction refusal evidence
 
-An upload refused because its container is absent sends `CB01001: message` in
-the existing Error frame. The host transaction retains the original unprefixed, structured
-`CB01001` abort cause; its later commit reports `CB04001`, preserves that cause instance and
-commits nothing. Repeated commit after terminal session cleanup retains the same cause.
-`BlobClientException.Diagnostics` remains empty under the existing Blob wire contract.
+For an upload to a missing container, `BlobClientException.Diagnostics` carries `CB01001`.
+The `Error` frame carries the plain message and `ExecutionFailure`. The host transaction
+retains the structured cause. An attempted commit reports `CB04001` and commits nothing.
 
 ## Debugger inspection (#1470)
 
-Client debugger views expose the captured database name and constant download-stream capabilities. They omit live connection state, transport settings, delegated stream getters and download content; transport helpers have empty views.
+Inspecting a connection or stream requires no transport work and never reads download content.
 
-Eligible types follow the [Database conventions](../../Assimalign.Cohesion.Database/docs/CONVENTIONS.md) debugger display/proxy rules. Views are private and read-only; inspection does not change the public API, execution paths, error contracts, storage formats or protocol bytes.
+The private, read-only debugger views follow the
+[Database conventions](../../Assimalign.Cohesion.Database/docs/CONVENTIONS.md).

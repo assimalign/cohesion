@@ -26,9 +26,8 @@ no schema-owned module. The dependency guards also apply to shared sources.
 
 The five independently consumable Database.Sql.Protocol, Graph.Protocol, Documents.Protocol,
 KeyValuePair.Protocol and Blob.Protocol assemblies own the model messages, family singletons,
-codecs and transferred values. SQL and KeyValuePair move five public types each, Graph thirteen,
-Documents fourteen and Blob fifteen. Each engine references its Protocol sibling; each remote
-client references that sibling plus shared Database.Client, Protocol, Types and Connections.
+codecs and transferred values. Each engine references its Protocol sibling. Each remote client
+references that sibling plus shared Database.Client, Protocol, Types and Connections.
 Documents.Client additionally references model-neutral Execution. Database.Client itself
 references Protocol, Types and Connections. Cache.Client remains an empty placeholder.
 
@@ -48,12 +47,24 @@ encoding algorithm is linked explicitly into both assemblies, with local immutab
 messages and no linked family singleton or event source. Documents' JSON/wire helpers and Blob's
 payload helper live with their codecs. Catalog, storage, requests, planners and servers remain engines.
 
-All six client exceptions derive directly from System.Exception. Their locally owned Diagnostics
-remain non-null read-only snapshots, stably ordered by source offset with unlocated entries last;
-SQL/Graph copy the actual shared-client inner exception. Catching DatabaseException no longer
-catches remote failures. All 52 moved public types intentionally change namespace and assembly
-identity, including engine/client signatures. No forwarders, duplicate DTOs or disk/wire format
-changes accompany the move.
+The five sealed clients derive from `DatabaseClient`. Each supplies its message family and takes
+a sealed `DatabaseClientOptions` subclass with the settings and transport factory. SQL and
+Key-Value also accept an observer. The base validates the options and owns the pool. Each call
+to `ConnectAsync` returns a fresh model connection derived from `DatabaseConnection`. Only the
+authenticated session is pooled. The connection keeps its handshake metadata after disposal.
+Disposal returns a healthy session and abort discards it. Both join an active exchange and
+repeated calls wait for the first return.
+
+The model connections expose typed operations. Protected, non-virtual methods on
+`DatabaseConnection` run the exchanges that implement them. A client for an application protocol
+can derive from the same bases and supply its own exchanges.
+
+One `catch (DatabaseClientException)` covers connection text errors and all five models.
+Each client creates its own sealed exception, even when the shared code detects the failure.
+The base stores the protocol `Code` and a non-null, read-only `Diagnostics` snapshot ordered by
+source offset with unlocated entries last. The direct inner exception is the underlying cause,
+when available. SQL and Key-Value also expose `Kind` and `ConnectionUsable`. Engine exceptions
+derive separately from `DatabaseException`.
 
 COHDBCLIENT001 rejects model and shared engine dependencies from every shipped Database client,
 first by evaluated project references (including build-order-only references), then by actual
@@ -302,7 +313,9 @@ open/create/drop behavior are unchanged; persisted formats are unchanged.
 
 - **`Database.Protocol`** — shared wire mechanism: the bounded big-endian frame envelope (`u32 length + u8 type`), startup/authentication, session lifecycle, errors, version negotiation, and immutable `ProtocolMessageFamily` / `ProtocolChannel` binding. Each model package owns its request and result vocabulary. SQL and Key-Value retain their deployed model message identifiers and payload layouts; Blob owns bounded chunk transfer, Documents owns nested JSON results, and Graph owns path-shaped results alongside its existing catalog exchange. No sockets or model payload policy live in this child root.
 - **The per-model servers** — the network front-end. **Servers are per-model** (2026-07-13): each model ships its own `{Model}DatabaseServer` fronting exactly one engine (`SqlDatabaseServer` in `Database.Sql`, `KeyValueDatabaseServer` in `Database.KeyValuePair`), which is where model-specific wire behavior grows. The **root bases are the only area-wide requirement**: a model server derives from `DatabaseServer` (its `Engine` and `Sessions`), and its sessions from `DatabaseServerSession`, against `Connections` and the protocol child root (via the root's rollup). **Each model package carries its own copy of the session machinery** — session table, the session state machine and frame pump, authentication/idle/session-limit guardrails — per-model duplication chosen by the owner (2026-07-14) with the second model's extraction evidence in hand: model independence outweighs the duplication/drift cost, and **wire-behavior parity is maintained by the protocol contract plus per-model E2E suites, not by shared code** (see the decision log and the preserved evidence table in §3.10). The accept loop, the two-phase drain and the frame checks that no model varies are [shared source](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#a-listener-that-fails-under-a-running-server-2316): one file, compiled into each model. So is [the login](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#the-login-of-a-server-session). "Running" lives on the server; engines beneath it are data machines with no lifecycle.
-- **`Database.Client`** — the shared client core: connection settings, pooling, handshake, framing, and a generic model-exchange seam. A pool fixes its message family at composition and rejects an exchange from another family. Per-model `.Client` projects own parameter encoding and result materialization.
+- **`Database.Client`** supplies the client, options, connection and exception bases. A pool
+  fixes its message family at composition and rejects an exchange from another family. Each
+  model's `.Client` project owns parameter encoding and result materialization.
 - **`Database.Security`** — the authentication contract the per-model servers drive from their handshake (`DatabaseAuthenticator`, which returns the caller as a `ClaimsPrincipal`) and the roles (`DatabaseRole`). The root's `DatabaseServerSession` holds them and checks the role before every request ([Principals and roles](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)). Each database stores which callers have which role, and the engines read that from their storage. Which role a request needs is for its model to say.
 
 #### Request flow when one host runs more than one model

@@ -4,6 +4,8 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Internal;
+using Assimalign.Cohesion.Database.Client.Tests;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Types;
 
@@ -75,7 +77,8 @@ internal sealed class GraphCatalogTestExchange : DatabaseProtocolExchange<GraphC
                     {
                         MarkResponseComplete();
                     }
-                    throw new DatabaseClientException(error.Code, error.Message, diagnostics, null);
+                    throw new TestClientException(error.Code, error.Message,
+                        ClientDiagnostics.Decode(diagnostics));
                 default:
                     throw new ProtocolException("Unexpected catalog response.");
             }

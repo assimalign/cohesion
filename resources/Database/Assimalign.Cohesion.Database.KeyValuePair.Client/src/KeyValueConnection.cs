@@ -22,7 +22,7 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Client;
 /// </summary>
 /// <remarks>
 /// <para>
-/// It wraps one pooled <see cref="DatabaseConnection"/>, builds the command grammar
+/// It builds the command grammar
 /// (<c>docs/COMMANDS.md</c> in the model package) with byte parameters, decodes the model's result
 /// shapes, maps failures onto the key-value error surface, and fires the client's
 /// <see cref="KeyValueClientObserver"/> around every command.
@@ -37,39 +37,17 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Client;
 /// <see cref="KeyValueClientException"/> with <see cref="KeyValueClientErrorKind.ExecutionFailure"/>.
 /// </para>
 /// <para>
-/// Disposal is final for this instance: the pool may rent the session to another caller, so every
-/// later command is refused, and a second <see cref="DisposeAsync"/> is ignored, instead of reaching
-/// that caller's rental.
+/// Disposal is final for this instance. Repeated disposal or abort joins the original return.
 /// </para>
 /// </remarks>
-[global::System.Diagnostics.DebuggerDisplay("KeyValueConnection {Database,nq}")]
-[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.KeyValuePair.Client.KeyValueConnection.DebugView))]
-public sealed class KeyValueConnection : IAsyncDisposable
+public sealed class KeyValueConnection : DatabaseConnection
 {
-    private readonly DatabaseConnection _connection;
-    // Operation diagnostics may finish after disposal has returned the shared lease.
-    private readonly string _database;
     private readonly KeyValueClientObserver? _observer;
-    private int _disposed;
 
-    internal KeyValueConnection(DatabaseConnection connection, KeyValueClientObserver? observer)
+    internal KeyValueConnection(KeyValueClientObserver? observer)
     {
-        _connection = connection;
-        _database = connection.Database;
         _observer = observer;
     }
-
-    /// <summary>
-    /// Gets the database this connection is bound to.
-    /// </summary>
-    public string Database => _database;
-
-    /// <summary>
-    /// Gets a value indicating whether the connection is open and usable. A
-    /// command-level failure leaves the connection open; a protocol or transport
-    /// failure marks it broken, and disposal closes it for this instance.
-    /// </summary>
-    public bool IsOpen => Volatile.Read(ref _disposed) == 0 && _connection.IsOpen;
 
     /// <summary>
     /// Reads the entry for a key.
@@ -407,7 +385,7 @@ public sealed class KeyValueConnection : IAsyncDisposable
     {
         const string operation = nameof(KeyValueProtocolMessageType.ListFunctions);
 
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfClosed();
         cancellationToken.ThrowIfCancellationRequested();
 
         var request = new ProtocolFrame((ProtocolMessageType)KeyValueProtocolMessageType.ListFunctions,
@@ -468,7 +446,7 @@ public sealed class KeyValueConnection : IAsyncDisposable
     {
         const string operation = nameof(KeyValueProtocolMessageType.Statistics);
 
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfClosed();
         cancellationToken.ThrowIfCancellationRequested();
 
         var request = new ProtocolFrame((ProtocolMessageType)KeyValueProtocolMessageType.Statistics,
@@ -502,7 +480,7 @@ public sealed class KeyValueConnection : IAsyncDisposable
     public async ValueTask<object?> InvokeFunctionAsync(KeyValueFunctionName name, IReadOnlyList<object?> arguments,
         CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfClosed();
         if (name.Value is null) { throw new ArgumentException(ErrorMessages.FunctionNameRequired, nameof(name)); }
         ArgumentNullException.ThrowIfNull(arguments);
         // This call is not admitted yet: preserve the caller's token before the shared
@@ -573,19 +551,6 @@ public sealed class KeyValueConnection : IAsyncDisposable
     }
 
     /// <summary>
-    /// Returns the connection to its pool, with its authenticated session intact when it is still
-    /// healthy. Idempotent.
-    /// </summary>
-    /// <returns>A task that completes when the rental is returned.</returns>
-    public async ValueTask DisposeAsync()
-    {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0)
-        {
-            await _connection.DisposeAsync().ConfigureAwait(false);
-        }
-    }
-
-    /// <summary>
     /// Decodes the model's entry row shape: <c>[key (byte[]), value (byte[]), etag (long)]</c>.
     /// </summary>
     private static KeyValueClientEntry DecodeEntry(string command, object?[] row)
@@ -631,14 +596,12 @@ public sealed class KeyValueConnection : IAsyncDisposable
             string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.MalformedResultKeyValueClient, command, detail));
 
     /// <summary>
-    /// Runs one command on the shared connection, wrapping it in telemetry and
-    /// mapping core failures onto the key-value error surface.
+    /// Runs one command with its events and observer notifications.
     /// </summary>
-    private async ValueTask<KeyValueProtocolResult> ExecuteCoreAsync(string commandText, IReadOnlyDictionary<string, object?>? parameters,
+    private async ValueTask<KeyValueProtocolResult> ExecuteCoreAsync(string commandText, Dictionary<string, object?>? parameters,
         CancellationToken cancellationToken, ProtocolFrame? request = null)
     {
-        // The pooled connection may already serve another caller's rental; never reach it.
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfClosed();
 
         int parameterCount = parameters?.Count ?? 0;
         NotifyExecuting(commandText, parameterCount);
@@ -650,17 +613,13 @@ public sealed class KeyValueConnection : IAsyncDisposable
         // of it: CommandFailed and then CommandStop(Error) for a failure, CommandStop(Cancelled)
         // for a cancellation, CommandStop(Success) for a result.
         KeyValueProtocolResult? result = null;
-        KeyValueClientException? translated = null;
+        bool executing = false;
         Exception? failure = null;
         try
         {
             var exchange = request is { } frame ? new KeyValueExecuteExchange(frame) : new KeyValueExecuteExchange(commandText, parameters);
-            result = await _connection.ExecuteAsync(exchange, cancellationToken).ConfigureAwait(false);
-        }
-        catch (DatabaseClientException exception)
-        {
-            translated = KeyValueClientException.FromClientException(exception);
-            failure = translated;
+            executing = true;
+            result = await base.ExecuteAsync(exchange, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (KeyValueClientEventSource.CaptureFailure(exception, out failure))
         {
@@ -670,12 +629,10 @@ public sealed class KeyValueConnection : IAsyncDisposable
         finally
         {
             KeyValueClientEventSource.Log.CommandEnded(this, startWritten, failure, result?.Rows.Count ?? -1, result?.AffectedCount ?? -1, startTimestamp);
-        }
-
-        if (translated is not null)
-        {
-            NotifyFailed(commandText, translated, Stopwatch.GetElapsedTime(startTimestamp));
-            throw translated;
+            if (executing && failure is KeyValueClientException error)
+            {
+                NotifyFailed(commandText, error, Stopwatch.GetElapsedTime(startTimestamp));
+            }
         }
 
         NotifyExecuted(commandText, result!.Rows.Count, result.AffectedCount, Stopwatch.GetElapsedTime(startTimestamp));
@@ -734,17 +691,5 @@ public sealed class KeyValueConnection : IAsyncDisposable
             // A telemetry observer must never mask the original failure.
             KeyValueClientEventSource.Log.ObserverFailed(this, nameof(KeyValueClientObserver.OnFailed), observerException);
         }
-    }
-
-    private sealed class DebugView
-    {
-        private readonly global::Assimalign.Cohesion.Database.KeyValuePair.Client.KeyValueConnection _target;
-
-        public DebugView(global::Assimalign.Cohesion.Database.KeyValuePair.Client.KeyValueConnection value)
-        {
-            _target = value;
-        }
-
-        public string Database => _target.Database;
     }
 }

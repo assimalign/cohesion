@@ -19,7 +19,7 @@ public sealed class DatabaseConnectionCancellationTests
         // Arrange: the timeout is a hang guard; scheduling is controlled by two gates.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = new StreamingClientTestHarness();
-        await using var original = await harness.Client.RentAsync(timeout.Token);
+        await using var original = await harness.Client.ConnectAsync(timeout.Token);
         int inspections = 0;
         var exchange = new InlineCancellationExchange(() =>
         {
@@ -76,7 +76,7 @@ public sealed class DatabaseConnectionCancellationTests
         cancellation.ShouldNotBeNull();
         inspections.ShouldBe(1);
         original.IsOpen.ShouldBeFalse();
-        await using var next = await harness.Client.RentAsync(timeout.Token);
+        await using var next = await harness.Client.ConnectAsync(timeout.Token);
         (await next.ExecuteAsync(StreamingClientTestHarness.CreatePing(), timeout.Token)).ShouldBe(ProtocolMessageType.Pong);
         harness.AcceptedConnections.ShouldBe(2);
     }

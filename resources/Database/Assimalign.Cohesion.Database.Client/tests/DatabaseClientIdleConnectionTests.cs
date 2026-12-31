@@ -21,7 +21,7 @@ namespace Assimalign.Cohesion.Database.Client.Tests;
 public sealed class DatabaseClientIdleConnectionTests
 {
     [Fact(DisplayName = "Cohesion Test [Database.Client] - A one-slot pool replaces idle sessions closed with and without notice")]
-    public async Task RentAsync_PeerClosedIdleSessions_ShouldCloseEachAndRedial()
+    public async Task ConnectAsync_PeerClosedIdleSessions_ShouldCloseEachAndRedial()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -47,7 +47,7 @@ public sealed class DatabaseClientIdleConnectionTests
         // Act
         for (int session = 0; session < 2; session++)
         {
-            await using (var lease = await client.RentAsync(timeout.Token))
+            await using (var lease = await client.ConnectAsync(timeout.Token))
             {
                 await lease.ExecuteAsync(StreamingClientTestHarness.CreatePing(), timeout.Token);
             }
@@ -55,7 +55,7 @@ public sealed class DatabaseClientIdleConnectionTests
             await peer.Session;
             returned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         }
-        await using var replacement = await client.RentAsync(timeout.Token);
+        await using var replacement = await client.ConnectAsync(timeout.Token);
         var reply = await replacement.ExecuteAsync(StreamingClientTestHarness.CreatePing(), timeout.Token);
         await peer.Session;
 
@@ -70,7 +70,7 @@ public sealed class DatabaseClientIdleConnectionTests
     [Theory(DisplayName = "Cohesion Test [Database.Client] - Idle input or a failed peek retires a still-open connection")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task RentAsync_TransportStillOpen_ShouldDiscardUnusableInput(bool failedPeek)
+    public async Task ConnectAsync_TransportStillOpen_ShouldDiscardUnusableInput(bool failedPeek)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -94,7 +94,7 @@ public sealed class DatabaseClientIdleConnectionTests
             await AnswerPingAsync(channel, timeout.Token);
         });
         await using var client = peer.CreateClient();
-        var first = await client.RentAsync(timeout.Token);
+        var first = await client.ConnectAsync(timeout.Token);
         await first.DisposeAsync();
         var closing = peer.Session;
         returned.SetResult();
@@ -108,7 +108,7 @@ public sealed class DatabaseClientIdleConnectionTests
         idle.ConnectionClosed.IsCancellationRequested.ShouldBeFalse();
 
         // Act
-        await using var replacement = await client.RentAsync(timeout.Token);
+        await using var replacement = await client.ConnectAsync(timeout.Token);
         var reply = await replacement.ExecuteAsync(StreamingClientTestHarness.CreatePing(), timeout.Token);
 
         // Assert
@@ -119,7 +119,7 @@ public sealed class DatabaseClientIdleConnectionTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Renting a healthy idle connection neither dials nor pings")]
-    public async Task RentAsync_HealthyIdleSession_ShouldReuseWithoutSending()
+    public async Task ConnectAsync_HealthyIdleSession_ShouldReuseWithoutSending()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -129,11 +129,11 @@ public sealed class DatabaseClientIdleConnectionTests
             await ExpectAsync(channel, ProtocolMessageType.Terminate, timeout.Token);
         });
         await using var client = peer.CreateClient();
-        var first = await client.RentAsync(timeout.Token);
+        var first = await client.ConnectAsync(timeout.Token);
         await first.DisposeAsync();
 
         // Act
-        var second = await client.RentAsync(timeout.Token);
+        var second = await client.ConnectAsync(timeout.Token);
         await second.DisposeAsync();
         await client.DisposeAsync();
         await peer.Session;

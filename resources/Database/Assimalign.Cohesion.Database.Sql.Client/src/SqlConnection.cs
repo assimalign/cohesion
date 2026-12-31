@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Sql.Client;
 /// </summary>
 /// <remarks>
 /// <para>
-/// It wraps one pooled <see cref="DatabaseConnection"/>, maps failures onto the SQL error surface, and
+/// It maps failures onto the SQL error surface, and
 /// fires the client's <see cref="SqlClientObserver"/> around every command.
 /// </para>
 /// <para>
@@ -28,53 +28,16 @@ namespace Assimalign.Cohesion.Database.Sql.Client;
 /// disconnect, pool return or server IdleTimeout (30 minutes by default).
 /// </para>
 /// <para>
-/// Disposal is final for this instance: the pool may rent the session to another caller, so every
-/// later command, and a second <see cref="DisposeAsync"/> or <see cref="AbortAsync"/>, is refused or
-/// ignored here instead of reaching that caller's rental.
+/// Disposal is final for this instance. Repeated disposal or abort joins the original return.
 /// </para>
 /// </remarks>
-[global::System.Diagnostics.DebuggerDisplay("SqlConnection")]
-[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Client.SqlConnection.DebugView))]
-public sealed partial class SqlConnection : IAsyncDisposable
+public sealed partial class SqlConnection : DatabaseConnection
 {
-    private readonly DatabaseConnection _connection;
-    // Operation diagnostics may finish after disposal has returned the shared lease.
-    private readonly string _database;
     private readonly SqlClientObserver? _observer;
-    private int _disposed;
 
-    internal SqlConnection(DatabaseConnection connection, SqlClientObserver? observer)
+    internal SqlConnection(SqlClientObserver? observer)
     {
-        _connection = connection;
-        _database = connection.Database;
         _observer = observer;
-    }
-
-    /// <summary>
-    /// Gets the database this connection is bound to.
-    /// </summary>
-    public string Database => _database;
-
-    /// <summary>
-    /// Gets a value indicating whether the connection is open and usable. A
-    /// statement-level failure leaves the connection open; a protocol or transport
-    /// failure marks it broken, and disposal or abort closes it for this instance.
-    /// </summary>
-    public bool IsOpen => Volatile.Read(ref _disposed) == 0 && _connection.IsOpen;
-
-    /// <summary>Discards this connection's rental and closes its session. Idempotent, and a no-op after
-    /// <see cref="DisposeAsync"/>.</summary>
-    /// <returns>The asynchronous transport teardown operation.</returns>
-    /// <remarks>Use after an uncertain transaction outcome or failed session cleanup. The connection
-    /// is never returned to the pool for reuse. This cannot reverse an already committed transaction
-    /// and does not establish the outcome of an unacknowledged COMMIT. This operation is deliberately
-    /// not cancellable so an unsafe rental cannot survive cancellation of cleanup.</remarks>
-    public async ValueTask AbortAsync()
-    {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0)
-        {
-            await _connection.AbortAsync().ConfigureAwait(false);
-        }
     }
 
     /// <summary>
@@ -92,8 +55,8 @@ public sealed partial class SqlConnection : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        DatabaseClientResult result = await ExecuteCoreAsync(command.CommandText, command.Parameters.AsWireParameters(), cancellationToken).ConfigureAwait(false);
-        return SqlResultSet.FromClientResult(result);
+        SqlProtocolResult result = await ExecuteCoreAsync(command.CommandText, command.Parameters.AsWireParameters(), cancellationToken).ConfigureAwait(false);
+        return SqlResultSet.FromProtocolResult(result);
     }
 
     /// <summary>
@@ -131,7 +94,7 @@ public sealed partial class SqlConnection : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        DatabaseClientResult result = await ExecuteCoreAsync(command.CommandText, command.Parameters.AsWireParameters(), cancellationToken).ConfigureAwait(false);
+        SqlProtocolResult result = await ExecuteCoreAsync(command.CommandText, command.Parameters.AsWireParameters(), cancellationToken).ConfigureAwait(false);
         return result.AffectedCount;
     }
 
@@ -152,7 +115,7 @@ public sealed partial class SqlConnection : IAsyncDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(commandText);
 
-        DatabaseClientResult result = await ExecuteCoreAsync(commandText, parameters, cancellationToken).ConfigureAwait(false);
+        SqlProtocolResult result = await ExecuteCoreAsync(commandText, parameters, cancellationToken).ConfigureAwait(false);
         return result.AffectedCount;
     }
 
@@ -173,45 +136,30 @@ public sealed partial class SqlConnection : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        DatabaseClientResult result = await ExecuteCoreAsync(command.CommandText, command.Parameters.AsWireParameters(), cancellationToken).ConfigureAwait(false);
+        SqlProtocolResult result = await ExecuteCoreAsync(command.CommandText, command.Parameters.AsWireParameters(), cancellationToken).ConfigureAwait(false);
 
         if (result.Rows.Count == 0 || result.Columns.Count == 0)
         {
             return default;
         }
 
-        SqlResultSet set = SqlResultSet.FromClientResult(result);
+        SqlResultSet set = SqlResultSet.FromProtocolResult(result);
         SqlRow row = set[0];
         return row.IsNull(0) ? default : row.GetFieldValue<T>(0);
     }
 
-    /// <summary>
-    /// Returns the connection to its pool, with its authenticated session intact when it is still
-    /// healthy. Idempotent, and a no-op after <see cref="AbortAsync"/>.
-    /// </summary>
-    /// <returns>A task that completes when the rental is returned.</returns>
-    public async ValueTask DisposeAsync()
-    {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0)
-        {
-            await _connection.DisposeAsync().ConfigureAwait(false);
-        }
-    }
-
     private async ValueTask<SqlResultSet> QueryCoreAsync(string commandText, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
     {
-        DatabaseClientResult result = await ExecuteCoreAsync(commandText, parameters, cancellationToken).ConfigureAwait(false);
-        return SqlResultSet.FromClientResult(result);
+        SqlProtocolResult result = await ExecuteCoreAsync(commandText, parameters, cancellationToken).ConfigureAwait(false);
+        return SqlResultSet.FromProtocolResult(result);
     }
 
     /// <summary>
-    /// Runs one command on the shared connection, wrapping it in telemetry and mapping
-    /// core failures onto the SQL error surface.
+    /// Runs a SQL exchange and reports its outcome to the event source and observer.
     /// </summary>
-    private async ValueTask<DatabaseClientResult> ExecuteCoreAsync(string commandText, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
+    private async ValueTask<SqlProtocolResult> ExecuteCoreAsync(string commandText, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
     {
-        // The pooled connection may already serve another caller's rental; never reach it.
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfClosed();
 
         int parameterCount = parameters?.Count ?? 0;
         NotifyExecuting(commandText, parameterCount);
@@ -222,17 +170,14 @@ public sealed partial class SqlConnection : IAsyncDisposable
         // The command's end is written on every path, from the finally, before the observer hears
         // of it: CommandFailed and then CommandStop(Error) for a failure, CommandStop(Cancelled)
         // for a cancellation, CommandStop(Success) for a result.
-        DatabaseClientResult? result = null;
-        SqlClientException? translated = null;
+        SqlProtocolResult? result = null;
+        bool executing = false;
         Exception? failure = null;
         try
         {
-            result = await _connection.ExecuteAsync(commandText, parameters, cancellationToken).ConfigureAwait(false);
-        }
-        catch (DatabaseClientException exception)
-        {
-            translated = SqlClientException.FromClientException(exception);
-            failure = translated;
+            var exchange = new SqlExecuteExchange(commandText, parameters);
+            executing = true;
+            result = await base.ExecuteAsync(exchange, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (SqlClientEventSource.CaptureFailure(exception, out failure))
         {
@@ -242,12 +187,10 @@ public sealed partial class SqlConnection : IAsyncDisposable
         finally
         {
             SqlClientEventSource.Log.CommandEnded(this, startWritten, failure, result?.Rows.Count ?? -1, result?.AffectedCount ?? -1, startTimestamp);
-        }
-
-        if (translated is not null)
-        {
-            NotifyFailed(commandText, translated, Stopwatch.GetElapsedTime(startTimestamp));
-            throw translated;
+            if (executing && failure is SqlClientException error)
+            {
+                NotifyFailed(commandText, error, Stopwatch.GetElapsedTime(startTimestamp));
+            }
         }
 
         NotifyExecuted(commandText, result!.Rows.Count, result.AffectedCount, Stopwatch.GetElapsedTime(startTimestamp));
@@ -306,17 +249,5 @@ public sealed partial class SqlConnection : IAsyncDisposable
             // A telemetry observer must never mask the original failure.
             SqlClientEventSource.Log.ObserverFailed(this, nameof(SqlClientObserver.OnFailed), observerException);
         }
-    }
-
-    private sealed class DebugView
-    {
-        private readonly global::Assimalign.Cohesion.Database.Sql.Client.SqlConnection _target;
-
-        public DebugView(global::Assimalign.Cohesion.Database.Sql.Client.SqlConnection value)
-        {
-            _target = value;
-        }
-
-        public string Database => _target.Database;
     }
 }

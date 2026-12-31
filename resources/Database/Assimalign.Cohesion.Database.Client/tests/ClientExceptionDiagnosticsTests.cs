@@ -6,6 +6,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Internal;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Types;
 
@@ -24,9 +25,10 @@ public sealed class ClientExceptionDiagnosticsTests
             new(ProtocolDiagnosticSeverity.Warning, "first", "first text", 2, 4, 1),
             new(ProtocolDiagnosticSeverity.Error, "same", "same offset", 2, 6, 1),
         };
-        Exception inner = new DatabaseClientException(ProtocolErrorCode.ExecutionFailure, "inner", wire, null);
+        Exception inner = new InvalidOperationException("inner");
         // Act
-        var failure = new DatabaseClientException(ProtocolErrorCode.ExecutionFailure, "outer", wire, inner);
+        var failure = new TestClientException(ProtocolErrorCode.ExecutionFailure, "outer",
+            ClientDiagnostics.Decode(wire), inner);
         wire.Clear();
         // Assert
         typeof(DatabaseClientException).BaseType.ShouldBe(typeof(Exception));
@@ -46,7 +48,7 @@ public sealed class ClientExceptionDiagnosticsTests
     public void Constructor_NoDiagnostics_ShouldReturnEmptyCollection()
     {
         // Arrange / Act
-        var failure = new DatabaseClientException(ProtocolErrorCode.ExecutionFailure, "empty");
+        var failure = new TestClientException(ProtocolErrorCode.ExecutionFailure, "empty");
         // Assert
         failure.Diagnostics.ShouldNotBeNull();
         failure.Diagnostics.ShouldBeEmpty();

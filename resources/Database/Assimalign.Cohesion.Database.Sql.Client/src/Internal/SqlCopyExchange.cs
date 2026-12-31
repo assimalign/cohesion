@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Internal;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Protocol;
 
@@ -90,7 +91,7 @@ internal sealed class SqlCopyExchange : DatabaseProtocolExchange<long>
                 Terminal = !Started;
                 MarkResponseComplete();
             }
-            throw new DatabaseClientException(error.Code, error.Message, _entries, null);
+            throw new SqlClientException(error.Code, error.Message, ClientDiagnostics.Decode(_entries), null);
         }
         return frame;
     }

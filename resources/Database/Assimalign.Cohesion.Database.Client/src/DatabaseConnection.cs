@@ -15,11 +15,11 @@ namespace Assimalign.Cohesion.Database.Client;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Each <see cref="DatabaseClient.RentAsync(CancellationToken)"/> returns a new lease. Disposing it
+/// Each <see cref="DatabaseClient.ConnectAsync(CancellationToken)"/> returns a new lease. Disposing it
 /// returns its healthy session to the pool and permanently ends this lease. A stale reference can
 /// never use, abort or return a later rental of the session. Repeated disposal or abort awaits the same return.
-/// <see cref="IsOpen"/> is the one state or metadata member that does not throw after disposal:
-/// it returns <see langword="false"/>. Operations and other metadata members reject this lease permanently.
+/// Handshake metadata remains available after disposal. Operations reject a disposed connection.
+/// <see cref="IsOpen"/> returns <see langword="false"/> once disposal starts.
 /// </para>
 /// <para>
 /// Connections allow one exchange at a time. Disposal cancels and joins an admitted exchange before
@@ -32,114 +32,83 @@ namespace Assimalign.Cohesion.Database.Client;
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("DatabaseConnection")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Client.DatabaseConnection.DebugView))]
-public sealed class DatabaseConnection : IAsyncDisposable
+// Deviates from the repo interface-first rule per design decision: Database engines are concrete-first — abstract bases with protected cores and sealed model leaves (owner, 2026-10-04; database-area.md).
+public abstract class DatabaseConnection : IAsyncDisposable
 {
-    private readonly DatabaseClient _owner;
-    private readonly DatabaseConnector _connector;
+    // Assigned once before publication. Handshake fields never change during session reuse.
+    private DatabaseConnector? _connector;
+    private DatabaseConnector Connector => _connector ?? throw new InvalidOperationException(ErrorMessages.ConnectionNotAttached);
+
     // This is the only lease lock. Admission and disposal are serialized here; no pool lock is
     // acquired while holding it. Cancellation callbacks, exchange I/O and pool return run outside
     // it, and return awaits exchange completion before the connector can enter another lease.
     private readonly object _exchangeLock = new();
-    private bool _disposed;
+    // A failed path or COPY can return the session before the caller closes this object.
+    // The return task blocks all later I/O. Only an explicit close skips model telemetry.
+    private bool _explicitlyClosed;
     private CancellationTokenSource? _operation;
     private bool _operationCompleting;
     private TaskCompletionSource? _operationCancellationCompletion;
     private TaskCompletionSource? _exchangeCompletion;
     private Task? _returnTask;
 
-    internal DatabaseConnection(DatabaseClient owner, DatabaseConnector connector)
+    /// <summary>
+    /// Initializes an unbound model connection for the client to attach to a session.
+    /// </summary>
+    protected DatabaseConnection()
     {
-        _owner = owner;
-        _connector = connector;
+    }
+
+    internal void Attach(DatabaseConnector connector)
+    {
+        if (Interlocked.CompareExchange(ref _connector, connector, null) is not null)
+        {
+            throw new InvalidOperationException(ErrorMessages.ConnectionAlreadyAttached);
+        }
         DatabaseClientEventSource.Log.RentalStarted();
     }
 
-    /// <summary>Gets the database this lease is bound to.</summary>
-    /// <exception cref="ObjectDisposedException">The lease is disposed.</exception>
-    public string Database
-    {
-        get
-        {
-            lock (_exchangeLock)
-            {
-                ObjectDisposedException.ThrowIf(_disposed, this);
-                return _connector.Database;
-            }
-        }
-    }
+    /// <summary>
+    /// Gets the database selected during the handshake.
+    /// </summary>
+    public string Database => Connector.Database;
 
-    /// <summary>Gets the principal this lease authenticated as.</summary>
-    /// <exception cref="ObjectDisposedException">The lease is disposed.</exception>
-    public string Principal
-    {
-        get
-        {
-            lock (_exchangeLock)
-            {
-                ObjectDisposedException.ThrowIf(_disposed, this);
-                return _connector.Principal;
-            }
-        }
-    }
+    /// <summary>
+    /// Gets the authenticated principal.
+    /// </summary>
+    public string Principal => Connector.Principal;
 
-    /// <summary>Gets the protocol version negotiated with the server.</summary>
-    /// <exception cref="ObjectDisposedException">The lease is disposed.</exception>
-    public ProtocolVersion ServerVersion
-    {
-        get
-        {
-            lock (_exchangeLock)
-            {
-                ObjectDisposedException.ThrowIf(_disposed, this);
-                return _connector.ServerVersion;
-            }
-        }
-    }
+    /// <summary>
+    /// Gets the negotiated protocol version.
+    /// </summary>
+    public ProtocolVersion ServerVersion => Connector.ServerVersion;
+
+    /// <summary>
+    /// Gets the capabilities agreed during startup.
+    /// </summary>
+    public IReadOnlyList<string> Capabilities => Connector.Capabilities;
 
     /// <summary>Gets whether this lease is undisposed and its session still reports open.</summary>
     /// <remarks>A complete statement failure preserves health. An unfinished response, transport
     /// failure, cancellation or abort breaks the session. The server can also end a session between
-    /// two requests. The next request then fails, with the server's reason when it gave one. This
-    /// is the one state or metadata member that does not throw after disposal; a disposed lease
-    /// always reports false.</remarks>
+    /// two requests. The next request then fails, with the server's reason when it gave one.
+    /// A disposed connection always reports false.</remarks>
     public bool IsOpen
     {
         get
         {
             lock (_exchangeLock)
             {
-                return !_disposed && _connector.IsOpen;
+                return _returnTask is null && _connector is { IsOpen: true };
             }
         }
     }
 
-    /// <summary>Gets the message family fixed when the owning pool was created.</summary>
-    /// <exception cref="ObjectDisposedException">The lease is disposed.</exception>
-    public ProtocolMessageFamily Family
-    {
-        get
-        {
-            lock (_exchangeLock)
-            {
-                ObjectDisposedException.ThrowIf(_disposed, this);
-                return _connector.Family;
-            }
-        }
-    }
-
-    /// <summary>Gets the capabilities agreed during startup.</summary>
-    /// <exception cref="ObjectDisposedException">The lease is disposed.</exception>
-    public IReadOnlyList<string> Capabilities
-    {
-        get
-        {
-            lock (_exchangeLock)
-            {
-                ObjectDisposedException.ThrowIf(_disposed, this);
-                return _connector.Capabilities;
-            }
-        }
-    }
+    /// <summary>
+    /// Rejects operations before model events once the caller disposes or aborts the connection.
+    /// </summary>
+    /// <exception cref="ObjectDisposedException">The connection is disposed.</exception>
+    protected void ThrowIfClosed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _explicitlyClosed), this);
 
     /// <summary>Executes one complete model-owned framed exchange.</summary>
     /// <typeparam name="TResult">The model's result type.</typeparam>
@@ -152,38 +121,39 @@ public sealed class DatabaseConnection : IAsyncDisposable
     /// <exception cref="ObjectDisposedException">The lease is disposed.</exception>
     /// <exception cref="OperationCanceledException">The exchange is canceled, breaking its session.</exception>
     /// <exception cref="DatabaseClientException">The server reports an error or the connection fails.</exception>
-    public async ValueTask<TResult> ExecuteAsync<TResult>(DatabaseProtocolExchange<TResult> exchange,
+    protected async ValueTask<TResult> ExecuteAsync<TResult>(DatabaseProtocolExchange<TResult> exchange,
         CancellationToken cancellationToken = default)
     {
-        CancellationTokenSource operation;
-        TaskCompletionSource completion;
+        CancellationTokenSource? operation = null;
         lock (_exchangeLock)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ObjectDisposedException.ThrowIf(_returnTask is not null, this);
             ArgumentNullException.ThrowIfNull(exchange);
-            if (!ReferenceEquals(_connector.Family, exchange.Family))
+            if (!ReferenceEquals(Connector.Family, exchange.Family))
             {
                 throw new ArgumentException(ErrorMessages.ClientExecuteStreamingAsyncArgument, nameof(exchange));
             }
-            if (!_connector.CanExecute)
+            if (Connector.CanExecute)
             {
-                throw new DatabaseClientException(ProtocolErrorCode.Internal, ErrorMessages.ConnectionNotOpen);
+                if (_operation is not null)
+                {
+                    throw new InvalidOperationException(ErrorMessages.DatabaseConnectionExecuteAsyncFailure);
+                }
+                operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                _operation = operation;
+                _operationCompleting = false;
+                _operationCancellationCompletion = null;
             }
-            if (_operation is not null)
-            {
-                throw new InvalidOperationException(ErrorMessages.DatabaseConnectionExecuteAsyncFailure);
-            }
-            operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            _operation = operation;
-            _operationCompleting = false;
-            _operationCancellationCompletion = null;
-            _exchangeCompletion = completion;
+        }
+        if (operation is null)
+        {
+            // Exception creation calls model code. Keep it outside the admission lock.
+            throw Connector.Owner.CreateException(ProtocolErrorCode.Internal, ErrorMessages.ConnectionNotOpen);
         }
 
         try
         {
-            return await _connector.ExecuteAsync(exchange, operation.Token).ConfigureAwait(false);
+            return await Connector.ExecuteAsync(exchange, operation.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -219,8 +189,8 @@ public sealed class DatabaseConnection : IAsyncDisposable
                         _operation = null;
                         _operationCompleting = false;
                         _operationCancellationCompletion = null;
+                        _exchangeCompletion?.TrySetResult();
                         _exchangeCompletion = null;
-                        completion.TrySetResult();
                     }
                 }
             }
@@ -240,15 +210,20 @@ public sealed class DatabaseConnection : IAsyncDisposable
     /// <remarks>Dispose the stream. Failed or abandoned transfers return their broken lease.
     /// Verified completion retains this lease for subsequent operations until connection disposal.
     /// Disposing this connection cancels and joins its active exchange.</remarks>
-    public ValueTask<Stream> ExecuteStreamingAsync(DatabaseStreamingExchange exchange,
+    protected ValueTask<Stream> ExecuteStreamingAsync(DatabaseStreamingExchange exchange,
         CancellationToken cancellationToken = default)
     {
-        lock (_exchangeLock)
+        ThrowIfClosed();
+        ArgumentNullException.ThrowIfNull(exchange);
+        if (!ReferenceEquals(Connector.Family, exchange.Family))
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            throw new ArgumentException(ErrorMessages.ClientExecuteStreamingAsyncArgument, nameof(exchange));
         }
         return DatabaseDownloadStream.CreateAsync(this, exchange, cancellationToken);
     }
+
+    internal ValueTask<bool> RunDownloadAsync(DatabaseProtocolExchange<bool> exchange, CancellationToken cancellationToken)
+        => ExecuteAsync(exchange, cancellationToken);
 
     /// <summary>Discards this lease and closes its session instead of pooling it.</summary>
     /// <returns>The noncancellable asynchronous teardown operation.</returns>
@@ -262,7 +237,17 @@ public sealed class DatabaseConnection : IAsyncDisposable
     /// <returns>A task that completes when this lease's session has been returned or closed.</returns>
     public ValueTask DisposeAsync() => ReturnAsync(abort: false);
 
-    private ValueTask ReturnAsync(bool abort)
+    /// <summary>
+    /// Releases the unusable session of an incomplete exchange after it has ended.
+    /// </summary>
+    /// <returns>The same teardown task a subsequent disposal or abort will join.</returns>
+    /// <remarks>
+    /// A model can report a later request as failed until the caller explicitly closes this
+    /// object. Exchange admission rejects that request without touching the released session.
+    /// </remarks>
+    protected ValueTask ReleaseFailedExchangeAsync() => ReturnAsync(abort: true, explicitClose: false);
+
+    private ValueTask ReturnAsync(bool abort, bool explicitClose = true)
     {
         TaskCompletionSource returned;
         CancellationTokenSource? operation;
@@ -270,18 +255,28 @@ public sealed class DatabaseConnection : IAsyncDisposable
         Task? exchangeCompletion;
         lock (_exchangeLock)
         {
+            if (explicitClose)
+            {
+                Volatile.Write(ref _explicitlyClosed, true);
+            }
             if (_returnTask is not null)
             {
                 return new ValueTask(_returnTask);
             }
+            var connector = Connector;
             if (abort)
             {
-                _connector.Invalidate();
+                connector.Invalidate();
             }
-            _disposed = true;
             DatabaseClientEventSource.Log.RentalEnded();
             returned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _returnTask = returned.Task;
+            // Only a return that overlaps an exchange needs a join. Cleanup checks this
+            // field under the same lock, including while cancellation callbacks unwind.
+            if (_operation is not null)
+            {
+                _exchangeCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
             exchangeCompletion = _exchangeCompletion?.Task;
             operation = null;
             cancellationCompletion = null;
@@ -331,7 +326,7 @@ public sealed class DatabaseConnection : IAsyncDisposable
             {
                 await completion.ConfigureAwait(false);
             }
-            await _owner.ReturnAsync(_connector).ConfigureAwait(false);
+            await Connector.Owner.ReturnAsync(Connector).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -350,9 +345,11 @@ public sealed class DatabaseConnection : IAsyncDisposable
 
     private sealed class DebugView
     {
-        public DebugView(global::Assimalign.Cohesion.Database.Client.DatabaseConnection value)
+        public DebugView(DatabaseConnection connection)
         {
-            _ = value;
+            Database = connection._connector?.Database;
         }
+
+        public string? Database { get; }
     }
 }
