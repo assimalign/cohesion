@@ -58,6 +58,8 @@ internal sealed partial class SqlCatalog
 {
     // Per-database differential tests and fixtures that deliberately retain complete rows.
     internal bool ReadAllColumnsForTest { get; set; }
+    internal bool ForceRowWindowsForTest { get; set; }
+    internal Action<string>? ObserveWindowForTest { get; set; }
 
     // Definitions and receipt chunks share the payload available in a single catalog slot.
     private const int maximumPayloadSize = SlottedPage.MaxRecordSize - RecordVersionStamp.HeaderSize;

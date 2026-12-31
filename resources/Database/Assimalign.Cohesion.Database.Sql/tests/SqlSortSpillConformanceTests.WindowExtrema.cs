@@ -31,6 +31,7 @@ public sealed partial class SqlSortSpillConformanceTests
         builder.Options.StatementTempSpaceQuota = quota;
         await using var engine = await builder.BuildAsync(token);
         await using var session = await (await engine.CreateDatabaseAsync("db", token)).CreateSessionAsync(token);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await session.ExecuteAsync("CREATE TABLE t(k INT,x INT)", cancellationToken: token);
         for (int first = 0; first < 7040; first += 64)
         {

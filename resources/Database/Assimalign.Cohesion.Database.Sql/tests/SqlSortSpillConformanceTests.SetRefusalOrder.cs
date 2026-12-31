@@ -103,6 +103,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         await using var engine = await Create("window-gate-review", 262144, quota: 134217728);
         var database = await engine.CreateDatabaseAsync("db");
+        database.Catalog.ForceRowWindowsForTest = true;
         await using var session = await database.CreateSessionAsync(); await Seed(session);
         await using var ddl = await database.CreateSessionAsync();
         await ddl.ExecuteAsync("CREATE FUNCTION gate_marker(s TEXT) RETURNS TEXT IMMUTABLE RETURN s");

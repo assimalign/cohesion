@@ -9,6 +9,9 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
+    // Marks the private projected list at the window-to-relation handoff.
+    private sealed class WindowOutputRows : List<object?[]> { }
+
     private RelationRows? _materializedRelations;
     private DateTimeOffset? ViewTransactionStart => _materializedRelations?.TransactionStart;
 
@@ -40,25 +43,45 @@ internal sealed partial class SqlPlanExecutor
             else
             {
                 resultBytes = AdmitSelectResult(result, cancellationToken);
-                await foreach (var row in result.GetRowsAsync(cancellationToken).ConfigureAwait(false))
+                var window = relation.IsCorrelated ? null : (result as SqlMaterializedResultSet)?.Rows as WindowOutputRows;
+                bool spills = statement.Session?.Database.Engine.TempSpace is not null;
+                if (window is not null && (!spills || resultBytes <= _definitions.StatementMemoryBudget - statement.Metrics.HashMemoryBytes))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var values = new object?[row.FieldCount];
-                    for (int i = 0; i < values.Length; i++)
-                    { values[i] = SqlMaterializedRow.RetainValue(row, i, result.Columns[i].Type); }
-                    try { RetainSelectRow(ref retainedBytes, values); }
-                    catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
-                        && !relation.IsCorrelated && statement.Session?.Database.Engine.TempSpace is not null && result is SqlMaterializedResultSet)
+                    // The result is private until it enters this cache, so the relation takes its rows.
+                    rows = window;
+                    retainedBytes.Bytes = resultBytes;
+                    resultBytes = 0;
+                }
+                else if (window is not null && statement.MembershipSession is null)
+                {
+                    // Rows that leave less memory free than they take go to a file, as the rows of
+                    // every other relation do: a later operator may have no file to use.
+                    SqlOutputSpool.SpillMaterialized((SqlMaterializedResultSet)result, statement.Metrics,
+                        _definitions.StatementMemoryBudget, statement.Session!, ref resultBytes, cancellationToken)
+                        .RetainRelation(rows, statement.Metrics);
+                }
+                else
+                {
+                    await foreach (var row in result.GetRowsAsync(cancellationToken).ConfigureAwait(false))
                     {
-                        // Membership children previously had no spill permission for
-                        // their derived inputs. Preserve this exact copy refusal.
-                        if (statement.MembershipSession is not null) { SqlOperatorSpillRefusal.Record(statement.Metrics, failure); }
-                        rows.Clear(); rows.Capacity = 0; ReleaseSelectMemory(ref retainedBytes);
-                        var cache = SqlOutputSpool.SpillMaterialized((SqlMaterializedResultSet)result, statement.Metrics,
-                            _definitions.StatementMemoryBudget, statement.Session, ref resultBytes, cancellationToken);
-                        cache.RetainRelation(rows, statement.Metrics); break;
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var values = new object?[row.FieldCount];
+                        for (int i = 0; i < values.Length; i++)
+                        { values[i] = SqlMaterializedRow.RetainValue(row, i, result.Columns[i].Type); }
+                        try { RetainSelectRow(ref retainedBytes, values); }
+                        catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
+                            && !relation.IsCorrelated && statement.Session?.Database.Engine.TempSpace is not null && result is SqlMaterializedResultSet)
+                        {
+                            // Membership children previously had no spill permission for
+                            // their derived inputs. Preserve this exact copy refusal.
+                            if (statement.MembershipSession is not null) { SqlOperatorSpillRefusal.Record(statement.Metrics, failure); }
+                            rows.Clear(); rows.Capacity = 0; ReleaseSelectMemory(ref retainedBytes);
+                            var cache = SqlOutputSpool.SpillMaterialized((SqlMaterializedResultSet)result, statement.Metrics,
+                                _definitions.StatementMemoryBudget, statement.Session, ref resultBytes, cancellationToken);
+                            cache.RetainRelation(rows, statement.Metrics); break;
+                        }
+                        rows.Add(values);
                     }
-                    rows.Add(values);
                 }
             }
             if (!relation.IsCorrelated)

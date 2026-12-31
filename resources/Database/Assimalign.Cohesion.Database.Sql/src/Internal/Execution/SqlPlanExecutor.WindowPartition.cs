@@ -118,11 +118,14 @@ internal sealed partial class SqlPlanExecutor
             if (value is not null) { memory.RetainValue(value); }
         }
 
-        internal void Emit(object?[] row)
+        internal void Emit(object?[] row, SqlWindowGroup group)
         {
             row.CopyTo(_currentRecord, _rowStart);
             _output.Append(_currentRecord, _token);
             SqlRowCollector.ObserveBuffer?.Invoke("window-partition-row", _currentRecord);
+            // A neighboring read can still see the decoded input. The ring owns
+            // only its original cells, never this pass's computed output values.
+            foreach (var function in group.Functions) { _currentRecord[_rowStart + function.Ordinal] = null; }
             _current = _last = -1;
             _currentRecord = _currentRow = _lastRecord = [];
             _lastRow = null;

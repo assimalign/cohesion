@@ -141,6 +141,7 @@ public sealed partial class SqlSelectMemoryTests
             await using var session = await database.CreateSessionAsync(CancellationToken.None);
             await Setup(session);
             database.Definitions.ForceSelectRetentionBasePath = forceBase;
+            database.Catalog.ForceRowWindowsForTest = true;
             try
             {
                 if (refuses)
@@ -385,6 +386,7 @@ public sealed partial class SqlSelectMemoryTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE t(k INT)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO t VALUES(1),(2),(3)", cancellationToken: CancellationToken.None);
+        database.Catalog.ForceRowWindowsForTest = true;
         // Act
         await Read(session, "SELECT k,COUNT(*) OVER() FROM t");
         long ordinary = session.LastStatementMetrics!.PeakHashMemoryBytes;

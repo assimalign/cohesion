@@ -43,6 +43,7 @@ public sealed partial class SqlSortSpillConformanceTests
         builder.Options.BufferPoolCapacity = 1048576;
         await using var engine = await builder.BuildAsync(token);
         await using var session = await (await engine.CreateDatabaseAsync("db", token)).CreateSessionAsync(token);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await session.ExecuteAsync("CREATE TABLE t(id INT,note TEXT)", cancellationToken: token);
         for (int first = 0; first < 4096; first += 64)
         {

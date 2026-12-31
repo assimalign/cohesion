@@ -44,18 +44,18 @@ public sealed partial class SqlCombinedSpillTests : IDisposable
     };
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Combined spill chains preserve archived results and an INSERT spills and refuses as its SELECT (#1789, #2255)")]
-    [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)]
-    public async Task ExecuteAsync_CombinedSpillSweep_ShouldKeepArchivedCapability(int shape)
+    [InlineData(0, false)] [InlineData(0, true)] [InlineData(1, false)] [InlineData(1, true)] [InlineData(2, false)] [InlineData(3, false)] [InlineData(4, false)]
+    public async Task ExecuteAsync_CombinedSpillSweep_ShouldKeepArchivedCapability(int shape, bool rowWindows)
     {
         // Arrange: the companion pins are measured from an independent ed48f2f61 build.
-        var fitting = await ExecuteAsync(shape, 16777216, false, "");
+        var fitting = await ExecuteAsync(shape, 16777216, false, "", rowWindows);
         fitting.Code.ShouldBe("ok", fitting.Detail);
         foreach (bool zeroQuota in new[] { false, true })
         {
             foreach (long grant in _grants)
             {
                 // Act
-                var actual = await ExecuteAsync(shape, grant, zeroQuota, "");
+                var actual = await ExecuteAsync(shape, grant, zeroQuota, "", rowWindows);
                 string key = $"sweep-{shape}-{zeroQuota}-{grant}";
                 if (shape is 3 or 4 && grant < fitting.PeakMemory)
                 {
@@ -67,7 +67,7 @@ public sealed partial class SqlCombinedSpillTests : IDisposable
                 }
                 else
                 {
-                    CheckArchived(key, actual);
+                    CheckArchived(key, actual, rowWindows);
                 }
 
                 // Assert: completion includes row order, CLR values, metadata, calls, sequence and visits.
@@ -98,7 +98,7 @@ public sealed partial class SqlCombinedSpillTests : IDisposable
         }
     }
 
-    private async Task<Outcome> ExecuteAsync(int shape, long grant, bool zeroQuota, string prefix)
+    private async Task<Outcome> ExecuteAsync(int shape, long grant, bool zeroQuota, string prefix, bool rowWindows = false)
     {
         var calls = new List<long>();
         var builder = SqlDatabaseEngine.CreateBuilder("batch06");
@@ -109,6 +109,7 @@ public sealed partial class SqlCombinedSpillTests : IDisposable
         await using var engine = await builder.BuildAsync(CancellationToken.None);
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db");
+        database.Catalog.ForceRowWindowsForTest = rowWindows;
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE t(id INT)");
         for (int first = 0; first < 1024; first += 128)

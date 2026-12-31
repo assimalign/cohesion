@@ -70,16 +70,20 @@ public sealed partial class SqlLargeValueTests
     [Theory(DisplayName = "Cohesion Test [Database] - Large values: Should not read or write an unused value when rows spill")]
     [InlineData("SELECT COUNT(*) FROM t x JOIN t y ON x.other = y.other")]
     [InlineData("SELECT x.id, y.other FROM t x LEFT JOIN t y ON x.other = y.other + 1 ORDER BY y.pad, x.id")]
-    [InlineData("SELECT id, ROW_NUMBER() OVER (PARTITION BY other ORDER BY id) FROM t")]
+    [InlineData("SELECT id, ROW_NUMBER() OVER (PARTITION BY other ORDER BY id) FROM t", 256, true)]
+    [InlineData("SELECT id, ROW_NUMBER() OVER (PARTITION BY other ORDER BY id) FROM t", 80)]
     [InlineData("SELECT s.id FROM (SELECT * FROM t ORDER BY pad) s WHERE s.id > 0")]
     [InlineData("SELECT pad, COUNT(big), MIN(id) FROM t GROUP BY pad")]
-    [InlineData("SELECT id, COUNT(big) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) FROM t")]
-    [InlineData("SELECT id, COUNT(big) FILTER (WHERE other > 5) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) FROM t")]
+    [InlineData("SELECT id, COUNT(big) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) FROM t", 256, true)]
+    [InlineData("SELECT id, COUNT(big) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) FROM t", 80)]
+    [InlineData("SELECT id, COUNT(big) FILTER (WHERE other > 5) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) FROM t", 256, true)]
+    [InlineData("SELECT id, COUNT(big) FILTER (WHERE other > 5) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) FROM t", 80)]
     [InlineData("WITH c AS (SELECT * FROM t) SELECT COUNT(*) FROM c x JOIN c y ON x.id = y.id")]
-    public async Task Select_UnusedLargeValuesInRowsThatSpill_ShouldReadNoneAsync(string sql)
+    public async Task Select_UnusedLargeValuesInRowsThatSpill_ShouldReadNoneAsync(string sql, int kilobytes = 256, bool rowWindows = false)
     {
-        // Arrange
-        await using var spilling = await CreatePaddedAsync(await LargeValueDatabase.CreateSpillingAsync(256 * 1024));
+        // Arrange: a window over row numbers needs less memory than one over rows.
+        await using var spilling = await CreatePaddedAsync(await LargeValueDatabase.CreateSpillingAsync(kilobytes * 1024));
+        spilling.Database.Catalog.ForceRowWindowsForTest = rowWindows;
         await using var roomy = await CreatePaddedAsync(await LargeValueDatabase.CreateAsync());
         List<object?[]> rows = [];
 

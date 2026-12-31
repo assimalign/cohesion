@@ -25,6 +25,7 @@ public sealed class SqlWindowRetainedMemoryTests
         await using var engine=SqlDatabaseEngine.Create("window-memory-limit",new());
         var db=await engine.CreateDatabaseAsync("db",CancellationToken.None);
         await using var session=await db.CreateSessionAsync(CancellationToken.None);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await SqlWindowRangeGroupsTests.ExecuteAsync(session,"CREATE TABLE t(id INT,p INT,k INT)");
         const int maximum=262144;
         for(int first=0;first<maximum;first+=4096)

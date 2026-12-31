@@ -147,6 +147,7 @@ public sealed partial class SqlSortSpillConformanceTests
         var token = CancellationToken.None;
         await using var engine = await Create("ctas-window", grant, quota: quota);
         var database = await engine.CreateDatabaseAsync("db", token);
+        database.Catalog.ForceRowWindowsForTest = true;
         await using var session = await database.CreateSessionAsync(token);
         await Seed(session);
         const string sql = "CREATE TABLE archive AS SELECT id,COUNT(*) OVER() AS n FROM t ORDER BY id";

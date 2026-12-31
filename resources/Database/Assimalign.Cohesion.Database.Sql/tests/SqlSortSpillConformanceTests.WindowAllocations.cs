@@ -37,6 +37,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var engine = await builder.BuildAsync();
         var database = await engine.CreateDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync();
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await session.ExecuteAsync("CREATE TABLE alloc(id INT)");
         await session.ExecuteAsync("INSERT INTO alloc VALUES" + string.Join(',', System.Linq.Enumerable.Range(0, 100).Select(i => $"({i})")));
         await session.ExecuteAsync("CREATE TABLE other(id INT)"); await session.ExecuteAsync("INSERT INTO other VALUES(1)");

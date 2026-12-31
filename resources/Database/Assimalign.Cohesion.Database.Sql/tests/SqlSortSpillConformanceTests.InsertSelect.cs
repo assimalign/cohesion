@@ -94,6 +94,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         await using var engine = await Create("insert-stage", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await session.ExecuteAsync("CREATE TABLE t(id INT,k INT)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO t SELECT i,i FROM generate_series(1,4000) s(i)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE dst(id INT)", cancellationToken: CancellationToken.None);

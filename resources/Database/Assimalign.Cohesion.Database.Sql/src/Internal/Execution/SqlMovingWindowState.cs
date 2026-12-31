@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Numerics;
+using System.Threading;
 
 using Assimalign.Cohesion.Database.Types;
 
@@ -13,7 +14,8 @@ internal sealed class SqlMovingWindowState
 {
     internal static object CountedRow { get; } = true;
 
-    private readonly string _name;
+    private enum Operation : long { Count, Sum, Average, Min, Max, And, Or, Variance, PopulationVariance, Stddev, PopulationStddev }
+    private readonly Operation _operation;
     private readonly Collation _collation;
     private readonly object?[] _values;
     private readonly int[] _queue;
@@ -29,7 +31,20 @@ internal sealed class SqlMovingWindowState
 
     internal SqlMovingWindowState(string name, Collation collation, object?[] values, Action<long> reserve, bool floatingStatistics)
     {
-        _name = name;
+        _operation = name switch
+        {
+            "COUNT" => Operation.Count,
+            "SUM" => Operation.Sum,
+            "AVG" => Operation.Average,
+            "MIN" => Operation.Min,
+            "MAX" => Operation.Max,
+            "BOOL_AND" or "EVERY" => Operation.And,
+            "BOOL_OR" => Operation.Or,
+            "STDDEV_POP" => Operation.PopulationStddev,
+            "STDDEV" or "STDDEV_SAMP" => Operation.Stddev,
+            "VAR_POP" => Operation.PopulationVariance,
+            _ => Operation.Variance,
+        };
         _collation = collation;
         _values = values;
         // Includes the object and bounded transition limbs: decimal scale 28 or binary
@@ -47,10 +62,19 @@ internal sealed class SqlMovingWindowState
     internal int First { get; set; }
     internal int Last { get; set; }
 
-    internal void Add(int position) => Change(position, 1);
-    internal void Remove(int position) => Change(position, -1);
+    internal void Reset()
+    {
+        _head = _length = 0;
+        _count = _trueCount = _nonfiniteCount = 0;
+        _sum = _squares = 0;
+        _floating = false;
+        Array.Clear(_scales);
+    }
 
-    private void Change(int position, int direction)
+    internal void Add(int position, CancellationToken token = default) => Change(position, 1, token);
+    internal void Remove(int position) => Change(position, -1, default);
+
+    private void Change(int position, int direction, CancellationToken token)
     {
         var value = _values[position];
         if (value is null) { return; }
@@ -63,7 +87,8 @@ internal sealed class SqlMovingWindowState
             }
             else
             {
-                while (_length > 0 && Math.Sign(SqlValueComparer.Compare(value, _values[_queue[(_head + _length - 1) % _queue.Length]]!, _collation)) == (_name == "MAX" ? 1 : -1)) { _length--; }
+                while (_length > 0 && Math.Sign(SqlValueComparer.Compare(value, _values[_queue[(_head + _length - 1) % _queue.Length]]!, _collation)) == (_operation == Operation.Max ? 1 : -1))
+                { token.ThrowIfCancellationRequested(); _length--; }
                 _queue[(_head + _length) % _queue.Length] = position;
                 _length++;
             }
@@ -76,10 +101,10 @@ internal sealed class SqlMovingWindowState
     {
         if (value is null) { return; }
         _count += direction;
-        if (_name == "COUNT") { return; }
-        if (_name is "BOOL_AND" or "BOOL_OR" or "EVERY")
+        if (_operation == Operation.Count) { return; }
+        if (_operation is Operation.And or Operation.Or)
         { if ((bool)value) { _trueCount += direction; } return; }
-        bool statistics = _name is not ("SUM" or "AVG");
+        bool statistics = _operation is not (Operation.Sum or Operation.Average);
         if (statistics && value is float or double)
         {
             _floating = true;
@@ -105,7 +130,7 @@ internal sealed class SqlMovingWindowState
                 decimal.GetBits(number, bits);
                 _scales[(bits[3] >> 16) & 0xff] += direction;
             }
-            var scaled = SqlWindowRange.Scaled(number);
+            var scaled = SqlValueComparer.Scaled(number);
             _sum += direction * scaled;
             if (statistics) { _squares += direction * scaled * scaled; }
         }
@@ -115,7 +140,7 @@ internal sealed class SqlMovingWindowState
     internal static object? Result(SqlMovingWindowState[] states)
     {
         var first = states[0];
-        string name = first._name;
+        var operation = first._operation;
         long count = 0, trues = 0, nonfinite = 0;
         BigInteger sum = 0, squares = 0;
         object? extreme = null;
@@ -132,22 +157,22 @@ internal sealed class SqlMovingWindowState
             if (state._length > 0)
             {
                 var candidate = state._values[state._queue[state._head]];
-                if (extreme is null || Math.Sign(SqlValueComparer.Compare(candidate!, extreme, first._collation)) == (name == "MAX" ? 1 : -1)) { extreme = candidate; }
+                if (extreme is null || Math.Sign(SqlValueComparer.Compare(candidate!, extreme, first._collation)) == (operation == Operation.Max ? 1 : -1)) { extreme = candidate; }
             }
         }
-        if (name == "COUNT") { return count; }
+        if (operation == Operation.Count) { return count; }
         if (count == 0) { return null; }
-        if (name is "MIN" or "MAX") { return extreme; }
-        if (name is "BOOL_AND" or "EVERY") { return trues == count; }
-        if (name == "BOOL_OR") { return trues > 0; }
+        if (operation is Operation.Min or Operation.Max) { return extreme; }
+        if (operation == Operation.And) { return trues == count; }
+        if (operation == Operation.Or) { return trues > 0; }
         var unit = BigInteger.Pow(10, 28);
-        if (name is "SUM" or "AVG")
+        if (operation is Operation.Sum or Operation.Average)
         {
-            if (TryExactSum(sum, minimumScale, out decimal exactSum)) { return name == "AVG" ? exactSum / count : exactSum; }
-            return DecimalResult(sum, unit * (name == "AVG" ? count : 1), false, tiesToEven: true);
+            if (TryExactSum(sum, minimumScale, out decimal exactSum)) { return operation == Operation.Average ? exactSum / count : exactSum; }
+            return DecimalResult(sum, unit * (operation == Operation.Average ? count : 1), false, tiesToEven: true);
         }
-        bool sample = name is not ("VAR_POP" or "STDDEV_POP");
-        bool root = name.StartsWith("STDDEV", StringComparison.Ordinal);
+        bool sample = operation is not (Operation.PopulationVariance or Operation.PopulationStddev);
+        bool root = operation is Operation.Stddev or Operation.PopulationStddev;
         if (sample && count == 1) { return null; }
         bool floating = false;
         foreach (var state in states) { floating |= state._floating; }

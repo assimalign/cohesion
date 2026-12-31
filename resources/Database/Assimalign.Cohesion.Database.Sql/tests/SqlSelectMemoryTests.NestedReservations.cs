@@ -147,7 +147,8 @@ public sealed partial class SqlSelectMemoryTests
         peaks.ShouldBe([552L, 552L]);
     }
 
-    private static async Task<(long Peak, string? Code, long Records, long Pairs)> Probe(string[] setup, string sql, long budget, bool forceBase = false)
+    private static async Task<(long Peak, string? Code, long Records, long Pairs)> Probe(string[] setup, string sql, long budget, bool forceBase = false,
+        bool rowWindows = true)
     {
         var builder = SqlDatabaseEngine.CreateBuilder("select-fix-boundary");
         builder.Options.StatementMemoryBudget = budget;
@@ -158,13 +159,48 @@ public sealed partial class SqlSelectMemoryTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string statement in setup) { await session.ExecuteAsync(statement, cancellationToken: CancellationToken.None); }
         database.Definitions.ForceSelectRetentionBasePath = forceBase;
+        database.Catalog.ForceRowWindowsForTest = rowWindows;
         string? code = null;
-        try { await Read(session, sql); }
+        try
+        {
+            // An insert returns a count and no rows.
+            if (sql.StartsWith("INSERT", StringComparison.Ordinal))
+            { await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None); }
+            else { await Read(session, sql); }
+        }
         catch (DatabaseException failure) { code = failure.Diagnostics[0].Code; }
         var metrics = session.LastStatementMetrics.ShouldNotBeNull();
         metrics.HashMemoryBytes.ShouldBe(0);
         metrics.PlainSelectMemoryBytes.ShouldBe(0);
         return (metrics.PeakHashMemoryBytes, code, metrics.RecordsExamined, metrics.JoinCandidatePairs);
+    }
+
+    // A window over keys and places needs less than one over rows and takes the list of its input, so
+    // the missing byte is its own unless the outer rows hold the memory.
+    [Theory(DisplayName = "Cohesion Test [Sql] - SELECT memory: a window over keys and places refuses at its exact boundary (#2457)")]
+    [InlineData("SELECT k,COUNT(*) OVER() FROM t", 2920L, 2808L, "CS05079")]
+    [InlineData("SELECT k,ROW_NUMBER() OVER(ORDER BY k DESC) FROM t ORDER BY k", 3272L, 3248L, "CS05079")]
+    [InlineData("SELECT k,LAG(k) OVER(PARTITION BY k%2 ORDER BY k) FROM t", 2880L, 2768L, "CS05079")]
+    [InlineData("WITH c AS (SELECT k FROM t) SELECT k,COUNT(*) OVER() FROM c", 3224L, 3112L, "CS05079")]
+    [InlineData("SELECT (SELECT COUNT(*) OVER() FROM (SELECT k FROM t) d LIMIT 1) AS c,u.k FROM u ORDER BY u.k", 2872L, 2792L, "CS05079")]
+    [InlineData("SELECT o.k,(SELECT SUM(u.k) OVER() FROM u WHERE u.k=o.k LIMIT 1) AS s FROM o ORDER BY o.k", 6272L, 6184L, "CS05067")]
+    [InlineData("INSERT INTO dst SELECT COUNT(*) OVER() FROM (SELECT COUNT(*) AS c FROM src GROUP BY k) g", 3296L, 3216L, "CS05079")]
+    public async Task ExecuteAsync_WindowOverPlaces_ShouldRefuseAtExactBoundary(string sql, long peak, long refused, string code)
+    {
+        // Arrange
+        string[] setup = ["CREATE TABLE t(k INT)", "INSERT INTO t VALUES(1),(2),(3)", "CREATE TABLE u(k INT)", "INSERT INTO u VALUES(1),(2)",
+            "CREATE TABLE o(k INT)", "INSERT INTO o VALUES" + string.Join(',', Enumerable.Repeat("(1)", 20)),
+            "CREATE TABLE src(k INT)", "INSERT INTO src VALUES(1),(2),(3),(4)", "CREATE TABLE dst(id BIGINT)"];
+
+        // Act
+        var ample = await Probe(setup, sql, 1_048_576, rowWindows: false);
+        var exact = await Probe(setup, sql, peak, rowWindows: false);
+        var below = await Probe(setup, sql, peak - 1, rowWindows: false);
+
+        // Assert
+        (ample.Peak, ample.Code).ShouldBe((peak, null));
+        (exact.Peak, exact.Code).ShouldBe((peak, null));
+        (below.Peak, below.Code).ShouldBe((refused, code));
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - SELECT memory: caches first materialized in a window retain their statement charge (#1776)")]

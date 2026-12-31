@@ -165,7 +165,7 @@ internal sealed partial class SqlPlanExecutor
         var spool = rows.Spool;
         if (spool is null)
         {
-            try { rows.Add(row); return; }
+            try { rows.Add(row, token, canSpill && CanSpillRecursive(statement)); return; }
             catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure) &&
                 canSpill && CanSpillRecursive(statement))
             { spool = SpillRecursiveRows(rows, row, plan, statement, token, seen, failure); }
@@ -413,8 +413,18 @@ internal sealed partial class SqlPlanExecutor
         }
         internal void Append(SqlRecursiveSpool spool, object?[] row)
         { spool.Append(row); _start++; Count++; }
-        internal void Add(object?[] row)
+        internal void Add(object?[] row, CancellationToken token = default, bool canSpill = false)
         {
+            // Only terminal window output has a stage as owner. Working tables
+            // continue to use the recursive ring and its independent grant.
+            if (_memory is SqlWindowMemory.Positional positions)
+            {
+                if (positions.Active) { positions.RetainInput(Rows, row, canSpill, token); }
+                else { positions.Retain(row); }
+                Rows.Add(row);
+                Count++;
+                return;
+            }
             int retained = checked((int)(Count - _start));
             if (retained == Rows.Capacity)
             {
@@ -467,7 +477,12 @@ internal sealed partial class SqlPlanExecutor
         public void Dispose()
         {
             if (Spool is { } spool) { spool.Dispose(); }
-            else { ReleaseBefore(Count); }
+            else
+            {
+                ReleaseBefore(Count);
+                if (_memory is SqlWindowMemory.Positional positions && ReferenceEquals(positions.OwnedRows, Rows))
+                { positions.ReleaseList(); }
+            }
             _memory.Release(_bytes); _bytes = 0; _storage = new List<object?[]>(); _start = 0; Count = 0; _head = 0;
         }
         private sealed class DebugView { public DebugView(RecursiveRows value) { _ = value; } }

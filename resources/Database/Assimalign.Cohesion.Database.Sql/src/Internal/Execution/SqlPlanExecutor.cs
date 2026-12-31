@@ -445,7 +445,12 @@ internal sealed partial class SqlPlanExecutor
             {
                 // The common scan needs only its output list. Avoid allocating sort state
                 // for an unordered query, including the unlimited single-row lookup path.
-                var projected = new List<object?[]>();
+                // A derived relation can take the completed list when retaining its
+                // cells requires neither a type conversion nor a binary copy.
+                List<object?[]> projected = memory is SqlWindowMemory.Positional { Active: true, ProjectingResult: true } &&
+                    _metrics!.IsInternalResult && !isDistinct &&
+                    projections.TrueForAll(p => SqlFunctionResolver.IsNumeric(p.Type) || p.Type == DatabaseType.Boolean)
+                    ? new WindowOutputRows() : new List<object?[]>();
                 SqlOutputSpool? outputSpool = null;
                 unorderedRows = projected;
                 long skip = offset?.Count ?? 0;
@@ -455,10 +460,14 @@ internal sealed partial class SqlPlanExecutor
                     if (retainRows is not null) { _definitions.ObserveSelectRetention?.Invoke("subquery-body", true, 0); }
                     return projected;
                 }
+                // A window's stored scan has a dedicated identity projection. Its decoder
+                // already detached the row, including the markers for out-of-line values.
+                bool passScanRows = memory is SqlWindowMemory.Positional { PassScanRows: true, ProjectingResult: false };
                 using var inputs = matches.GetEnumerator();
                 while (inputs.MoveNext())
                 {
-                    var output = ProjectRow(inputs.Current, projections, evaluator, cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var output = passScanRows ? inputs.Current : ProjectRow(inputs.Current, projections, evaluator, cancellationToken);
                     if (skip > 0) { skip--; continue; }
                     if (memory is not { ProjectingResult: true } && SqlWindowInputSpool.Retain(projected, output, memory, _metrics,
                         _definitions.StatementMemoryBudget, spillOwner, cancellationToken, ref windowSpool))

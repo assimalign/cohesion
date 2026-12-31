@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <summary>Statement grant and reference ownership for window input, sorts, computed cells and partition state.</summary>
 [System.Diagnostics.DebuggerDisplay("SqlWindowMemory")]
 [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
-internal class SqlWindowMemory : IDisposable
+internal partial class SqlWindowMemory : IDisposable
 {
     private static readonly AsyncLocal<SqlWindowMemory?> _recursive = new();
     private readonly SqlWindowMemory? _previous;
@@ -58,7 +58,7 @@ internal class SqlWindowMemory : IDisposable
     internal bool AwaitingOutput => this is Stage { Output: not null };
 
     // Keep stage-specific fields out of every recursive reader's scratch.
-    internal sealed class Stage : SqlWindowMemory
+    internal class Stage : SqlWindowMemory
     {
         internal Stage(SqlStatementMetrics metrics, long budget) : base(metrics, budget) { }
 
@@ -122,6 +122,13 @@ internal class SqlWindowMemory : IDisposable
 
     internal void Reserve(long bytes)
     {
+        if (this is Positional { Credit: > 0 } transfer)
+        {
+            long used = Math.Min(transfer.Credit, bytes);
+            transfer.Credit -= used;
+            bytes -= used;
+            if (bytes == 0) { return; }
+        }
         if (_metrics.ReusableLedger is { } spare && bytes > _budget - _metrics.HashMemoryBytes) { spare.TrimLedger(); }
         RefuseWindow(bytes);
         _metrics.ReserveHashMemory(bytes, _budget);
@@ -164,7 +171,11 @@ internal class SqlWindowMemory : IDisposable
 
     // Aliased boxes, text and binary payloads own one allocation, regardless of the
     // number of keys, navigation results or aggregate caches retaining a reference.
-    internal void Retain(object?[] row) => RetainResult(row, transient: _partitionRows is not null);
+    internal void Retain(object?[] row)
+    {
+        if (this is Positional { Active: true } positional) { positional.RetainRow(row); }
+        else { RetainResult(row, transient: _partitionRows is not null); }
+    }
 
     private void RetainResult(object?[] row, bool transient)
     {
@@ -223,6 +234,7 @@ internal class SqlWindowMemory : IDisposable
 
     internal void ReleaseRow(object?[] row)
     {
+        if (this is Positional { Active: true } positional) { positional.DropRow(row); return; }
         // Drop the cleanup owner's reference before releasing its ledger ownership.
         // Removal is O(1), including bounded collectors repeatedly replacing rows.
         if (_partitionRows is { } rows && rows.TryGetValue(row, out int references))
@@ -239,7 +251,7 @@ internal class SqlWindowMemory : IDisposable
     {
         int at = Find(value);
         if (at >= 0) { _entries[at].References++; return; }
-        long bytes = ObjectBytes(value);
+        long bytes = PayloadBytes(value);
         Reserve(bytes);
         try { if (_free < 0 && _count == _entries.Length) { Grow(); } }
         catch { Release(bytes); throw; }
@@ -281,7 +293,7 @@ internal class SqlWindowMemory : IDisposable
         }
         _entries[at] = new(null, _free, 0);
         _free = at;
-        Release(ObjectBytes(value));
+        Release(PayloadBytes(value));
         if (children && value is SqlCharacter character) { ReleaseValue(character.Value); ReleaseValue(character.Text); }
     }
 
@@ -324,6 +336,10 @@ internal class SqlWindowMemory : IDisposable
         _entries = entries; _buckets = buckets;
         Release(old);
     }
+
+    private long PayloadBytes(object value)
+        => this is Positional { Active: true } && value is not SqlCharacter
+            ? SqlHashJoinTable.ValueBytes(value) : ObjectBytes(value);
 
     private static long ObjectBytes(object value) => value switch
     {

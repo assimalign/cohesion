@@ -8,7 +8,7 @@ public sealed partial class SqlCombinedSpillTests
 {
     // Five shapes, fifteen grants, two quotas and fitting EXPLAIN. Shape 4 checks
     // sequence positions before hashing the unordered ids and function arguments.
-    private static void CheckArchived(string key, Outcome actual)
+    private static void CheckArchived(string key, Outcome actual, bool rowWindows = true)
     {
         if (key.StartsWith("sweep-", StringComparison.Ordinal))
         {
@@ -36,6 +36,18 @@ public sealed partial class SqlCombinedSpillTests
                     (2, 1048576, "False") or (2, 1572864, _) => "ok",
                     _ => code,
                 };
+                // A window over keys and places needs less than one over rows. A later buffer or the
+                // quota for files refuses then, or nothing does.
+                if (!rowWindows)
+                {
+                    code = (shape, grant, parts[2]) switch
+                    {
+                        (0, 131072 or 262144, "False") or (1, 1572864, "True") => "CS05067",
+                        (0, 1572864 or 2097152, "True") => "CK05002",
+                        (0, 1572864, "False") => "ok",
+                        _ => code,
+                    };
+                }
             }
             if (code == "ok") { actual.Code.ShouldBe("ok", key + actual.Detail); actual.Semantics.ShouldBe(archived.Item2, key); }
             else if (actual.Code != "ok") { actual.Code.ShouldBe(code, key + actual.Detail); }

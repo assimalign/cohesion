@@ -8,7 +8,7 @@ using Assimalign.Cohesion.Database.Storage;
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 // Both runs belong to the outer statement. Fixed-width index records contain only
-// positions supplied by Storage. Decoded rows and the index never accumulate in memory.
+// positions supplied by Storage. Decoded neighbors occupy a bounded, optional ring.
 [DebuggerDisplay("SQL window partition spool")]
 [DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class SqlWindowPartitionSpool : IDisposable
@@ -26,6 +26,8 @@ internal sealed class SqlWindowPartitionSpool : IDisposable
     private long _maximumDecoded;
     private long _reserved;
     private int _nextIndex;
+    private bool _map;
+    private (int Index, object?[]? Row)[] _neighbors = [];
     private bool _disposed;
 
     internal int Count => (int)_rows.RecordCount;
@@ -61,7 +63,7 @@ internal sealed class SqlWindowPartitionSpool : IDisposable
 
     internal SqlWindowPartitionSpool CreateMapRun()
     {
-        var run = new SqlWindowPartitionSpool(_statement, _metrics, _budget, _token);
+        var run = new SqlWindowPartitionSpool(_statement, _metrics, _budget, _token) { _map = true };
         RunsCreated += run.RunsCreated;
         return run;
     }
@@ -126,6 +128,7 @@ internal sealed class SqlWindowPartitionSpool : IDisposable
         _positionReader?.Dispose();
         _rowReader = null;
         _positionReader = null;
+        _neighbors = [];
         _buffer = [];
         _metrics.ReleasePlainSelectMemory(_reserved - handleBytes);
         _reserved = handleBytes;
@@ -140,10 +143,32 @@ internal sealed class SqlWindowPartitionSpool : IDisposable
         _nextIndex = 0;
     }
 
+    // Sequential scans and sparse aggregate maps need no cache. At the first
+    // seek, admit a small ring alongside both readers. Leave room for frame state.
+    private void OpenNeighbors()
+    {
+        if (_map) { return; }
+        long available = (_budget - _metrics.HashMemoryBytes) / 16;
+        for (int count = 8; count >= 2; count >>= 1)
+        {
+            long bytes = 24L + count * (16L + _maximumDecoded);
+            if (bytes > available) { continue; }
+            Reserve(bytes);
+            _neighbors = new (int, object?[]?)[count];
+            return;
+        }
+    }
+
     internal object?[] Read(int index)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, Count);
+        _token.ThrowIfCancellationRequested();
+        if (_neighbors.Length != 0)
+        {
+            var cached = _neighbors[index & (_neighbors.Length - 1)];
+            if (cached.Index == index && cached.Row is not null) { return cached.Row; }
+        }
         if (_rowReader is null) { OpenRowReader(); }
         if (index != _nextIndex)
         {
@@ -151,6 +176,7 @@ internal sealed class SqlWindowPartitionSpool : IDisposable
             {
                 Reserve(StorageTempSpace.PageSize);
                 _positionReader = _positions.OpenReader(StorageTempSpace.PageSize);
+                OpenNeighbors();
             }
             Span<byte> address = stackalloc byte[sizeof(long)];
             _positionReader.SeekFixedRecord(index);
@@ -170,6 +196,7 @@ internal sealed class SqlWindowPartitionSpool : IDisposable
             throw new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged);
         }
         _nextIndex = index + 1;
+        if (_neighbors.Length != 0) { _neighbors[index & (_neighbors.Length - 1)] = (index, row); }
         SqlRowCollector.ObserveBuffer?.Invoke("window-partition-read", row);
         return row;
     }
@@ -184,6 +211,7 @@ internal sealed class SqlWindowPartitionSpool : IDisposable
     {
         if (_disposed) { return; }
         _disposed = true;
+        _neighbors = [];
         _buffer = [];
         _rowReader?.Dispose();
         _positionReader?.Dispose();

@@ -32,6 +32,7 @@ public sealed partial class SqlWindowInputTests
         // Arrange
         await using var engine = await CreateAsync(262144, false);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await SeedNumbersAsync(session, 850);
 
         // Act
@@ -89,7 +90,9 @@ public sealed partial class SqlWindowInputTests
         await using var files = await CreateAsync(262144, true);
         await using var large = await (await reference.CreateDatabaseAsync("db")).CreateSessionAsync();
         await using var refusing = await (await memory.CreateDatabaseAsync("db")).CreateSessionAsync();
+        refusing.Database.Catalog.ForceRowWindowsForTest = true;
         await using var spilling = await (await files.CreateDatabaseAsync("db")).CreateSessionAsync();
+        spilling.Database.Catalog.ForceRowWindowsForTest = true;
         foreach (var session in new[] { large, refusing, spilling }) { await SeedNumbersAsync(session, 3000); }
 
         // Act
@@ -113,8 +116,11 @@ public sealed partial class SqlWindowInputTests
         await using var memory = await CreateAsync(262144, false);
         await using var files = await CreateAsync(262144, true);
         await using var large = await (await reference.CreateDatabaseAsync("db")).CreateSessionAsync();
+        large.Database.Catalog.ForceRowWindowsForTest = true;
         await using var refusing = await (await memory.CreateDatabaseAsync("db")).CreateSessionAsync();
+        refusing.Database.Catalog.ForceRowWindowsForTest = true;
         await using var spilling = await (await files.CreateDatabaseAsync("db")).CreateSessionAsync();
+        spilling.Database.Catalog.ForceRowWindowsForTest = true;
         foreach (var session in new[] { large, refusing, spilling })
         {
             await SeedNumbersAsync(session, 3000);
@@ -139,6 +145,7 @@ public sealed partial class SqlWindowInputTests
         // Arrange. A row needs more than 256 bytes, so fewer than 1,024 of the 5,000 rows fit.
         await using var engine = await CreateAsync(262144, true);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await SeedNumbersAsync(session, 200);
         await session.ExecuteAsync("CREATE TABLE b(id INT,s TEXT)");
         for (int first = 0; first < 5000; first += 200)

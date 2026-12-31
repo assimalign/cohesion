@@ -316,6 +316,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Preserve the complete cross-join row used for the archived refusal.
         database.Catalog.ReadAllColumnsForTest = shape == 12 || query?.Contains("FROM t CROSS JOIN u", StringComparison.Ordinal) == true;
         await using var session = await database.CreateSessionAsync(token);
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await session.ExecuteAsync("CREATE TABLE t(id INT,p TEXT COLLATE case_insensitive,k INT,pad TEXT)", cancellationToken: token);
         for (int first = 0; first < partitionPopulation; first += 32)
         {

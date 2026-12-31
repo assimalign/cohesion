@@ -93,16 +93,23 @@ internal sealed partial class SqlPlanExecutor
     private void MoveSelectRows(ref SqlSelectMemory reserved, List<object?[]> rows, SqlWindowMemory window,
         CancellationToken cancellationToken)
     {
-        foreach (var row in rows)
+        for (int i = 0; i < rows.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var row = rows[i];
             if (reserved.Bytes != 0)
             {
                 long bytes = reserved.RemoveRow(row);
                 _metrics!.ReleasePlainSelectMemory(bytes);
                 reserved.Bytes -= bytes;
             }
-            window.Retain(row);
+            try { window.Retain(row); }
+            catch (SqlExecutionException failure) when (window is SqlWindowMemory.Positional { Active: true } positions &&
+                SqlWindowInputSpool.IsMemoryRefusal(failure))
+            {
+                // The remainder is still charged to the join.
+                positions.Recount(rows, cancellationToken, i + 1);
+            }
         }
     }
 

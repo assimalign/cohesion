@@ -23,6 +23,7 @@ public sealed partial class SqlSortSpillConformanceTests
         const string sql = "SELECT RANK() OVER (ORDER BY p), DENSE_RANK() OVER (ORDER BY p) FROM t GROUP BY p";
         await using var engine = await CreateWindowAsync("grouped-ranks", grant);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceRowWindowsForTest = true;
         await SeedWindowGroupsAsync(session);
         int sorts = 0;
         long charged = 0;
@@ -97,7 +98,9 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var fitting = await CreateWindowAsync("groups-fit", 67108864);
         await using var spilled = await CreateWindowAsync("groups-spill", 262144);
         await using var a = await (await fitting.CreateDatabaseAsync("db")).CreateSessionAsync();
+        a.Database.Catalog.ForceRowWindowsForTest = true;
         await using var b = await (await spilled.CreateDatabaseAsync("db")).CreateSessionAsync();
+        b.Database.Catalog.ForceRowWindowsForTest = true;
         await SeedWindowGroupsAsync(a);
         await SeedWindowGroupsAsync(b);
         await a.ExecuteAsync("CREATE SEQUENCE reference_seq");

@@ -348,6 +348,7 @@ public sealed class SqlDmlSourceMemoryTests
             {
                 await session.ExecuteAsync(setup, cancellationToken: CancellationToken.None);
             }
+            database.Catalog.ForceRowWindowsForTest = true;
             var observed = new HashSet<string>();
             SqlStatementMetrics? charged = null;
             long held = 0;
