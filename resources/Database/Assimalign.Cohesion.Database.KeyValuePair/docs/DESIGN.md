@@ -808,6 +808,10 @@ commit gate or durability wait.
 
 ## The key-value server runtime (`KeyValueDatabaseServer`)
 
+The server batches ResultHeader and ResultRow with ResultComplete in writes of up to 64 KiB.
+ResultComplete ends a successful answer. Key-Value sends Ready only in the handshake.
+The server flushes before waiting for a pending row and sends diagnostics with Error.
+
 Terminal shared Errors (#1087) use one ShutdownDrainTimeout deadline starting before the
 write. The pump flushes the complete frame, completes connection Output, consumes remaining
 peer input until close, TerminalDrainLinger or deadline, then disposes. Deadline and hard-abort callbacks abort the

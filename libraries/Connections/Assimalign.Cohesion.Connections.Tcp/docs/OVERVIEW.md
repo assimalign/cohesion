@@ -20,6 +20,17 @@ by a parent process (socket activation).
 Local IPC is served here via Unix domain sockets; the Windows-native equivalent is the sibling
 `Assimalign.Cohesion.Connections.NamedPipes` driver.
 
+## Choosing how to wait
+
+Leave `UseConnectionThreads` off for asynchronous pipe pumps. Turn it on for a listener
+serving frequent short request/reply exchanges. Each busy connection can use a background
+thread and its stack, up to 256 workers across listeners. One more thread watches each 128
+idle sockets. On the factory, the same option lets a calling thread wait up to one
+millisecond for a quick reply. It backs off on slow replies and limits simultaneous waits
+to 64. Avoid that option on latency-sensitive caller threads. The two choices are independent
+and work through TLS. Both use direct sends and bypass the pipe scheduler, write
+threshold and allocation tuning options. See [socket ownership](DESIGN.md#direct-socket-ownership).
+
 ## Dependencies
 
 - `Assimalign.Cohesion.Connections` — the contracts this driver implements; its duplex-pipe wiring

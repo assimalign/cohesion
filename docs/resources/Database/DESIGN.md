@@ -345,8 +345,17 @@ facts it depicts are stated here in prose so the section stands without it:
   codes while leaving the session reusable. `Documents.Client` and `Graph.Client` are NuGet-only,
   outside `App.Database`.
 - **Transport selection belongs to the composition root.** All engine servers accept
-  `IDuplexConnectionListener`. `Database.Tcp` supplies plain TCP and TLS listeners.
-  Engine packages reference no concrete transport.
+  `IDuplexConnectionListener`. `Database.Tcp` sets `UseConnectionThreads` on the TCP
+  listener for plain and TLS endpoints. An active socket can resume the session on its
+  connection thread. Idle sockets share a watcher. The application supplies the client's
+  factory and chooses whether its reads can wait briefly on the caller. Engine packages
+  reference no concrete transport.
+- **A session writes one answer at a time.** The five models share the
+  [channel's bounded batches](../../../resources/Database/Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#bounded-batches-and-borrowed-payloads-1539)
+  and flush rows before waiting for more. A ready session reuses one cancellation source
+  linked to the session lifetime and the server's soft stop. It arms the idle deadline only
+  for a pending frame read and resets it before execution. A source that cannot reset is
+  replaced. A graceful stop still lets a running statement finish.
 - **Wire version is 4.0** for all models. Startup and Ready require counted capability lists.
   Servers reject incompatible versions before authentication. See the
   [shared negotiation contract](../../../resources/Database/Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#statement-diagnostics).

@@ -10,6 +10,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Tests;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
@@ -17,11 +18,10 @@ namespace Assimalign.Cohesion.Database.Graph.Tests;
 [Collection(nameof(GraphDatabaseEventSourceCollection))]
 public sealed class GraphOperationOutcomeTests
 {
-    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Path latency flush disposal stays a transport fault")]
-    public async Task ExecutePathsAsync_LatencyFlushDisposed_ShouldCloseWithoutEngineErrorOrRetry()
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Path answer flush disposal stays a transport fault")]
+    public async Task ExecutePathsAsync_AnswerFlushDisposed_ShouldCloseWithoutEngineErrorOrRetry()
     {
-        // Arrange: cross the cooperative latency boundary before the second path, with no
-        // performance deadline. An injected flush failure must not become CG09019.
+        // Arrange: a flush failure after the paths must not become CG09019.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var recorder = new EventSourceRecorder(GraphDatabaseEventSource.Log, EventLevel.Verbose);
         await using var harness = await GraphServerHarness.StartAsync();
@@ -33,10 +33,7 @@ public sealed class GraphOperationOutcomeTests
         await session.ExecuteAsync("INSERT (:Pending), (:Pending)", cancellationToken: timeout.Token);
         int writes = 0;
         int flushes = 0;
-        serverSession.BeforeTransportWrite = () =>
-        {
-            if (++writes == 1) { Thread.Sleep(20); }
-        };
+        serverSession.BeforeTransportWrite = () => writes++;
         serverSession.BeforeTransportFlush = () =>
         {
             flushes++;
@@ -49,8 +46,8 @@ public sealed class GraphOperationOutcomeTests
         (await client.ReadAsync()).ShouldBeNull();
         await serverSession.Completion.WaitAsync(timeout.Token);
 
-        // Assert: failure happened on a path flush, before completion, and no retry escaped.
-        writes.ShouldBeInRange(1, 2);
+        // Assert: two paths, PathsComplete and Ready reached the same failed flush.
+        writes.ShouldBe(4);
         flushes.ShouldBe(1);
         serverSession.CloseReason.ShouldBe(GraphDatabaseEventSource.CloseReason.Faulted);
         recorder.Events.Where(item => item.EventId == 7).ShouldHaveSingleItem();
@@ -59,9 +56,10 @@ public sealed class GraphOperationOutcomeTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Graph] - Wire: streaming disposal distinguishes result failures from disposed transport")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ExecuteAsync_StreamingDisposal_ShouldClassifySourceAndEndTransaction(bool transport)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ExecuteAsync_StreamingDisposal_ShouldClassifySourceAndEndTransaction(bool transport, bool earlyFlush)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -80,11 +78,29 @@ public sealed class GraphOperationOutcomeTests
             streams++;
             throw new ObjectDisposedException(transport ? "protocol channel" : "result materializer");
         };
-        if (transport) { serverSession.BeforeTransportWrite = fail; }
+        var flushing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rows = new WireRows(2, timeout.Token, release.Task);
+        if (earlyFlush)
+        {
+            // Fail inside ExecuteAsync while a move is pending, before Ready can flush.
+            serverSession.RowsOverride = rows.RepeatAsync;
+            serverSession.BeforeTransportFlush = () =>
+            {
+                flushing.TrySetResult();
+                fail();
+            };
+        }
+        else if (transport) { serverSession.BeforeTransportWrite = fail; }
         else { serverSession.BeforeResultWrite = fail; }
 
         // Act
         await client.SendAsync(GraphProtocolMessageType.Execute, GraphProtocolExecuteMessage.Create("SHOW LABELS").Encode());
+        if (earlyFlush)
+        {
+            try { await flushing.Task.WaitAsync(timeout.Token); }
+            finally { release.TrySetResult(); }
+        }
         if (transport)
         {
             (await client.ReadAsync()).ShouldBeNull();
@@ -103,6 +119,7 @@ public sealed class GraphOperationOutcomeTests
 
         // Assert
         streams.ShouldBe(1);
+        if (earlyFlush) { rows.Disposed.ShouldBeTrue(); }
         if (transport)
         {
             serverSession.CloseReason.ShouldBe(GraphDatabaseEventSource.CloseReason.Faulted);

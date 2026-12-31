@@ -16,8 +16,9 @@ separate package) avoids duplicating the entire socket data path. A third endpoi
 
 ## Data Path
 
-Each connection owns two pump loops moving bytes between the socket and the consumer-facing duplex pipe
-(`DuplexPipePair`, compiled in from the contracts library's `shared/` folder):
+By default each connection owns two pump loops moving bytes between the socket and the
+consumer-facing duplex pipe (`DuplexPipePair`, compiled in from the contracts library's `shared/`
+folder):
 
 - **Receive loop** reads from the socket into the transport-output pipe writer, applying back-pressure
   when the consumer is slow (the flush pauses the loop).
@@ -44,6 +45,125 @@ unexpected state object was encountered" on a thread-pool thread, where the exce
 `SocketPipeAsyncArgsTests` races the two paths 50,000 times; before the fix about one in seven
 thousand continuations received the wrong state.
 
+### Connection threads
+
+The listener and factory opt in separately with `UseConnectionThreads`. Both expose the usual
+single-reader, single-writer pipe interface. The socket stays nonblocking and uses synchronous
+operations, including connect. On Unix even one asynchronous socket operation can keep the event
+engine involved in subsequent traffic. DNS resolution and waiting for a connect to finish can
+still yield. The factory asks for the outcome of a connect about once a millisecond, which the
+timer of Windows can stretch to 15. Listening sockets continue to use asynchronous accept.
+
+Two kinds of threads wait for bytes. A watcher waits for many sockets at once, and a worker serves
+one connection at a time. Server and client sockets share the watchers.
+
+A server socket starts with a watcher. Its first request, and each one that comes within 100 ms of
+the bytes before it, goes to a named background worker, which receives and completes a reusable
+read operation inline. A request after a longer pause stays with the watcher, and the thread pool
+runs it. Thousands of connections that are used once a second therefore occupy no workers.
+
+The awaiter carries its own execution context. When the application yields, control unwinds to the
+worker loop, keeping stack depth independent of request count. If the application resumed on the
+pool after waiting for something else, the worker can already be polling or reading ahead. The
+next read returns available data immediately or leaves a continuation.
+
+When the worker limit is reached or more workers than processors are busy, a session that
+repeatedly resumes elsewhere can continue on the pool. The worker still polls and receives on that
+same connection. If at least two of the last eight reads were followed by a read on another
+thread, the worker queues the continuation. This limits contention among asynchronous writers
+without making the pool resume every synchronous query. Inline delivery resumes as these handoffs
+age out.
+
+After 100 ms without incoming bytes the worker returns to a process-wide free list. The most
+recently freed worker is reused first. Free workers exit after ten seconds. When all 256 workers
+are busy, or the system refuses another thread, the watcher receives and the pool runs the
+request. After a refusal the process asks for no new worker thread for one second.
+
+The reader retains examined bytes until consumed and the current snapshot until `AdvanceTo`. The
+read threshold limits unexamined data, so a parser can request the rest of a partial message. A
+full buffer receives again when half of the threshold is free, like the pipes of the pumps. A
+consumer that takes a long answer in small pieces, more slowly than it arrives, would otherwise
+wake the watcher for each piece. As with the pumps, a full buffer delays observing a FIN behind it
+until the consumer advances or completes the reader.
+
+On clients, up to 64 callers in the process can each poll for a reply for one millisecond. A
+connection polls only while its last reads waited less than that on average (`ReplyWaits`). Each
+wait moves this mean by an eighth and counts for at most four milliseconds, so one slow reply among
+quick ones changes nothing, three in a row end the polling and about ten quick ones start it again.
+Waits at the watcher count too. A poll that misses holds its thread for nothing, which costs most
+when many requests are under way. A connection worker never polls for another connection. A read
+without a poll leaves the socket with the watcher and wakes nobody. A late reply resumes its reader
+on the pool. Between calls a client has no polling thread. The watcher takes the socket back after
+100 ms of inactivity to detect a disconnected server.
+
+Writes send on the calling thread, with no separate output pump or pipe threshold. A short send
+leaves a copy of the unsent bytes. The watcher retries on writability and completes the flush
+asynchronously when the kernel accepts the last byte. No caller waits in a blocking send.
+Canceling a flush cancels its wait and preserves byte order. TLS uses this same path through
+`DuplexPipeStream` and `SslStream`.
+
+Completing `Output` with an error reports it through `ConnectionError` and aborts the connection.
+Completing `Input` ends the connection at the next bytes from the peer. An error given to it is
+reported at that moment.
+
+### Watchers
+
+A ready socket costs its watcher a round over all of its connections. A watcher therefore covers
+up to 128 of them, and the next connection starts another watcher. A watcher that has had no
+connection for ten seconds ends. When the system refuses the sockets or the thread for another
+watcher, the existing ones take more connections. Only without any watcher does the connection
+fail: a connect throws a `SocketException`, and a listener drops the accepted socket and goes on
+accepting.
+
+Each round rebuilds the socket lists from the state of the connections and reads it without their
+gates, which a busy connection holds often. Whoever adds an interest (a new connection, a read
+that starts to wait, unsent output, room in a full buffer) changes the state first and then wakes
+the watcher. A pair of loopback datagram sockets interrupts its wait. No datagram is sent while
+the watcher is between two waits, because it reads the state again before the next one.
+
+A worker can run one statement for minutes, and a connection that has just been used still holds
+its socket or an empty buffer. Such connections are looked at every 100 ms, so that a quiet socket
+returns to the watcher and a peer's end is noticed during the statement. A client takes its socket
+back for a poll without waking the watcher. The wait in progress still covers the socket and
+reports the peer's end. With parked connections only, the watcher sleeps until bytes or a signal
+arrive. It also wakes once a second to make up for a lost datagram. A parked socket retains no
+empty read buffer. Pending input and output keep their bytes.
+
+### Direct socket ownership
+
+With `UseConnectionThreads`, both pipe endpoints work directly on one nonblocking socket. Read
+ownership and socket lifetime are separate. The connection gate protects transfers of ownership,
+the short nonblocking sends and receives, and the buffer cursors. No poll, select, application
+continuation or cancellation callback runs under the gate.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Watched: accept
+    [*] --> Caller: connect
+    Watched --> Worker: request without a long pause before it
+    Worker --> Watched: idle, full buffer or long application call
+    Caller --> Watched: reply late or connection idle
+    Watched --> Caller: client starts to poll
+    Watched --> Watched: read ahead or pool fallback
+    Worker --> Stopped: shutdown
+    Caller --> Stopped: shutdown
+    Watched --> Stopped: shutdown
+    Stopped --> Released: watcher detached and no Poll in progress
+```
+
+A select entry is a snapshot. Only the current owner can receive, so the watcher checks ownership
+again after select. A worker marks the interval it spends in Poll. When application code runs on
+it for too long the watcher can take over reading, even if no read is pending. A worker that
+returns to find ownership changed leaves the connection with the watcher. The watcher can
+independently monitor writability on any connection.
+
+The first shutdown (abort, peer end or drained output) stops admission of socket operations and
+calls Shutdown in both directions. Abort discards unsent output. Graceful disposal allows pending
+sends to finish within the close timeout before escalating to abort. Shutdown wakes Poll and
+signals the watcher. The watcher drops its reference only outside Select. Whichever of the last
+poller and the watcher releases its reference last disposes the socket exactly once. A worker
+executing application code outside Poll has no reference to release and cannot delay the close.
+
 ## Endpoint Handling (the bind switch)
 
 `TcpConnectionListener.BindAsync` acquires the endpoint explicitly and is idempotent while the listener
@@ -59,9 +179,11 @@ The endpoint form selects the bind strategy.
 | `FileHandleEndPoint` | adopt the inherited descriptor | **no** `Bind`/`Listen` — already listening |
 
 The factory (`TcpConnectionFactory`) uses the same switch to construct the outbound socket, then
-`ConnectAsync`. A `DnsEndPoint` has `AddressFamily.Unspecified`; its factory branch therefore uses the
-address-family-selecting socket constructor so DNS names and socket-facing URI hosts can resolve to
-IPv4 or IPv6 without attempting to construct an unspecified-family socket.
+`ConnectAsync` in the default mode. A `DnsEndPoint` has `AddressFamily.Unspecified`; its factory
+branch therefore uses the address-family-selecting socket constructor so DNS names and socket-facing
+URI hosts can resolve to IPv4 or IPv6 without attempting to construct an unspecified-family socket.
+With `UseConnectionThreads` the factory resolves the name itself and tries its addresses in order,
+each on a fresh socket.
 
 ### Unix domain socket file lifecycle
 
@@ -122,16 +244,18 @@ the paths move it through; the bullets below say the same in words.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Open: constructed, both loops running
+    [*] --> Open: constructed
     Open --> Closing: DisposeAsync, or Output completed and drained
-    Closing --> Closed: DisposeAsync returns after both loops end
+    Closing --> Closed: DisposeAsync finishes
     Open --> Aborted: Abort, a failed send or receive, or the peer ends the stream
     Closing --> Aborted: close timeout, or a failure while draining
     Closed --> [*]
     Aborted --> [*]
 ```
 
-- A connection is **live on construction**: the constructor starts the receive and send loops.
+- A connection is **live on construction**: the constructor starts the pumps or registers the
+  direct socket. The following pump details apply to the default mode. The direct mode uses the
+  ownership rules above.
 - **Completing `Output`** ends the sending side gracefully: the send loop sends everything written,
   then shuts the socket down in both directions and closes it in its own `finally`, and the state moves
   to `Closing`. It is not a TCP half-close: the driver stops receiving when it closes the socket, so
@@ -276,11 +400,11 @@ Counters: `current-connections`, `total-connections`, and `connections-per-secon
 
 Ordering and pairing are guaranteed, which is what keeps `current-connections` exact:
 
-- `ConnectionOpened` is raised in the constructor **before** the pump loops start, so no loop event can
-  precede it.
-- `ConnectionClosed` is raised exactly once, from the receive loop's close path (the one place the
-  connection-closed signal is scheduled), and before disposal completes. Abort can signal closure
-  before the receive loop finishes. Disposal awaits both pumps before releasing its pool reference.
+- `ConnectionOpened` is raised in the constructor **before** the pumps start or the watcher
+  registers the socket, so no I/O event can precede it.
+- `ConnectionClosed` is raised exactly once, from the receive loop or the direct socket's first
+  shutdown, and before disposal completes. Abort can signal closure before the receive loop
+  finishes. Disposal awaits both pumps before releasing its pool reference.
 - Lifetimes use `Bound`/`Opened`/`Closed` names, not `Start`/`Stop`: a connection opens on the accept
   loop's flow and closes on the receive loop's, and EventSource's activity tracking would otherwise
   nest every connection under the previous one.

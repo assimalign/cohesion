@@ -22,7 +22,7 @@ namespace Assimalign.Cohesion.Database.Protocol.Internal;
 /// carries its message type and payload length only, never its payload.
 /// </para>
 /// <para>
-/// Plan D6: ordinary writers (including SQL's per-row writer) never update process-wide counters
+/// Plan D6: ordinary writers never update process-wide counters
 /// per frame; doing so would create contention between sessions. Exact attempted writes and explicit
 /// flushes count batched writers only. Pool counters cover their buffers and borrowed reads only,
 /// independently of listeners. Frame failures are reported by their owning session or client.

@@ -15,13 +15,15 @@ public class TcpConnectionTests
 {
     private static readonly TimeSpan _testTimeout = TimeSpan.FromSeconds(5);
 
-    [Fact]
-    public async Task WriteAsync_ClientToServerEcho_ShouldRoundTripPayload()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WriteAsync_ClientToServerEcho_ShouldRoundTripPayload(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
 
-        await using LoopbackPair pair = await LoopbackPair.CreateAsync(cancellation.Token);
+        await using LoopbackPair pair = await LoopbackPair.CreateAsync(useConnectionThreads, cancellation.Token);
 
         byte[] payload = [1, 2, 3, 4, 5];
 
@@ -39,13 +41,15 @@ public class TcpConnectionTests
         echoed.ShouldBe(payload);
     }
 
-    [Fact]
-    public async Task Complete_OnClientOutput_ShouldCompleteServerRead()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Complete_OnClientOutput_ShouldCompleteServerRead(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
 
-        await using LoopbackPair pair = await LoopbackPair.CreateAsync(cancellation.Token);
+        await using LoopbackPair pair = await LoopbackPair.CreateAsync(useConnectionThreads, cancellation.Token);
 
         byte[] payload = [10, 20, 30];
 
@@ -68,13 +72,15 @@ public class TcpConnectionTests
         pair.Server.Input.AdvanceTo(result.Buffer.End);
     }
 
-    [Fact]
-    public async Task Abort_OnLiveConnection_ShouldSignalConnectionClosedAndAbortedState()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Abort_OnLiveConnection_ShouldSignalConnectionClosedAndAbortedState(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
 
-        await using LoopbackPair pair = await LoopbackPair.CreateAsync(cancellation.Token);
+        await using LoopbackPair pair = await LoopbackPair.CreateAsync(useConnectionThreads, cancellation.Token);
 
         Task connectionClosed = WhenConnectionClosedAsync(pair.Client, cancellation.Token);
 
@@ -90,28 +96,32 @@ public class TcpConnectionTests
         pair.Client.ConnectionClosed.IsCancellationRequested.ShouldBeTrue();
     }
 
-    [Fact]
-    public async Task Direction_OnLoopbackPair_ShouldBeBidirectional()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Direction_OnLoopbackPair_ShouldBeBidirectional(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
 
         // Act
-        await using LoopbackPair pair = await LoopbackPair.CreateAsync(cancellation.Token);
+        await using LoopbackPair pair = await LoopbackPair.CreateAsync(useConnectionThreads, cancellation.Token);
 
         // Assert
         pair.Client.Direction.ShouldBe(ConnectionDirection.Bidirectional);
         pair.Server.Direction.ShouldBe(ConnectionDirection.Bidirectional);
     }
 
-    [Fact]
-    public async Task Id_AcrossTwoConnections_ShouldBeUnique()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Id_AcrossTwoConnections_ShouldBeUnique(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
 
         // Act
-        await using LoopbackPair pair = await LoopbackPair.CreateAsync(cancellation.Token);
+        await using LoopbackPair pair = await LoopbackPair.CreateAsync(useConnectionThreads, cancellation.Token);
 
         // Assert
         pair.Client.Id.ShouldNotBe(ConnectionId.Empty);
@@ -119,14 +129,16 @@ public class TcpConnectionTests
         pair.Client.Id.ShouldNotBe(pair.Server.Id);
     }
 
-    [Fact]
-    public async Task EndPoints_OnLoopbackPair_ShouldBePopulatedAndConsistent()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EndPoints_OnLoopbackPair_ShouldBePopulatedAndConsistent(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
 
         // Act
-        await using LoopbackPair pair = await LoopbackPair.CreateAsync(cancellation.Token);
+        await using LoopbackPair pair = await LoopbackPair.CreateAsync(useConnectionThreads, cancellation.Token);
 
         // Assert
         pair.Client.LocalEndPoint.ShouldNotBeNull();
@@ -138,13 +150,15 @@ public class TcpConnectionTests
         pair.Client.RemoteEndPoint.ShouldBe(pair.Server.LocalEndPoint);
     }
 
-    [Fact]
-    public async Task DisposeAsync_CalledTwice_ShouldBeIdempotent()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisposeAsync_CalledTwice_ShouldBeIdempotent(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
 
-        await using LoopbackPair pair = await LoopbackPair.CreateAsync(cancellation.Token);
+        await using LoopbackPair pair = await LoopbackPair.CreateAsync(useConnectionThreads, cancellation.Token);
 
         // Act
         await pair.Client.DisposeAsync();
@@ -205,17 +219,16 @@ public class TcpConnectionTests
 
         public IDuplexConnection Server { get; }
 
-        public static async Task<LoopbackPair> CreateAsync(CancellationToken cancellationToken)
+        public static async Task<LoopbackPair> CreateAsync(bool useConnectionThreads, CancellationToken cancellationToken)
         {
-            TcpConnectionListener listener = TcpConnectionListener.Create(
-                options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+            TcpConnectionListener listener = TcpTestTransport.CreateListener(new IPEndPoint(IPAddress.Loopback, 0), useConnectionThreads);
 
             try
             {
                 await listener.BindAsync(cancellationToken);
                 ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellationToken);
 
-                TcpConnectionFactory factory = new();
+                TcpConnectionFactory factory = TcpTestTransport.CreateFactory(useConnectionThreads);
 
                 IDuplexConnection client = await factory.ConnectAsync(listener.EndPoint, cancellationToken);
                 IDuplexConnection server = await acceptTask;

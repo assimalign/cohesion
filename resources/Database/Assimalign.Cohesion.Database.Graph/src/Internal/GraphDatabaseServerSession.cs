@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -48,7 +49,6 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
 
     private ProtocolChannel? _channel;
     private ProtocolFrameReader? _reader;
-    private ProtocolFrameWriter? _writer;
     private GraphDatabaseSession? _databaseSession;
     private Location? _statementLocation;
     private bool _terminalResponseWritten;
@@ -61,12 +61,9 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
     // Set by Abort before it cancels the lifetime, so the pump can tell the server's own teardown
     // from a transport that closed under it.
     private int _abortRequested;
-    private bool _transportDisposed;
 
     // Per-session fault seams distinguish result materialization from transport I/O.
     internal Action? BeforeResultWrite { get; set; }
-    internal Action? BeforeTransportWrite { get; set; }
-    internal Action? BeforeTransportFlush { get; set; }
 
     internal GraphDatabaseServerSession(
         GraphDatabaseServer server,
@@ -187,7 +184,6 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
             Stream stream = _connection.AsStream();
             _channel = new ProtocolChannel(stream, GraphProtocol.Family, leaveOpen: true, batchWrites: true);
             _reader = _channel.Reader;
-            _writer = _channel.Writer;
 
             if (await HandshakeAsync(_channel, _lifetimeSource.Token, softStop).ConfigureAwait(false))
             {
@@ -223,7 +219,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
             // The server stopped or aborted the session mid-frame.
             _closeReason = GraphDatabaseEventSource.CloseReason.Cancelled;
         }
-        catch (ObjectDisposedException exception) when (_transportDisposed)
+        catch (ObjectDisposedException exception) when (TransportFailed)
         {
             // A disposed channel is a session fault. No error frame can be sent through
             // that channel, including the generic pump's best-effort Internal response.
@@ -275,34 +271,30 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
 
     private async Task ReadyLoopAsync(CancellationToken softStop)
     {
+        using var reader = new ReadyReader(this, _lifetimeSource.Token, softStop, _options.IdleTimeout);
         var rowWriter = new DatabaseKeyWriter();
 
         while (true)
         {
             ProtocolFrame? frame;
 
-            using (var idleSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, softStop))
+            try
             {
-                idleSource.CancelAfter(_options.IdleTimeout);
-
-                try
-                {
-                    frame = await ReadFrameAsync(idleSource.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (softStop.IsCancellationRequested && !_lifetimeSource.IsCancellationRequested)
-                {
-                    // Graceful drain: the session was idle at the frame boundary.
-                    _closeReason = GraphDatabaseEventSource.CloseReason.Shutdown;
-                    await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, ErrorMessages.DatabaseServerSessionAbortFailure).ConfigureAwait(false);
-                    return;
-                }
-                catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested)
-                {
-                    // Idle timeout eviction.
-                    _closeReason = GraphDatabaseEventSource.CloseReason.IdleTimeout;
-                    await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, ErrorMessages.ServerSessionReadyLoopAsyncValueTask).ConfigureAwait(false);
-                    return;
-                }
+                frame = await reader.ReadAsync().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (softStop.IsCancellationRequested && !_lifetimeSource.IsCancellationRequested)
+            {
+                // Graceful drain: the session was idle at the frame boundary.
+                _closeReason = GraphDatabaseEventSource.CloseReason.Shutdown;
+                await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, ErrorMessages.DatabaseServerSessionAbortFailure).ConfigureAwait(false);
+                return;
+            }
+            catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested)
+            {
+                // Idle timeout eviction.
+                _closeReason = GraphDatabaseEventSource.CloseReason.IdleTimeout;
+                await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, ErrorMessages.ServerSessionReadyLoopAsyncValueTask).ConfigureAwait(false);
+                return;
             }
 
             if (frame is null)
@@ -433,7 +425,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
                 }
             }
             catch (Exception exception) when (exception is DatabaseException or DatabaseTypeException
-                || exception is ObjectDisposedException && !_transportDisposed)
+                || exception is ObjectDisposedException && !TransportFailed)
             {
                 // The client sees this statement fail, so it aborts an explicit transaction as an
                 // execution failure does, although its operation already completed. Bolt marks the
@@ -478,7 +470,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
             await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, exception.Message, cancellationToken).ConfigureAwait(false);
             return;
         }
-        catch (ObjectDisposedException exception) when (!_transportDisposed && !_databaseSession!.Database.IsClosed)
+        catch (ObjectDisposedException exception) when (!TransportFailed && !_databaseSession!.Database.IsClosed)
         {
             // Early session guards precede the engine's statement bracket. Preserve their
             // direct-API contract while answering a disposed wire statement with a code. The pump
@@ -536,7 +528,6 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
             throw new GraphPlanningException("CG05001", ErrorMessages.SessionWritePathsAsyncGraphPlanning, _statementLocation);
         }
         byte[]? diagnosticPayload = DatabaseWire.PrepareDiagnostics(paths.Diagnostics);
-        long batchStarted = Stopwatch.GetTimestamp();
         foreach (GraphPath path in paths.Paths)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -556,15 +547,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
                 long sendStarted = Stopwatch.GetTimestamp();
                 try
                 {
-                    bool flush = Stopwatch.GetElapsedTime(batchStarted) >= TimeSpan.FromMilliseconds(10);
                     await WriteFrameAsync((ProtocolMessageType)GraphProtocolMessageType.Path,
-                        payload.AsMemory(0, length), cancellationToken, flush).ConfigureAwait(false);
-                    // Paths are already materialized: cooperative latency flushing adds no timer
-                    // or competing writer. Count/byte bounds are enforced by the protocol writer.
-                    if (flush)
-                    {
-                        batchStarted = Stopwatch.GetTimestamp();
-                    }
+                        payload.AsMemory(0, length), cancellationToken, flush: false).ConfigureAwait(false);
                 }
                 finally { GraphDatabaseEventSource.Log.PathPhaseCompleted(Id, 2, sendStarted); }
             }
@@ -575,7 +559,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
         }
         await WriteDiagnosticsAsync(diagnosticPayload, cancellationToken).ConfigureAwait(false);
         await WriteFrameAsync((ProtocolMessageType)GraphProtocolMessageType.PathsComplete,
-            new GraphProtocolPathsCompleteMessage(paths.Paths.Count).Encode(), cancellationToken).ConfigureAwait(false);
+            new GraphProtocolPathsCompleteMessage(paths.Paths.Count).Encode(), cancellationToken, flush: false).ConfigureAwait(false);
     }
 
     private async Task WriteResultAsync(DatabaseResult result, DatabaseKeyWriter rowWriter, CancellationToken cancellationToken)
@@ -596,14 +580,19 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
                 using var encoder = new GraphResultRowEncoder(rowWriter, (resultSet as GraphQueryResult)?.CompositeColumns);
                 byte[] header = new GraphProtocolResultHeaderMessage(columns).Encode();
                 if (header.Length > GraphValueCodec.MaxPayloadLength) { throw new GraphPlanningException("CG02013", ErrorMessages.CompositeLimit); }
-                await WriteFrameAsync((ProtocolMessageType)GraphProtocolMessageType.ResultHeader, header, cancellationToken).ConfigureAwait(false);
-                await foreach (DatabaseRow row in resultSet.GetRowsAsync(cancellationToken).ConfigureAwait(false))
+                await WriteFrameAsync((ProtocolMessageType)GraphProtocolMessageType.ResultHeader, header, cancellationToken, flush: false).ConfigureAwait(false);
+                var rows = GetRows(resultSet, cancellationToken);
+                await using (rows.ConfigureAwait(false))
                 {
-                    await WriteFrameAsync((ProtocolMessageType)GraphProtocolMessageType.ResultRow, encoder.Encode(row), cancellationToken).ConfigureAwait(false);
+                    while (await MoveNextAsync(rows, cancellationToken).ConfigureAwait(false))
+                    {
+                        var row = rows.Current;
+                        await WriteFrameAsync((ProtocolMessageType)GraphProtocolMessageType.ResultRow, encoder.Encode(row), cancellationToken, flush: false).ConfigureAwait(false);
+                    }
                 }
 
                 await WriteDiagnosticsAsync(diagnosticPayload, cancellationToken).ConfigureAwait(false);
-                await WriteFrameAsync((ProtocolMessageType)GraphProtocolMessageType.ResultComplete, new GraphProtocolResultCompleteMessage(resultSet.AffectedCount).Encode(), cancellationToken).ConfigureAwait(false);
+                await WriteFrameAsync((ProtocolMessageType)GraphProtocolMessageType.ResultComplete, new GraphProtocolResultCompleteMessage(resultSet.AffectedCount).Encode(), cancellationToken, flush: false).ConfigureAwait(false);
             }
 
             return;
@@ -621,45 +610,20 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
         }
 
         await WriteDiagnosticsAsync(diagnosticPayload, cancellationToken).ConfigureAwait(false);
-        await WriteFrameAsync((ProtocolMessageType)GraphProtocolMessageType.ResultComplete, new GraphProtocolResultCompleteMessage(result.AffectedCount).Encode(), cancellationToken).ConfigureAwait(false);
+        await WriteFrameAsync((ProtocolMessageType)GraphProtocolMessageType.ResultComplete, new GraphProtocolResultCompleteMessage(result.AffectedCount).Encode(), cancellationToken, flush: false).ConfigureAwait(false);
     }
 
     private ValueTask WriteDiagnosticsAsync(byte[]? payload, CancellationToken cancellationToken)
-        => payload is null ? ValueTask.CompletedTask : WriteFrameAsync(ProtocolMessageType.Diagnostics, payload, cancellationToken);
+        => payload is null ? ValueTask.CompletedTask : WriteFrameAsync(ProtocolMessageType.Diagnostics, payload, cancellationToken, flush: false);
 
     /// <inheritdoc />
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     protected override async ValueTask<ProtocolFrame?> ReadFrameAsync(CancellationToken cancellationToken)
     {
         try { return await _reader!.ReadFrameAsync(cancellationToken).ConfigureAwait(false); }
         catch (ObjectDisposedException)
         {
-            _transportDisposed = true;
-            throw;
-        }
-    }
-
-    /// <inheritdoc />
-    protected override ValueTask WriteFrameAsync(ProtocolMessageType type, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
-        => WriteFrameAsync(type, payload, cancellationToken, flush: false);
-
-    private async ValueTask WriteFrameAsync(ProtocolMessageType type, ReadOnlyMemory<byte> payload,
-        CancellationToken cancellationToken, bool flush)
-    {
-        try
-        {
-            BeforeTransportWrite?.Invoke();
-            await _writer!.WriteFrameAsync(new ProtocolFrame(type, payload), cancellationToken).ConfigureAwait(false);
-            if (flush || type != (ProtocolMessageType)GraphProtocolMessageType.Path)
-            {
-                BeforeTransportFlush?.Invoke();
-                await _writer.FlushAsync(cancellationToken).ConfigureAwait(false);
-            }
-        }
-        catch (ObjectDisposedException)
-        {
-            // Only this transport boundary classifies a disposed writer as a session
-            // failure. The execution handler must never try to write another frame to it.
-            _transportDisposed = true;
+            TransportFailed = true;
             throw;
         }
     }
@@ -685,7 +649,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
             }
             if (diagnostics is not null)
             {
-                await WriteFrameAsync(ProtocolMessageType.Diagnostics, diagnostics, _terminalDrainSource.Token).ConfigureAwait(false);
+                await WriteFrameAsync(ProtocolMessageType.Diagnostics, diagnostics, _terminalDrainSource.Token, flush: false).ConfigureAwait(false);
             }
             await WriteErrorAsync(code, message, _terminalDrainSource.Token).ConfigureAwait(false);
             _terminalResponseWritten = true;

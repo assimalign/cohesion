@@ -172,9 +172,11 @@ public sealed class SqlSelectLockWireTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - TCP reset releases a locking SELECT during a row wait or after its first result row")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ExecuteAsync_TcpReset_ShouldAbortAndReleaseEveryLock(bool duringWait)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task ExecuteAsync_TcpReset_ShouldAbortAndReleaseEveryLock(bool duringWait, bool useConnectionThreads)
     {
         // Arrange
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -191,7 +193,7 @@ public sealed class SqlSelectLockWireTests
             await using var result = (DatabaseResultSet)await holder.ExecuteAsync(
                 "SELECT id FROM users WHERE id=2 FOR UPDATE", cancellationToken: token);
         }
-        await using var listener = new GatedTcpListener();
+        await using var listener = new GatedTcpListener(useConnectionThreads);
         await using var server = SqlDatabaseServer.Create(engine, new() { Listener = listener });
         await server.StartAsync(token);
         using var socket = await TcpResetPeer.ConnectReadyAsync(listener.EndPoint, "db", token);
@@ -271,8 +273,16 @@ public sealed class SqlSelectLockWireTests
 
     private sealed class GatedTcpListener : DuplexConnectionListener
     {
-        private readonly TcpConnectionListener _listener =
-            TcpConnectionListener.Create(options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        private readonly TcpConnectionListener _listener;
+
+        internal GatedTcpListener(bool useConnectionThreads)
+        {
+            _listener = TcpConnectionListener.Create(options =>
+            {
+                options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0);
+                options.UseConnectionThreads = useConnectionThreads;
+            });
+        }
 
         internal BlockingOutputListener.BlockingConnection? Accepted { get; private set; }
         public override ListenerId Id => _listener.Id;
@@ -283,10 +293,10 @@ public sealed class SqlSelectLockWireTests
 
         protected override async ValueTask<IDuplexConnection> AcceptCoreAsync(CancellationToken cancellationToken = default)
         {
-            // Each write flushes the pipe twice. Hold the explicit flush after the first row
-            // (Authenticate, Ready, BEGIN completion, Ready, header, row) until the TCP close cancels it.
+            // Authenticate, Ready, the BEGIN answer and the SELECT answer each write once
+            // and flush explicitly. Hold the fourth explicit flush until TCP close cancels it.
             return Accepted = new BlockingOutputListener.BlockingConnection(
-                await _listener.AcceptAsync(cancellationToken), blockedFlush: -12, holdOutputAfterAbort: false);
+                await _listener.AcceptAsync(cancellationToken), blockedFlush: -8, holdOutputAfterAbort: false);
         }
     }
 }

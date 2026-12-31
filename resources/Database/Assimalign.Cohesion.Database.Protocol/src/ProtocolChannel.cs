@@ -2,8 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+
+using Assimalign.Cohesion.Database.Protocol.Internal;
 
 namespace Assimalign.Cohesion.Database.Protocol;
 
@@ -24,8 +27,8 @@ public sealed class ProtocolChannel : IAsyncDisposable
     /// <param name="stream">The connected duplex stream.</param>
     /// <param name="family">The immutable family selected by the endpoint.</param>
     /// <param name="leaveOpen">Whether disposal leaves the transport stream open.</param>
-    /// <param name="batchWrites">Whether complete frames are buffered up to 64 KiB or 32 frames.
-    /// The session must flush at result and latency boundaries.</param>
+    /// <param name="batchWrites">Whether to group frames in writes of at most 64 KiB.
+    /// Larger frames span multiple writes. The session must flush at result and latency boundaries.</param>
     /// <exception cref="ArgumentNullException">The stream or family is null.</exception>
     public ProtocolChannel(Stream stream, ProtocolMessageFamily family, bool leaveOpen = false, bool batchWrites = false)
     {
@@ -40,7 +43,8 @@ public sealed class ProtocolChannel : IAsyncDisposable
         }
         Reader = new FamilyReader(ProtocolFrameReader.Create(stream, leaveOpen: true), this);
         Writer = new FamilyWriter(batchWrites
-            ? ProtocolFrameWriter.CreateBatched(stream, leaveOpen: true)
+            ? new ProtocolStreamFrameWriter(stream, leaveOpen: true, maxBatchBytes: 64 * 1024,
+                maxBatchFrames: int.MaxValue, splitLargeFrames: true)
             : ProtocolFrameWriter.Create(stream, leaveOpen: true), this);
     }
 
@@ -137,6 +141,7 @@ public sealed class ProtocolChannel : IAsyncDisposable
             _consumeBorrowedFrame = ConsumeBorrowedFrame;
         }
 
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
         protected override async ValueTask<ProtocolFrame?> ReadFrameCoreAsync(CancellationToken cancellationToken)
         {
             ProtocolFrame? frame = await _reader.ReadFrameAsync(cancellationToken).ConfigureAwait(false);

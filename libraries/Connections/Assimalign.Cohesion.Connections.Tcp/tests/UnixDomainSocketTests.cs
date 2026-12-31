@@ -20,8 +20,10 @@ public class UnixDomainSocketTests
 {
     private static readonly TimeSpan _testTimeout = TimeSpan.FromSeconds(5);
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - Uds: Should round-trip bytes over a Unix domain socket")]
-    public async Task AcceptAsync_OverUnixDomainSocket_ShouldRoundTripBytes()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - Uds: Should round-trip bytes over a Unix domain socket")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcceptAsync_OverUnixDomainSocket_ShouldRoundTripBytes(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
@@ -29,13 +31,12 @@ public class UnixDomainSocketTests
 
         try
         {
-            await using TcpConnectionListener listener = TcpConnectionListener.Create(
-                options => options.EndPoint = new UnixDomainSocketEndPoint(path));
+            await using TcpConnectionListener listener = TcpTestTransport.CreateListener(new UnixDomainSocketEndPoint(path), useConnectionThreads);
             await listener.BindAsync(cancellation.Token);
 
             ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 
-            TcpConnectionFactory factory = new();
+            TcpConnectionFactory factory = TcpTestTransport.CreateFactory(useConnectionThreads);
 
             await using IDuplexConnection client = await factory.ConnectAsync(new UnixDomainSocketEndPoint(path), cancellation.Token);
             await using IDuplexConnection server = await acceptTask;
@@ -60,14 +61,15 @@ public class UnixDomainSocketTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - Uds: Should report the UnixDomainSocket protocol on the listener")]
-    public async Task Capabilities_OnUnixDomainSocketListener_ShouldReportUnixDomainSocket()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - Uds: Should report the UnixDomainSocket protocol on the listener")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Capabilities_OnUnixDomainSocketListener_ShouldReportUnixDomainSocket(bool useConnectionThreads)
     {
         // Arrange
         string path = UnixSocketPath.Create();
 
-        await using TcpConnectionListener listener = TcpConnectionListener.Create(
-            options => options.EndPoint = new UnixDomainSocketEndPoint(path));
+        await using TcpConnectionListener listener = TcpTestTransport.CreateListener(new UnixDomainSocketEndPoint(path), useConnectionThreads);
 
         // Act
         ConnectionCapabilities capabilities = listener.Capabilities;
@@ -82,8 +84,10 @@ public class UnixDomainSocketTests
             ConnectionSecurity.None));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - Uds: Should stamp accepted and dialed connections as UnixDomainSocket")]
-    public async Task Connections_OverUnixDomainSocket_ShouldStampUnixDomainSocketProtocol()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - Uds: Should stamp accepted and dialed connections as UnixDomainSocket")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Connections_OverUnixDomainSocket_ShouldStampUnixDomainSocketProtocol(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
@@ -91,13 +95,12 @@ public class UnixDomainSocketTests
 
         try
         {
-            await using TcpConnectionListener listener = TcpConnectionListener.Create(
-                options => options.EndPoint = new UnixDomainSocketEndPoint(path));
+            await using TcpConnectionListener listener = TcpTestTransport.CreateListener(new UnixDomainSocketEndPoint(path), useConnectionThreads);
             await listener.BindAsync(cancellation.Token);
 
             ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 
-            TcpConnectionFactory factory = new();
+            TcpConnectionFactory factory = TcpTestTransport.CreateFactory(useConnectionThreads);
 
             // Act
             await using IDuplexConnection client = await factory.ConnectAsync(new UnixDomainSocketEndPoint(path), cancellation.Token);
@@ -113,8 +116,10 @@ public class UnixDomainSocketTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - Uds: Should rebind after a stale socket file is left by an unclean shutdown")]
-    public async Task BindAsync_WhenStaleSocketFileExists_ShouldDeleteItAndBind()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - Uds: Should rebind after a stale socket file is left by an unclean shutdown")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BindAsync_WhenStaleSocketFileExists_ShouldDeleteItAndBind(bool useConnectionThreads)
     {
         // Arrange — a stale filesystem entry left at the path (as an unclean shutdown would leave a
         // socket file) occupies the address; binding to it without cleanup fails with AddressAlreadyInUse.
@@ -131,13 +136,12 @@ public class UnixDomainSocketTests
 
             // Act — a fresh listener must delete the stale file before binding, rather than failing with
             // AddressAlreadyInUse.
-            await using TcpConnectionListener listener = TcpConnectionListener.Create(
-                options => options.EndPoint = new UnixDomainSocketEndPoint(path));
+            await using TcpConnectionListener listener = TcpTestTransport.CreateListener(new UnixDomainSocketEndPoint(path), useConnectionThreads);
             await listener.BindAsync(cancellation.Token);
 
             ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 
-            TcpConnectionFactory factory = new();
+            TcpConnectionFactory factory = TcpTestTransport.CreateFactory(useConnectionThreads);
 
             await using IDuplexConnection client = await factory.ConnectAsync(new UnixDomainSocketEndPoint(path), cancellation.Token);
             await using IDuplexConnection server = await acceptTask;
@@ -152,8 +156,10 @@ public class UnixDomainSocketTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - Uds: Should unlink the socket file on dispose")]
-    public async Task DisposeAsync_OverUnixDomainSocket_ShouldUnlinkSocketFile()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - Uds: Should unlink the socket file on dispose")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisposeAsync_OverUnixDomainSocket_ShouldUnlinkSocketFile(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
@@ -161,13 +167,12 @@ public class UnixDomainSocketTests
 
         try
         {
-            TcpConnectionListener listener = TcpConnectionListener.Create(
-                options => options.EndPoint = new UnixDomainSocketEndPoint(path));
+            TcpConnectionListener listener = TcpTestTransport.CreateListener(new UnixDomainSocketEndPoint(path), useConnectionThreads);
             await listener.BindAsync(cancellation.Token);
 
             ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 
-            TcpConnectionFactory factory = new();
+            TcpConnectionFactory factory = TcpTestTransport.CreateFactory(useConnectionThreads);
 
             await using (IDuplexConnection client = await factory.ConnectAsync(new UnixDomainSocketEndPoint(path), cancellation.Token))
             await using (IDuplexConnection server = await acceptTask)
