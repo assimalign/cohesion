@@ -55,6 +55,23 @@ UserNotification (Id, Message, UserId -> User) key (Id)
 An arrow marks a foreign key and the table it refers to. A class that also stores the key of the related entity, as
 with a `UserId` beside its `User`, needs nothing more: that column is the foreign key. It needs the type of that key.
 
+### Schemas
+
+A table without a schema is in `dbo`, the default one of the database. The context names another one for all of its tables,
+or for one table:
+
+```csharp
+protected override void ConfigureModel(SqlModelBuilder model)
+{
+    model.HasDefaultSchema("Hrm");
+    model.Table<EmployeeEntity>("Employees");                            // Hrm.Employees
+    model.Table<BadgeEntity>("Badges", badge => badge.HasSchema("Access")); // Access.Badges
+}
+```
+
+A second table from `SplitToTable` is in the schema of its entity, and a join table in the schema that both entities
+have. `SplitToTable(...).HasSchema(schema)` and `HasJoinTable(table, schema)` name another one.
+
 ### The model
 
 `db.Model` is a `SqlOrmModel`: the tables, and for each entity where it is stored. The queries and saves work with the
@@ -75,7 +92,7 @@ SqlOrmForeignKey key = user.Navigations.Single().ForeignKey!; // UserId, which r
 | `SqlOrmModel` | Both | `Tables`, with the join tables at the end |
 | `SqlOrmEntity` | Application | The `Tables` that store the entity, the first of them as `Table`, and the column of each value in `Columns` |
 | `SqlOrmNavigation` | Application | The `ForeignKey` of the relationship, or the `JoinTable` when it is many-to-many |
-| `SqlOrmTable` | Data | `Name`, `Columns`, `Key`, `ForeignKeys`, and the `Entities` that are in it |
+| `SqlOrmTable` | Data | `Name`, `Schema`, `Columns`, `Key`, `ForeignKeys`, and the `Entities` that are in it |
 | `SqlOrmColumn` | Data | `Name`, `Table`, the declared `Type`, and the `Member` of the entity |
 | `SqlOrmForeignKey` | Data | The `Column`, and the `TargetColumn` that it refers to |
 

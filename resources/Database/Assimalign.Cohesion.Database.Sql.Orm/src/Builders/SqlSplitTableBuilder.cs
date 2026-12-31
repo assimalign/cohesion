@@ -28,6 +28,8 @@ public sealed class SqlSplitTableBuilder
 
     internal string Name { get; }
 
+    internal string? Schema { get; private set; }
+
     internal IReadOnlyList<IOrmEntityMember> Values { get; }
 
     internal IReadOnlyList<string> KeyColumns { get; private set; } = [];
@@ -55,6 +57,22 @@ public sealed class SqlSplitTableBuilder
         }
 
         KeyColumns = [.. columns];
+        return this;
+    }
+
+    /// <summary>
+    /// Selects the schema of this table. Without it, the table is in the schema of the entity's own table.
+    /// </summary>
+    /// <param name="schema">The name of the schema in the database.</param>
+    /// <returns>This builder.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="schema"/> is null.</exception>
+    /// <exception cref="ArgumentException">The name is empty or white space.</exception>
+    /// <exception cref="InvalidOperationException">The model is already built.</exception>
+    public SqlSplitTableBuilder HasSchema(string schema)
+    {
+        _model.CheckMutable();
+        ArgumentException.ThrowIfNullOrWhiteSpace(schema);
+        Schema = schema;
         return this;
     }
 

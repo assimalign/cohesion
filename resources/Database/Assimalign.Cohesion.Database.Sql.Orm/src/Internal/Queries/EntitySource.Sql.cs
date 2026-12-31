@@ -42,7 +42,7 @@ internal sealed partial class EntitySource
     {
         Dictionary<SqlOrmTable, string> names = [];
         bool isFirst = select.Sources.Count == 0;
-        names[map.Table] = select.AddSource(QueryStatement.Quote(map.Table.Name), join, name =>
+        names[map.Table] = select.AddSource(map.Table.FullName.ToSql(), join, name =>
         {
             string[] conditions = [.. values.Select(value => $"{Column(name, value.Slot)} = {value.Value}")];
             return string.Join(" AND ", map.GetPresence(slot => Column(name, slot)) is { } present ? [.. conditions, present] : conditions);
@@ -63,7 +63,7 @@ internal sealed partial class EntitySource
             if (!names.TryGetValue(table, out string? name))
             {
                 // The key of a split table has the parts in the same order.
-                name = select.AddSource(QueryStatement.Quote(table.Name), "LEFT JOIN", other => string.Join(" AND ",
+                name = select.AddSource(table.FullName.ToSql(), "LEFT JOIN", other => string.Join(" AND ",
                     table.Key.Zip(map.Key, (column, key) => $"{other}.{QueryStatement.Quote(column.Name)} = {GetColumn(key)}")));
                 names.Add(table, name);
             }
@@ -87,7 +87,7 @@ internal sealed partial class EntitySource
             return (rows, [.. link.TargetSlots.Select(rows.GetColumn)]);
         }
 
-        string between = select.AddSource(QueryStatement.Quote(join.Name), condition: name => string.Join(" AND ",
+        string between = select.AddSource(join.FullName.ToSql(), condition: name => string.Join(" AND ",
             link.SourceColumns.Zip(keys!, (column, key) => $"{name}.{QueryStatement.Quote(column)} = {key}")));
         return (Join(select, link.Target, "JOIN", [.. link.TargetSlots.Zip(link.TargetColumns.Select(GetColumn))]),
             [.. link.SourceColumns.Select(GetColumn)]);

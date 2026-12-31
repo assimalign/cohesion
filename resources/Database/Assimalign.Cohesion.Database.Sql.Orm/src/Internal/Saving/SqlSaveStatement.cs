@@ -55,14 +55,14 @@ internal sealed record SqlSaveStatement(SqlRowChange Row, string Text, QueryStat
     public SqlCommand CreateFindCommand()
     {
         QueryStatement parameters = new();
-        return parameters.CreateCommand($"SELECT 1 AS n FROM {QueryStatement.Quote(Row.Table.Name)} WHERE {GetCondition(Row.Key, parameters)}");
+        return parameters.CreateCommand($"SELECT 1 AS n FROM {Row.Table.FullName.ToSql()} WHERE {GetCondition(Row.Key, parameters)}");
     }
 
     private static SqlSaveStatement Create(SqlRowChange[] rows)
     {
         QueryStatement parameters = new();
         SqlRowChange row = rows[0];
-        string table = QueryStatement.Quote(row.Table.Name);
+        string table = row.Table.FullName.ToSql();
         string text = row.Action switch
         {
             SqlRowAction.Delete => $"DELETE FROM {table} WHERE {GetCondition(row.Key.Concat(row.Versions), parameters)}",
