@@ -256,7 +256,7 @@ public sealed partial class SqlSortSpillConformanceTests
         finally { foreach (var result in results) { await result.DisposeAsync(); } }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - CTAS spill capacity: file-backed session and declared scripts honor the default four-grant quota (#1789)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - CTAS spill capacity: file-backed session and declared scripts honor a quota of four grants (#1789)")]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]
     [InlineData(false, true, false)]
@@ -281,6 +281,7 @@ public sealed partial class SqlSortSpillConformanceTests
         string sql = "CREATE TABLE archive AS SELECT " + (distinct ? "DISTINCT " : "") + (distinct ? "note" : "*") + " FROM t ORDER BY " + (overQuota ? "note" : "id DESC");
         var builder = SqlDatabaseEngine.CreateBuilder("ctas-capacity");
         builder.Options.RootPath = root; builder.Options.StatementMemoryBudget = grant; builder.Options.CheckpointJournalSize = 65536;
+        builder.Options.StatementTempSpaceQuota = 4 * grant;
         if (script) { builder.AddDatabase("db", declaration => declaration.Script("archive", sql)); }
         int handoffs = 0;
         SqlRowCollector.ObserveSpill = phase => { if (phase == "complete") { handoffs++; } };

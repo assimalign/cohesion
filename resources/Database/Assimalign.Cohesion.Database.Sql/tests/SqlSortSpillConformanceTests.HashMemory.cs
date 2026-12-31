@@ -33,6 +33,7 @@ public sealed partial class SqlSortSpillConformanceTests
         const long grant = 262144;
         var builder = SqlDatabaseEngine.CreateBuilder("hash-shared-owner");
         builder.Options.StatementMemoryBudget = grant; builder.Options.TempDirectory = Path.Combine(_root, ".shared-owner");
+        builder.Options.StatementTempSpaceQuota = 4 * grant;
         await using var engine = await builder.BuildAsync();
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await Seed(session, 8000);

@@ -141,8 +141,9 @@ public sealed class SqlDatabaseEngineOptions
     public long? TempSpaceQuota { get; set; }
 
     /// <summary>
-    /// Gets or sets the statement's physical temporary-byte quota. Null uses four times
-    /// StatementMemoryBudget, saturating at Int64.MaxValue. Zero refuses growth. Must be nonnegative.
+    /// Gets or sets the statement's physical temporary-byte quota. Null uses a quarter of the engine's
+    /// quota (see <see cref="TempSpaceQuota"/>), and at least four times <see cref="StatementMemoryBudget"/>,
+    /// saturating at Int64.MaxValue. Zero refuses growth. Must be nonnegative.
     /// Eligible root SELECT and CTAS source-root sorts, plain fixed-state hash aggregation, unordered hash DISTINCT,
     /// hash joins and retained normalized join buffers spill. Their source, partition, index and sort files share this quota.
     /// Building a full-text or spatial index over more entries than the memory budget admits also sorts in these files.

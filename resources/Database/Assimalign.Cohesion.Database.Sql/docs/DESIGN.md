@@ -1390,8 +1390,10 @@ Transactions write [undo that no longer fits in memory](#transaction-undo-limit)
 
 TempSpaceQuota is nullable: an explicit nonnegative physical-byte cap, or min(10 GiB, 25% of
 available bytes) measured after startup sweeping. An unavailable probe uses zero until CreateRun
-retries successfully. Zero refuses page growth. StatementTempSpaceQuota is nullable: an explicit nonnegative cap, or four times
-StatementMemoryBudget (saturating at Int64.MaxValue). Quotas include 8 KiB framing and both
+retries successfully. Zero refuses page growth. StatementTempSpaceQuota is nullable: an explicit
+nonnegative cap, or a quarter of the engine's quota and at least four times StatementMemoryBudget
+(saturating at Int64.MaxValue). One statement can sort 2.5 GiB that way where the engine has its
+10 GiB, and three others can do the same beside it. Quotas include 8 KiB framing and both
 input and output files during a merge, and are released when the run/statement is disposed.
 Undo counts in TempSpaceQuota only, and its bytes are released when its transaction ends.
 
@@ -1682,9 +1684,10 @@ transition can overflow during replay, so spill requires a fixed input family an
 excludes volatile input predicates, grouping keys, arguments and FILTER.
 
 Exact SUM/AVG require a static magnitude proof. The argument
-magnitude times the statement's physical temp quota must fit Decimal. Every spilled
-row consumes at least one physical byte and all root partition files coexist before
-replay, making that quota a conservative cardinality bound. This prevents replay from
+magnitude times a fifth of the statement's physical temp quota must fit Decimal. Every
+spilled row consumes at least five physical bytes, four of them for its length, and all
+root partition files coexist before replay, making this a conservative cardinality bound.
+At 2.5 GiB a DECIMAL(20, 0) still fits. This prevents replay from
 delaying a checked-sum overflow until after later volatile calls or input errors.
 The proof accepts exactly these expression forms; every other form has no bound:
 
@@ -2061,7 +2064,7 @@ leftover file.
 
 The conformance corpus compares physical rows, stable DISTINCT representatives, volatile
 call logs and sequence values against a fitting CTAS. Session and declared-script CTAS
-complete ten grants of 20-character ASCII input at the default four-grant temp quota;
+complete ten grants of 20-character ASCII input at a temp quota of four grants;
 the seven-grant three-byte-text boundary still refuses CK05002 online. A forced-GC copy
 sample uses a 1 MiB grant, a warmed 128-page (1 MiB) buffer pool with zero frame growth,
 and a 553,240 B fixed allowance. An immutable projection exercises the merge fork; peaks

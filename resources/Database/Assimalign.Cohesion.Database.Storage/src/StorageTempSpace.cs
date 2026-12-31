@@ -101,7 +101,7 @@ public sealed class StorageTempSpace : IDisposable
     public long EngineQuota { get; private set; }
 
     /// <summary>Creates a statement lifetime with a physical-byte quota.</summary>
-    /// <param name="quota">The statement quota; the engine normally supplies four times its memory budget.</param>
+    /// <param name="quota">The physical bytes that the runs of the statement may use together.</param>
     /// <returns>A statement whose disposal closes every run it owns.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The quota is negative.</exception>
     /// <exception cref="ObjectDisposedException">The space is disposed.</exception>

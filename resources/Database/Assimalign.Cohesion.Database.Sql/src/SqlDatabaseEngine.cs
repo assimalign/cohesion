@@ -195,8 +195,10 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// an explicit directory.</summary>
     internal StorageTempSpace? TempSpace { get; }
 
-    internal long StatementTempSpaceQuota => _options.StatementTempSpaceQuota ??
-        (_options.StatementMemoryBudget > long.MaxValue / 4 ? long.MaxValue : _options.StatementMemoryBudget * 4);
+    /// <summary>Gets the temporary bytes that one statement may use. The default leaves room for three
+    /// others, but never falls below four times what the statement may keep in memory.</summary>
+    internal long StatementTempSpaceQuota => _options.StatementTempSpaceQuota ?? Math.Max((TempSpace?.EngineQuota ?? 0) / 4,
+        _options.StatementMemoryBudget > long.MaxValue / 4 ? long.MaxValue : _options.StatementMemoryBudget * 4);
 
     private long TempFreeSpaceFloor()
     {
