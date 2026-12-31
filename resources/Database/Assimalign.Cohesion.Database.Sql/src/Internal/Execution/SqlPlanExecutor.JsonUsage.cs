@@ -11,22 +11,64 @@ internal sealed partial class SqlPlanExecutor
 {
     // Check the current plan and immutable definition versions. In particular, a
     // CHECK on another table (or on a read-only source) cannot activate a scope.
-    private bool PlanUsesJson(SqlPlan plan, CancellationToken token)
+    internal bool PlanUsesJson(SqlPlan plan, CancellationToken token)
     {
+        JsonWalk walk = default;
+        return PlanUsesJson(plan, token, ref walk);
+    }
+
+    private struct JsonWalk
+    {
+        public bool InWith;
+        public bool Incomplete;
+    }
+
+    private bool ReadUsesJson(SqlCatalogTable table, ref JsonWalk walk)
+    {
+        if (_definitions.PreparedTable(table) is { } bound) { return bound.ReadsJsonPath; }
+        // A new definition cache can still be waiting for the first read to bind this table.
+        walk.Incomplete = true;
+        return false;
+    }
+
+    private bool RelationUsesJson(SqlDerivedRelation relation, CancellationToken token, ref JsonWalk walk,
+        bool definition = false)
+    {
+        if (relation.NeedsNoExpressionScope) { return false; }
+        // WITH visits reachable definitions in dependency order. An earlier definition with
+        // no answer yet had an unbound table. Propagate that uncertainty without expanding
+        // every path to it. The same holds when a child reads the materialized rows or
+        // pulls from a recursive producer after the statement has checked its WITH list.
+        if (!definition && relation.IsCommonTable && !relation.IsRecursiveReference &&
+            (walk.InWith || RecursiveState is not null || _materializedRelations?.ContainsKey(relation) == true))
+        {
+            walk.Incomplete = true;
+            return false;
+        }
+        var child = new JsonWalk { InWith = walk.InWith };
+        if (PlanUsesJson(relation.Query, token, ref child)) { return true; }
+        if (child.Incomplete) { walk.Incomplete = true; }
+        else { relation.NeedsNoExpressionScope = true; }
+        return false;
+    }
+
+    private bool PlanUsesJson(SqlPlan plan, CancellationToken token, ref JsonWalk walk)
+    {
+        token.ThrowIfCancellationRequested();
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (plan.ContainsJsonPath) { return true; }
         if (plan is SqlRelationPlan relation && (JsonProjections(relation.OutputProjections, token) || JsonCounts(plan, token))) { return true; }
         switch (plan)
         {
             case SqlLockRowsPlan locking:
-                return PlanUsesJson(locking.Input, token);
+                return PlanUsesJson(locking.Input, token, ref walk);
             case SqlRowScanPlan scan:
                 if (scan.Builtin is not null && scan.Name!.StartsWith("REGEXP_", StringComparison.OrdinalIgnoreCase)) { return true; }
                 foreach (var row in scan.Rows) { if (JsonExpressions(row, token)) { return true; } }
-                foreach (var query in scan.Queries) { if (query.Kind == SqlSubqueryKind.Array || PlanUsesJson(query.Query, token)) { return true; } }
-                return scan.Body is not null && PlanUsesJson(scan.Body.Query, token);
+                foreach (var query in scan.Queries) { if (query.Kind == SqlSubqueryKind.Array || PlanUsesJson(query.Query, token, ref walk)) { return true; } }
+                return scan.Body is not null && PlanUsesJson(scan.Body.Query, token, ref walk);
             case SqlSelectPlan select:
-                return _definitions.PreparedTable(select.Table)?.ReadsJsonPath == true ||
+                return ReadUsesJson(select.Table, ref walk) ||
                     (JsonExpression(select.Where, token) || JsonOrder(select.OrderBy, token));
             case SqlConstantPlan constant:
                 return (JsonExpression(constant.Where, token) || JsonOrder(constant.OrderBy, token));
@@ -39,14 +81,14 @@ internal sealed partial class SqlPlanExecutor
                 for (int index = 0; index < join.Bindings.Count; index++)
                 {
                     var bindingSource = join.Bindings[index].Source;
-                    if (bindingSource.Table is { } table && _definitions.PreparedTable(table)?.ReadsJsonPath == true ||
-                        bindingSource.Derived is { } derived && PlanUsesJson(derived.Query, token)) { return true; }
+                    if (bindingSource.Table is { } table && ReadUsesJson(table, ref walk) ||
+                        bindingSource.Derived is { } derived && RelationUsesJson(derived, token, ref walk)) { return true; }
                 }
                 for (int index = 0; index < join.Steps.Count; index++)
                 { if (JsonExpression(join.Steps[index].Condition, token)) { return true; } }
                 return JsonExpression(join.Where, token) || JsonOrder(join.OrderBy, token);
             case SqlGroupPlan group:
-                if (PlanUsesJson(group.Input, token)) { return true; }
+                if (PlanUsesJson(group.Input, token, ref walk)) { return true; }
                 for (int index = 0; index < group.Keys.Count; index++)
                 { if (JsonExpression(group.Keys[index].Value, token)) { return true; } }
                 for (int index = 0; index < group.Aggregates.Count; index++)
@@ -55,9 +97,9 @@ internal sealed partial class SqlPlanExecutor
                     if (aggregate.Function is SqlJsonAggregateFunction or SqlArrayAggregateFunction || JsonExpressions(aggregate.Arguments, token) || JsonExpression(aggregate.Filter, token) || JsonOrder(aggregate.OrderBy, token)) { return true; }
                 }
                 return JsonExpression(group.Having, token) || JsonOrder(group.OrderBy, token);
-            case SqlDistinctOnPlan distinct: return PlanUsesJson(distinct.Input, token);
+            case SqlDistinctOnPlan distinct: return PlanUsesJson(distinct.Input, token, ref walk);
             case SqlWindowAggregatePlan window:
-                if (PlanUsesJson(window.Input, token)) { return true; }
+                if (PlanUsesJson(window.Input, token, ref walk)) { return true; }
                 for (int index = 0; index < window.Groups.Count; index++)
                 {
                     var windowGroup = window.Groups[index];
@@ -71,21 +113,24 @@ internal sealed partial class SqlPlanExecutor
                 }
                 return JsonOrder(window.OrderBy, token);
             case SqlSequenceScopePlan sequence:
-                return PlanUsesJson(sequence.Input, token);
+                return PlanUsesJson(sequence.Input, token, ref walk);
             case SqlWithPlan with:
+                var body = new JsonWalk { InWith = true };
                 for (int index = 0; index < with.Relations.Count; index++)
-                { if (PlanUsesJson(with.Relations[index].Query, token)) { return true; } }
-                return PlanUsesJson(with.Input, token);
+                { if (RelationUsesJson(with.Relations[index], token, ref body, definition: true)) { return true; } }
+                if (PlanUsesJson(with.Input, token, ref body)) { return true; }
+                walk.Incomplete |= body.Incomplete;
+                return false;
             case SqlSubqueryPlan subqueries:
-                return JsonQueries(subqueries.Queries, token) || PlanUsesJson(subqueries.Input, token);
+                return JsonQueries(subqueries.Queries, token, ref walk) || PlanUsesJson(subqueries.Input, token, ref walk);
             case SqlCorrelatedSubqueryPlan correlated:
-                return JsonQueries(correlated.Queries, token) || PlanUsesJson(correlated.Input, token);
+                return JsonQueries(correlated.Queries, token, ref walk) || PlanUsesJson(correlated.Input, token, ref walk);
             case SqlSetOperationPlan set:
                 for (int index = 0; index < set.Operands.Count; index++)
-                { if (PlanUsesJson(set.Operands[index].Query, token)) { return true; } }
+                { if (PlanUsesJson(set.Operands[index].Query, token, ref walk)) { return true; } }
                 return JsonOrder(set.OrderBy, token);
             case SqlRecursiveUnionPlan recursive:
-                return PlanUsesJson(recursive.Anchor.Query, token) || PlanUsesJson(recursive.Recursive.Query, token);
+                return PlanUsesJson(recursive.Anchor.Query, token, ref walk) || PlanUsesJson(recursive.Recursive.Query, token, ref walk);
             case SqlInsertPlan insert:
                 if (WriteUsesJson(insert.Table, token) || JsonInsertDefaults(insert.Table, insert.TargetOrdinals, insert.Rows, token) ||
                     JsonProjections(insert.Returning, token)) { return true; }
@@ -93,17 +138,17 @@ internal sealed partial class SqlPlanExecutor
                 { if (JsonExpressions(insert.Rows[index], token)) { return true; } }
                 return JsonConflict(insert.Table, insert.OnConflict, token);
             case SqlInsertSelectPlan insert:
-                return WriteUsesJson(insert.Table, token) || JsonInsertDefaults(insert.Table, insert.TargetOrdinals, null, token) || PlanUsesJson(insert.Source, token) ||
+                return WriteUsesJson(insert.Table, token) || JsonInsertDefaults(insert.Table, insert.TargetOrdinals, null, token) || PlanUsesJson(insert.Source, token, ref walk) ||
                     JsonConflict(insert.Table, insert.OnConflict, token) || JsonProjections(insert.Returning, token);
             case SqlUpdatePlan update:
                 return WriteUsesJson(update.Table, token, updating: true) || JsonAssignedDefaults(update.Table, update.Assignments, token) ||
-                    update.Source is { } updateSource && PlanUsesJson(updateSource.Associations, token) ||
+                    update.Source is { } updateSource && PlanUsesJson(updateSource.Associations, token, ref walk) ||
                     (JsonAssignments(update.Assignments, token) || JsonExpression(update.Where, token) || JsonProjections(update.Returning, token));
             case SqlDeletePlan delete:
-                return WriteUsesJson(delete.Table, token, deleting: true) || delete.Source is { } deleteSource && PlanUsesJson(deleteSource.Associations, token) ||
+                return WriteUsesJson(delete.Table, token, deleting: true) || delete.Source is { } deleteSource && PlanUsesJson(deleteSource.Associations, token, ref walk) ||
                     (JsonExpression(delete.Where, token) || JsonProjections(delete.Returning, token));
             case SqlMergePlan merge:
-                if (PlanUsesJson(merge.Source.Associations, token)) { return true; }
+                if (PlanUsesJson(merge.Source.Associations, token, ref walk)) { return true; }
                 for (int index = 0; index < merge.Actions.Count; index++)
                 {
                     var action = merge.Actions[index];
@@ -112,13 +157,13 @@ internal sealed partial class SqlPlanExecutor
                         action.Action == Language.SqlMergeAction.Insert && JsonInsertDefaults(merge.Table, action.InsertOrdinals, null, token, action.InsertValues) ||
                         JsonAssignedDefaults(merge.Table, action.Assignments, token) ||
                         (JsonExpression(action.Condition, token) || JsonAssignments(action.Assignments, token) ||
-                        JsonExpressions(action.InsertValues, token) || JsonQueries(action.Queries, token))) { return true; }
+                        JsonExpressions(action.InsertValues, token) || JsonQueries(action.Queries, token, ref walk))) { return true; }
                 }
                 return (JsonExpression(merge.Condition, token) || JsonProjections(merge.Returning, token));
             case SqlCreateTableAsPlan { Source: { } source } create:
                 for (int index = 0; index < create.Columns.Count; index++)
                 { if (JsonColumn(create.Columns[index], token)) { return true; } }
-                return PlanUsesJson(source, token);
+                return PlanUsesJson(source, token, ref walk);
             case SqlCreateIndexPlan { PartialIndex: { } index } create:
                 return JsonFunctionKeys(index.PredicateFunctionCalls, token) || JsonExpression(_definitions.GetIndexPredicate(create.Table, index, token), token);
             case SqlAlterColumnPlan alter:
@@ -139,6 +184,8 @@ internal sealed partial class SqlPlanExecutor
             case SqlDefinitionPlan { Expression: SqlCreateDomainExpression domain }:
                 return JsonSyntax(domain.Check, token) || JsonSyntax(domain.DefaultValue, token);
             default:
+                // Only known query shapes can establish a reusable answer for a relation.
+                walk.Incomplete = true;
                 return false;
         }
     }
@@ -275,10 +322,10 @@ internal sealed partial class SqlPlanExecutor
         return false;
     }
 
-    private bool JsonQueries(IReadOnlyList<SqlSubqueryBinding> queries, CancellationToken token)
+    private bool JsonQueries(IReadOnlyList<SqlSubqueryBinding> queries, CancellationToken token, ref JsonWalk walk)
     {
         for (int index = 0; index < queries.Count; index++)
-        { if (queries[index].Kind == SqlSubqueryKind.Array || PlanUsesJson(queries[index].Query, token)) { return true; } }
+        { if (queries[index].Kind == SqlSubqueryKind.Array || PlanUsesJson(queries[index].Query, token, ref walk)) { return true; } }
         return false;
     }
 

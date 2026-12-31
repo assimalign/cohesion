@@ -36,7 +36,16 @@ internal sealed partial class SqlPlanExecutor
         finally { statement.Metrics.IsSetOutput = previous; }
     }
 
-    private static bool HasOperatorSpillCorrelation(SqlPlan plan)
+    private static bool HasOperatorSpillCorrelation(SqlDerivedRelation relation)
+    {
+        if (relation.IsCorrelated) { return true; }
+        if (relation.HasNoSpillCorrelation) { return false; }
+        if (HasOperatorSpillCorrelation(relation.Query)) { return true; }
+        relation.HasNoSpillCorrelation = true;
+        return false;
+    }
+
+    internal static bool HasOperatorSpillCorrelation(SqlPlan plan)
     {
         try
         {
@@ -50,11 +59,11 @@ internal sealed partial class SqlPlanExecutor
                     return HasOperatorSpillCorrelation(subquery.Input);
                 case SqlJoinPlan join:
                     foreach (var binding in join.Bindings)
-                    { if (binding.Source.Derived is { } derived && (derived.IsCorrelated || HasOperatorSpillCorrelation(derived.Query))) { return true; } }
+                    { if (binding.Source.Derived is { } derived && HasOperatorSpillCorrelation(derived)) { return true; } }
                     return false;
                 case SqlWithPlan with:
                     foreach (var relation in with.Relations)
-                    { if (relation.IsCorrelated || HasOperatorSpillCorrelation(relation.Query)) { return true; } }
+                    { if (HasOperatorSpillCorrelation(relation)) { return true; } }
                     return HasOperatorSpillCorrelation(with.Input);
                 case SqlSetOperationPlan set:
                     foreach (var operand in set.Operands)
