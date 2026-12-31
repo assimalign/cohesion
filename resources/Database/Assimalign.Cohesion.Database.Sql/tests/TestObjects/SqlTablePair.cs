@@ -40,6 +40,26 @@ internal sealed class SqlTablePair : IAsyncDisposable
             [await heap.CreateSessionAsync(), await tree.CreateSessionAsync()]);
     }
 
+    internal async Task RewriteAsync(string table)
+    {
+        foreach (var session in _writers)
+        {
+            await session.Database.RewriteTableAsync("dbo", table, CancellationToken.None);
+        }
+    }
+
+    // Compare an ordered INSERT into an empty main tree with converting the same
+    // populated record pages. Both scans should return identical values and ties.
+    internal async Task ClusterAsync(string keys, string unique)
+    {
+        string create = $"CREATE {unique}CLUSTERED INDEX main ON t ({keys})";
+        await Execute(_writers[0], create);
+        await Execute(_writers[0], $"INSERT INTO t SELECT * FROM src ORDER BY {keys},id");
+        await Execute(_writers[1], "INSERT INTO t SELECT * FROM src ORDER BY id");
+        await Execute(_writers[1], create);
+        await CompareAsync("SELECT * FROM t");
+    }
+
     internal async Task RunAsync(string sql, string? code = null, bool reader = false)
     {
         var sessions = reader ? _readers : _writers;

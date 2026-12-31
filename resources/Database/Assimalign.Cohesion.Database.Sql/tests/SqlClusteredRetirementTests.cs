@@ -25,6 +25,8 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 public sealed class SqlClusteredRetirementTests
 {
     private const string all = "SELECT id, note FROM x.t";
+    private const string exchange = "CREATE UNIQUE {other} INDEX main ON x.t(id) WITH (DROP_EXISTING = ON)";
+    private const string restore = "CREATE UNIQUE {storage} INDEX main ON x.t(id) WITH (DROP_EXISTING = ON)";
 
     public static TheoryData<string, bool> Changes()
     {
@@ -35,6 +37,9 @@ public sealed class SqlClusteredRetirementTests
             "ALTER TABLE x.t RENAME COLUMN note TO label;DROP TABLE x.t",
             "ALTER TABLE x.t RENAME COLUMN note TO label;TRUNCATE TABLE x.t",
             "TRUNCATE TABLE x.t;DROP TABLE x.t",
+            exchange, exchange + ";DROP TABLE x.t", exchange + ";" + restore,
+            "ALTER TABLE x.t DROP CONSTRAINT main",
+            "ALTER TABLE x.t ALTER COLUMN code TYPE BIGINT",
         })
         {
             data.Add(change, false);
@@ -95,13 +100,15 @@ public sealed class SqlClusteredRetirementTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var token = timeout.Token;
         string name = "retired" + Interlocked.Increment(ref _databases).ToString(CultureInfo.InvariantCulture);
+        change = change.Replace("{storage}", storage, StringComparison.Ordinal)
+            .Replace("{other}", storage == "CLUSTERED" ? "NONCLUSTERED" : "CLUSTERED", StringComparison.Ordinal);
         var db = await engine.CreateDatabaseAsync(name, token);
         string outcome;
         await using (var editor = await db.CreateSessionAsync(token))
         await using (var session = await db.CreateSessionAsync(token))
         {
             await Execute(editor, "CREATE SCHEMA x");
-            await Execute(editor, $"CREATE TABLE x.t(id INT PRIMARY KEY {storage}, code INT, note TEXT)");
+            await Execute(editor, $"CREATE TABLE x.t(id INT NOT NULL, code INT, note TEXT, CONSTRAINT main PRIMARY KEY {storage} (id))");
             await Execute(editor, "CREATE INDEX by_code ON x.t(code)");
             await Execute(editor, "INSERT INTO x.t SELECT n, n % 7, 'row ' || CAST(n AS VARCHAR(9)) FROM GENERATE_SERIES(1, 300) AS s(n)");
             await Execute(editor, "CREATE TABLE other(id INT)");
@@ -120,7 +127,8 @@ public sealed class SqlClusteredRetirementTests
             try { outcome = await DedicatedTestTask.Run(() => RunAsync(session, sql, token), token); }
             finally { SqlPlanExecutor.RowDecoded = null; SqlQueryExecutor.AfterPlan = null; }
             changed.ShouldBe(1, sql);
-            if (change.Length != 0)
+            // Record pages stay when a constraint beside them goes, so their table is not retired.
+            if (db.Catalog.Tables.All(table => table.ObjectId != owner))
             {
                 // The tree goes with its last reader. The pages follow, and nothing else is lost.
                 await ReclamationWait.WaitDoneAsync(db, [owner], token);

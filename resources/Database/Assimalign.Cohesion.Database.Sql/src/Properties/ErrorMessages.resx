@@ -1208,14 +1208,11 @@
   <data name="ClusteredIndexExists" xml:space="preserve">
     <value>Table '{0}.{1}' already has clustered index '{2}'.</value>
   </data>
-  <data name="ClusteredStorageChange" xml:space="preserve">
-    <value>{0} cannot change table '{1}.{2}' because {3}.</value>
+  <data name="PrimaryKeyReplacement" xml:space="preserve">
+    <value>Index '{0}' enforces primary key constraint '{0}' on '{1}.{2}'. Specify UNIQUE with the same key columns and order, without INCLUDE or WHERE.</value>
   </data>
-  <data name="ClusteredHasRows" xml:space="preserve">
-    <value>the table has rows</value>
-  </data>
-  <data name="ClusteredDifferentIndex" xml:space="preserve">
-    <value>the table has an incompatible kind of index</value>
+  <data name="ClusteringWordRequired" xml:space="preserve">
+    <value>Specify CLUSTERED or NONCLUSTERED when replacing clustered index '{0}' on '{1}.{2}'.</value>
   </data>
   <data name="ClusteredRowGone" xml:space="preserve">
     <value>Write-write conflict on '{0}.{1}': a concurrently committed transaction deleted the row or gave it another clustering key (first-updater-wins). Retry the transaction.</value>

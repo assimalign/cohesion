@@ -127,10 +127,20 @@ internal sealed partial class SqlPlanExecutor
     // The same decision in both halves. A late index is rebuilt from new
     // rows alone. Its old entries must all end, including unchanged ones.
     private EntryChange ChangeFor(SqlCatalogTable table, SqlLiveIndex index, object?[] oldValues,
-        object?[] values, IndexKey oldMain, IndexKey main, bool late)
+        object?[] values, IndexKey oldMain, IndexKey main, bool late, out uint documents)
     {
-        if (late && !index.Metadata.IsClustered) { return EntryChange.RemoveAndInsert; }
+        documents = 0;
+        if (index.Metadata.Posting is not null)
+        {
+            for (int i = 0; i < index.KeyOrdinals.Length; i++)
+            {
+                if (!SameCells(index.KeyOrdinals.AsSpan(i, 1), oldValues, values)) { documents |= 1u << i; }
+            }
+            return documents == 0 ? EntryChange.Keep : EntryChange.RemoveAndInsert;
+        }
         bool moved = !oldMain.Encoded.Span.SequenceEqual(main.Encoded.Span);
+        if (index.Metadata.IsRowNumber) { return moved ? EntryChange.Replace : EntryChange.Keep; }
+        if (late && !index.Metadata.IsClustered) { return EntryChange.RemoveAndInsert; }
         if (index.Metadata.IsClustered) { return moved ? EntryChange.RemoveAndInsert : EntryChange.Replace; }
         if (!MatchesIndex(table, index.Metadata, oldValues, prepared: true) ||
             !MatchesIndex(table, index.Metadata, values, prepared: true))
@@ -153,7 +163,7 @@ internal sealed partial class SqlPlanExecutor
             ? EntryChange.Keep : EntryChange.Replace;
     }
 
-    private static bool SameCells(int[] columns, object?[] before, object?[] after)
+    private static bool SameCells(ReadOnlySpan<int> columns, object?[] before, object?[] after)
     {
         foreach (int ordinal in columns)
         {
@@ -190,9 +200,15 @@ internal sealed partial class SqlPlanExecutor
         foreach (var index in indexes)
         {
             if (!MatchesIndex(table, index.Metadata, values, prepared: true)) { continue; }
+            uint documents = uint.MaxValue;
             if (replacement is { } update && ChangeFor(table, index, values, update.Values, oldKey, nextKey,
-                locked.Late?.Contains(index) == true) != EntryChange.RemoveAndInsert) { continue; }
-            var key = index.Metadata.IsClustered ? oldKey :
+                locked.Late?.Contains(index) == true, out documents) != EntryChange.RemoveAndInsert) { continue; }
+            if (index.Handle is PostingIndex posting)
+            {
+                await ChangePostingsAsync(table, statement, index, posting, values, row, false, token, documents).ConfigureAwait(false);
+                continue;
+            }
+            var key = index.Metadata.IsClustered ? oldKey : index.Metadata.IsRowNumber ? IndexKey.FromUInt64(row.Number) :
                 BuildIndexKeyUnchecked(table, index.KeyOrdinals, values, index.Metadata.KeyOrders);
             var tree = PartialNullKey(index.Metadata, index.KeyOrdinals, values)
                 ? NullKeyDeleteIndex(index.Index, statement.Coordinator, table.ObjectId, index.Metadata.Name) : index.Index;
@@ -222,10 +238,16 @@ internal sealed partial class SqlPlanExecutor
         {
             if (!MatchesIndex(table, index.Metadata, values, prepared: true)) { continue; }
             bool late = locked?.Late?.Contains(index) == true;
+            uint documents = uint.MaxValue;
             var change = before is null ? EntryChange.RemoveAndInsert :
-                ChangeFor(table, index, before, values, previous, main, late);
+                ChangeFor(table, index, before, values, previous, main, late, out documents);
             if (change == EntryChange.Keep) { continue; }
-            var key = index.Metadata.IsClustered ? main :
+            if (index.Handle is PostingIndex posting)
+            {
+                await ChangePostingsAsync(table, statement, index, posting, values, row, true, token, documents).ConfigureAwait(false);
+                continue;
+            }
+            var key = index.Metadata.IsClustered ? main : index.Metadata.IsRowNumber ? IndexKey.FromUInt64(row.Number) :
                 BuildIndexKey(table, index.KeyOrdinals, values, index.Metadata.KeyOrders);
             var undo = (BTreeEntryUndo)index.Versions;
             try

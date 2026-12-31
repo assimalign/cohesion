@@ -11,16 +11,35 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
-    private static SqlExecutionException StorageChange(SqlCatalogTable table, string operation, bool hasRows)
-        => new("CS03097", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ClusteredStorageChange,
-            operation, table.Schema, table.Name, hasRows ? ErrorMessages.ClusteredHasRows : ErrorMessages.ClusteredDifferentIndex));
-
-    // The exclusive table grant drains all writers. A fixed statement snapshot may
-    // still see deleted rows or miss the last insert that committed before the grant.
-    private void RequireEmpty(SqlCatalogTable table, string operation, SqlStatementContext statement, CancellationToken token)
+    private SqlCatalogIndex RequireReplacement(SqlCatalogTable table, SqlCreateIndexPlan plan,
+        SqlStatementContext statement)
     {
-        if (Scan(new(table), statement, token, ConstraintCurrentSnapshot(statement)).Any())
-        { throw StorageChange(table, operation, hasRows: true); }
+        if (!_catalog.TryGetIndex(table.ObjectId, plan.IndexName, out var old))
+        {
+            throw new SqlExecutionException(SqlExecutionException.UndefinedObjectCode,
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExecutionIndexMissing,
+                    plan.IndexName, table.Schema, table.Name));
+        }
+        EnsureCanChange(old.Owner, old.Name, old.OwningSchema, "DROP INDEX", statement);
+        if (old.IsClustered && plan.IsClustered is null)
+        {
+            throw new SqlExecutionException("CS03100", string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.ClusteringWordRequired, old.Name, table.Schema, table.Name));
+        }
+        bool unconditional = plan.IsUnique && plan.PartialIndex is null;
+        if (old.IsPrimaryKey && (!unconditional || plan.IncludedColumns.Count != 0 ||
+            !old.ColumnNames.SequenceEqual(plan.ColumnNames, StringComparer.OrdinalIgnoreCase) ||
+            !old.KeyOrders.SequenceEqual(plan.KeyOrders)))
+        {
+            throw new SqlExecutionException("CS03099", string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.PrimaryKeyReplacement, old.Name, table.Schema, table.Name));
+        }
+        if (old.IsUnique && old.Predicate is null &&
+            (!unconditional || !SameConstraintColumns(old.ColumnNames, plan.ColumnNames)))
+        {
+            EnsureNotReferenced(table, old);
+        }
+        return old;
     }
 
     private static void RequireFirst(SqlCatalogTable table, SqlCatalogIndex? existing)
@@ -32,37 +51,40 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    private void CheckClustering(SqlCatalogTable table, string operation, SqlStatementContext statement, CancellationToken token)
+    private void CheckClustering(SqlCatalogTable table, string operation, SqlStatementContext statement,
+        SqlCatalogIndex? removed = null)
     {
         EnsureCanChange(table.Owner, table.Name, table.OwningSchema, operation, statement);
-        RequireFirst(table, table.ClusteredIndex);
-        if (_catalog.GetIndexes(table.ObjectId).Any(index => index.Posting is not null))
-        { throw StorageChange(table, operation, hasRows: false); }
-        RequireEmpty(table, operation, statement, token);
+        if (removed?.IsClustered != true) { RequireFirst(table, table.ClusteredIndex); }
     }
 
     private async Task ChangeClusteringAsync(SqlCatalogTable previous, SqlCatalogTable definition,
         IReadOnlyList<SqlCatalogIndex>? added, SqlCatalogIndex? removed, string operation,
         SqlStatementContext statement, CancellationToken token, bool createIndex = false)
     {
-        // ADD has already checked the old owner under this grant, before
-        // validating defaults, references and any existing rows.
-        if (createIndex) { CheckClustering(previous, operation, statement, token); }
-        if (removed is not null)
-        {
-            EnsureCanChange(previous.Owner, previous.Name, previous.OwningSchema, operation, statement);
-            RequireEmpty(previous, operation, statement, token);
-        }
+        // ADD has checked the old owner before validating defaults, references and existing rows.
+        if (createIndex && added![0].IsClustered) { CheckClustering(previous, operation, statement, removed); }
+        else if (removed is not null)
+        { EnsureCanChange(previous.Owner, previous.Name, previous.OwningSchema, operation, statement); }
         var grants = await LockOwnedSequencesAsync([previous], statement, token).ConfigureAwait(false);
         VerifyOwnedSequences([previous], grants, statement);
         string target = createIndex || removed is not null
             ? SqlObjectIdentity.Index(previous.Schema, previous.Name, removed?.Name ?? added![0].Name)
             : SqlObjectIdentity.Table(previous.Schema, previous.Name);
+
+        // A logical ADD COLUMN has validated its frozen missing value on the wider layout.
+        // Materialize that tail when the new constraint also changes storage.
+        Func<object?[], object?[]>? transform = null;
+        if (definition.Columns.Count > previous.Columns.Count)
+        {
+            var missing = _definitions.Get(definition, token).MissingValues[^1];
+            transform = values => [.. values, missing is null ? null : DefaultValue(missing, token)];
+        }
         await ReplaceTableStorageAsync([previous], null,
             (_, id) => new SqlCatalogTable(id, definition.Schema, definition.Name, definition.Columns,
-                removed?.IsPrimaryKey == true ? [] : definition.PrimaryKeyColumns, definition.Owner,
-                definition.OwningSchema, definition.Constraints, definition.DroppedColumnOrdinals),
-            null, false, false, target, statement, token, definitionChange: true, additionalIndexes: added,
-            removedIndex: removed, createsIndex: createIndex).ConfigureAwait(false);
+                removed?.IsPrimaryKey == true && added is null ? [] : definition.PrimaryKeyColumns,
+                definition.Owner, definition.OwningSchema, definition.Constraints),
+            transform, true, false, target, statement, token, definitionChange: true, additionalIndexes: added,
+            removedIndex: removed, createsIndex: createIndex && removed is null).ConfigureAwait(false);
     }
 }

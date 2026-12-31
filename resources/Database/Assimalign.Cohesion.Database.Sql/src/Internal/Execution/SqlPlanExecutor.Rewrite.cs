@@ -5,8 +5,8 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Indexing.Internal;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -39,11 +39,6 @@ internal sealed partial class SqlPlanExecutor
         {
             throw new SqlDefinitionChangedException(table);
         }
-        if (table.ClusteredIndex is not null)
-        {
-            if (!definitionChange) { throw StorageChange(table, "REWRITE TABLE", hasRows: false); }
-            RequireEmpty(table, additionalIndexes is null ? "ALTER COLUMN TYPE" : "ADD COLUMN", statement, cancellationToken);
-        }
         describe ??= static (previous, id) => new SqlCatalogTable(id, previous.Schema, previous.Name,
             previous.Columns, previous.PrimaryKeyColumns, previous.Owner, previous.OwningSchema, previous.Constraints);
         await ReplaceTableStorageAsync([table], null, describe, transform, copyRows: true, restartIdentity: false,
@@ -54,9 +49,10 @@ internal sealed partial class SqlPlanExecutor
         Func<SqlCatalogTable, ulong, SqlCatalogTable>? describe, Func<object?[], object?[]>? transform,
         bool copyRows, bool restartIdentity, string actualObject, SqlStatementContext statement, CancellationToken cancellationToken,
         Action<SqlCatalogTable, SqlCatalogIndex[]>? validate = null, bool definitionChange = false,
-        IReadOnlyList<SqlCatalogIndex>? additionalIndexes = null, SqlCatalogIndex? removedIndex = null, bool createsIndex = false)
+        IReadOnlyList<SqlCatalogIndex>? additionalIndexes = null, SqlCatalogIndex? removedIndex = null,
+        bool createsIndex = false, long? replayThrough = null)
     {
-        var oldIndexes = previous.SelectMany(table => _catalog.GetIndexes(table.ObjectId)).ToArray();
+        var oldIndexes = previous.SelectMany(table => table.AllIndexes(_catalog.GetIndexes(table.ObjectId))).ToArray();
         var retiredIndexes = new Dictionary<SqlCatalogIndex, BTreeIndex>(ReferenceEqualityComparer.Instance);
         foreach (var index in oldIndexes)
         {
@@ -68,23 +64,49 @@ internal sealed partial class SqlPlanExecutor
             SqlCatalog.CheckScriptReceipt(receipt, actualObject, generationAdvance: definitionChange ? 1UL : 0UL, createsObject: createsIndex);
         }
         var replacements = await _catalog.ReserveStorageReplacementAsync(previous, named, describe, cancellationToken).ConfigureAwait(false);
-        var mapping = previous.Select((table, index) => (table.ObjectId, Replacement: replacements[index]))
-            .ToDictionary(pair => pair.ObjectId, pair => pair.Replacement);
-        var indexes = oldIndexes.Where(index => !ReferenceEquals(index, removedIndex)).Select(index => index.WithTableObjectId(mapping[index.TableObjectId].ObjectId)).ToArray();
-        if (additionalIndexes is { Count: > 0 })
-        { indexes = indexes.Concat(additionalIndexes.Select(index => index.WithTableObjectId(replacements[0].ObjectId))).ToArray(); }
         var created = new List<SqlCatalogIndex>();
         var treeOwners = new Dictionary<SqlCatalogIndex, ulong>();
         bool published = false;
+        long reported = replayThrough ?? -1;
+        bool copying = false;
+        void Progress(long count)
+        {
+            if (count <= reported) { return; }
+            reported = count;
+            statement.ProvisioningProgress?.Invoke(count, null);
+        }
         Exception? operationFailure = null;
         try
         {
+            var mapping = previous.Select((table, index) => (table.ObjectId, Replacement: replacements[index]))
+                .ToDictionary(pair => pair.ObjectId, pair => pair.Replacement);
+            // Replacing a name keeps its position, including after reopen. Only a new name appends.
+            var indexes = new List<SqlCatalogIndex>();
+            foreach (var old in oldIndexes)
+            {
+                if (old.IsRowNumber) { continue; }
+                var index = old == removedIndex ? additionalIndexes?.Single() : old;
+                if (index is not null) { indexes.Add(index.WithTableObjectId(mapping[old.TableObjectId].ObjectId)); }
+            }
+            if (removedIndex is null && additionalIndexes is not null)
+            {
+                foreach (var index in additionalIndexes) { indexes.Add(index.WithTableObjectId(replacements[0].ObjectId)); }
+            }
             foreach (var index in indexes)
             {
                 if (!index.IsClustered) { continue; }
                 var owner = replacements.First(table => table.ObjectId == index.TableObjectId);
                 RequireFirst(owner, owner.ClusteredIndex);
                 owner.ClusteredIndex = index;
+            }
+            foreach (var table in replacements)
+            {
+                if (table.ClusteredIndex is not null &&
+                    indexes.Any(index => index.TableObjectId == table.ObjectId && index.Posting is not null))
+                {
+                    table.RowNumberIndex = SqlCatalogIndex.RowNumbers(table.ObjectId);
+                    indexes.Add(table.RowNumberIndex);
+                }
             }
             if (copyRows) { RewriteStage?.Invoke("Reserved", checked((long)replacements[0].ObjectId)); }
             else { TruncateReserved?.Invoke(); }
@@ -103,7 +125,7 @@ internal sealed partial class SqlPlanExecutor
                     LockResource.Object(table.ObjectId), LockMode.Exclusive, cancellationToken).ConfigureAwait(false);
                 _definitions.Get(table, cancellationToken);
             }
-            if (indexes.Length != 0)
+            if (indexes.Count != 0)
             {
                 foreach (var index in indexes)
                 {
@@ -134,13 +156,15 @@ internal sealed partial class SqlPlanExecutor
             }
             if (copyRows)
             {
-                // A clustered owner has passed the latest-state emptiness check.
-                // No record-page copy can produce or consume its main tree.
-                if (replacements[0].ClusteredIndex is null)
-                {
-                    await CopyReplacementRowsAsync(previous[0], replacements[0], indexes, statement, transform, cancellationToken).ConfigureAwait(false);
-                }
-                validate?.Invoke(replacements[0], indexes);
+                var descriptions = indexes.ToArray();
+                copying = true;
+                long copied = await CopyReplacementRowsAsync(previous[0], replacements[0], statement,
+                    transform, Progress, replayThrough is null, cancellationToken).ConfigureAwait(false);
+                copying = false;
+                await BuildReplacementIndexesAsync(replacements[0], descriptions, statement,
+                    cancellationToken).ConfigureAwait(false);
+                validate?.Invoke(replacements[0], descriptions);
+                statement.ProvisioningProgress?.Invoke(copied, copied);
                 RewriteStage?.Invoke("Prepared", 0);
             }
             else { TruncatePrepared?.Invoke(); }
@@ -184,6 +208,17 @@ internal sealed partial class SqlPlanExecutor
             }
             AfterSelfCommit?.Invoke();
         }
+        catch (StorageTempException failure) when (copying && replayThrough is null && SqlClusteredCopy.SpaceUnavailable(failure))
+        {
+            // Other statements may take the shared quota after the local check. A failed
+            // Append or Complete destroys the sorter's inputs. Abandon this entire
+            // unpublished owner before retrying without files, still under table X.
+        }
+        catch (StorageTempException failure) when (copying)
+        {
+            operationFailure = SqlSpilledResultSet.Translate(failure);
+            throw operationFailure;
+        }
         catch (Exception failure)
         {
             // Preserve the original coded storage/cancellation failure if mandatory
@@ -213,87 +248,114 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
         }
+        if (!published)
+        {
+            await ReplaceTableStorageAsync(previous, named, describe, transform, copyRows, restartIdentity,
+                actualObject, statement, cancellationToken, validate, definitionChange, additionalIndexes,
+                removedIndex, createsIndex, reported).ConfigureAwait(false);
+        }
     }
 
-    private async Task CopyReplacementRowsAsync(SqlCatalogTable previous, SqlCatalogTable replacement,
-        SqlCatalogIndex[] descriptions, SqlStatementContext statement, Func<object?[], object?[]>? transform,
-        CancellationToken cancellationToken)
+    private async Task<long> CopyReplacementRowsAsync(SqlCatalogTable previous, SqlCatalogTable replacement,
+        SqlStatementContext statement, Func<object?[], object?[]>? transform, Action<long> progress,
+        bool allowSpill, CancellationToken token)
+    {
+        long processed = 0;
+        progress(0);
+        // Table X has waited for all writers and their undo. Older snapshots read the old
+        // owner. Only live versions enter this owner, with the committed writer and step zero.
+        // A source page may stay pinned across brackets, but no latch spans the conversion.
+        var snapshot = ConstraintCurrentSnapshot(statement);
+        using var scan = ScanVersions(previous, token, statement.Metrics, snapshot).GetEnumerator();
+        var layout = replacement.ClusteredIndex is { } main ? _definitions.Get(replacement, token).GetIndex(main) : null;
+        using var clustered = layout is null ? null : new SqlClusteredCopy(_storage, replacement,
+            MainTree(replacement, layout.Index), statement, _definitions.StatementMemoryBudget, allowSpill ? _definitions.Engine : null, token);
+        int piece = 4096, remaining = 0;
+        ulong next = 0;
+        while (scan.MoveNext())
+        {
+            // A main tree keeps only encoded rows. A page batch holds the converted
+            // arrays until apply, where one encoded record at a time occupies memory.
+            using var memory = new SqlDmlMemory(statement.Metrics, _definitions.StatementMemoryBudget);
+            const int limit = IndexBuildLoop.ChunkSize;
+            if (clustered is null) { memory.Reserve(24L + limit * 16L); }
+            var batch = clustered is null ? new (object?[] Values, TransactionSequence Writer)[limit] : null;
+            long largeBytes = 0;
+            int count = 0;
+            do
+            {
+                token.ThrowIfCancellationRequested();
+                var version = scan.Current;
+                var values = transform is null ? version.Values : transform(version.Values);
+                if (clustered is null)
+                {
+                    memory.Retain(values);
+                    batch![count] = (values, version.Writer);
+                }
+                else
+                {
+                    // Numbers ascend in the order of the source, so equal keys arrive in the order of the
+                    // tree. Reserve them before apply. Discard the unused suffix, even on cancellation.
+                    if (remaining == 0)
+                    {
+                        next = _catalog.TakeRowNumbers(piece, token);
+                        remaining = piece;
+                        piece = Math.Min(piece * 2, 1 << 20);
+                    }
+                    remaining--;
+                    var key = ClusteringKey(replacement, layout!, values);
+                    byte[] image = SqlRowCodec.Encode(replacement, values, version.Writer, layout, key);
+                    long rowBytes = SqlHashJoinTable.RowBytes(values);
+                    if (!ReferenceEquals(values, version.Values)) { rowBytes += 24L + 8L * version.Values.Length; }
+                    await clustered.AddAsync(image, next++, version.Writer, rowBytes).ConfigureAwait(false);
+                }
+                count++;
+                largeBytes += LargeValueBytes(version.Values);
+            } while (count < limit && largeBytes <= LargeBatchBytes && scan.MoveNext());
+
+            if (batch is not null)
+            {
+                await statement.Coordinator.ApplyStatementAsync(statement.Transaction, bracket =>
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var row = batch[i];
+                        byte[] record = SqlRowCodec.Encode(replacement, row.Values, row.Writer);
+                        long bytes = (24L + record.Length + 7) & ~7L;
+                        memory.Reserve(bytes);
+                        SqlRowVersions.Insert(_storage, replacement, bracket, record);
+                        memory.Release(bytes);
+                    }
+                    return new ValueTask<bool>(true);
+                }, durable: false, token).ConfigureAwait(false);
+                _storage.ConfirmPendingCommits();
+            }
+            processed += count;
+            progress(processed);
+            RewriteStage?.Invoke("Copied", processed);
+        }
+        if (clustered is not null) { await clustered.FinishAsync().ConfigureAwait(false); }
+        return processed;
+    }
+
+    // Read the compact layout once per secondary. The copy and each build give their
+    // workspace back before the next one starts. Only the copy reports row progress.
+    private async Task BuildReplacementIndexesAsync(SqlCatalogTable replacement,
+        SqlCatalogIndex[] descriptions, SqlStatementContext statement, CancellationToken token)
     {
         var indexes = descriptions.Where(description => description.Posting is null).Select(description =>
         {
             _indexManager.TryGetIndex(description.TableObjectId, description.Name, out var index);
-            if (description.Predicate is not null) { _definitions.GetIndexPredicate(replacement, description, cancellationToken); }
-            return (Metadata: description, Index: index, Ordinals: description.ColumnNames.Select(name => FindColumnOrdinal(replacement, name)).ToArray());
+            if (description.Predicate is not null) { _definitions.GetIndexPredicate(replacement, description, token); }
+            return (Metadata: description, Index: index,
+                Ordinals: description.ColumnNames.Select(name => FindColumnOrdinal(replacement, name)).ToArray());
         }).ToArray();
-        var snapshot = ConstraintCurrentSnapshot(statement);
-        long processed = 0;
-        statement.ProvisioningProgress?.Invoke(0, null);
-        // Table X has waited for all writers and their undo. Older snapshots use the old
-        // owner, so only currently live versions need copying; preserve their committed
-        // writer stamps. A prepared owner's intent remains durable until publication.
-        // Publication confirms the roots and copied rows together. Between
-        // brackets we limit the work left for that wait outside the apply gate.
-        // The scan retains one source-page pin across chunks, with no page latch.
-        // Target writes use a different owner; decoded-row retention is bounded to 64.
-        using var scan = ScanVersions(previous, cancellationToken, statement.Metrics, snapshot).GetEnumerator();
-        while (scan.MoveNext())
+        foreach (var index in indexes)
         {
-            using var memory = new SqlDmlMemory(statement.Metrics, _definitions.StatementMemoryBudget);
-            // Tuple slots and conversion-array references are retained together. Charge
-            // before growing the chunk, then charge each decoded row before retaining it.
-            memory.Reserve(80L + 64L * 48);
-            var batch = new List<(SqlRowId Row, object?[] Values,
-                TransactionSequence Writer, TransactionSequence Deleter)>(64);
-            // Rows that point to large values end a chunk early: a conversion keeps what it reads.
-            long largeBytes = 0;
-            do
-            {
-                memory.Retain(scan.Current.Values);
-                batch.Add((scan.Current.Row, scan.Current.Values, scan.Current.Writer, scan.Current.Deleter));
-                largeBytes += LargeValueBytes(scan.Current.Values);
-            } while (batch.Count < 64 && largeBytes <= LargeBatchBytes && scan.MoveNext());
-            // User callbacks and constraint evaluation must not hold the database-wide
-            // apply gate. Prepare this bounded chunk as ordinary DML does, then apply
-            // storage/index mutations only. The source table X keeps its rows stable.
-            var converted = new object?[batch.Count][];
-            for (int i = 0; i < batch.Count; i++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                converted[i] = transform is null ? batch[i].Values : transform(batch[i].Values);
-                memory.Retain(converted[i]);
-                foreach (var index in indexes) { MatchesIndex(replacement, index.Metadata, converted[i], cancellationToken: cancellationToken); }
-            }
-            await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
-            {
-                for (int i = 0; i < batch.Count; i++)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var version = batch[i];
-                    var values = converted[i];
-                    byte[] record = SqlRowCodec.Encode(replacement, values, version.Writer);
-                    long recordBytes = (24L + record.Length + 7) & ~7L;
-                    memory.Reserve(recordBytes);
-                    try
-                    {
-                        var rowId = SqlRowVersions.Insert(_storage, replacement, bracket, record);
-                        foreach (var index in indexes)
-                        {
-                            if (!MatchesIndex(replacement, index.Metadata, values, prepared: true)) { continue; }
-                            var key = BuildIndexKey(replacement, index.Ordinals, values, index.Metadata.KeyOrders);
-                            await index.Index.InsertVersionAsync(bracket, key,
-                                rowId.Number, version.Writer,
-                                TransactionSequence.None, BuildIndexPayload(replacement, index.Metadata, values, key.Length), cancellationToken).ConfigureAwait(false);
-                        }
-                    }
-                    finally { memory.Release(recordBytes); }
-                }
-                return true;
-            }, durable: false, cancellationToken).ConfigureAwait(false);
-            _storage.ConfirmPendingCommits();
-            ForgetIndexRows(converted);
-            processed += batch.Count;
-            statement.ProvisioningProgress?.Invoke(processed, null);
-            RewriteStage?.Invoke("Copied", processed);
+            if (index.Metadata.IsClustered) { continue; }
+            await InsertIndexEntriesAsync(replacement, index.Ordinals, index.Index, statement, null,
+                index.Metadata, token).ConfigureAwait(false);
         }
         foreach (var description in descriptions)
         {
@@ -301,12 +363,12 @@ internal sealed partial class SqlPlanExecutor
             if (!_indexManager.TryGetPosting(replacement.ObjectId, description.Name, out var posting))
             { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.PostingIndexUnavailable); }
             var ordinals = description.ColumnNames.Select(name => FindColumnOrdinal(replacement, name)).ToArray();
-            await BuildPostingsAsync(replacement, description, posting, ordinals, statement, cancellationToken).ConfigureAwait(false);
+            await BuildPostingsAsync(replacement, description, posting, ordinals, statement, token, report: false).ConfigureAwait(false);
         }
         foreach (var index in indexes)
         {
-            await ValidateBuiltUniqueIndexAsync(replacement, index.Index, statement, cancellationToken, index.Metadata.Predicate is null ? null : index.Ordinals, index.Metadata.Predicate is not null).ConfigureAwait(false);
+            await ValidateBuiltUniqueIndexAsync(replacement, index.Index, statement, token, index.Ordinals,
+                index.Metadata.Predicate is not null).ConfigureAwait(false);
         }
-        statement.ProvisioningProgress?.Invoke(processed, processed);
     }
 }

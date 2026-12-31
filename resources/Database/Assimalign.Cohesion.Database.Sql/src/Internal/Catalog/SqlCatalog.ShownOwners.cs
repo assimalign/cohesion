@@ -185,7 +185,7 @@ internal sealed partial class SqlCatalog
         }
         // Constraints govern writes, and a write through a shown description is refused.
         var shownTable = new SqlCatalogTable(owner, table.Schema, table.Name, columns, key, table.Owner, table.OwningSchema,
-            droppedColumnOrdinals: dropped);
+            droppedColumnOrdinals: dropped) { RowNumberIndex = stored.RowNumberIndex };
         var sources = new Dictionary<SqlCatalogIndex, SqlCatalogIndex>(ReferenceEqualityComparer.Instance);
         foreach (var index in retiredIndexes)
         {

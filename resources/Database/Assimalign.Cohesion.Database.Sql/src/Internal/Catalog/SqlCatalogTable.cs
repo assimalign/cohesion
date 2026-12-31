@@ -120,6 +120,17 @@ internal sealed class SqlCatalogTable
     // in a reader's retained catalog. Each description carries that owner's key layout.
     internal SqlCatalogIndex? ClusteredIndex { get; set; }
 
+    internal SqlCatalogIndex? RowNumberIndex { get; set; }
+
+    internal SqlCatalogTable WithRowNumberIndex(SqlCatalogIndex? numbers)
+        => new(ObjectId, Schema, Name, Columns, PrimaryKeyColumns, Owner, OwningSchema,
+            Constraints, DroppedColumnOrdinals) { ClusteredIndex = ClusteredIndex, RowNumberIndex = numbers };
+
+    // Logical callers use the visible list. Physical writers and retirement
+    // also need the single shared lookup tree when the table has one.
+    internal IReadOnlyList<SqlCatalogIndex> AllIndexes(IReadOnlyList<SqlCatalogIndex> visible)
+        => RowNumberIndex is { } numbers ? [.. visible, numbers] : visible;
+
     // A retired owner can have a key column that the present definition hides.
     internal int[]? ShownClusteringOrdinals { get; set; }
 

@@ -298,7 +298,11 @@ internal sealed partial class SqlCatalog
                 ? new SqlCatalogColumn(column.Name, column.Type, column.IsNullable, null, column.Collation, column.DomainName,
                     [], column.Identity, column.MissingValueLiteral) : column).ToArray();
             var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, columns, table.PrimaryKeyColumns,
-                table.Owner, table.OwningSchema, table.Constraints, table.DroppedColumnOrdinals) { ClusteredIndex = table.ClusteredIndex };
+                table.Owner, table.OwningSchema, table.Constraints, table.DroppedColumnOrdinals)
+            {
+                ClusteredIndex = table.ClusteredIndex,
+                RowNumberIndex = table.RowNumberIndex,
+            };
             changed.Add(new TableSlot(replacement, _storage.WriteCatalogRecord(transaction, tableSlot.Location, EncodeTable(replacement))));
         }
         return changed.ToArray();

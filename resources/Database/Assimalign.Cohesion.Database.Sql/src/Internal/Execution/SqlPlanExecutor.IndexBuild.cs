@@ -21,18 +21,46 @@ internal sealed partial class SqlPlanExecutor
     internal static Action<string, int, long>? IndexBuildBoundary { get; set; }
     internal static Action<StorageTransaction>? IndexBuildBracketOpened { get; set; }
 
+    // Table X spans both bounded builds and the one description transaction. The
+    // second build alone reports progress. Both reservations survive until publication.
+    private async Task BuildFirstPostingAsync(SqlCatalogTable table, SqlCatalogIndex index, int[] ordinals,
+        SqlStatementContext statement, CancellationToken token)
+    {
+        var numbers = SqlCatalogIndex.RowNumbers(table.ObjectId);
+        var created = new List<SqlCatalogIndex>(2);
+        int commits = statement.Metrics.SelfCommits;
+        try
+        {
+            await BuildIndexAsync(table, new IndexDefinition(numbers.Name), [], statement,
+                () => created.Add(numbers), token, numbers).ConfigureAwait(false);
+            await BuildIndexAsync(table, new IndexDefinition(index.Name, index.Kind), ordinals, statement,
+                () => created.Add(index), token, index).ConfigureAwait(false);
+            IndexBuildBoundary?.Invoke("publication-before", 0, _storage.JournalLength);
+            await SelfCommitAsync(statement, _catalog.CreateIndexAsync(index, PublishedRegistrations(created),
+                token, statement.ScriptReceipt, numbers: numbers)).ConfigureAwait(false);
+            IndexBuildBoundary?.Invoke("publication-after", 0, _storage.JournalLength);
+        }
+        finally
+        {
+            if (statement.Metrics.SelfCommits == commits)
+            { await RemoveDroppedIndexesAsync(statement, created).ConfigureAwait(false); }
+        }
+    }
+
     private async Task BuildIndexAsync(SqlCatalogTable table, IndexDefinition definition,
-        int[] ordinals, SqlStatementContext statement, Action created, CancellationToken cancellationToken, SqlCatalogIndex? metadata = null, bool empty = false)
+        int[] ordinals, SqlStatementContext statement, Action created, CancellationToken cancellationToken, SqlCatalogIndex? metadata = null, bool empty = false, bool replacement = false)
     {
         ulong eventOwner = await _catalog.ReserveIndexTreeOwnerAsync(table.ObjectId, cancellationToken).ConfigureAwait(false);
         bool registered = false;
         try
         {
             _catalog.BeginIndexBuild(eventOwner);
+            if (replacement) { RewriteStage?.Invoke("Reserved", (long)eventOwner); }
             IndexBuildBoundary?.Invoke("owner-reserved", 0, _storage.JournalLength);
             // Only progress consumers need a second scan. It counts the versions and decodes none.
-            long total = empty || statement.ProvisioningProgress is null ? 0 : CountVersions(table, cancellationToken);
-            statement.ProvisioningProgress?.Invoke(0, total);
+            var progress = metadata?.IsRowNumber == true ? null : statement.ProvisioningProgress;
+            long total = empty || progress is null ? 0 : CountVersions(table, cancellationToken);
+            progress?.Invoke(0, total);
             // Publication confirms the root and every build bracket in journal order.
             // The reservation covers an abandoned tree until that commit.
             PostingIndex? posting = null;
@@ -46,7 +74,7 @@ internal sealed partial class SqlPlanExecutor
                             definition, cancellationToken).ConfigureAwait(false);
                     }
                     var createdIndex = posting is not null ? null
-                        : await _indexManager.CreateIndexAsync(statement.Transaction, table.ObjectId, eventOwner, definition, cancellationToken).ConfigureAwait(false);
+                        : await _indexManager.CreateIndexAsync(statement.Transaction, table.ObjectId, eventOwner, definition, cancellationToken, replacement).ConfigureAwait(false);
                     // Track registration before the bracket's commit can fail.
                     created();
                     registered = true;
@@ -56,17 +84,20 @@ internal sealed partial class SqlPlanExecutor
                 durable: false, cancellationToken).ConfigureAwait(false);
             _storage.ConfirmPendingCommits();
             IndexBuildBoundary?.Invoke("root-committed", 0, _storage.JournalLength);
+            if (replacement) { RewriteStage?.Invoke("RootsCommitted", 0); }
             if (empty) { statement.ProvisioningProgress?.Invoke(0, 0); return; }
             if (posting is not null)
             {
                 await BuildPostingsAsync(table, metadata!, posting, ordinals, statement, cancellationToken).ConfigureAwait(false);
                 return;
             }
-            long processed = await InsertIndexEntriesAsync(table, ordinals, index!, statement, total, metadata, cancellationToken).ConfigureAwait(false);
+            long processed = await InsertIndexEntriesAsync(table, ordinals, index!, statement, progress is null ? null : total, metadata,
+                cancellationToken, replacement).ConfigureAwait(false);
             await ValidateBuiltUniqueIndexAsync(table, index!, statement, cancellationToken,
-                metadata is not null && (metadata.Predicate is not null || statement.ProvisioningProgress is null) ? ordinals : null,
+                metadata is not null && (metadata.Predicate is not null || statement.ProvisioningProgress is null || replacement) ? ordinals : null,
                 metadata?.Predicate is not null).ConfigureAwait(false);
-            statement.ProvisioningProgress?.Invoke(processed, processed);
+            progress?.Invoke(processed, processed);
+            if (replacement) { RewriteStage?.Invoke("Prepared", 0); }
         }
         finally
         {
@@ -80,7 +111,8 @@ internal sealed partial class SqlPlanExecutor
     // meet in one leaf whatever order the rows have. A run takes up to half of the statement's
     // memory budget; a table with more entries takes several runs, and no temporary file.
     private async Task<long> InsertIndexEntriesAsync(SqlCatalogTable table, int[] ordinals, BTreeIndex index,
-        SqlStatementContext statement, long total, SqlCatalogIndex? metadata, CancellationToken cancellationToken)
+        SqlStatementContext statement, long? total, SqlCatalogIndex? metadata, CancellationToken cancellationToken,
+        bool replacement = false)
     {
         long budget = _definitions.StatementMemoryBudget;
         using var run = new IndexEntryRun(budget,
@@ -92,7 +124,8 @@ internal sealed partial class SqlPlanExecutor
         foreach (var version in ScanVersions(table, cancellationToken))
         {
             if ((metadata?.Predicate is null || MatchesBuiltIndex(table, metadata, version.Values, version.Deleter, statement.Coordinator, cancellationToken))
-                && TryBuildIndexEntry(table, ordinals, metadata, version.Values, version.Deleter, statement.Coordinator, out var key, out var payload))
+                && TryBuildIndexEntry(table, ordinals, metadata, version.Row, version.Values, version.Deleter, statement.Coordinator,
+                    out var key, out var payload))
             {
                 ulong reference = version.Row.Number;
                 // The shared sorted run stores step zero. A repeated write by the same
@@ -104,14 +137,14 @@ internal sealed partial class SqlPlanExecutor
                 }
                 else if (!run.TryAdd(key, reference, version.Writer, version.Deleter, payload))
                 {
-                    await InsertRunAsync(index, run, statement, inserted, read, total, cancellationToken).ConfigureAwait(false);
+                    await InsertRunAsync(index, run, statement, inserted, read, total, cancellationToken, replacement).ConfigureAwait(false);
                     inserted = read;
                     run.TryAdd(key, reference, version.Writer, version.Deleter, payload);
                 }
             }
             read++;
         }
-        await InsertRunAsync(index, run, statement, inserted, read, total, cancellationToken).ConfigureAwait(false);
+        await InsertRunAsync(index, run, statement, inserted, read, total, cancellationToken, replacement).ConfigureAwait(false);
         return read;
     }
 
@@ -130,7 +163,7 @@ internal sealed partial class SqlPlanExecutor
     // Each bracket is bounded; no table-sized storage gate prevents another table
     // from committing. The table lock and snapshot pin outlive every bracket.
     private async Task InsertRunAsync(BTreeIndex index, IndexEntryRun run, SqlStatementContext statement,
-        long inserted, long read, long total, CancellationToken cancellationToken)
+        long inserted, long read, long? total, CancellationToken cancellationToken, bool replacement)
     {
         run.Sort();
         for (int start = 0; start < run.Count; start += IndexBuildLoop.ChunkSize)
@@ -154,7 +187,8 @@ internal sealed partial class SqlPlanExecutor
 
             // Progress counts rows. A partial index takes fewer entries than the run read rows.
             long processed = inserted + (read - inserted) * (first + count) / run.Count;
-            statement.ProvisioningProgress?.Invoke(processed, Math.Max(processed, total));
+            if (total is { } expected) { statement.ProvisioningProgress?.Invoke(processed, Math.Max(processed, expected)); }
+            if (replacement) { RewriteStage?.Invoke("Copied", processed); }
         }
         run.Clear();
     }
@@ -194,12 +228,13 @@ internal sealed partial class SqlPlanExecutor
     private static bool IsPurgeable(TransactionSequence deleter, TransactionCoordinator coordinator)
         => deleter != TransactionSequence.None && deleter < coordinator.PruneBound;
 
-    private bool TryBuildIndexEntry(SqlCatalogTable table, int[] ordinals, SqlCatalogIndex? index, object?[] values,
+    private bool TryBuildIndexEntry(SqlCatalogTable table, int[] ordinals, SqlCatalogIndex? index, SqlRowId row, object?[] values,
         TransactionSequence deleter, TransactionCoordinator coordinator, out IndexKey key, out ReadOnlyMemory<byte> payload)
     {
         try
         {
-            key = BuildIndexKey(table, ordinals, values, index?.KeyOrders);
+            key = index?.IsRowNumber == true ? IndexKey.FromUInt64(row.Number) :
+                BuildIndexKey(table, ordinals, values, index?.KeyOrders);
             payload = EntryPayload(table, index, values, key.Length);
             return true;
         }
@@ -237,7 +272,9 @@ internal sealed partial class SqlPlanExecutor
                     var rowId = new SqlRowId(cursor.CurrentEntryReference);
                     if (table.ClusteredIndex is not null)
                     {
-                        var found = FetchClustered(table, null, rowId, SqlRowVersions.ReadClusteringKey(cursor.CurrentPayload.Span),
+                        var found = FetchClustered(table, null, rowId,
+                            table.ClusteredIndex.Name.Equals(index.Name, StringComparison.OrdinalIgnoreCase)
+                                ? key.Encoded.Span : SqlRowVersions.ReadClusteringKey(cursor.CurrentPayload.Span),
                             ConstraintCurrentSnapshot(statement), statement, pinned: true, cancellationToken)!.Value;
                         if (nullsDistinct && valueOrdinals.Exists(ordinal => found.Values[ordinal] is null)) { continue; }
                         value = SafeValue(valueOrdinals.MapToArray(ordinal => found.Values[ordinal]));

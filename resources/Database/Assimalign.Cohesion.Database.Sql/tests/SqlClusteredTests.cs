@@ -17,6 +17,54 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(SqlTimingCollection.Name)]
 public sealed class SqlClusteredTests
 {
+    private static (string Type, string Value, string Other)[] KeySamples() =>
+        [
+            ("BOOLEAN", "TRUE", "FALSE"), ("TINYINT", "12", "-111"), ("SMALLINT", "-23", "1"),
+            ("INT", "1", "-12"), ("BIGINT", "12345", "-10000000000"),
+            ("NUMERIC(12,2)", "1.20", "-2.34"), ("NUMERIC", "1.2300", "-43.19"),
+            ("BYTEA", "CAST('\\x0102' AS BYTEA)", "CAST('\\x01FF' AS BYTEA)"),
+            ("UUID", "CAST('43e42fa0-97e7-4699-a84f-ef090831f992' AS UUID)",
+                "CAST('970cca4a-638f-4da7-99d9-9c0042925585' AS UUID)"),
+            ("DATE", "DATE '2026-06-02'", "DATE '1970-02-01'"),
+            ("TIME", "TIME '11:22:33'", "TIME '00:59:00'"),
+            ("INTERVAL", "INTERVAL '2' DAY", "INTERVAL '4' DAY"),
+            ("JSONB", "JSONB '{\"x\":1.0}'", "JSONB '{\"x\":2}'"),
+            ("JSON", "CAST('{\"x\": 1}' AS JSON)", "CAST('{\"x\": 2}' AS JSON)"),
+            ("TEXT COLLATE binary", "'Écho'", "'frog'"),
+            ("TEXT COLLATE case_insensitive", "'ÉchO'", "'delta'"),
+            ("CHAR(8)", "'a  '", "'bc'"), ("REAL", "1.25", "-0.5"), ("DOUBLE PRECISION", "-3.75", "2.5"),
+            ("TIMESTAMP", "TIMESTAMP '2024-01-02 03:04:05'", "TIMESTAMP '2025-02-03 01:00:00'"),
+            ("TIMESTAMPTZ", "TIMESTAMPTZ '2024-01-02 03:04:05+03:00'", "TIMESTAMPTZ '2024-01-02 02:00:00+01:00'"),
+            ("INT[]", "ARRAY[2,1]", "ARRAY[2,3]"), ("mood", "'good'", "'bad'"),
+        ];
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Rewriting each directed key agrees with an ordered insert")]
+    [InlineData(715)]
+    [InlineData(1891)]
+    public async Task CreateIndex_PopulatedKeys_ShouldMatchOrderedInsert(int seed)
+    {
+        await using var pair = await SqlTablePair.CreateAsync();
+        await pair.RunAsync("CREATE TYPE mood AS ENUM ('bad','good')");
+        var random = new Random(seed);
+        foreach (var (type, value, other) in KeySamples())
+        {
+            await pair.RunAsync($"CREATE TABLE src(id INT,v {type})");
+            string[] samples = ["NULL", value, other];
+            var input = Enumerable.Range(1, 39).OrderBy(_ => random.Next())
+                .Select(i => $"({i},{samples[random.Next(samples.Length)]})");
+            await pair.RunAsync("INSERT INTO src VALUES " + string.Join(",", input));
+            foreach (string order in new[] { "ASC NULLS LAST", "DESC NULLS FIRST" })
+            {
+                await pair.RunAsync($"CREATE TABLE t(id INT,v {type})");
+                bool unique = seed == 715;
+                await pair.ClusterAsync("v " + order + (unique ? ",id DESC" : ""), unique ? "UNIQUE " : "");
+                await pair.CheckLiveNumbersAsync("t", 39);
+                await pair.RunAsync("DROP TABLE t");
+            }
+            await pair.RunAsync("DROP TABLE src");
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Directed clustered keys and mixed physical layouts agree with indexed records")]
     [InlineData(751)]
     [InlineData(1981)]
@@ -25,21 +73,11 @@ public sealed class SqlClusteredTests
         await using var pair = await SqlTablePair.CreateAsync();
         var random = new Random(seed);
         await pair.RunAsync("CREATE TYPE mood AS ENUM ('bad','good')");
-        (string Type, string Value)[] cases =
-        [
-            ("BOOLEAN", "TRUE"), ("TINYINT", "12"), ("SMALLINT", "-23"), ("INT", "1"), ("BIGINT", "12345"),
-            ("NUMERIC(12,2)", "1.20"), ("NUMERIC", "1.2300"), ("BYTEA", "CAST('\\x0102' AS BYTEA)"),
-            ("UUID", "CAST('43e42fa0-97e7-4699-a84f-ef090831f992' AS UUID)"), ("DATE", "DATE '2026-06-02'"),
-            ("TIME", "TIME '11:22:33'"), ("INTERVAL", "INTERVAL '2' DAY"), ("JSONB", "JSONB '{\"x\":1.0}'"),
-            ("JSON", "CAST('{\"x\": 1}' AS JSON)"), ("TEXT COLLATE binary", "'Écho'"),
-            ("TEXT COLLATE case_insensitive", "'ÉchO'"), ("CHAR(8)", "'a  '"), ("REAL", "1.25"),
-            ("DOUBLE PRECISION", "-3.75"), ("TIMESTAMP", "TIMESTAMP '2024-01-02 03:04:05'"),
-            ("TIMESTAMPTZ", "TIMESTAMPTZ '2024-01-02 03:04:05+03:00'"), ("INT[]", "ARRAY[2,1]"), ("mood", "'good'"),
-        ];
+        var cases = KeySamples();
         for (int i = 0; i < cases.Length; i++)
         {
             int width = i == 0 ? 2 : i == 1 ? 40 : random.Next(3, 41);
-            var (type, sample) = cases[i];
+            var (type, sample, _) = cases[i];
             var mixed = Enumerable.Range(2, width - 2).Select(k =>
             {
                 var cell = cases[random.Next(cases.Length)];
@@ -187,8 +225,13 @@ public sealed class SqlClusteredTests
         await Execute(session, "CREATE TABLE t(k INT,v INT UNIQUE)");
         await CheckPublished(null);
         await Execute(session, "INSERT INTO t VALUES (1,2)");
-        await Refuses(session, "CREATE CLUSTERED INDEX ix ON t(k)", "CS03097");
-        await Refuses(session, "ALTER TABLE t ADD UNIQUE CLUSTERED(k)", "CS03097");
+        await Execute(session, "CREATE CLUSTERED INDEX ix ON t(k)");
+        await CheckPublished("ix");
+        await Execute(session, "DROP INDEX ix ON t");
+        await Execute(session, "ALTER TABLE t ADD CONSTRAINT uq UNIQUE CLUSTERED(k)");
+        await CheckPublished("uq");
+        (await Rows(session, "SELECT * FROM t")).Single().ShouldBe([1,2]);
+        await Execute(session, "ALTER TABLE t DROP CONSTRAINT uq");
         await CheckPublished(null);
         await Execute(session, "TRUNCATE TABLE t");
         await CheckPublished(null);
@@ -213,10 +256,12 @@ public sealed class SqlClusteredTests
         string name = table.ClusteredIndex!.Name;
         await CheckPublished(name);
         await Refuses(session, "CREATE CLUSTERED INDEX other ON u(k)", "CS03098");
-        await Refuses(session, $"DROP INDEX {name} ON u", "CS03097");
+        await Execute(session, $"DROP INDEX {name} ON u");
+        await CheckPublished(null);
+        await Execute(session, $"CREATE UNIQUE CLUSTERED INDEX {name} ON u(b)");
         await Refuses(session, "ALTER TABLE u DROP COLUMN b", "CS03056");
-        await Refuses(session, "ALTER TABLE u ALTER COLUMN k TYPE BIGINT", "CS03097");
-        await Refuses(session, "ALTER TABLE u ADD COLUMN x INT GENERATED ALWAYS AS (k+1) STORED", "CS03097");
+        await Execute(session, "ALTER TABLE u ALTER COLUMN k TYPE BIGINT");
+        await Execute(session, "ALTER TABLE u ADD COLUMN x INT GENERATED ALWAYS AS (k+1) STORED");
         await Execute(session, "ALTER TABLE u ADD CONSTRAINT positive CHECK(k>0)");
         await Execute(session, "ALTER TABLE u ALTER COLUMN k SET NOT NULL");
         var image = storage.CaptureDurableImages();
@@ -224,7 +269,7 @@ public sealed class SqlClusteredTests
         var recovered = await reopened.OpenDatabaseAsync("db");
         await using var reader = await recovered.CreateSessionAsync();
         await CheckView(reader, name);
-        (await Rows(reader, "SELECT * FROM u")).Single().ShouldBe([1,2,3]);
+        (await Rows(reader, "SELECT * FROM u")).Single().ShouldBe([1L,2,3,2]);
         await Execute(reader, "DROP TABLE u");
         await CheckView(reader, null);
         await using var dropped = SqlDatabaseEngine.Create("ddl-dropped", new() { StorageStrategy = image.CaptureDurableImages() });
@@ -251,10 +296,10 @@ public sealed class SqlClusteredTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Posting trees and maintenance rewrites exclude main trees")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Posting trees share a row number index with main trees in either order")]
     [InlineData("FULLTEXT(v)")]
     [InlineData("SPATIAL(g)")]
-    public async Task CreateIndex_IncompatibleKind_ShouldRefuseEitherOrder(string method)
+    public async Task CreateIndex_Posting_ShouldSupportEitherOrder(string method)
     {
         await using var engine = SqlDatabaseEngine.Create("posting", new());
         var db = await engine.CreateDatabaseAsync("db");
@@ -263,14 +308,19 @@ public sealed class SqlClusteredTests
         string other = $"CREATE INDEX other ON t USING {method}";
         string main = "CREATE CLUSTERED INDEX main ON t(k)";
         await Execute(session, other);
-        await Refuses(session, main, "CS03097");
-        await Execute(session, "DROP INDEX other ON t");
         await Execute(session, main);
-        await Refuses(session, other, "CS03097");
-        var error = await Should.ThrowAsync<DatabaseException>(() =>
-            db.RewriteTableAsync("dbo", "t", CancellationToken.None).AsTask());
-        error.Diagnostics.ShouldContain(item => item.Code == "CS03097");
+        db.Catalog.Tables.Single().RowNumberIndex.ShouldNotBeNull();
+        await Execute(session, "DROP INDEX other ON t");
+        db.Catalog.Tables.Single().RowNumberIndex.ShouldBeNull();
+        await Execute(session, other);
+        db.Catalog.Tables.Single().RowNumberIndex.ShouldNotBeNull();
+        var previous = db.Catalog.Tables.Single().ObjectId;
+        await db.RewriteTableAsync("dbo", "t", CancellationToken.None);
+        db.Catalog.Tables.Single().ObjectId.ShouldNotBe(previous);
+        db.Catalog.Tables.Single().ClusteredIndex!.Name.ShouldBe("main");
+        db.Catalog.Tables.Single().RowNumberIndex.ShouldNotBeNull();
         await Execute(session, "ALTER TABLE t ALTER COLUMN k TYPE BIGINT");
+        db.Catalog.Tables.Single().RowNumberIndex.ShouldNotBeNull();
         await Execute(session, "INSERT INTO t(k) VALUES(42)");
         (await Rows(session, "SELECT k FROM t")).Single()[0].ShouldBe(42L);
         db.DataStorage.HasOwnerPages(db.Catalog.Tables.Single().ObjectId).ShouldBeFalse();

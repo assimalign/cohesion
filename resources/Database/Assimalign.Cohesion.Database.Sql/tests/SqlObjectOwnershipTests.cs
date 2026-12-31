@@ -184,9 +184,11 @@ public sealed class SqlObjectOwnershipTests
                 "SEQUENCE" => $"ALTER SEQUENCE {schema}.{name} INCREMENT BY 2",
                 _ => throw new InvalidOperationException(kind),
             };
+            string? replace = kind == "INDEX" ? $"CREATE INDEX {name} ON {schema}.{table}(amount) WITH (DROP_EXISTING = ON)" : null;
             if (Equals(row[5], "Schema"))
             {
                 await AssertLockedAsync(session, sql, (string)row[6]!, token);
+                if (replace is not null) { await AssertLockedAsync(session, replace, (string)row[6]!, token); }
             }
             else if (kind == "SCHEMA" && name == "dbo")
             {
@@ -195,6 +197,7 @@ public sealed class SqlObjectOwnershipTests
             }
             else
             {
+                if (replace is not null) { await ExecuteAsync(session, replace, token); }
                 await ExecuteAsync(session, sql, token);
             }
         }
@@ -256,6 +259,8 @@ public sealed class SqlObjectOwnershipTests
         var owner = (await RowsAsync(session, indexOwner, token)).ShouldHaveSingleItem();
         owner.ShouldBe(["app", "dbo", "free_items", "INDEX", "script_ix", "Schema", "app"]);
         await AssertLockedAsync(session, "DROP INDEX script_ix ON free_items", (string)owner[6]!, token);
+        await AssertLockedAsync(session, "CREATE INDEX script_ix ON free_items(id) WITH (DROP_EXISTING = ON)", (string)owner[6]!, token);
+        await AssertLockedAsync(session, "CREATE CLUSTERED INDEX script_ix ON free_items(amount) WITH (DROP_EXISTING = ON)", (string)owner[6]!, token);
 
         await ExecuteAsync(session, "ALTER TABLE free_items RENAME COLUMN amount TO quantity", token);
         (await RowsAsync(session, "SELECT COLUMN_NAME FROM COHESION_SCHEMA.INDEXES WHERE INDEX_NAME = 'script_ix'", token))

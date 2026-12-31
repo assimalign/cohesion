@@ -130,11 +130,13 @@ parameters. It needs no spatial probe or posting read. Otherwise SQL first
 costs the ordinary paths. If WHERE bounds the chosen B-tree, SQL compares
 its range count with the sum of physical posting counts for the query cells
 and any required overflow term. Duplicate and unpruned versions make this
-sum an upper bound. A smaller sum wins immediately. SQL extends an
+sum an upper bound. Each candidate counts twice on a clustered table because it
+needs a row number lookup as well as the main tree. EXPLAIN shows the physical
+counts. A smaller weighted sum wins immediately. SQL extends an
 incomplete B-tree count once before it can beat the spatial index.
-The extension examines up to one entry past the sum, capped at 16,384
-entries. Passing the sum below that ceiling favors spatial. If the page
-limit or ceiling stops the probe, SQL compares the sum with the ordinary
+The extension examines up to one entry past the weighted sum, capped at 16,384
+entries. Passing that cost below the ceiling favors spatial. If the page
+limit or ceiling stops the probe, SQL compares the cost with the ordinary
 estimate for the unfinished count. Ties keep the B-tree. Summing can stop
 above a complete count or the largest estimate the ceiling permits.
 An eligible spatial path replaces a scan or an unbounded index path.
@@ -147,11 +149,15 @@ Statement costing evaluates independent arguments after binding and checks
 the live descriptor and builder snapshot. Ranges supplies inclusive
 ancestor and descendant intervals. EnumerateTerms and posting cursors use
 the same statement as the base fetch. A memory-charged set deduplicates and
-orders physical references. If it cannot fit, the executor releases the set
+orders row references. If it cannot fit, the executor releases the set
 and scans the table before returning any rows. The fetch tests writer and deleter
 visibility before it decodes a row, and the normal WHERE evaluator rechecks the whole
 predicate. EXPLAIN reports the method or fallback reason. ANALYZE counts
 visible overflow candidates even when the regular cells found them too.
+
+A spatial document has one column. Its number is the record location or the clustered
+row number. Filtering and nearest search share the [full-text fetch](#full-text-indexes).
+A clustered fetch follows the visible row number entry to the corresponding main entry.
 
 ### Nearest rows
 
@@ -173,17 +179,23 @@ flowchart TD
 
 `SpatialCellIndex.NearestAsync` reads cells in growing squares around the
 origin. The evaluator of the statement measures each visible row and checks
-the whole WHERE, so both ways use the same distance. The search holds at most
-LIMIT plus OFFSET rows, up to 4,096, as Documents and Graph do.
+the whole WHERE, so both ways use the same distance. The search accepts at most
+4,096 for LIMIT plus OFFSET. It can request one more candidate to detect a tie.
 
 The rows and their order are those of the sort:
 
-- **Equal distances.** A scan and a spatial filter read rows in the order of
-  their references. The search orders equal distances in the same way. A B-tree
-  range reads rows in the order of its keys. The search then looks for one more
-  row and gives up when two distances are equal.
-- **NULL and empty shapes** have no distance. The search reads them by their two
-  keys and puts them where the sort places NULL.
+- **Equal distances.** Record pages, a spatial filter and a single B-tree key read
+  equal distances in reference order. A main-tree scan reads them by clustering
+  key, then number. The search orders each complete group of winners by the key
+  bytes from the row number index and the number. Unread cells have a lower bound
+  strictly beyond the last winner. The search keeps each measured distance at
+  16 charged bytes and counts how many lie at or below that cutoff. An excess
+  means a tie crosses the last place and the ordinary sort decides.
+  A secondary range with distinct keys also needs the
+  ordinary sort when any distances tie.
+- **NULL and empty shapes** have no distance. The search reads their two keys,
+  combines them into one tie and applies the same ordering and boundary rule
+  where the sort places NULL.
 - **Shapes outside the extent** are in no cell or only partly in cells. The first
   read measures every row with key zero.
 - **Errors.** A row that fails ends the search, and the sort decides. It may read
@@ -222,7 +234,9 @@ were fewer. For a covering index the plan counts up to 4,096 entries of its
 range. A unique seek always sorts.
 
 The statement is charged 64 KiB, 160 bytes for each row of LIMIT plus OFFSET and
-64 bytes for each row that the search measures. Without this memory it sorts.
+64 bytes for each candidate kept in the set of seen references. Clustering order
+also charges for measured distances and the encoded keys of one tie group at a
+time. Without this memory the statement sorts.
 
 ### Errors that could be hidden by a scan
 
@@ -249,13 +263,14 @@ CREATE uses the full-text owner reservation, table lock, visible-row
 scan, charged sorted streams, bounded BulkBuild and separate publication
 commit. The build reserves 64 KiB plus 48 bytes per document and 200 per
 spatial term. Failure, cancellation or a crash before publication leaves
-the owner eligible for reclamation. An older snapshot uses the heap if it
+the owner eligible for reclamation. An older snapshot scans the table if it
 cannot see the builder.
 
 Writes call PostingIndex.InsertAsync and DeleteAsync inside statement apply.
 Each PostingUndo joins the version ledger, so statement, savepoint and
-transaction rollback restore the document and all its cells. An update
-tombstones the old physical reference even when the shape is unchanged.
+transaction rollback restore the document and all its cells. A record-page
+update tombstones the physical reference even when the shape is unchanged.
+A clustered update writes the spatial index only when the shape changes.
 The uncharged undo bound remains open in #1841. Each row can add up to ten
 cell changes per version plus planar overflow and the document marker. A
 NULL or empty value adds one key.
@@ -267,7 +282,7 @@ dependencies. TRUNCATE publishes an empty replacement. DROP INDEX and
 DROP TABLE retire the physical owner through the snapshot horizon.
 Script ownership applies to the index.
 
-## Full-text indexes in format 49
+## Full-text indexes
 
 Each index has one kind-3 registration. A full-text index uses extension 5
 of the kind-5 description for the ordered list of independently analyzed
@@ -278,12 +293,17 @@ open. Scripts can own full-text indexes using the catalog ownership rules.
 ### Build and maintenance
 
 A posting tree has one physical owner, a document directory and a term
-directory. A document reference combines the row name with a column,
-using bits 11 through 15 of the number for a zero-based key
-ordinal. A SQL page is 8 KiB and each slot alone costs four bytes. This
-leaves room for 32 keys and keeps positions and document lengths local to
-each column. NULL and empty text produce no terms. Match evaluation still
-distinguishes SQL NULL from an empty vector.
+directory. For N indexed columns, document i of row r has the checked unsigned
+number `r * N + i`, with i starting at zero. Division recovers r and the remainder
+selects the column. A one-column index, including a ranked search, uses r directly.
+Positions and document lengths belong to one column. NULL and empty text produce
+no terms. Match evaluation distinguishes SQL NULL from an empty vector.
+
+On record pages r addresses a physical version. On a clustered table r names the
+row across versions. The executor probes the row number index with r as both key
+and reference under the statement snapshot. The visible entry supplies the key
+for the main-tree fetch under that same snapshot, including for a write target.
+A visible clustered posting with either entry missing reports corruption.
 
 CREATE INDEX reserves an owner with durable abandonment intent, creates
 the fixed root under the table lock and scans visible records. It charges
@@ -306,9 +326,11 @@ A crash before publication leaves a reclaimable owner. A crash after
 publication preserves every posting. Older pinned snapshots unable to see
 the builder use the table until they acquire a fresh snapshot.
 
-INSERT and row replacement publish the vector for every indexed column.
-DELETE and replacement tombstone the prior physical document, including
-when the text stays equal. The ordinary SQL index hooks cover upsert,
+INSERT publishes every indexed document and DELETE retires each of them.
+A record-page replacement writes all documents under the new location.
+A clustered update replaces only the documents whose cells changed, using the
+committed snapshot taken under the row lock. Repeated versions of the same
+term and document have distinct ordinals. The ordinary SQL index hooks cover upsert,
 MERGE and foreign-key actions. SQL COPY supports export only. Each posting operation uses
 the row writer's storage transaction and records undo with the same
 version store. Readers use their statement snapshot for postings and base
@@ -346,7 +368,7 @@ probes exclude posting trees. The planner normalizes both match orders
 and tests column identity. Execution checks the live description, snapshot
 and requested key ordinal before fetching rows. The whole predicate stays
 on the normal scan. Unanchored queries and excessive prefix expansion use
-the heap. A stopped scan reports CS05067 instead of returning a prefix.
+a table scan. A stopped scan reports CS05067 instead of returning a prefix.
 
 A single-key tree with exactly one match predicate, one descending rank
 ordering on the same inputs and a bounded LIMIT can stream the core's
@@ -364,6 +386,14 @@ logical table ID, index name, index kind, uniqueness flag, clustered flag, fixed
 page ID and physical owner ID, in that order. Kind 5 holds the index description.
 The records use the catalog slots, scan and WAL. Each registration fits in a single slot.
 
+Extension 8 of kind 5 describes the row number index. It alone has an empty name and
+zero columns. It is a nonunique B-tree with no predicate, included columns or schema
+owner. Its registration uses the same empty name. The catalog joins registrations to
+descriptions before checking for exactly one such index on a clustered table with
+postings and none elsewhere (CS06059). The table keeps the description beside its
+main tree. Name lookup, planning and catalog snapshots enumerate only named indexes.
+Storage operations include the row number index when enumerating physical trees.
+
 Under `_writer`, the catalog locates a registration by table ID and
 case-insensitive name. Each entry remembers its page and slot. The SQL
 executor supplies only the roots for the descriptions it publishes. The
@@ -374,7 +404,7 @@ a dropped tree or erase a concurrent publication.
 The storage transaction that writes or removes a description also inserts
 or deletes its registration, clears the new owner's abandonment intent and
 records any old owner's retirement. Table and schema drops, column drops,
-TRUNCATE and rewrites use the same staging operation.
+TRUNCATE, rewrites and same-name index exchanges use the same staging operation.
 Unchanged trees keep their slots. Rebuilding a retained name keeps its
 ordinal. Newly published names follow all surviving names. The catalog
 publishes the staged directory changes only after the commit succeeds.
@@ -745,7 +775,7 @@ tells a pointer from a text with the same characters. The codec of
 `Assimalign.Cohesion.Database.Types` needs no new tag, and every walker that skips components skips
 a pointer. The length in the row answers how much memory a read needs before any page is touched.
 
-A record space with this form has format 56. An earlier format is refused at open (CS06041).
+A record space with this form has format 57. An earlier format is refused at open (CS06041).
 
 ### Chunks
 
@@ -1411,7 +1441,8 @@ Ordinary refresh does not wait on a contended probe gate; while stalled, the est
 subtracts the engine's own reservations but has no page-count or age bound on staleness.
 It does not reserve blocks against unrelated writers.
 
-[Full-text and spatial index builds](#build-and-maintenance) sort their entries in this space.
+[Full-text and spatial index builds](#build-and-maintenance) and
+[main-tree collections](#copying-live-rows) sort their entries in this space.
 
 One directory belongs to one spilling engine. Two engines over one root start and can open
 different databases; the second spill refuses with CK05005 and names TempDirectory as the way out.
@@ -2390,7 +2421,7 @@ storage type. Non-NULL ascending values keep their previous bytes, except floati
 zero and NaN: SQL canonicalizes signed zeros and moves NaN below negative infinity to match
 SqlValueComparer. The shared Indexing/Types encodings and page layouts are unchanged, so their
 format versions do not change. Row storage retains the original values. SQL catalog/record-space
-format 36 introduced the default key order (#1787); current format 56 retains index
+format 36 introduced the default key order (#1787); current format 57 retains index
 extension 4 for B-tree indexes with a required included-column count. Compiled
 schema v14 carries the same effective orders. All three enums use AscendingNullsFirst = 0,
 AscendingNullsLast = 1, DescendingNullsFirst = 2 and DescendingNullsLast = 3; bit 0 means NULLS
@@ -2518,7 +2549,7 @@ order vectors, explicit NULL placements, equality prefixes, collation ties and p
 an unindexed forced-sort table. Work counters demonstrate 1,024 -> 10 heap visits and 10 -> 0
 retained sort rows for LIMIT 7 OFFSET 3. Counter-driven nonparallel readers overlap committing key
 changes and physical rollback in both directions under Snapshot and READ COMMITTED. InMemory and
-TCP carry the same descriptions and rows. SQL format 56 and compiled schema v14 agree on the
+TCP carry the same descriptions and rows. SQL format 57 and compiled schema v14 agree on the
 default key order.
 
 ## Anonymous savepoint adapters (#1726, XT-3)
@@ -2544,7 +2575,7 @@ and fresh READ COMMITTED transactions, with deterministic monitor-entry counters
 
 CREATE [UNIQUE] INDEX accepts WHERE with an immutable Boolean row predicate. The engine
 stores canonical text, column dependencies and exact function-call identities in index
-extension 4. SQL format 56 requires a count of included columns, including zero.
+extension 4. SQL format 57 requires a count of included columns, including zero.
 Compiled schema v14 records `CompiledSchemaIndex.Predicate`.
 No upgrade reader or wire change is introduced. Defaults remain unconditional indexes and
 no predicate. FALSE and UNKNOWN rows have no entry. A partial UNIQUE index permits repeated
@@ -3347,8 +3378,8 @@ do not reserve relation names: reuse deletes the invisible sequence metadata ato
 the new relation. Prepared owners still reserve their names until they publish or abandon.
 TRUNCATE read snapshots filter prepared and abandoned sequences from their current directory.
 
-The shared rewrite copier counts every scanned version and charges decoded rows, conversion
-arrays and encoded records for each chunk through the statement memory ledger. Charges unwind
+The shared rewrite copier counts each source row once. The statement memory ledger charges
+converted rows, encoded records, main-tree collections and the buffers of each sort. Charges unwind
 on success, cancellation and refusal. Budget exhaustion uses CS05067 before publication and
 leaves the old owner and definition live, even if earlier chunks have reached disk.
 INFORMATION_SCHEMA lists identity sequences deliberately, unlike PostgreSQL's information_schema.sql:1696
@@ -6792,8 +6823,10 @@ DDL re-reads catalog ownership after acquiring the exclusive object lock. If a
 table was dropped and its name reused while the statement waited, the acquired
 lock covers the old object id: the statement rejects a schema-owned replacement
 and looks up the name again for any other, before changing metadata or rows.
-Index drops likewise refresh their description after the wait. Missing-table
-paths fail directly rather than issuing an unlocked catalog mutation by name.
+Index drops and [index replacements](#replacing-a-named-index) refresh their descriptions
+after the wait. The index owner controls replacement. A change of clustering also requires
+permission to change the table. This includes an ad hoc index on a declared table. Missing
+tables fail lookup before any catalog mutation.
 
 ## DML relation qualifiers (#1106)
 
@@ -7682,10 +7715,10 @@ project reference or InternalsVisibleTo change is required.
   construction, versions are WAL-covered like all record writes (restart keeps
   them correct for free), and aborted stamps revert physically with the page
   images. Deletes tombstone (older snapshots keep the row until the purge
-  worker reclaims below every live horizon). ADD and DROP COLUMN change only the
-  catalog (#1023 and #1241). A rewrite copies live versions into a fresh owner and
-  rebuilds its indexes atomically (#1265); existing versions never move within an
-  owner on record pages, so the location identifies one version for its whole lifetime.
+  worker reclaims below every live horizon). DROP COLUMN and metadata-only additions
+  change the catalog. Identity and stored generated additions and new clustered keys
+  [copy live rows](#copying-live-rows) to a fresh owner and publish its indexes atomically.
+  On record pages a version keeps its location within an owner for its whole lifetime.
 - **Format rule.** A single kind-8 record stores the database's format version.
   Extension 10 describes physical column layouts for both kinds of table. Index
   registrations use kind 3 and B-tree pages use format 4.
@@ -7857,17 +7890,12 @@ project reference or InternalsVisibleTo change is required.
     without dropped ordinals (`SqlCatalogDroppedColumnTests`: a two-column table
     reaches the bound after about 1,580 ADD/DROP cycles, where PostgreSQL stops at
     "tables can have at most 1600 columns", `tablecmds.c:7445-7452`).
-    Compacting the layout would need a rewrite that moves every version to the
-    new layout and rebuilds every index and version-store location, which is
-    what PostgreSQL's rewriting forms do (`tablecmds.c:6041-6066`, and why they
-    are not MVCC-safe, `alter_table.sgml:1563-1566`). No such rewrite exists; one
-    added later must replace the layout in the same recoverable unit as the
-    versions.
-  - *Replacements keep the layout.* Every catalog alteration (ADD/DROP COLUMN,
-    ADD/DROP CONSTRAINT) carries the dropped ordinals forward, and
-    the catalog refuses a replacement that does not keep the
-    current layout as its prefix (same dropped ordinals, every live column in
-    place; it may only append), and a new table published with dropped columns.
+    [Storage replacement](#copying-live-rows) writes only live rows and publishes a
+    compact layout and the corresponding trees together.
+  - *Same-owner edits keep the layout.* ADD/DROP COLUMN and ADD/DROP CONSTRAINT
+    that keep the owner carry its dropped ordinals forward. The catalog checks that
+    every live column stays in place, allowing only an append. A new table cannot
+    have dropped columns.
   - *Crash safety.* The catalog commit is the drop's only durable step. A crash
     before it reopens on the old definition, one after it on the new one, and
     every stored version decodes correctly under either, because no row changed
@@ -8391,7 +8419,7 @@ running platform.
 
 ## Per-index owners and bounded builds (#1808)
 
-SQL record-space format 56 and catalog registration kind 3 require a separate owner for every
+SQL record-space format 57 and catalog registration kind 3 require a separate owner for every
 physical index, including first Build and ordinary constraint trees. Each registration persists
 logical table id, name, kind, uniqueness, clustering, root and physical owner. Root headers agree
 with that map. A tree owner cannot alias the catalog, a table, a sequence, a retired owner or
@@ -8459,7 +8487,8 @@ SQL shares the global 64-leaf prune grant across small per-tree managers, using 
 owner-page counts as conservative leaf-work bounds; a large tree retains the next full turn.
 No directory snapshot or page I/O occurs under the manager directory monitor.
 
-CREATE [UNIQUE] INDEX and the UNIQUE and PRIMARY KEY constraints build their tree in sorted runs.
+Secondary B-trees for CREATE [UNIQUE] INDEX, UNIQUE and PRIMARY KEY constraints and table
+rewrites build in sorted runs.
 The build reads the table once in storage order and copies the key, the included values, the row
 reference and the source MVCC stamps of each version into an `IndexEntryRun`. It sorts a full run by
 key, inserts it in brackets of 64 entries and empties it for the next rows. Consecutive entries then
@@ -8470,8 +8499,8 @@ A run takes up to half of the statement memory budget and at most 128 MiB. The s
 for each of its two arrays before the allocation, and for the old and the new array while one grows.
 The first entry reserves 3,120 bytes: 64 places of 32 bytes, 1,024 bytes for keys and payloads, and
 two array headers. A build with less memory than that refuses CS05067. A table with more entries
-than one run holds takes several runs. The build needs no temporary file, so neither the temp quota
-nor an in-memory engine limits the size of the table.
+than one run holds takes several runs. A secondary B-tree build uses no temporary file, so the
+temporary quota imposes no table size limit. A [main tree](#copying-live-rows) can spill.
 
 Measured on four cores with 1,500,000 rows of 90 bytes on disk and the default options:
 
@@ -8538,13 +8567,13 @@ charges eight bytes per slot and another 32 per read cell before accounting for 
 
 A clustered table stores its rows in the leaves of one B-tree, its main tree. The table
 owns its locks, catalog identity and large values. It has no record pages. Each tree has
-its own registration and page owner. SQL file format 56 requires the clustered flag in
+its own registration and page owner. SQL file format 57 requires the clustered flag in
 each registration and uses extension 7 of kind 5 for the main tree. The flags must agree.
 An unresolved main tree is corruption. Open refuses other SQL formats with CS06041.
 
 A database-wide unsigned 64-bit counter gives each inserted row a permanent nonzero number below
-the high bit reserved for planned rows. The catalog reserves blocks of 4,096 by committing the
-high end in a kind-19 record. The first reservation creates the record. Each batch takes
+the high bit reserved for planned rows. The catalog reserves multiples of 4,096 by committing
+the high end in a kind-19 record. The first reservation creates the record. Each batch takes
 ascending numbers in input order before entering apply. Rollback and TRUNCATE leave the counter
 alone. Open starts beyond the entire durable reservation.
 
@@ -8564,8 +8593,27 @@ The writer and step identify the version that supplied the entry. The entry repr
 the row while membership, both keys and kept values hold. A pinned read that finds no
 such row reports damage. A current-state constraint probe can race row removal.
 
+### Row number index
+
+A clustered table with one or more full-text or spatial indexes has one extra B-tree.
+The unsigned row number is both key and entry reference. Its secondary payload holds
+only the clustering key prefix. The registration is nonunique, so writes need no
+unique-key lock or equality probe. The first posting build creates this index from
+every stored main version, then sorts the posting documents by number. One catalog
+commit publishes both roots. The last posting drop retires both owners together.
+A rewrite decides from the target layout which trees to build. TRUNCATE gives each
+tree an empty replacement.
+
+INSERT and DELETE change the row number entry and every posting document. On UPDATE
+the executor compares the encoded clustering keys once per decision. A move replaces
+the row number payload. Each changed text or spatial cell replaces its own document.
+A key move alone leaves all postings intact. A change outside these columns touches
+neither index. The visible entry keeps the key of the reader's own version.
+
+### Versioned entries
+
 An insert visits all indexes in catalog order, including the main tree, with the ordinary
-unique checks. All trees of this table use `BTreeEntryUndo`. A secondary build walks
+unique checks. B-trees use `BTreeEntryUndo` and postings use `PostingUndo`. A secondary build walks
 `OpenVersionCursor` and copies the writer, step and deleter of every stored version.
 Step-zero entries use bounded runs. A nonzero step uses explicit version insertion.
 A child insert or update locks the referenced parent number in shared mode and checks
@@ -8587,15 +8635,17 @@ the clustering key encoded from the values read and the permanent number.
 
 A missing or superseded target gives a write conflict. It names the other transaction
 where that left a version under the key. A DELETE checks all of its rows before it names
-a foreign key: the child that was found can belong to a newer version of its parent. The
-statement keeps the writer, the step and the old chunk pointers of a locked row until it
-removes the version, not the image. It accepts a checked image just once, even when its
-writer is newer than the statement snapshot. The values that a foreign-key action
-rereads take the place of those that found the row, so the row counts once against the
-statement budget. A missing live row after a successful check is damage. A two-snapshot
-scan tests each version's own stamps, so a number may occur twice. A search through a
-secondary checks the current main version against the held snapshot. After rollback a
-pointer must still occur in the committed payload to identify its chunk.
+a foreign key: the child that was found can belong to a newer version of its parent. An
+UPDATE does so on both sides of a foreign key, because the new version of its row can
+satisfy the constraint. An UPDATE in batches checks the rows of the batch. A CHECK is
+named first. The statement keeps the writer, the step and the old chunk pointers of a
+locked row until it removes the version, not the image. It accepts a checked image just
+once, even when its writer is newer than the statement snapshot. The values that a
+foreign-key action rereads take the place of those that found the row, so the row counts
+once against the statement budget. A missing live row after a successful check is
+damage. A two-snapshot scan tests each version's own stamps, so a number may occur twice.
+A search through a secondary checks the current main version against the held snapshot.
+After rollback a pointer must still occur in the committed payload to identify its chunk.
 
 The lock belongs to the row, not to one of its versions. Under a fixed snapshot a row
 that a committed transaction has replaced is lost to the statement. On record pages the
@@ -8658,31 +8708,100 @@ well. The catalog keeps the one of each retired owner under the owner's identity
 the publication that retires it until reclamation has finished. The identity is enough:
 every change of clustering makes a new owner, so an owner has one main tree for its whole
 life, whichever of its descriptions a statement was planned with.
+The catalog retains a retired row number tree by its own physical owner until
+reclamation. A running search can therefore finish even when another first posting
+has already created a new row number tree for the same table.
 
 | Operation | Storage effect |
 | --- | --- |
 | CREATE TABLE with a clustered PRIMARY KEY or UNIQUE | Publish a main tree and the other indexes together. |
 | CREATE TABLE AS, or CREATE TABLE without CLUSTERED | Store rows in record pages. |
-| CREATE CLUSTERED INDEX or ADD a clustered constraint | Require no live rows under the exclusive table lock. Replace the table owner and all trees in one publication. |
-| DROP the clustered index or constraint | Require no live rows and replace the storage with record pages and fresh secondary trees. |
+| CREATE CLUSTERED INDEX or ADD a clustered constraint | Copy live rows to a main tree and build the other trees. |
+| DROP the clustered index or constraint | Copy live rows to record pages and build the remaining trees. |
+| CREATE INDEX WITH (DROP_EXISTING = ON) | Rewrite the table if either definition is clustered. Otherwise exchange one index. |
 | TRUNCATE | Publish a fresh owner with the same layout and empty trees. |
 | DROP TABLE, DROP SCHEMA | Retire the table, large values and every tree. A SELECT that already reads the table reads on. |
 | Rename, add a secondary index, a check, a reference, a default or NOT NULL | Keep the main tree and apply ordinary validation. |
 | ADD COLUMN without a rewrite, DROP COLUMN outside the key | Keep physical ordinals. A clustering key dependency prevents a drop. |
-| ALTER COLUMN TYPE or ADD COLUMN with a rewrite | Require an empty table. |
+| ALTER COLUMN TYPE requiring conversion, identity or stored generated ADD COLUMN, maintenance rewrite | Copy live rows and rebuild every tree, including a changed clustering key. |
+
+### Copying live rows
+
+Every storage change, including one on an empty table, uses
+[storage replacement](#catalog-recoverable-table-rewrite-and-ordinal-compaction-1265).
+The exclusive table grant drains writers before the copier takes its latest-state snapshot.
+A record-page scan supplies rows in storage order. A main-tree scan supplies them in directed
+key order. The new owner has dense columns and one version per live row, with the source writer,
+no deleter and step zero.
+
+A main tree gives every row a new number, ascending in the order of the scan, before apply.
+Rows with equal keys therefore keep the order of the source across batches, runs and collections,
+and arrive at the right edge of their group. The first piece has 4,096 numbers. Each refill
+doubles the piece up to 1,048,576. The copy gives up the unused suffix. Record pages take the rows
+in the order of the scan and promise no order afterwards.
+
+The copier encodes the directed key and payload with the ordinary INSERT limits. It writes
+large values under the new table owner before sorting. Only their pointers travel in the
+payload. The first batch tests order on up to 4,096 rows within the memory limit. A short
+increasing prefix can span the whole key range. Writing it before a sorted suffix would
+split interior leaves throughout the tree. While the keys stay ordered, the first batch and
+then each following bracket go straight to the tree without sorting. The first smaller key
+starts a collection with the unwritten batch. All further rows go through collections, even
+if a later stretch is ordered. Each physical bracket inserts at most 64 entries.
+
+A collection holds keys, numbers, writers and payloads in memory up to half the statement
+budget, capped at 128 MiB. A full collection can feed its sorted prefix to StorageTempSorter.
+Its stable merge preserves arrival order for ties. The grant includes the sort buffers. The
+statement pays for framed records and whole tail pages in temporary space. Input runs within
+the final fan-in merge during reading. More runs need room for merge output too, so input then
+takes at most half the quota. If another row would exceed the quota, or temporary space is
+absent, the copier inserts the sorted collection and starts another. Later collections can
+split leaves filled by earlier ones. Each insertion uses InsertVersionAsync with the source
+writer. The final merge reads a bounded batch outside the apply gate. If a concurrent spill
+takes the available space during a run write, the sorter discards its input. The copier
+abandons the unpublished storage and retries under the same lock with memory alone. Progress
+resumes after the last reported row.
+
+Each other B-tree reads the completed owner in turn, using the same memory runs as CREATE
+INDEX. This includes the row number index when required. Posting builds follow for
+either layout. Only then do unique cursors check equal live keys in catalog order.
+A main entry supplies its own lookup key for the offending value.
+A conversion or row-size error can therefore precede an earlier row's secondary-key or
+predicate error. An earlier index can fail on a later row before a later index is examined.
+A build failure takes precedence over duplicate detection. Progress counts each copied row
+once. The final report gives that count as the total.
+
+### Replacing a named index
+
+WITH (DROP_EXISTING = OFF) requests ordinary creation. ON checks the named index under table
+X, including DROP permission. A change of clustering also checks the table owner. The name,
+ownership and ordinal survive. A primary key stays unique with the same ordered columns and
+effective directions and no predicate or included columns. A referenced unique key must
+remain unconditional and unique over the same columns. Foreign keys identify their parent by
+table and columns. A script records the existing target without adding a name to its receipt.
+
+An exchange of secondary trees builds every stored version beside the published tree. The
+directory keeps a pending entry separate from name lookup. A single catalog transaction
+replaces the description and registration, clears the new intent and retires the old owner.
+Publication under the image lock exchanges the handles. Readers already holding a tree keep
+it through their statement pin. Older snapshots can also use the new tree because its entries
+carry the original visibility stamps. A failed build detaches only the pending entry.
 
 | Code | Reason |
 | --- | --- |
-| CS00003 | CLUSTERED with INCLUDE, WHERE or a posting method. |
-| CS03056 | DROP COLUMN targets a clustering key. |
-| CS03066 | An ordinary session tries to change the storage of a declared table. |
-| CS03097 | The change requires an empty table, a maintenance rewrite targets a main tree, or a posting index and a main tree would coexist. |
+| CS00003 | CLUSTERED with INCLUDE, WHERE or a posting method, or an invalid DROP_EXISTING option. |
+| CS01052 | DROP_EXISTING = ON names no existing index. |
+| CS03037 | Two live rows have the same unique key. The diagnostic carries a safe scalar value when available. |
+| CS03056 | DROP COLUMN targets a clustering key, or a replacement would remove a referenced unique key. |
+| CS03066 | An ordinary session tries to change the storage of a declared table or replace a declared index. |
 | CS03098 | A second clustered index conflicts with the named first one. |
-| CS05042 | A row, key or included tuple exceeds its limit. |
+| CS03099 | A replacement would change the named primary key. |
+| CS03100 | A replacement of the clustered index omits CLUSTERED or NONCLUSTERED. |
+| CS05042 | A row exceeds its INSERT limit, a key exceeds the CREATE INDEX limit or an included tuple exceeds its limit. |
 
 ## Included index columns (#1739)
 
-SQL data-storage format 56 stores the ordered names of included columns in catalog index
+SQL data-storage format 57 stores the ordered names of included columns in catalog index
 extension 4. After the key order vector, the record carries a nonnegative count and that
 many binary-collation names. A key-only index has a zero count. Its leaf payload is empty
 on a table with record pages. See [clustered tables](#clustered-tables) for the other layouts.
@@ -10606,8 +10725,8 @@ CS02002, as literal defaults do; volatile row values use ordinary assignment rul
 Stable and volatile trees run per assigned row with SqlStatementContext.TransactionStart,
 including INSERT SELECT, explicit DEFAULT and ON DELETE SET DEFAULT. ADD COLUMN evaluates
 a nonvolatile expression once into its frozen missing literal. A volatile addition to a
-table with live rows reports CS03027 because physical rewrites belong to #1447; empty
-tables admit it. SET/DROP DEFAULT never changes the frozen missing value. SQL format 20
+table with live rows reports CS03027. Empty tables admit it.
+SET/DROP DEFAULT never changes the frozen missing value. SQL format 20
 gates the new persisted referential-action values; table extension 6 remains unchanged.
 
 **The rule (owner decision, 2026-10-01: production-ready regardless of the
@@ -11779,7 +11898,7 @@ the child even when the planner can see the whole SELECT.
 
 ### Function replacement and publication
 
-SQL catalog format 56 retains this layout. Record kind 10 already stores canonical body text,
+SQL catalog format 57 retains this layout. Record kind 10 already stores canonical body text,
 resolved calls and dependency keys. Its signature combines the normalized name with
 input storage types. A new signature adds an overload. An existing signature retains
 its identity and owner. Changing its return type, a named input or an input type within
@@ -11908,8 +12027,9 @@ published definition; DROP takes the SQL binder's already-resolved requested spe
 mutation input. SQL owns name-to-type resolution, including native domains, while the catalog
 validates the actual numeric identity and parameter count. Completed function targets remain
 verifiable after a domain or its declaration is removed or redefined.
-Script-created tables and indexes can evolve under later scripts. Ordinary session DDL
-respects the recorded ownership independently of script receipt validation.
+Script-created tables and indexes can evolve under later scripts. A DROP_EXISTING replacement
+records the target index for its statement and adds no name to the objects created by the
+script. Ordinary session DDL respects ownership independently of script receipt validation.
 
 Scripts run inside Build, so large data changes add startup latency. The
 [SDK script artifact decision](../../../../sdks/Assimalign.Cohesion.Sdk.Database/Tasks/docs/DESIGN.md#e4-script-artifact-decision)
@@ -11986,7 +12106,7 @@ and 1 MiB bounds include the notice. See [wire policy](WIRE-PROTOCOL.md#statemen
 
 ## JSONB storage and comparison
 
-SQL record-space format 56 stores canonical JSONB UTF-8 in the ordinary variable-length
+SQL record-space format 57 stores canonical JSONB UTF-8 in the ordinary variable-length
 heap component. The existing catalog gate returns CS06041 for earlier or newer formats
 before writable data recovery. Format 41 stored raw bytes in both rows and indexes.
 A database must be created with the current engine.
@@ -12936,7 +13056,7 @@ without USING also uses the validation-only path when storage identity, scale, d
 collation remain unchanged and length/precision only widen (or become unbounded), except CHAR
 width changes that can require repadding. Narrowing uses the copier and assignment semantics:
 VARCHAR discards only excess trailing spaces and refuses other overflow. Such widenings
-retain the heap owner and index trees. PostgreSQL's corresponding rewrite test is
+retain the table owner and index trees. PostgreSQL's corresponding rewrite test is
 tablecmds.c:15142-15199 (ATColumnChangeRequiresRewrite and its binary-coercibility contract);
 varchar.c:620-648 supplies trailing-space assignment trimming. The existing
 full-definition identity-type refusal remains; explicit TYPE permits integer identity conversion.
@@ -12975,10 +13095,11 @@ The inline path holds session schema admission, the definition lease, source tab
 FK X in id order, reserved owner X, then the apply gate and tree/page latches. The lock manager
 detects cycles with other DDL; no apply gate/page latch spans catalog publication. LockTimeout and
 caller cancellation retain the session cleanup contract. Failures abandon the reserved owner
-and keep the old table/indexes current. The shared copier converts and validates each bounded
-64-row chunk before entering the database-wide apply gate; only physical row/index writes run
-under that gate. Application callbacks can therefore write unrelated tables through another
-session. Abandonment clears the volatile prepared-owner mark even if directory cleanup fails,
+and keep the old table and indexes current. Conversion and validation run outside the apply
+gate. Record pages receive up to 64 converted rows at once. A main tree receives
+[ordered brackets](#copying-live-rows) after the copier stores any large values under
+the new owner. Application callbacks can write unrelated tables through another session.
+Abandonment clears the volatile prepared-owner mark even if directory cleanup fails,
 leaving the durable intent publicly pending until reclamation frees its pages. This applies to
 TYPE and the maintenance RewriteTableAsync path. The shared copier publishes the logical description,
 indexes, generation and optional script receipt in one transaction. Older snapshots retain the
@@ -12988,7 +13109,7 @@ Cancellation after publication cannot undo it.
 CS02064 identifies a missing assignment cast for an old value, USING result or default (42804).
 Existing constraint, conversion, view, locking and storage codes retain their conditions.
 SQL format 27 introduced table extension 7's RecastDefault Boolean beside each missing-value literal
-(the current format is 56). SQL files of other versions are refused at open.
+(the current format is 57). SQL files of other versions are refused at open.
 Compiled-schema v11, dense row encoding,
 replacement markers and reclamation intents are unchanged. The language assembly
 adds the public sealed SqlAlterColumnTypeAction leaf and SqlExpressionRenderer.Render(SqlAlterTableExpression)
@@ -13060,9 +13181,10 @@ TRUNCATE and rewrite share `ReplaceTableStorageAsync`, with separate catalog bra
 for reservation and publication. Rewrite decodes the source table's physical layout, including
 frozen missing values, then writes currently live rows with dense ordinals into the reserved
 owner. Historical versions remain available through the retired owner for old snapshots;
-they do not need copying. Existing committed writer stamps are retained. A batch holds at most
-64 decoded rows and commits its rows and all index entries together, releasing the
-apply gate between batches. Unique indexes are validated before
+they do not need copying. Existing committed writer stamps are retained. Each physical batch
+holds at most 64 rows and releases the apply gate before the next batch. A main tree receives
+ordered entries as described in [Copying live rows](#copying-live-rows). Secondary indexes read
+the completed owner one at a time in bounded runs. Unique indexes are validated before
 [publication confirms the copy](#ddl-durability-in-one-journal). Identity cursors,
 constraints, collation, defaults, missing values, ownership and dependent view identities follow
 the same catalog swap as TRUNCATE CONTINUE IDENTITY. Prepared owners and failures retain
@@ -13093,10 +13215,8 @@ child between discovery and IS grant, assert rediscovery, and verify rollback ca
 orphan. Parent DELETE must wait for the child's shared lock on the replacement parent's row.
 The null-key shortcut follows local PostgreSQL src/backend/utils/adt/ri_triggers.c:458-496;
 no reference-engine code is copied.
-Existing codes retain their conditions. SQL remains format 29: ordinary dense table records,
-kind-14 intents and the existing TRUNCATE publication contract are readable by the format-29
-engine, so this operation changes no persisted contract. Compiled-schema v8 and catalog record
-shapes stay unchanged. The existing coded open gate refuses all earlier files; no upgrade or legacy reader is added.
+SQL format 57 stores the dense replacement, its layout and tree registrations, the kind-14
+reclamation intents and any kind-19 row-number reservation. Open requires this format.
 
 Crash tests retain every write/flush/length image through copy-batch checkpoints, snapshot
 release, reclamation and the free-before-intent-removal window, then reopen every image for
@@ -13160,7 +13280,7 @@ deleter to prune. The payload limit is 8,076 bytes
 `SqlStorage.CatalogPayload` checks and strips the prefix. A short or nonzero
 prefix reports `CS06059` with the page and slot.
 
-The current record-space format is 56. Kinds 3, 6 and 9 store index registrations,
+The current record-space format is 57. Kinds 3, 6 and 9 store index registrations,
 views and sequences. [Open](#sql-creation) checks the kind-8 format marker. An unknown
 kind or a malformed receipt chain in an established database with the admitted format
 reports `CS06059` with the page and slot of the offending record.
@@ -13199,7 +13319,7 @@ would tell every caller the value is changeable and then guard that promise at
 runtime.
 
 Table metadata extension version 2 introduced one collation identifier per column
-after the existing constraints. Current format 56 requires the complete table extension 10 record,
+after the existing constraints. Current format 57 requires the complete table extension 10 record,
 including resolved-call vectors, identity facets and frozen missing-value literals described below. Column additions,
 drops, and restart preserve explicit overrides. An index inherits its key
 columns' effective collations; the SQL engine verifies index eligibility and
@@ -13277,7 +13397,7 @@ codec, the key encoding and every comparison read, so they do not consult the do
   column (the primary key's implicit NOT NULL).
 - **Persistence: table extension version 4** (data-storage format 7). After the dropped
   ordinals, one optional string per live column, NULL for a column of a built-in type,
-  which this catalog always writes. Format 56 requires extension 10's foreign-key timing byte
+  which this catalog always writes. Format 57 requires extension 10's foreign-key timing byte
   and extension 8's OnUpdate byte, alongside call vectors, identity facets, missing-value literals
   and TYPE default-assignment flags in extension 7.
   the format gate refuses earlier databases rather than loading their definitions. A persisted blank
@@ -13354,7 +13474,7 @@ operations continue to accept namespace strings without requiring a namespace re
   first. Dropping an included column retires its index subject to foreign-key dependencies.
 
 - **Record-space format.** A single kind-8 record (`RecordSpaceFormatVersion`)
-  identifies SQL format 56. The engine stamps it during creation and checks it
+  identifies SQL format 57. The engine stamps it during creation and checks it
   before the first write, as described under [SQL creation](#sql-creation).
   A zero in memory indicates an unstamped catalog. Indexing also checks the
   page format of each tree.
@@ -13493,7 +13613,7 @@ metadata, alongside the catalog's table, column, and index mutations.
 B-tree index extension 4 carries `IsPrimaryKey`. This identifies the physical index enforcing
 primary-key metadata, distinguishing it from a separately
 declared unique index on the same columns. Extension 4 appends the included column count and
-names. SQL checks the format 56 marker before the first write.
+names. SQL checks the format 57 marker before the first write.
 
 #### Catalog: Persisted SQL expressions are canonical text
 

@@ -133,7 +133,8 @@ public static partial class SqlExpressionRenderer
             (query.Method == SqlIndexMethod.FullText ? " WITH (config = '" + query.FullTextConfig!.Replace("'", "''", StringComparison.Ordinal) + "')" :
                 query.SpatialExtent is { } box ? FormattableString.Invariant($" WITH (xmin = {box.XMin:R}, ymin = {box.YMin:R}, xmax = {box.XMax:R}, ymax = {box.YMax:R})") : "") +
             (query.IncludedColumns.Count == 0 ? "" : " INCLUDE (" + string.Join(", ", query.IncludedColumns.Select(Identifier)) + ")") +
-            (query.Predicate is null ? "" : " WHERE " + Render(query.Predicate));
+            (query.Predicate is null ? "" : " WHERE " + Render(query.Predicate)) +
+            (query.DropExisting is { } replace ? " WITH (DROP_EXISTING = " + (replace ? "ON" : "OFF") + ")" : "");
     }
 
     private static void AppendOverride(StringBuilder builder, SqlIdentityOverride value)

@@ -380,6 +380,44 @@ public sealed class SqlClusteredWriteTests
         else { await Refuses(session, delete, "CS03039"); }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - An UPDATE reports a row that another transaction replaced before a foreign key, but after a CHECK")]
+    [InlineData("NO ACTION", "UPDATE p SET n=9 WHERE k=1", "UPDATE p SET k=7 WHERE k=1", "CS04005", "CS03039")]
+    [InlineData("RESTRICT", "UPDATE p SET n=9 WHERE k=1", "UPDATE p SET k=7 WHERE k=1", "CS04005", "CS03039")]
+    [InlineData("NO ACTION", "UPDATE p SET n=9 WHERE k=2", "UPDATE p SET k=k+7", "CS04005", "CS03039")]
+    [InlineData("NO ACTION", "UPDATE p SET n=9 WHERE k=1", "UPDATE p SET k=7 FROM (SELECT 1 AS a) s WHERE p.k=s.a", "CS04005", "CS03039")]
+    [InlineData("NO ACTION", "UPDATE kept SET n=9 WHERE id=1", "UPDATE kept SET p=p+7 WHERE id=1", "CS04005", "CS03039")]
+    [InlineData("NO ACTION", "UPDATE kept SET n=9 WHERE id=2", "UPDATE kept SET p=p+7", "CS04005", "CS03039")]
+    [InlineData("NO ACTION", "UPDATE kept SET n=9 WHERE id=1", "UPDATE kept SET p=7 FROM (SELECT 1 AS a) s WHERE kept.id=s.a", "CS04005", "CS03039")]
+    [InlineData("NO ACTION", "UPDATE t SET n=9 WHERE k=2", "UPDATE t SET k=k+7", "CS04005", "CS03039")]
+    [InlineData("NO ACTION", "UPDATE p SET n=9 WHERE k=1", "UPDATE p SET n=n+900 WHERE k=1", "CS03038", "CS03038")]
+    [InlineData("NO ACTION", "UPDATE p SET n=9 WHERE k=1", "UPDATE p SET n=900 FROM (SELECT 1 AS a) s WHERE p.k=s.a", "CS03038", "CS03038")]
+    public async Task UpdateAsync_ReplacedRow_ShouldConflictBeforeTheForeignKey(string action, string change, string update, string old, string current)
+    {
+        await using var engine = SqlDatabaseEngine.Create("replaced", new());
+        foreach (string storage in new[] { "NONCLUSTERED", "CLUSTERED" })
+        {
+            // Arrange
+            var db = await engine.CreateDatabaseAsync(storage);
+            await using var session = await db.CreateSessionAsync();
+            await using var other = await db.CreateSessionAsync();
+            await Execute(session, $"CREATE TABLE p(k INT PRIMARY KEY {storage},n INT CHECK(n<100))");
+            await Execute(session, $"CREATE TABLE kept(id INT PRIMARY KEY {storage},p INT REFERENCES p(k) ON UPDATE {action},n INT)");
+            await Execute(session, $"CREATE TABLE t(k INT PRIMARY KEY {storage},up INT REFERENCES t(k) ON UPDATE {action},n INT)");
+            await Execute(session, "INSERT INTO p VALUES(1,1),(2,1)");
+            await Execute(session, "INSERT INTO kept VALUES(1,1,1),(2,1,1)");
+            await Execute(session, "INSERT INTO t VALUES(1,NULL,1),(2,1,1)");
+            await using var held = await session.BeginTransactionAsync(IsolationLevel.Snapshot);
+            await Execute(other, change);
+
+            // Act
+            await Refuses(session, update, old);
+
+            // Assert
+            await held.RollbackAsync();
+            await Refuses(session, update, current);
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - A replaced row that a third transaction holds ends in a conflict, at once or after the wait for the row")]
     [InlineData("UPDATE t SET n=9 WHERE k=1", "CS04005", "CS04005")]
     [InlineData("DELETE FROM t WHERE k=1", "CS04005", "CS04005")]
@@ -575,13 +613,17 @@ public sealed class SqlClusteredWriteTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Random joined writes, upserts and rollbacks preserve every access path")]
-    [InlineData(251, 65536)]
-    [InlineData(601, 16777216)]
-    public async Task ChangeAsync_SeededStatements_ShouldMatchAllIndexes(int seed, int budget)
+    [InlineData(251, 65536, false)]
+    [InlineData(601, 16777216, false)]
+    [InlineData(251, 65536, true)]
+    [InlineData(601, 16777216, true)]
+    public async Task ChangeAsync_SeededStatements_ShouldMatchAllIndexes(int seed, int budget, bool rewrite)
     {
         var random = new Random(seed);
         await using var pair = await SqlTablePair.CreateAsync(budget);
-        await pair.RunAsync("CREATE TABLE t(k INT PRIMARY KEY {storage},a INT UNIQUE,b INT,n INT)");
+        await pair.RunAsync(rewrite
+            ? "CREATE TABLE t(k INT CONSTRAINT pk PRIMARY KEY {storage},a INT UNIQUE,b INT,n INT)"
+            : "CREATE TABLE t(k INT PRIMARY KEY {storage},a INT UNIQUE,b INT,n INT)");
         await pair.RunAsync("CREATE INDEX by_b ON t(b) INCLUDE(n) WHERE b>0");
         await pair.RunAsync("CREATE TABLE s(a INT PRIMARY KEY,n INT)");
         await pair.RunAsync("INSERT INTO s VALUES(2,7),(3,5)");
@@ -589,6 +631,27 @@ public sealed class SqlClusteredWriteTests
         await pair.RunAsync("BEGIN ISOLATION LEVEL REPEATABLE READ", reader: true);
         for (int round = 0; round < 8; round++)
         {
+            if (rewrite)
+            {
+                switch (round)
+                {
+                    case 0: await pair.RunAsync("ALTER TABLE t ALTER COLUMN k TYPE INT USING k+0"); break;
+                    case 1: await pair.RunAsync("ALTER TABLE t ALTER COLUMN n TYPE INT USING n+0"); break;
+                    case 2:
+                        await pair.RunAsync("CREATE UNIQUE NONCLUSTERED INDEX pk ON t(k) WITH (DROP_EXISTING = ON)");
+                        break;
+                    case 3: await pair.RunAsync("CREATE {storage} INDEX by_bk ON t(b,k)"); break;
+                    case 4: await pair.RunAsync("DROP INDEX by_bk ON t"); break;
+                    case 5:
+                        await pair.RunAsync("CREATE UNIQUE {storage} INDEX pk ON t(k) WITH (DROP_EXISTING = ON)");
+                        break;
+                    case 6: await pair.RewriteAsync("t"); break;
+                    case 7:
+                        await pair.RunAsync("ALTER TABLE t DROP CONSTRAINT pk");
+                        await pair.RunAsync("ALTER TABLE t ADD CONSTRAINT pk PRIMARY KEY {storage}(k)");
+                        break;
+                }
+            }
             await pair.RunAsync("BEGIN");
             await pair.RunAsync("SAVEPOINT mark");
             for (int i = 0; i < 10; i++)

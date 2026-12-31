@@ -86,7 +86,11 @@ internal sealed partial class SqlCatalog
                 var columns = own ? rewrittenColumns : table.Columns;
                 var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, own && columnName is null ? newName : table.Name,
                     columns, own ? table.PrimaryKeyColumns.Select(RenameColumn).ToArray() : table.PrimaryKeyColumns,
-                    table.Owner, table.OwningSchema, constraints, table.DroppedColumnOrdinals) { ClusteredIndex = table.ClusteredIndex };
+                    table.Owner, table.OwningSchema, constraints, table.DroppedColumnOrdinals)
+                {
+                    ClusteredIndex = table.ClusteredIndex,
+                    RowNumberIndex = table.RowNumberIndex,
+                };
                 ValidateColumns(replacement.Schema, replacement.Name, replacement.Columns, replacement.PrimaryKeyColumns);
                 ValidateConstraints(replacement);
                 tables.Add((slot, replacement, EncodeTable(replacement)));
