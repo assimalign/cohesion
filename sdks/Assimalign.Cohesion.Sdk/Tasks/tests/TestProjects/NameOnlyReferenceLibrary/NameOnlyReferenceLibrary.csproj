@@ -1,0 +1,12 @@
+<Project Sdk="Assimalign.Cohesion.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>NameOnlyReferenceLibrary</RootNamespace>
+    <CohesionProjectReferences>..\*\*.csproj</CohesionProjectReferences>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="SdkPinValidationConsumer" />
+  </ItemGroup>
+
+</Project>

@@ -672,7 +672,7 @@ sdks/
 sdks/Assimalign.Cohesion.Sdk/Targets/      ← base SDK only
 ├── ...Sdk.FrameworkReference.props        ← KnownFrameworkReference list (every framework)
 ├── ...Sdk.Common.props                    ← shared consumer build logic
-├── ...Sdk.NameOnly.ProjectReference.targets
+├── ...Sdk.NameOnly.ProjectReference.targets ← resolves a project name written in ProjectReference
 ├── ...Sdk.StronglyTypedSettings.props / .targets
 ├── ...Sdk.ValueType.targets              ← generates partial value objects before CoreCompile
 ├── ...Sdk.Defaults.props                  ← SDK-owned consumer project defaults

@@ -1,16 +1,34 @@
 <Project>
-    <!-- This is dependent on  property <CohesionProjectReferences> {relative paths} </CohesionProjectReferences>-->
+    <!--
+        Lets a ProjectReference name a project instead of giving its path:
+
+          <ProjectReference Include="Orders.Contracts" />
+
+        CohesionProjectReferences lists the project files a name can stand for, usually as a glob in
+        Directory.Build.props. A name matches the listed project with that file name. MSBuild
+        compares the whole Include, so a reference written as a path never matches and stays as
+        declared, and so does a name that no listed project has.
+
+        These items resolve during evaluation on purpose. Static graph restore, graph builds and
+        Visual Studio read the evaluated ProjectReference items before any target runs, so a task
+        would be too late for them.
+    -->
     <ItemGroup Condition="'$(CohesionProjectReferences)' != ''">
         <_CohesionProject Include="$(CohesionProjectReferences)" />
-        <_CohesionProject Update="@(_CohesionProject)" ProjectId="%(_CohesionProject.Filename)" ProjectPath="%(_CohesionProject.Identity)" />
-        <CohesionProjectReference Update="@(_CohesionProject->'%(ProjectId)')" ProjectPath="%(_CohesionProject.ProjectPath)" />
+    </ItemGroup>
+    <!-- Update cannot change an item's Include. The path replaces the name and keeps its metadata. -->
+    <ItemGroup Condition="'$(CohesionProjectReferences)' != ''">
+        <ProjectReference Update="@(_CohesionProject->'%(Filename)')" CohesionProjectPath="%(_CohesionProject.FullPath)" />
+        <ProjectReference Include="@(ProjectReference->'%(CohesionProjectPath)')" />
+        <ProjectReference Remove="@(_CohesionProject->'%(Filename)')" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(CohesionProjectReferences)' != ''">
         <_CohesionProject Remove="@(_CohesionProject)" />
     </ItemGroup>
     <ItemGroup>
-        <!-- Canonical Cohesion references are projected only inside this SDK converter. -->
-        <ProjectReference Include="@(CohesionProjectReference->'%(ProjectPath)')" />
-        <CohesionProjectReference Remove="@(CohesionProjectReference->HasMetadata('ProjectPath'))" />
         <PackageReference Include="@(CohesionPackageReference)" />
+    </ItemGroup>
+    <ItemGroup>
         <CohesionPackageReference Remove="@(CohesionPackageReference)" />
     </ItemGroup>
 </Project>

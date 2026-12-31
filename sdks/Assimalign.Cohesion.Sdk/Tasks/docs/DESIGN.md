@@ -104,9 +104,20 @@ In multi-targeted projects, only the inner builds regenerate sources.
 
 ## Name-only references
 
-`CohesionProjectReference` lets repository builds name a project and carry its
-resolved path separately. The base target turns resolvable items into ordinary
-MSBuild project references without exposing resource-specific metadata.
+A `ProjectReference` can name a project instead of giving its path. `CohesionProjectReferences`
+lists the project files a name can stand for, and
+`Targets/Assimalign.Cohesion.Sdk.NameOnly.ProjectReference.targets` replaces each matching name with
+the path of the listed project. The metadata on the reference, such as `PrivateAssets`, is kept.
+
+MSBuild compares the whole `Include` with the file names of the listed projects. A path never
+equals a file name, so nothing has to decide which form a reference uses, and references written as
+paths stay as declared. A name that no listed project has also stays as declared, and the build
+reports it with MSB9008. When two listed projects share a file name, the last one in the list wins.
+
+The names resolve during evaluation. The rejected alternative was a custom task that inspects each
+reference. A task runs in a target, and static graph restore, graph builds (`-graph`) and Visual
+Studio read the evaluated `ProjectReference` items before any target runs. In a trial, both graph
+modes failed with MSB4025 because they tried to load the bare name as a project file.
 
 ## Program projects
 
