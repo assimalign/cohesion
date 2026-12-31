@@ -51,7 +51,7 @@ namespace Assimalign.Cohesion.Database.Storage.Units;
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("SlottedPage")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Storage.Units.SlottedPage.DebugView))]
-public readonly unsafe struct SlottedPage
+public readonly unsafe partial struct SlottedPage
 {
     private readonly byte* _pointer;
 
@@ -225,7 +225,7 @@ public readonly unsafe struct SlottedPage
     /// <summary>
     /// Reads one checked snapshot of the entry at an index; false when the slot holds no record.
     /// </summary>
-    private bool TryFindRecord(int index, out PageSlot slot)
+    internal bool TryFindRecord(int index, out PageSlot slot)
     {
         slot = default;
         int slotCount = ReadPublishedSlotCount();

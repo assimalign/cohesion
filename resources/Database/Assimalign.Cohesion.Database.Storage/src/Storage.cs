@@ -62,7 +62,7 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// </para>
 /// </remarks>
 // Deviates from the repo interface-first rule per design decision: Database engines are concrete-first — abstract bases with protected cores and sealed model leaves (owner, 2026-10-04; database-area.md).
-public abstract class Storage : IAsyncDisposable, IDisposable
+public abstract partial class Storage : IAsyncDisposable, IDisposable
 {
     // A rollback repeats a failed page restore: five attempts, with 100 ms of pauses between them.
     private const int restoreAttempts = 5;
@@ -2719,6 +2719,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             }
 
             pages.Add((long)pageId);
+            _unitScanPages?.Remove(ownerId);
             _currentWritePages[ownerId] = pageId;
             _recordFreeBytes.Register(ownerId, (long)pageId, empty ? SlottedPage.MaxRecordSize : null);
         }
@@ -2792,6 +2793,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         if (_ownerPages.TryGetValue(ownerId, out var pages))
         {
             pages.Remove(pageId);
+            _unitScanPages?.Remove(ownerId);
             if (pages.Count == 0) { _ownerPages.Remove(ownerId); }
         }
         if (_currentWritePages.TryGetValue(ownerId, out var current) && (long)current == pageId)
