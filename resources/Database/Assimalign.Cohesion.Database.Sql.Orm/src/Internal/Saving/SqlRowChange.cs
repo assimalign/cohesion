@@ -66,5 +66,5 @@ internal sealed class SqlRowChange
         }
     }
 
-    public override string ToString() => $"{Action} {Table.Name} ({string.Join(", ", Key.Select(part => part.Value))})";
+    public override string ToString() => $"{Action} {Table.FullName} ({string.Join(", ", Key.Select(part => part.Value))})";
 }

@@ -24,7 +24,7 @@ internal sealed partial class EntityMap
     /// </summary>
     public required bool IsPart { get; init; }
 
-    public partial string Place => Table.Name;
+    public partial string Place => Table.FullName.ToString();
 
     /// <summary>
     /// Creates the maps for the entities of a model.
@@ -61,7 +61,7 @@ internal sealed partial class EntityMap
         return conditions.Length > 1 ? $"({string.Join(" OR ", conditions)})" : conditions.FirstOrDefault();
     }
 
-    public override string ToString() => $"{Accessor.Type.Name} in {Table.Name}";
+    public override string ToString() => $"{Accessor.Type.Name} in {Table.FullName}";
 
     private static EntityMap Create(SqlOrmEntity entity, IReadOnlyDictionary<Type, EntityAccessor> accessors)
     {

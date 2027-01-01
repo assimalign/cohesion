@@ -26,6 +26,7 @@ flowchart LR
 
 | What | Default name | Example | Replaced with |
 | --- | --- | --- | --- |
+| Schema | The default one of the database, `dbo` | `User` is `dbo.User` | `HasDefaultSchema(schema)` for all tables, `HasSchema(schema)` for one |
 | Table | The class without its `Entity` suffix | `UserNotificationEntity` maps to `UserNotification` | `Table<T>(name, ...)` |
 | Column | The property, with a value object's path joined | `Info.GivenName` maps to `InfoGivenName` | `Member(...).HasName(name)` |
 | Column of a value object that has a second table to itself | The member | `Info.GivenName` maps to `GivenName` | `Member(...).HasName(name)` |
@@ -73,6 +74,21 @@ An arrow means "leads to".
   relationship has none, and both lead to the join table.
 - **A column belongs to a table, and not to an entity.** Two classes in one row share the column of the key, and a join
   table has columns that no entity knows. `Member` says which value of an entity a column stores.
+
+### A schema is part of the name of a table
+
+`HasDefaultSchema` says where the tables of the model are, and `HasSchema` says it for one table. Two tables can have the
+same name in different schemas.
+
+- **Without a schema the statements have none**, and the database looks in `dbo`. `SqlOrmTable.Schema` is `null` then. The
+  model still treats `User` and `dbo.User` as one table, and does not tell schemas apart by case, because the database
+  does neither.
+- **The default schema counts for every table**, wherever `ConfigureModel` sets it. A default for only the tables after the
+  call would let the order of the declarations move a table.
+- **What belongs to an entity follows it.** A second table is in the schema of the first one. A join table is in the schema
+  of its two entities, and in the default schema when they are in different ones. `HasSchema` and `HasJoinTable` replace
+  both.
+- **A foreign key can lead to another schema**, and one save can write to several. They are still one database.
 
 ### A foreign key is named as Entity Framework names it
 

@@ -1250,6 +1250,33 @@ object ids, so a table scan stops decoding the whole database.
   that lands, chains keep releases proportional to the object, which is already
   incomparably better than the previous permanent leak.
 
+### Scanning a copy of each page
+
+`GetUnitScan(ownerId)` lends one record at a time in page and slot order. Each record is
+valid until the next `MoveNext` or disposal. A reader that keeps its records uses
+`GetUnitIterator`. Both scans begin with the owner's ordered list of page ids. Open
+`StorageUnitScan` instances can share this immutable array. Adding or releasing a page
+discards the owner's cached array under the directory lock. At most one array per nonempty
+scanned owner stays in the directory, one extra 64-bit id per data page.
+
+For each allocated id the scan takes a pin, directly on a resident frame or through
+`TryGetPage` on a miss. It counts that pin once, even when a check of the page type and
+owner finds the page reassigned. Under the pin it copies the header, slot directory and
+body through the last live record to one rented buffer. The directory determines how
+far to copy because the read checks bound each slot by the page body independently of
+the writer's free space offset. Every copy stays within the page even during a write.
+
+The scan confirms the type, owner and bytes together against the frame sequence. A write
+or rollback crossing the copy makes it retry. It drops the pin before inspecting the slots.
+It checks each slot as it reaches it, so damage in a later slot still lets the reader finish
+earlier ones. An optional prefix filter sees the confirmed bytes of each live slot once.
+The scan checks cancellation at each page and at least once per 256 slots.
+
+The records of a page all come from one moment. A subsequent change, rollback or reuse
+leaves the rest of that copy intact. A page still ahead in the list can be skipped on
+release or reassignment. The model decides which versions it sees and keeps the resources
+those versions need alive, including content held on other pages.
+
 ### Reading a record through a reference (#1342)
 
 An index entry, a catalog directory reference and a version-ledger entry name a record by
