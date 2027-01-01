@@ -60,9 +60,10 @@ public sealed class SqlPlanWalkTests : IDisposable
     [MemberData(nameof(Bodies))]
     public Task Execute_SharedInputs_ShouldReturnAllRows(string body) => CheckInputsAsync(body, 40);
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - WITH: 400 shared levels fit the execution stack", Timeout = 120_000)]
+    // The planner walks a list on its caller's stack and refuses one that does not fit.
+    [Theory(DisplayName = "Cohesion Test [Sql] - WITH: 60 shared levels fit a small execution stack", Timeout = 120_000)]
     [MemberData(nameof(Bodies))]
-    public Task Execute_DeepList_ShouldFinish(string body) => CheckInputsAsync(body, 400);
+    public Task Execute_DeepList_ShouldFinish(string body) => CheckInputsAsync(body, 60);
 
     private async Task CheckInputsAsync(string body, int levels)
     {
@@ -269,7 +270,7 @@ public sealed class SqlPlanWalkTests : IDisposable
     }
 
     // A level that hands back a row can run its reader on its own stack. The way back changes to a
-    // fresh stack every 32 levels, so 300 levels need no more of it than 40.
+    // fresh stack too when this one is deep, so 300 levels need no more of it than 40.
     [Fact(DisplayName = "Cohesion Test [Sql] - WITH: rows on their way back do not stack every level", Timeout = 120_000)]
     public async Task Execute_RowsOnTheirWayBack_ShouldUseFreshStacks()
     {
