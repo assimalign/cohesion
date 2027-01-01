@@ -6,6 +6,8 @@ on:
       - "libraries/Http/**"
       - "!libraries/Http/**/*.slnx"
       - "!libraries/Http/**/*.md"
+      # The TCP library carries HTTP in the tests here: a change there can break HTTP without touching it.
+      - "libraries/Connections/Assimalign.Cohesion.Connections.Tcp/src/**"
       - ".github/workflows/library-http.yml" # When Pipeline File Changes
       # Shared build infrastructure that every project in this workflow compiles with.
       - ".github/actions/build/**"

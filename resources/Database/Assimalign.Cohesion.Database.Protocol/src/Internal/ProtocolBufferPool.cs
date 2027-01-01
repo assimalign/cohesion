@@ -1,3 +1,4 @@
+using System;
 using System.Buffers;
 
 namespace Assimalign.Cohesion.Database.Protocol.Internal;
@@ -11,9 +12,12 @@ internal static class ProtocolBufferPool
         return buffer;
     }
 
-    internal static void Return(byte[] buffer)
+    internal static void Return(byte[] buffer) => Return(buffer, buffer.Length);
+
+    internal static void Return(byte[] buffer, int used)
     {
-        ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        buffer.AsSpan(0, used).Clear();
+        ArrayPool<byte>.Shared.Return(buffer);
         ProtocolEventSource.Log.BufferReturned();
     }
 }

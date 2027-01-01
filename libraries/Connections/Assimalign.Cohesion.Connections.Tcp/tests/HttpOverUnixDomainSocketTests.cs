@@ -24,8 +24,10 @@ public class HttpOverUnixDomainSocketTests
 {
     private static readonly TimeSpan _testTimeout = TimeSpan.FromSeconds(15);
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - Http1: Should serve an HTTP/1.1 request over a Unix domain socket")]
-    public async Task Http1_OverUnixDomainSocket_ShouldServeRequestAndResponse()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - Http1: Should serve an HTTP/1.1 request over a Unix domain socket")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Http1_OverUnixDomainSocket_ShouldServeRequestAndResponse(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
@@ -35,8 +37,7 @@ public class HttpOverUnixDomainSocketTests
 
         try
         {
-            TcpConnectionListener driverListener = TcpConnectionListener.Create(
-                options => options.EndPoint = new UnixDomainSocketEndPoint(path));
+            TcpConnectionListener driverListener = TcpTestTransport.CreateListener(new UnixDomainSocketEndPoint(path), useConnectionThreads);
 
             await using HttpConnectionListener httpListener = HttpConnectionListener.Create(
                 options => options.UseHttp1(driverListener));
@@ -44,7 +45,7 @@ public class HttpOverUnixDomainSocketTests
             await httpListener.BindAsync(cancellationToken);
             Task serverTask = RunServerAsync(httpListener, cancellationToken);
 
-            TcpConnectionFactory factory = new();
+            TcpConnectionFactory factory = TcpTestTransport.CreateFactory(useConnectionThreads);
 
             // Act — dial the bound socket and send a raw request.
             await using IDuplexConnection client = await factory.ConnectAsync(driverListener.EndPoint, cancellationToken);

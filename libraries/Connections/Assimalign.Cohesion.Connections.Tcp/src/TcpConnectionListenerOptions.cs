@@ -11,6 +11,17 @@ namespace Assimalign.Cohesion.Connections.Tcp;
 public sealed class TcpConnectionListenerOptions
 {
     /// <summary>
+    /// Gives each active connection a background thread, up to a shared limit, and lets a few threads watch the idle ones.
+    /// </summary>
+    /// <remarks>
+    /// Defaults to false. The thread reads a request, runs the application's continuation and sends the answer.
+    /// No pipes stand between the socket and the application, so <see cref="IOQueueCount"/>,
+    /// <see cref="WaitForDataBeforeAllocatingBuffer"/>, <see cref="MaxWriteBufferSize"/>,
+    /// <see cref="UnsafePreferInLineScheduling"/> and <see cref="WaitOnPacketIngestion"/> have no effect.
+    /// </remarks>
+    public bool UseConnectionThreads { get; set; }
+
+    /// <summary>
     /// The endpoint in which the socket should listen on.
     /// </summary>
     public EndPoint EndPoint { get; set; } = new IPEndPoint(IPAddress.Loopback, 8081);

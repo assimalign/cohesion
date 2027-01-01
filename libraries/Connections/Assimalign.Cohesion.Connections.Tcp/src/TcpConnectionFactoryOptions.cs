@@ -6,6 +6,16 @@ namespace Assimalign.Cohesion.Connections.Tcp;
 public sealed class TcpConnectionFactoryOptions
 {
     /// <summary>
+    /// Lets a reader wait up to one millisecond for a quick reply itself before it yields to the thread pool.
+    /// </summary>
+    /// <remarks>
+    /// Defaults to false. No pipes stand between the socket and the application, so
+    /// <see cref="WaitForDataBeforeAllocatingBuffer"/>, <see cref="MaxWriteBufferSize"/>,
+    /// <see cref="UnsafePreferInLineScheduling"/> and <see cref="WaitOnPacketIngestion"/> have no effect.
+    /// </remarks>
+    public bool UseConnectionThreads { get; set; }
+
+    /// <summary>
     /// Wait until there is data available to allocate a buffer. Setting this to false
     /// can increase throughput at the cost of increased memory usage.
     /// </summary>

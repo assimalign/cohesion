@@ -9299,6 +9299,11 @@ database's deferred undo is retried at least once a backoff besides its own sche
 
 ## The SQL server runtime (`SqlDatabaseServer`)
 
+The server groups ResultHeader, ResultRow, Diagnostics and ResultComplete with statement
+Ready in writes of up to 64 KiB. If the next row is pending, it flushes available rows before
+waiting. Error flushes immediately, including preceding diagnostics. COPY flushes CopyStart,
+each CopyData and CopyComplete so that the client can acknowledge a full window.
+
 Terminal shared Errors (#1087) use one ShutdownDrainTimeout deadline starting before the
 write. The pump flushes the complete frame, completes connection Output, consumes remaining
 peer input until close, TerminalDrainLinger or deadline, then disposes. Deadline and hard-abort callbacks abort the

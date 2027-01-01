@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.Tracing;
 using System.IO;
 using System.Linq;
@@ -44,7 +45,6 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
 
     private ProtocolChannel? _channel;
     private ProtocolFrameReader? _reader;
-    private ProtocolFrameWriter? _writer;
     private BlobDatabaseSession? _databaseSession;
     private bool _terminalResponseWritten;
     private CancellationTokenSource? _terminalDrainSource;
@@ -174,9 +174,8 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
             await Task.Yield();
             abortRegistration = hardAbort.Register(static state => ((BlobDatabaseServerSession)state!).Abort(), this);
             Stream stream = _connection.AsStream();
-            _channel = new ProtocolChannel(stream, BlobProtocol.Family, leaveOpen: true);
+            _channel = new ProtocolChannel(stream, BlobProtocol.Family, leaveOpen: true, batchWrites: true);
             _reader = _channel.Reader;
-            _writer = _channel.Writer;
 
             if (await HandshakeAsync(_channel, _lifetimeSource.Token, softStop).ConfigureAwait(false))
             {
@@ -258,33 +257,29 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
 
     private async Task ReadyLoopAsync(CancellationToken softStop)
     {
+        using var reader = new ReadyReader(this, _lifetimeSource.Token, softStop, _options.IdleTimeout);
 
         while (true)
         {
             ProtocolFrame? frame;
 
-            using (var idleSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, softStop))
+            try
             {
-                idleSource.CancelAfter(_options.IdleTimeout);
-
-                try
-                {
-                    frame = await _reader!.ReadFrameAsync(idleSource.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (softStop.IsCancellationRequested && !_lifetimeSource.IsCancellationRequested)
-                {
-                    // Graceful drain: the session was idle at the frame boundary.
-                    _closeReason = BlobDatabaseEventSource.CloseReason.Shutdown;
-                    await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, ErrorMessages.BlobDatabaseServerSessionAbortFailure).ConfigureAwait(false);
-                    return;
-                }
-                catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested)
-                {
-                    // Idle timeout eviction.
-                    _closeReason = BlobDatabaseEventSource.CloseReason.IdleTimeout;
-                    await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, ErrorMessages.ServerSessionReadyLoopAsyncValueTask).ConfigureAwait(false);
-                    return;
-                }
+                frame = await reader.ReadAsync().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (softStop.IsCancellationRequested && !_lifetimeSource.IsCancellationRequested)
+            {
+                // Graceful drain: the session was idle at the frame boundary.
+                _closeReason = BlobDatabaseEventSource.CloseReason.Shutdown;
+                await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, ErrorMessages.BlobDatabaseServerSessionAbortFailure).ConfigureAwait(false);
+                return;
+            }
+            catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested)
+            {
+                // Idle timeout eviction.
+                _closeReason = BlobDatabaseEventSource.CloseReason.IdleTimeout;
+                await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, ErrorMessages.ServerSessionReadyLoopAsyncValueTask).ConfigureAwait(false);
+                return;
             }
 
             if (frame is null)
@@ -382,10 +377,16 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
                     BlobListMessage request = BlobListMessage.Decode(frame.Payload.Span);
                     BlobContainer container = await session.GetContainerAsync(request.Container, cancellationToken).ConfigureAwait(false);
                     long count = 0;
-                    await foreach (BlobProperties properties in container.GetBlobsAsync(request.Prefix, cancellationToken).ConfigureAwait(false))
+                    var blobs = container.GetBlobsAsync(request.Prefix, cancellationToken);
+                    var rows = (BlobsOverride?.Invoke(blobs) ?? blobs).GetAsyncEnumerator();
+                    await using (rows.ConfigureAwait(false))
                     {
-                        await PropertiesAsync(properties, cancellationToken).ConfigureAwait(false);
-                        count = checked(count + 1);
+                        while (await MoveNextAsync(rows, cancellationToken).ConfigureAwait(false))
+                        {
+                            var properties = rows.Current;
+                            await PropertiesAsync(properties, cancellationToken).ConfigureAwait(false);
+                            count = checked(count + 1);
+                        }
                     }
                     await CompleteAsync(count, cancellationToken).ConfigureAwait(false);
                     break;
@@ -399,7 +400,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
                     var request = BlobGetContainerStatisticsMessage.Decode(frame.Payload.Span);
                     var statistics = await session.GetContainerStatisticsAsync(request.Container, cancellationToken).ConfigureAwait(false);
                     await WriteFrameAsync((ProtocolMessageType)BlobProtocolMessageType.ContainerStatistics,
-                        new BlobContainerStatisticsMessage(statistics).Encode(), cancellationToken).ConfigureAwait(false);
+                        new BlobContainerStatisticsMessage(statistics).Encode(), cancellationToken, flush: false).ConfigureAwait(false);
                     await CompleteAsync(1, cancellationToken).ConfigureAwait(false);
                     break;
                 }
@@ -455,7 +456,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
     {
         var failure = DatabaseException.CreateEngineFailure(diagnosticCode, message);
         await AbortHostTransactionAsync(failure).ConfigureAwait(false);
-        await WriteFrameAsync(ProtocolMessageType.Diagnostics, DatabaseWire.ErrorDiagnostic(diagnosticCode, message), cancellationToken).ConfigureAwait(false);
+        await WriteFrameAsync(ProtocolMessageType.Diagnostics, DatabaseWire.ErrorDiagnostic(diagnosticCode, message), cancellationToken, flush: false).ConfigureAwait(false);
         await WriteErrorAsync(ProtocolErrorCode.Unavailable, message, cancellationToken).ConfigureAwait(false);
     }
 
@@ -478,6 +479,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
     }
 
     // Scheduling seams inside the assembly's existing internal test boundary.
+    internal Func<IAsyncEnumerable<BlobProperties>, IAsyncEnumerable<BlobProperties>>? BlobsOverride { get; set; }
     internal Action? BeforeUploadOpen { get; set; }
     internal Action? DownloadOpened { get; set; }
     internal Action? DownloadReleased { get; set; }
@@ -507,7 +509,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
                 Overwrite = request.Overwrite
             }, (borrowed ?? owned)!, cancellationToken).ConfigureAwait(false);
             BlobTransferStartMessage received = await BlobProtocolTransfer.ReceiveAsync(
-                _reader, _writer!, destination, metadata, cancellationToken).ConfigureAwait(false);
+                _reader, Writer, destination, metadata, cancellationToken).ConfigureAwait(false);
             await destination.DisposeAsync().ConfigureAwait(false);
             destination = null;
             if (owned is not null) { await owned.CommitAsync(cancellationToken).ConfigureAwait(false); }
@@ -579,8 +581,8 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
             if (read == 0) { break; }
             if (read > properties.Length - total) { throw new ProtocolException(ErrorMessages.DownloadLengthInvalid); }
             total += read;
-            await _writer!.WriteFrameAsync(new BlobChunkMessage(buffer.AsMemory(0, read)).ToFrame(), cancellationToken).ConfigureAwait(false);
-            await _writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+            await Writer.WriteFrameAsync(new BlobChunkMessage(buffer.AsMemory(0, read)).ToFrame(), cancellationToken).ConfigureAwait(false);
+            await Writer.FlushAsync(cancellationToken).ConfigureAwait(false);
             var acknowledgement = await _reader!.ReadFrameAsync(cancellationToken).ConfigureAwait(false);
             if (acknowledgement is null || acknowledgement.Value.Type != (ProtocolMessageType)BlobProtocolMessageType.ChunkAcknowledgement ||
                 BlobChunkAcknowledgementMessage.Decode(acknowledgement.Value.Payload.Span).Length != total)
@@ -608,7 +610,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
                     OwningSchema = schemaOwned ? container.OwningSchema : null,
                 };
                 await WriteFrameAsync((ProtocolMessageType)BlobProtocolMessageType.ContainerProperties,
-                    new BlobContainerPropertiesMessage(properties).Encode(), cancellationToken).ConfigureAwait(false);
+                    new BlobContainerPropertiesMessage(properties).Encode(), cancellationToken, flush: false).ConfigureAwait(false);
                 rows = checked(rows + 1);
             }
             return rows;
@@ -618,7 +620,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
 
     private ValueTask PropertiesAsync(BlobProperties properties, CancellationToken cancellationToken)
         => WriteFrameAsync((ProtocolMessageType)BlobProtocolMessageType.Properties,
-            new BlobPropertiesMessage(properties).Encode(), cancellationToken);
+            new BlobPropertiesMessage(properties).Encode(), cancellationToken, flush: false);
 
     private ValueTask CompleteAsync(long count, CancellationToken cancellationToken)
         => WriteFrameAsync((ProtocolMessageType)BlobProtocolMessageType.OperationComplete,
@@ -626,13 +628,6 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
 
     /// <inheritdoc />
     protected override ValueTask<ProtocolFrame?> ReadFrameAsync(CancellationToken cancellationToken) => _reader!.ReadFrameAsync(cancellationToken);
-
-    /// <inheritdoc />
-    protected override async ValueTask WriteFrameAsync(ProtocolMessageType type, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
-    {
-        await _writer!.WriteFrameAsync(new ProtocolFrame(type, payload), cancellationToken).ConfigureAwait(false);
-        await _writer.FlushAsync(cancellationToken).ConfigureAwait(false);
-    }
 
     private ValueTask WriteErrorAsync(ProtocolErrorCode code, string message, CancellationToken cancellationToken)
         => WriteFrameAsync(ProtocolMessageType.Error, DatabaseWire.EncodeError(code, message), cancellationToken);
@@ -655,7 +650,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
             }
             if (diagnostics is not null)
             {
-                await WriteFrameAsync(ProtocolMessageType.Diagnostics, diagnostics, _terminalDrainSource.Token).ConfigureAwait(false);
+                await WriteFrameAsync(ProtocolMessageType.Diagnostics, diagnostics, _terminalDrainSource.Token, flush: false).ConfigureAwait(false);
             }
             await WriteErrorAsync(code, message, _terminalDrainSource.Token).ConfigureAwait(false);
             _terminalResponseWritten = true;

@@ -16,8 +16,7 @@ namespace Assimalign.Cohesion.Connections.Tcp;
 /// <remarks>
 /// Await <see cref="BindAsync(CancellationToken)"/> to acquire the listening socket before calling
 /// <see cref="AcceptAsync(CancellationToken)"/>.
-/// Each accepted connection is returned as a live <see cref="DuplexConnection"/> whose IO loops are
-/// already running.
+/// Each accepted connection is returned as a live <see cref="DuplexConnection"/>.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("TcpConnectionListener {Id,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
@@ -66,7 +65,7 @@ public sealed class TcpConnectionListener : DuplexConnectionListener
 
         _acceptSocket = acceptSocket;
         _options = options;
-        _settings = options.CreateConnectionSettings();
+        _settings = options.UseConnectionThreads ? [] : options.CreateConnectionSettings();
         _endPoint = options.EndPoint;
 
         // The advertised protocol is known from the configured endpoint before binding; a Unix domain
@@ -225,7 +224,7 @@ public sealed class TcpConnectionListener : DuplexConnectionListener
                 continue;
             }
 
-            TcpConnection? connection = null;
+            IDuplexConnection? connection = null;
             SocketPipeOptionsContext? retainedOptions = null;
 
             try
@@ -234,15 +233,21 @@ public sealed class TcpConnectionListener : DuplexConnectionListener
                 {
                     if (!_isDisposed)
                     {
-                        TcpConnectionSettings settings = _settings[Interlocked.Increment(ref _index) % _settings.Length];
-
                         if (socket.LocalEndPoint is IPEndPoint)
                         {
                             socket.NoDelay = _options.NoDelay;
                         }
 
-                        retainedOptions = settings.PipeOptions.Retain();
-                        connection = new TcpConnection(socket, settings, _listenerId, retainedOptions);
+                        if (_settings.Length == 0)
+                        {
+                            connection = new ThreadedTcpConnection(socket, isClient: false, _options.MaxReadBufferSize, _listenerId);
+                        }
+                        else
+                        {
+                            TcpConnectionSettings settings = _settings[Interlocked.Increment(ref _index) % _settings.Length];
+                            retainedOptions = settings.PipeOptions.Retain();
+                            connection = new TcpConnection(socket, settings, _listenerId, retainedOptions);
+                        }
                     }
                 }
             }

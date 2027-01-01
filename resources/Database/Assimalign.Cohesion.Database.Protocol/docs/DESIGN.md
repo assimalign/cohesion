@@ -159,10 +159,10 @@ does a truncated or oversized frame, which the core refuses. `FrameWritten` foll
 stream write, before an explicit writer flush; the stream may already have flushed on write.
 
 **The trace allocates nothing while nobody takes it.** The stream cores are already asynchronous
-methods, so the trace adds one `IsEnabled(Verbose, Frames)` check per frame and no wrapper, task
-or allocation; the public members return the core's task unchanged. #1343 D6 keeps
-ordinary writers free of process-wide per-frame counter updates: SQL writes one frame per row,
-and shared atomics would contend between sessions. Exact transport counters count only batched
+methods. The trace adds no wrapper, task or allocation. A batch skips reading back its headers
+while the event source is disabled. The public members return the core's task unchanged.
+Ordinary writers avoid process-wide per-frame counter updates because shared atomics would
+contend between sessions. Exact transport counters count only batched
 writers' stream write calls and explicit flush calls, including failed attempts. Pool counters
 cover batched writer buffers and borrowed payloads, excluding ordinary writers' temporary arrays.
 Frame failures (`ProtocolException`) are not events here: the server
@@ -179,14 +179,29 @@ miss work that moved to another thread.
 
 ### Bounded batches and borrowed payloads (#1539)
 
-`ProtocolFrameWriter.CreateBatched` copies complete frames into one pooled batch, bounded by
-bytes (64 KiB by default) and frame count (32). A frame larger than the batch byte bound is
-written alone; every frame retains the 16 MiB limit. There is no aggregate result cap.
-`ProtocolChannel(batchWrites: true)` selects these defaults. Callers serialize writes, flushes
-and disposal, flush at result and latency boundaries, and await transport writes for
-backpressure. Disposal discards an unfinished batch. Buffers stay owned by the writer until
-pending I/O completes and are cleared before return on success, failure and cancellation.
-FrameWritten events are emitted after successful transport writes, once per enclosed frame.
+`ProtocolChannel` writes each frame immediately by default. The five model servers select
+`batchWrites: true`. A batch groups frames of one answer into a stream write of at most
+64 KiB, including headers. The number of rows in the batch depends on their sizes. A frame
+that would overflow a batch starts the next one. A frame larger than 64 KiB uses several
+writes, with its header and first payload bytes together. Its wire length and the 16 MiB
+payload limit stay the same. There is no aggregate result cap. The separate
+`ProtocolFrameWriter.CreateBatched` factory accepts both byte and frame bounds (defaults of
+64 KiB and 32 frames), and writes a frame larger than its byte bound alone in one call.
+
+A session flushes each message unless the model explicitly buffers it. A successful short
+answer including statement Ready fits in one write. Key-Value and Blob flush at their own
+completion frames. Errors, handshake steps, Pong and transfers with peer acknowledgments
+have independent flushes. Before waiting for an incomplete `MoveNextAsync`, the session
+flushes rows already available. If that fails it still awaits the move before disposing the
+enumerator, preserving the delivery failure.
+
+The session serializes writes, flushes and disposal and awaits transport backpressure.
+The writer rents space on demand, starting at 256 bytes for a small frame and growing to
+the batch bound. Each send clears its used bytes. A full batch can reuse the same buffer
+within an answer. An explicit flush releases the rental before flushing the stream. Disposal
+discards an unfinished batch and clears its occupied prefix. Each rental stays with the writer
+until its I/O has ended, including on failure or cancellation. A `FrameWritten` event follows
+the last successful write of each frame.
 A failed batch write (including cancellation before copying any bytes) or standalone oversized
 write faults the batched writer. Later writes and flushes throw IOException, since the accepted
 frames may have been sent partially or not at all. Disposal still returns its cleared batch
@@ -209,14 +224,13 @@ The source lazily publishes `transport-write-calls`, `transport-flush-calls` and
 attempted Stream operations exactly, including failures; generic streams do not expose their
 internal flush policy. For DuplexPipeStream each write also flushes, so the sum is the number
 of pipe flush requests. Twenty small frames plus completion fit one transport write and one
-explicit flush, independent of row count. Ownership, byte/count bounds, partial frames and
+explicit flush. Ownership, byte/count bounds, partial frames and
 backpressured cancellation have deterministic tests in ProtocolBatchTests.
 
-Each frame's header and payload cross the Stream boundary in one WriteAsync. The stream may
-flush on write (DuplexPipeStream does), so an explicit FlushAsync does not promise batching.
-The writer rents contiguous payload storage and returns it only after the write completes,
-including cancellation and failure, with clearArray: true because payloads include row data and
-authentication evidence; empty frames use the existing header buffer. DuplexPipeStream hides its
+An ordinary writer sends a frame's header and payload in one WriteAsync. The stream may
+flush on write (DuplexPipeStream does), so an explicit FlushAsync alone cannot group frames.
+An ordinary writer rents contiguous storage for nonempty payloads and clears and returns it
+after the write ends. Empty frames use its header buffer. DuplexPipeStream hides its
 PipeWriter, so writing directly into GetMemory would require a new transport surface or a broader
 pipe-based channel API. The contained stream writer retains that extra copy.
 
