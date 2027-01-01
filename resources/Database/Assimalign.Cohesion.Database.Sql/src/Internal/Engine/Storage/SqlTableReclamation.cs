@@ -213,8 +213,8 @@ internal sealed class SqlTableReclamation
 
                     // A short batch alone does not prove the directory is empty: FreeOwnerPages
                     // skips stale snapshot entries (#1273), so completion checks the directory.
-                    if (reclaimed < BatchSize && !_database.DataStorage.HasOwnerPages(pending.ObjectId) &&
-                        !_database.DataStorage.HasOwnerPages(SqlStorage.LargeValueOwner(pending.ObjectId)) &&
+                    if (reclaimed < BatchSize && _database.DataStorage.GetOwnerPageCount(pending.ObjectId) == 0 &&
+                        _database.DataStorage.GetOwnerPageCount(SqlStorage.LargeValueOwner(pending.ObjectId)) == 0 &&
                         _database.DataStorage.GetOwnerIndexPageCount(pending.ObjectId) == 0)
                     {
                         // The journal orders intent removal after the last batch. A crash

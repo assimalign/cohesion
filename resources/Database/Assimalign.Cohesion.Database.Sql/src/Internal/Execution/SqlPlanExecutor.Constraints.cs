@@ -430,25 +430,25 @@ internal sealed partial class SqlPlanExecutor
     private bool IsReplaced(SqlParentReference reference, SqlStatementContext statement)
         => reference.Parent.ClusteredIndex is null
             ? ReadVersionStamps(reference.Parent, reference.Row).Deleter != TransactionSequence.None
-            : !TryReadLiveParent(reference, statement, out _);
+            : !TryFindLiveParent(reference, statement, out _);
 
     // The row lock stabilizes the mapping. A new version may keep this unique key
     // even when the clustering key changes, so check through the same unique tree.
-    private bool TryReadLiveParent(SqlParentReference reference, SqlStatementContext statement, out BTreeEntry entry)
+    private bool TryFindLiveParent(SqlParentReference reference, SqlStatementContext statement, out BTreeEntryVersion version)
     {
         var lookup = ConstraintLookup(reference.Key!, statement);
         byte[] key = SqlIndexKeyEncoding.EncodeKey(statement.References.KeyWriter, reference.Parent,
             lookup.Metadata!.KeyOrders, lookup.IndexOrdinals, reference.Values!,
             lookup.PrefixKeyOrdinals, _catalog.DefaultCollation);
         CheckingLiveParent?.Invoke(reference.Parent);
-        return lookup.Index!.TryReadLive(key, reference.Row.Number, out entry);
+        return lookup.Index!.TryFindLive(key, reference.Row.Number, out version);
     }
 
     private void CheckLockedParent(SqlParentReference reference, SqlStatementContext statement)
     {
         if (reference.Parent.ClusteredIndex is null)
         { EnsureLatestVersion(reference.Parent, reference.Row, statement.Transaction.Sequence, mode: LockMode.Shared); }
-        else if (!TryReadLiveParent(reference, statement, out _))
+        else if (!TryFindLiveParent(reference, statement, out _))
         {
             throw new SqlWriteConflictException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
                 ErrorMessages.ClusteredParentChanged, reference.Parent.Schema, reference.Parent.Name),
@@ -763,12 +763,12 @@ internal sealed partial class SqlPlanExecutor
     {
         if (table.ClusteredIndex is { } main)
         {
-            if (!MainTree(table, main).TryReadVisible(current, RowKey(table, values).Encoded.Span, rowId.Number, out var entry))
+            if (!MainTree(table, main).TryFindVisible(current, RowKey(table, values).Encoded.Span, rowId.Number, out var version))
             {
                 deleter = TransactionSequence.None;
                 return true;
             }
-            deleter = entry.Version.Writer;
+            deleter = version.Writer;
             return !held.IsVisible(deleter);
         }
         (var writer, deleter) = ReadVersionStamps(table, rowId);
@@ -1022,8 +1022,8 @@ internal sealed partial class SqlPlanExecutor
             var reference = new SqlParentReference(parent, rowId, key, values);
             // A self reference into an earlier batch already belongs to this
             // transaction. Its insert made the entry in every unique tree.
-            if (ownRows && TryReadLiveParent(reference, statement, out var entry) &&
-                entry.Version.Writer == statement.Transaction.Sequence) { return; }
+            if (ownRows && TryFindLiveParent(reference, statement, out var version) &&
+                version.Writer == statement.Transaction.Sequence) { return; }
             if (references is null) { CheckLockedParent(reference, statement); }
             else { references.Add(reference); }
             return;

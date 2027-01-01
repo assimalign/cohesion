@@ -360,8 +360,8 @@ internal sealed partial class SqlPlanExecutor
         else
         {
             (table, var key) = ((SqlCatalogTable, IndexKey))place;
-            writer = MainTree(table, table.ClusteredIndex!).TryReadLive(key.Encoded.Span, rowId.Number, out var entry)
-                ? entry.Version.Writer : TransactionSequence.None;
+            writer = MainTree(table, table.ClusteredIndex!).TryFindLive(key.Encoded.Span, rowId.Number, out var version)
+                ? version.Writer : TransactionSequence.None;
             deleter = TransactionSequence.None;
         }
         if (writer != expected || deleter != TransactionSequence.None && deleter != owner)

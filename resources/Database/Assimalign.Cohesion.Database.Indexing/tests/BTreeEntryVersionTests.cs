@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -338,9 +339,124 @@ public sealed class BTreeEntryVersionTests
         await harness.CommitAsync(reader);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Version finds agree with reads and the history of each row")]
+    [InlineData(118)]
+    [InlineData(917)]
+    public async Task TryFindLive_RandomVersionHistories_ShouldMatchReadsAndSnapshots(int seed)
+    {
+        // Arrange: several rows share each key. Keep a reader across every change of state.
+        const int count = 36;
+        var random = new Random(seed);
+        await using var harness = new IndexTestHarness();
+        var setup = await harness.BeginAsync();
+        var tree = await harness.IndexManager.CreateIndexAsync(setup, 1, new("history"));
+        await harness.CommitAsync(setup);
+        var readers = new List<(TransactionContext Reader, BTreeEntryVersion?[] Expected)>();
+        var committed = new BTreeEntryVersion?[count];
+        int[] order = Enumerable.Range(0, count).ToArray();
+        var keys = order.Select(i => IndexKey.FromInt64(i % 9)).ToArray();
+        ulong Reference(int i) => i == 0 ? ulong.MaxValue : (ulong)i;
+
+        // Act: check own writes, including repeated steps, then commit or undo the whole round.
+        for (int round = 0; round < 9; round++)
+        {
+            readers.Add((await harness.Manager.BeginAsync(), committed));
+            var writer = await harness.BeginAsync();
+            var pending = (BTreeEntryVersion?[])committed.Clone();
+            random.Shuffle(order);
+            foreach (int i in order)
+            {
+                var key = keys[i];
+                ulong number = Reference(i);
+                var bytes = new byte[random.Next(1500)];
+                if (pending[i] is null)
+                {
+                    await tree.InsertAsync(writer, key, number, bytes);
+                }
+                else if ((i + round) % 4 == 0)
+                {
+                    await tree.DeleteAsync(writer, key, number);
+                    pending[i] = null;
+                    continue;
+                }
+                else { await tree.ReplaceAsync(writer, key, number, 0, bytes); }
+                uint step = (uint)random.Next(3);
+                for (uint next = 1; next <= step; next++)
+                { await tree.ReplaceAsync(writer, key, number, next, bytes); }
+                pending[i] = new(writer.Sequence, step);
+            }
+            Check(pending, writer.Snapshot, pending);
+            if (round % 3 == 2) { await harness.RollbackAsync(writer); }
+            else { await harness.CommitAsync(writer); committed = pending; }
+
+            // Assert: earlier snapshots retain the exact writer and step even across leaf splits.
+            foreach (var (reader, expected) in readers) { Check(committed, reader.Snapshot, expected); }
+        }
+        foreach (var (reader, _) in readers) { await harness.Manager.CommitAsync(reader); }
+        Should.Throw<ArgumentNullException>(() => tree.TryFindVisible(null!, default, row, out _));
+
+        void Check(BTreeEntryVersion?[] live, TransactionSnapshot snapshot, BTreeEntryVersion?[] visible)
+        {
+            foreach (int i in order)
+            {
+                var key = keys[i].Encoded.Span;
+                ulong number = Reference(i);
+                bool found = tree.TryFindLive(key, number, out var version);
+                found.ShouldBe(tree.TryReadLive(key, number, out var entry));
+                version.ShouldBe(entry.Version);
+                found.ShouldBe(live[i].HasValue);
+                version.ShouldBe(live[i].GetValueOrDefault());
+                found = tree.TryFindVisible(snapshot, key, number, out version);
+                found.ShouldBe(tree.TryReadVisible(snapshot, key, number, out entry));
+                version.ShouldBe(entry.Version);
+                found.ShouldBe(visible[i].HasValue);
+                version.ShouldBe(visible[i].GetValueOrDefault());
+            }
+        }
+    }
+
 #if !DEBUG
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Version finds allocate nothing on resident paths")]
+    [InlineData(0)]
+    [InlineData(1000)]
+    [InlineData(3974)]
+    public async Task TryFindVisible_ResidentVersions_ShouldAllocateNothing(int size)
+    {
+        // Arrange: the first version can be several leaves behind the live one.
+        await using var harness = new IndexTestHarness();
+        var setup = await harness.BeginAsync();
+        var tree = await harness.IndexManager.CreateIndexAsync(setup, 1, new("resident"));
+        var bytes = new byte[size];
+        await tree.InsertAsync(setup, _key, row, bytes);
+        await harness.CommitAsync(setup);
+        var reader = await harness.Manager.BeginAsync();
+        var writer = await harness.BeginAsync();
+        for (uint step = 0; step < 10; step++) { await tree.ReplaceAsync(writer, _key, row, step, bytes); }
+        var snapshot = reader.Snapshot;
+        var key = _key.Encoded.Span;
+        tree.TryFindVisible(snapshot, key, row, out _).ShouldBeTrue();
+        tree.TryFindLive(key, row, out _).ShouldBeTrue();
+
+        // Act
+        int hits = 0;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; i++)
+        {
+            if (tree.TryFindVisible(snapshot, key, row, out var visible) && visible.Writer == setup.Sequence) { hits++; }
+            if (tree.TryFindLive(key, row, out var live) && live.Step == 9) { hits++; }
+            if (tree.TryFindVisible(snapshot, key, row - 1, out _) || tree.TryFindLive(key, row - 1, out _)) { hits++; }
+        }
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // Assert
+        hits.ShouldBe(2000);
+        allocated.ShouldBe(0);
+        await harness.CommitAsync(writer);
+        await harness.Manager.CommitAsync(reader);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Exact allocations for three point reads, a fitting replace and optional versions")]
-    public async Task TryReadVisible_ResidentLeaf_ShouldOnlyAllocateHandlesAndOwnedBytes()
+    public async Task TryReadVisible_ResidentLeaf_ShouldOnlyAllocateOwnedBytes()
     {
         await using var harness = new IndexTestHarness();
         var writer = await harness.BeginAsync();
@@ -386,7 +502,7 @@ public sealed class BTreeEntryVersionTests
                 await cursor.DisposeAsync();
             }
         }
-        best.ShouldBe([48L, 176L, 176L, 176L, 344L, 432L, 472L]);
+        best.ShouldBe([48L, 128L, 128L, 128L, 344L, 432L, 472L]);
 
         void Record(int index, long start)
             => best[index] = Math.Min(best[index], GC.GetAllocatedBytesForCurrentThread() - start);

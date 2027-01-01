@@ -326,11 +326,11 @@ public sealed partial class SqlAlterColumnTypeConversionTests
             // Assert while reclamation is pinned.
             owner.ShouldNotBe(0UL);
             database.Catalog.GetPendingTableReclamations().ShouldContain(owner);
-            database.DataStorage.HasOwnerPages(owner).ShouldBeTrue();
+            database.DataStorage.GetOwnerPageCount(owner).ShouldBeGreaterThan(0);
         }
         finally { SqlPlanExecutor.RewriteStage = null; database.TableReclamation.ExitStatement(epoch); }
         await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
-        database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+        database.DataStorage.GetOwnerPageCount(owner).ShouldBe(0);
         database.Catalog.GetPendingTableReclamations().ShouldNotContain(owner);
     }
 

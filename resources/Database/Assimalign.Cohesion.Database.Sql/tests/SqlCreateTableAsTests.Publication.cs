@@ -88,7 +88,7 @@ public sealed partial class SqlCreateTableAsTests
         bool completed = budget != 64;
         database.Catalog.TryGetTable("dbo", "copy", out _).ShouldBe(completed);
         await ReclamationWait.WaitDoneAsync(database, completed ? [] : [owner], timeout.Token);
-        database.DataStorage.HasOwnerPages(owner).ShouldBe(completed);
+        (database.DataStorage.GetOwnerPageCount(owner) != 0).ShouldBe(completed);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         database.TableReclamation.CaptureOpenContextsForTesting().ShouldBeEmpty();
         if (completed)
@@ -140,7 +140,7 @@ public sealed partial class SqlCreateTableAsTests
 
             // Assert before releasing the pin that keeps the losing owner's pages alive.
             database.Catalog.GetPendingTableReclamations().ShouldContain(owner);
-            database.DataStorage.HasOwnerPages(owner).ShouldBeTrue();
+            database.DataStorage.GetOwnerPageCount(owner).ShouldBeGreaterThan(0);
         }
         finally
         {
@@ -152,7 +152,7 @@ public sealed partial class SqlCreateTableAsTests
         raced.ShouldBe(1);
         database.Catalog.Tables.Single(t => t.Name == "copy").ObjectId.ShouldNotBe(owner);
         await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
-        database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+        database.DataStorage.GetOwnerPageCount(owner).ShouldBe(0);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         database.TableReclamation.CaptureOpenContextsForTesting().ShouldBeEmpty();
     }

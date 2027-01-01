@@ -163,9 +163,9 @@ internal sealed partial class SqlPlanExecutor
             TransactionSequence writer, deleter;
             if (reference.Parent.ClusteredIndex is not null)
             {
-                if (!index.Index.TryReadLive(key.Encoded.Span, entry.Number, out var parent))
+                if (!index.Index.TryFindLive(key.Encoded.Span, entry.Number, out var parent))
                 { locks.ReleaseSince(mark); continue; }
-                (writer, deleter) = (parent.Version.Writer, TransactionSequence.None);
+                (writer, deleter) = (parent.Writer, TransactionSequence.None);
             }
             else { (writer, deleter) = ReadVersionStamps(reference.Parent, entry); }
             if (deleter == TransactionSequence.None)

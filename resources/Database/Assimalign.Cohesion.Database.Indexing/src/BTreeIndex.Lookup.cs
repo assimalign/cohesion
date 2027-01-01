@@ -64,7 +64,7 @@ public sealed partial class BTreeIndex
     public bool TryReadVisible(TransactionSnapshot snapshot, ReadOnlySpan<byte> key, out BTreeEntry entry)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        return TryReadEntry(snapshot, key, null, out entry);
+        return TryReadEntry(snapshot, key, null, copy: true, out entry);
     }
 
     /// <summary>
@@ -97,7 +97,7 @@ public sealed partial class BTreeIndex
     public bool TryReadVisible(TransactionSnapshot snapshot, ReadOnlySpan<byte> key, ulong entryReference, out BTreeEntry entry)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        return TryReadEntry(snapshot, key, entryReference, out entry);
+        return TryReadEntry(snapshot, key, entryReference, copy: true, out entry);
     }
 
     /// <summary>
@@ -108,43 +108,110 @@ public sealed partial class BTreeIndex
     /// <param name="entry">The live entry, or the default value on a miss.</param>
     /// <returns>Whether the row has a live version under this key.</returns>
     public bool TryReadLive(ReadOnlySpan<byte> key, ulong entryReference, out BTreeEntry entry)
-        => TryReadEntry(null, key, entryReference, out entry);
+        => TryReadEntry(null, key, entryReference, copy: true, out entry);
 
-    // Use the descent's pin to copy the result. A null snapshot asks for the latest state.
-    private bool TryReadEntry(TransactionSnapshot? snapshot, ReadOnlySpan<byte> key, ulong? reference, out BTreeEntry entry)
+    /// <summary>
+    /// Finds a row's visible version without copying its payload.
+    /// </summary>
+    /// <param name="snapshot">The caller's pinned snapshot.</param>
+    /// <param name="key">The complete encoded key.</param>
+    /// <param name="entryReference">The row to find.</param>
+    /// <param name="version">The visible writer and step, or the default value on a miss.</param>
+    /// <returns>Whether a visible version exists.</returns>
+    /// <exception cref="ArgumentNullException">The snapshot is null.</exception>
+    /// <exception cref="IndexCorruptionException">A tree page is damaged.</exception>
+    public bool TryFindVisible(TransactionSnapshot snapshot, ReadOnlySpan<byte> key, ulong entryReference,
+        out BTreeEntryVersion version)
     {
-        var end = reference.HasValue ? BTreeSearchKey.AfterReference(key, reference.Value) : BTreeSearchKey.AfterKey(key);
-        entry = default;
+        ArgumentNullException.ThrowIfNull(snapshot);
+        bool found = TryReadEntry(snapshot, key, entryReference, copy: false, out var entry);
+        version = entry.Version;
+        return found;
+    }
+
+    /// <summary>
+    /// Finds a row's live version without copying its payload.
+    /// </summary>
+    /// <param name="key">The complete encoded key.</param>
+    /// <param name="entryReference">The row to find.</param>
+    /// <param name="version">The live writer and step, or the default value on a miss.</param>
+    /// <returns>Whether the row has a live version under this key.</returns>
+    /// <exception cref="IndexCorruptionException">A tree page is damaged.</exception>
+    public bool TryFindLive(ReadOnlySpan<byte> key, ulong entryReference, out BTreeEntryVersion version)
+    {
+        bool found = TryReadEntry(null, key, entryReference, copy: false, out var entry);
+        version = entry.Version;
+        return found;
+    }
+
+    // A null snapshot asks for the latest state. Each visit releases its pin before the next.
+    private bool TryReadEntry(TransactionSnapshot? snapshot, ReadOnlySpan<byte> key, ulong? reference,
+        bool copy, out BTreeEntry entry)
+    {
+        var lookup = new EntryLookup
+        {
+            Tree = this,
+            Snapshot = snapshot,
+            Reference = reference,
+            End = reference.HasValue ? BTreeSearchKey.AfterReference(key, reference.Value) : BTreeSearchKey.AfterKey(key),
+            Copy = copy,
+            FirstLeaf = true,
+            Page = RootPageId
+        };
         _latch.EnterRead();
         try
         {
             DescentStarted?.Invoke();
-            long page = RootPageId;
-            bool firstLeaf = true;
-            while (page >= 0)
+            while (lookup.Page >= 0)
             {
-                using var handle = _storage.PageManager.GetPage((PageId)page);
-                var node = OpenNode(handle.Page.AsBodySpan(), page);
-                if (!node.IsLeaf) { page = node.GetChildAt(node.FindChildSlot(end)); continue; }
-                for (int index = (firstLeaf ? node.FindLowerBound(end) : node.EntryCount) - 1; index >= 0; index--)
-                {
-                    var candidate = node.GetLeafEntry(index);
-                    var position = candidate.Position;
-                    if (!position.Key.SequenceEqual(key) || reference.HasValue && position.EntryReference != reference.Value)
-                    { return false; }
-                    var version = new BTreeEntryVersion(new(position.Writer), position.Step);
-                    if (snapshot is null ? candidate.Deleter != 0
-                        : !snapshot.IsVisible(version.Writer) || candidate.Deleter != 0 && snapshot.IsVisible(new(candidate.Deleter)))
-                    { continue; }
-                    entry = new BTreeEntry(position.EntryReference, version, candidate.Payload.ToArray());
-                    return true;
-                }
-                firstLeaf = false;
-                page = node.PrevLeaf;
+                _storage.PageManager.ReadPage((PageId)lookup.Page, ref lookup, ReadEntryPage);
             }
-            return false;
+            entry = lookup.Entry;
+            return lookup.Found;
         }
         finally { _latch.ExitRead(); }
+    }
+
+    private ref struct EntryLookup
+    {
+        public BTreeIndex Tree;
+        public TransactionSnapshot? Snapshot;
+        public ulong? Reference;
+        public BTreeSearchKey End;
+        public bool Copy;
+        public bool FirstLeaf;
+        public long Page;
+        public bool Found;
+        public BTreeEntry Entry;
+    }
+
+    private static void ReadEntryPage(scoped Span<byte> body, ref EntryLookup lookup)
+    {
+        var node = lookup.Tree.OpenNode(body, lookup.Page);
+        if (!node.IsLeaf)
+        {
+            lookup.Page = node.GetChildAt(node.FindChildSlot(lookup.End));
+            return;
+        }
+
+        lookup.Page = -1;
+        int end = lookup.FirstLeaf ? node.FindLowerBound(lookup.End) : node.EntryCount;
+        for (int index = end - 1; index >= 0; index--)
+        {
+            var candidate = node.GetLeafEntry(index);
+            var position = candidate.Position;
+            if (!position.Key.SequenceEqual(lookup.End.Key) ||
+                lookup.Reference is { } reference && position.EntryReference != reference) { return; }
+            var version = new BTreeEntryVersion(new(position.Writer), position.Step);
+            if (lookup.Snapshot is not { } snapshot ? candidate.Deleter != 0
+                : !snapshot.IsVisible(version.Writer) || candidate.Deleter != 0 && snapshot.IsVisible(new(candidate.Deleter)))
+            { continue; }
+            lookup.Entry = new BTreeEntry(position.EntryReference, version, lookup.Copy ? candidate.Payload.ToArray() : default);
+            lookup.Found = true;
+            return;
+        }
+        lookup.FirstLeaf = false;
+        lookup.Page = node.PrevLeaf;
     }
 
     // The number of visible entries, at most two, and at most one when the caller does not ask for others.
@@ -231,13 +298,33 @@ public sealed partial class BTreeIndex
             while (true)
             {
                 using var firstHandle = _storage.PageManager.GetPage((PageId)first);
-                using var lastHandle = _storage.PageManager.GetPage((PageId)last);
+                using var lastHandle = first == last ? null : _storage.PageManager.GetPage((PageId)last);
                 var firstNode = OpenNode(firstHandle.Page.AsBodySpan(), first);
-                var lastNode = OpenNode(lastHandle.Page.AsBodySpan(), last);
+                var lastNode = lastHandle is null ? firstNode : OpenNode(lastHandle.Page.AsBodySpan(), last);
                 bool leaf = firstNode.IsLeaf;
                 int from = Position(firstNode, low, range.Start.HasValue, first: true);
+
+                // On a shared page, check the neighbors of the lower bound before searching again.
+                if (first == last)
+                {
+                    int count = firstNode.EntryCount;
+                    if (leaf)
+                    {
+                        if (!range.End.HasValue) { return count - from; }
+                        if (from == count || firstNode.CompareToEntry(high, from) <= 0) { return 0; }
+                        if (from + 1 == count || firstNode.CompareToEntry(high, from + 1) <= 0) { return 1; }
+                        return firstNode.FindLowerBound(high) - from;
+                    }
+                    if (from == count || range.End.HasValue && firstNode.CompareToSeparator(high, from) < 0)
+                    {
+                        // The end is in the same child or to its left.
+                        if (range.End.HasValue && from > 0 && firstNode.CompareToSeparator(high, from - 1) < 0)
+                        { return 0; }
+                        first = last = firstNode.GetChildAt(from - 1);
+                        continue;
+                    }
+                }
                 int to = Position(lastNode, high, range.End.HasValue, first: false);
-                if (first == last && (leaf || to < from)) { return Math.Max(0, to - from); }
 
                 // Beside the first path everything after it belongs to the range, beside the last one
                 // everything before it.

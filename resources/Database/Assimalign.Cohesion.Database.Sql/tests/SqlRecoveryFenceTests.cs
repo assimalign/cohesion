@@ -293,7 +293,7 @@ public sealed class SqlRecoveryFenceTests : IDisposable
             try
             {
                 await session.ExecuteAsync("DROP TABLE retired", cancellationToken: token);
-                database.DataStorage.HasOwnerPages(retired).ShouldBeTrue();
+                database.DataStorage.GetOwnerPageCount(retired).ShouldBeGreaterThan(0);
                 SqlTestCatalog.HasIntent(database, retired).ShouldBeTrue();
                 strategy.WriteDurableImages("sales", Directory.CreateDirectory(Path.Combine(_root, "sales")).FullName);
             }
@@ -331,7 +331,7 @@ public sealed class SqlRecoveryFenceTests : IDisposable
         published.ShouldBeTrue();
         checkpointed.ShouldBeTrue();
         requests.ShouldBe(1);
-        recovered.DataStorage.HasOwnerPages(retired).ShouldBeFalse();
+        recovered.DataStorage.GetOwnerPageCount(retired).ShouldBe(0);
         SqlTestCatalog.HasIntent(recovered, retired).ShouldBeFalse();
     }
 

@@ -80,7 +80,7 @@ public sealed partial class StorageOwnerChainTests
         storage.GetOwnerIndexPageCount(17).ShouldBe(1);
         storage.FreeSpaceMap.IsAllocated(discarded).ShouldBeFalse();
         storage.GetOwnerPages(17).ShouldBeEmpty();
-        storage.HasOwnerPages(17).ShouldBeFalse();
+        storage.GetOwnerPageCount(17).ShouldBe(0);
         storage.Checkpoint();
 
         // Act
@@ -122,7 +122,7 @@ public sealed partial class StorageOwnerChainTests
         }
         storage.GetOwnerPages(7).Count.ShouldBe(pages);
         int total = 0;
-        while (storage.HasOwnerPages(7))
+        while (storage.GetOwnerPageCount(7) != 0)
         {
             using var batch = storage.BeginTransaction();
             int count = storage.FreeOwnerPages(batch, 7, 3);
@@ -140,29 +140,85 @@ public sealed partial class StorageOwnerChainTests
         storage.FreeSpaceMap.FreePageCount.ShouldBe(free + pages);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Storage] - Owner presence queries do not allocate page-directory snapshots")]
-    public void HasOwnerPages_RepeatedProbe_ShouldAvoidDirectoryAllocations()
+    [Fact(DisplayName = "Cohesion Test [Storage] - Owner page counts follow the record directory through release and restart")]
+    public void GetOwnerPageCount_RecordChainChanges_ShouldMatchTheDirectory()
     {
-        // Arrange: a multi-page chain makes an accidental directory copy observable.
+        // Arrange
+        var data = new CrashSimulationStream(writeThrough: true);
+        var journal = new CrashSimulationStream();
+        int remaining;
+        using (var storage = ChainStorage.Create(data, journal))
+        {
+            Check(storage, 0);
+            using (var insert = storage.BeginTransaction())
+            {
+                using var index = storage.AllocatePageForWrite(insert, PageType.Index, ownerId: 7);
+                index.MarkDirty();
+                var first = storage.Insert(insert, 7, new byte[5000]);
+                Check(storage, 1);
+                storage.Insert(insert, 7, new byte[5000]);
+                Check(storage, 2);
+                storage.Delete(insert, first.PageId, first.SlotIndex);
+                Check(storage, 2);
+                insert.Commit();
+            }
+            Check(storage, 1);
+            FillOwner(storage, 7, "record", 60);
+            remaining = storage.GetOwnerPages(7).Count;
+            remaining.ShouldBeGreaterThan(2);
+
+            // Act
+            using (var rollback = storage.BeginTransaction())
+            {
+                storage.FreeOwnerPages(rollback, 7, 2).ShouldBe(2);
+                Check(storage, remaining);
+                rollback.Rollback();
+            }
+            Check(storage, remaining);
+            using (var release = storage.BeginTransaction())
+            {
+                storage.FreeOwnerPages(release, 7, 2).ShouldBe(2);
+                Check(storage, remaining);
+                release.Commit();
+            }
+            Check(storage, remaining - 2);
+        }
+
+        // Assert
+        using var reopened = ChainStorage.Open(data.CaptureDurable(), journal.CaptureDurable());
+        Check(reopened, remaining - 2);
+        reopened.GetOwnerIndexPageCount(7).ShouldBe(1);
+
+        static void Check(Storage storage, int expected)
+        {
+            storage.GetOwnerPages(7).Count.ShouldBe(expected);
+            storage.GetOwnerPageCount(7).ShouldBe(storage.GetOwnerPages(7).Count);
+            storage.GetOwnerPageCount(99).ShouldBe(storage.GetOwnerPages(99).Count);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - Owner page counts do not allocate page-directory snapshots")]
+    public void GetOwnerPageCount_RepeatedProbe_ShouldAvoidDirectoryAllocations()
+    {
+        // Arrange
         using var storage = ChainStorage.Create(new CrashSimulationStream(), new CrashSimulationStream(), poolCapacity: 64);
         FillOwner(storage, ownerId: 7, "record", count: 250, recordSize: 400);
-        storage.GetOwnerPages(7).Count.ShouldBeGreaterThan(10);
-        storage.HasOwnerPages(7).ShouldBeTrue();
-        int hits = 0;
+        int pages = storage.GetOwnerPages(7).Count;
+        pages.ShouldBeGreaterThan(10);
+        storage.GetOwnerPageCount(7).ShouldBe(pages);
+        storage.GetOwnerPageCount(99).ShouldBe(0);
+        int total = 0;
 
         // Act
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int attempt = 0; attempt < 1000; attempt++)
         {
-            if (storage.HasOwnerPages(7))
-            {
-                hits++;
-            }
+            total += storage.GetOwnerPageCount(7) + storage.GetOwnerPageCount(99);
         }
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         // Assert
-        hits.ShouldBe(1000);
+        total.ShouldBe(1000 * pages);
         allocated.ShouldBe(0);
     }
 
@@ -177,7 +233,7 @@ public sealed partial class StorageOwnerChainTests
             { using var handle = storage.AllocatePageForWrite(transaction, PageType.Index, ownerId: 7); handle.MarkDirty(); }
             transaction.Commit();
         }
-        storage.HasOwnerPages(7).ShouldBeFalse();
+        storage.GetOwnerPageCount(7).ShouldBe(0);
         storage.GetOwnerIndexPageCount(7).ShouldBe(130);
         int hits = 0;
 
@@ -255,7 +311,7 @@ public sealed partial class StorageOwnerChainTests
     {
         // Arrange
         using var storage = ChainStorage.Create(new CrashSimulationStream(), new CrashSimulationStream());
-        storage.HasOwnerPages(7).ShouldBeFalse();
+        storage.GetOwnerPageCount(7).ShouldBe(0);
         (PageId PageId, int SlotIndex) location;
         using (var transaction = storage.BeginTransaction())
         {
@@ -268,13 +324,13 @@ public sealed partial class StorageOwnerChainTests
         {
             storage.Delete(rollback, location.PageId, location.SlotIndex);
             storage.FreeSpaceMap.IsAllocated(location.PageId).ShouldBeTrue();
-            storage.HasOwnerPages(7).ShouldBeTrue();
+            storage.GetOwnerPageCount(7).ShouldBeGreaterThan(0);
             rollback.Rollback();
         }
         // Assert
         storage.ScanText(7).ShouldBe(new[] { "retained" });
         storage.GetOwnerPages(7).ShouldContain(location.PageId);
-        storage.HasOwnerPages(7).ShouldBeTrue();
+        storage.GetOwnerPageCount(7).ShouldBeGreaterThan(0);
 
         using (var deleting = storage.BeginTransaction())
         {
@@ -284,7 +340,7 @@ public sealed partial class StorageOwnerChainTests
         }
         storage.FreeSpaceMap.IsAllocated(location.PageId).ShouldBeFalse();
         storage.GetOwnerPages(7).ShouldBeEmpty();
-        storage.HasOwnerPages(7).ShouldBeFalse();
+        storage.GetOwnerPageCount(7).ShouldBe(0);
 
         using (var inserting = storage.BeginTransaction())
         {
@@ -294,8 +350,8 @@ public sealed partial class StorageOwnerChainTests
         }
         storage.ScanText(7).ShouldBeEmpty();
         storage.ScanText(9).ShouldBe(new[] { "replacement" });
-        storage.HasOwnerPages(7).ShouldBeFalse();
-        storage.HasOwnerPages(9).ShouldBeTrue();
+        storage.GetOwnerPageCount(7).ShouldBe(0);
+        storage.GetOwnerPageCount(9).ShouldBeGreaterThan(0);
     }
 
     /// <summary>
@@ -449,8 +505,8 @@ public sealed partial class StorageOwnerChainTests
         // Assert: the directory is rebuilt from headers and scoped scans work; new
         // inserts continue the rebuilt chain rather than starting a new one.
         reopened.GetOwnerPages(11).Count.ShouldBe(pagesOf11);
-        reopened.HasOwnerPages(11).ShouldBeTrue();
-        reopened.HasOwnerPages(99).ShouldBeFalse();
+        reopened.GetOwnerPageCount(11).ShouldBeGreaterThan(0);
+        reopened.GetOwnerPageCount(99).ShouldBe(0);
         reopened.ScanText(11).Length.ShouldBe(25);
         reopened.ScanText(12).Length.ShouldBe(25);
 
@@ -487,7 +543,7 @@ public sealed partial class StorageOwnerChainTests
 
         // Assert: recovery replays the release; the chain is gone and its pages are free.
         recovered.GetOwnerPages(4).ShouldBeEmpty();
-        recovered.HasOwnerPages(4).ShouldBeFalse();
+        recovered.GetOwnerPageCount(4).ShouldBe(0);
         recovered.ScanText(4).ShouldBeEmpty();
         recovered.FreeSpaceMap.FreePageCount.ShouldBeGreaterThan(0);
     }
@@ -513,6 +569,6 @@ public sealed partial class StorageOwnerChainTests
         // Assert: the before-images restore the chain — records and directory intact.
         recovered.ScanText(8).Length.ShouldBe(30);
         recovered.GetOwnerPages(8).ShouldNotBeEmpty();
-        recovered.HasOwnerPages(8).ShouldBeTrue();
+        recovered.GetOwnerPageCount(8).ShouldBeGreaterThan(0);
     }
 }

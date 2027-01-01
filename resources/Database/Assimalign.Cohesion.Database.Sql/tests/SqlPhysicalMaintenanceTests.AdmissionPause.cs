@@ -97,7 +97,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
                 await Task.Run(() => database.TableReclamation.RunBatch(token), token).WaitAsync(token);
 
                 // Assert
-                database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+                database.DataStorage.GetOwnerPageCount(owner).ShouldBe(0);
                 gate.IsAdmissionPaused.ShouldBeTrue();
                 events.Events.Count(e => e.EventId == 25 && Equals(e.Payload![0], storage.Name.ToString())).ShouldBe(1);
                 database.Catalog.IsCurrentTableReclamation(owner, intent).ShouldBeTrue();

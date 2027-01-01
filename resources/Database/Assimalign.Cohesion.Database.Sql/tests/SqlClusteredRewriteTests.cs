@@ -258,7 +258,7 @@ public sealed class SqlClusteredRewriteTests
         string value = new('x', 4500);
         await Execute(s, $"INSERT INTO t VALUES(1,2,'{value}')");
         await Execute(s, "INSERT INTO t SELECT i,i%17,NULL FROM generate_series(2,150) g(i)");
-        bool External() => db.DataStorage.HasOwnerPages(SqlStorage.LargeValueOwner(Table(db).ObjectId));
+        bool External() => db.DataStorage.GetOwnerPageCount(SqlStorage.LargeValueOwner(Table(db).ObjectId)) != 0;
         External().ShouldBeFalse();
         foreach (string sql in new[] { "CREATE CLUSTERED INDEX main ON t(k)",
             "CREATE CLUSTERED INDEX main ON t(id DESC)" + replace, "DROP INDEX main ON t" })
