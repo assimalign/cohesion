@@ -26,6 +26,8 @@ internal static class SqlChangeLogSupplier
         var records = await SqlChangeLogHistory.ReadAsync(session, receipts, token).ConfigureAwait(false);
         // Step 2 adds adoption here, for a database that has tables and no change log.
         var steps = SqlChangeLogPlanner.Plan(log, records, receipts);
+        // Step 2 rehearses here too when the Schema declaration differs from the newest recorded digest.
+        // That is how a changed declaration without a change set is found.
         if (steps.Count == 0) { return []; }
         // Step 1 refuses pending steps in Verify mode here and names them.
         // Step 2 passes the Schema declaration. The schema supplier then returns no script.

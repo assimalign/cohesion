@@ -217,7 +217,7 @@ flowchart TD
     Adopt -->|yes| Match["Rehearse the log until its catalog equals the real one"]
     Adopt -->|no| Plan["Plan the pending steps"]
     Match --> Plan
-    Plan --> Any{"Anything pending?"}
+    Plan --> Any{"Anything pending, or a changed Schema declaration?"}
     Any -->|no| Done["Return no script"]
     Any -->|yes| Rehearse["Run the whole log on an empty database in memory"]
     Rehearse --> Check["Compare its catalog with the Schema declaration"]
@@ -232,7 +232,9 @@ first script runs.
   while the real database is still untouched. The log therefore has to create every object it uses.
 - **Schema check.** The declaration runs on a second in-memory database, and the two catalogs are
   compared through the system views. Names compare without case and column order does not count. The
-  views do not show an index method or a text analyzer yet, so the check cannot see those.
+  views do not show an index method or a text analyzer yet, so the check cannot see those. Each row
+  records the digest of the declaration. A build with nothing pending repeats the check when the
+  digest differs, which finds a changed declaration without a change set.
 - **Adoption.** A database that has tables and no change log is compared with the rehearsal after each
   change set. The log up to the first match is recorded as `Adopted` and does not run. Without a match
   the build refuses.
@@ -262,6 +264,8 @@ SQL stops the build.
 rollback adds a row. Script `cl1.log` creates it. Every step is one script, `cl1.<run>.apply.<id>` or
 `cl1.<run>.undo.<id>`, and its last statement inserts the row. The engine commits each statement with
 its receipt, so a change cannot be applied and stay unrecorded. All steps of one build share a run.
+A database without a change log records each automatic schema transition in the same table, as
+`schema.<revision>`, so that one query shows the history of any database.
 
 A change set is not atomic. The engine refuses DDL in an explicit transaction, and each statement
 commits on its own. Receipts prevent session DDL on the table. An application can still delete rows,

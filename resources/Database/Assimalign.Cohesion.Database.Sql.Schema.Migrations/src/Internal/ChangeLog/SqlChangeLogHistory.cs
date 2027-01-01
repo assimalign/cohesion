@@ -37,6 +37,7 @@ internal static class SqlChangeLogHistory
             outcome VARCHAR(16) NOT NULL,
             applied_at TIMESTAMP WITH TIME ZONE NOT NULL,
             version VARCHAR(64) NOT NULL,
+            schema_digest VARCHAR(64),
             body TEXT NOT NULL,
             rollback_body TEXT,
             PRIMARY KEY (position)
