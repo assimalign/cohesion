@@ -25,6 +25,8 @@ internal sealed partial class SqlPlanExecutor
             !string.Equals(previous.DomainName, column.DomainName, StringComparison.OrdinalIgnoreCase) ||
             (previous.Collation ?? _catalog.DefaultCollation).Id != (column.Collation ?? _catalog.DefaultCollation).Id)
         {
+            if (plan.Table.ClusteredIndex is not null)
+            { RequireEmpty(plan.Table, "ALTER COLUMN TYPE", statement, cancellationToken); }
             EnsureGenerationIndependent(plan.Table, previous.Name, cancellationToken);
             foreach (var index in _catalog.GetIndexes(plan.Table.ObjectId))
             {

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 
+using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -24,8 +25,61 @@ internal sealed class SqlStatementReferences
     internal Dictionary<SqlCatalogConstraint, SqlBoundReference> Bindings => _bindings ??= [];
     private Dictionary<SqlBoundConstraintKey, SqlConstraintLookup>? _lookups;
     internal Dictionary<SqlBoundConstraintKey, SqlConstraintLookup> Lookups => _lookups ??= [];
-    private Dictionary<SqlCatalogTable, List<SqlLiveIndex>>? _liveIndexes;
-    internal Dictionary<SqlCatalogTable, List<SqlLiveIndex>> LiveIndexes => _liveIndexes ??= [];
+
+    // A record-page statement keeps just its index dictionary. A numbered
+    // write also needs checked versions, shared by every copy of the context.
+    // Keep the same dictionary when adding or releasing them.
+    private object? _indexState;
+    internal Dictionary<SqlCatalogTable, List<SqlLiveIndex>> LiveIndexes
+        => _indexState is LockedRows rows ? rows.Indexes :
+            (Dictionary<SqlCatalogTable, List<SqlLiveIndex>>)(_indexState ??= new Dictionary<SqlCatalogTable, List<SqlLiveIndex>>());
+
+    internal LockedRows CheckedRows
+    {
+        get
+        {
+            if (_indexState is LockedRows rows) { return rows; }
+            var state = new LockedRows(LiveIndexes);
+            _indexState = state;
+            return state;
+        }
+    }
+
+    internal void ForgetCheckedRows()
+    {
+        if (_indexState is LockedRows rows) { _indexState = rows.Indexes; }
+    }
+
+    /// <summary>
+    /// The live version of a clustered row, as it was found under the row's lock.
+    /// </summary>
+    /// <param name="Version">Its writer and step. The version that replaces it counts on from them.</param>
+    /// <param name="Pointers">The values that end with it on pages of their own, or null.</param>
+    internal readonly record struct CheckedRow(BTreeEntryVersion Version, List<SqlLargeValuePointer>? Pointers);
+
+    [System.Diagnostics.DebuggerDisplay("Checked rows = {Entries.Count}")]
+    [System.Diagnostics.DebuggerTypeProxy(typeof(LockedRows.DebugView))]
+    internal sealed class LockedRows
+    {
+        internal readonly Dictionary<SqlCatalogTable, List<SqlLiveIndex>> Indexes;
+        internal readonly Dictionary<SqlRowId, CheckedRow> Entries = [];
+        internal List<SqlLiveIndex>? Late;
+
+        internal LockedRows(Dictionary<SqlCatalogTable, List<SqlLiveIndex>> indexes)
+        {
+            Indexes = indexes;
+        }
+
+        private sealed class DebugView
+        {
+            private readonly LockedRows _target;
+
+            public DebugView(LockedRows target) => _target = target;
+
+            public int Count => _target.Entries.Count;
+        }
+    }
+
     private HashSet<ulong>? _incomingLocks;
     internal HashSet<ulong> IncomingLocks => _incomingLocks ??= [];
     private HashSet<ulong>? _outgoingLocks;
@@ -38,8 +92,10 @@ internal sealed class SqlStatementReferences
     // been released were held. Rebuild all attempt-local caches after a wait.
     internal void ClearAfterCascadeRetry()
     {
+        ForgetCheckedRows();
         _incoming?.Clear(); _parents?.Clear(); _bindings?.Clear(); _lookups?.Clear();
-        _liveIndexes?.Clear(); _incomingLocks?.Clear(); _outgoingLocks?.Clear();
+        if (_indexState is Dictionary<SqlCatalogTable, List<SqlLiveIndex>> indexes) { indexes.Clear(); }
+        _incomingLocks?.Clear(); _outgoingLocks?.Clear();
     }
 
     private sealed class DebugView

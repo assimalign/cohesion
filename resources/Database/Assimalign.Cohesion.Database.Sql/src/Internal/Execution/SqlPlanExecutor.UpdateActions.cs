@@ -152,8 +152,8 @@ internal sealed partial class SqlPlanExecutor
                         {
                             await AcquireReferenceIntentLocksAsync(child, statement, cancellationToken, cascade: true).ConfigureAwait(false);
                             await AcquireRowWriteLocksAsync(statement, child, [match.Row], cancellationToken, cascade: true).ConfigureAwait(false);
-                            EnsureSnapshotSeesCascadeRow(child, match.Row, statement, ReferentialActionText(constraint.OnUpdate), updating: true);
-                            EnsureLatestVersion(child, match.Row, statement.Transaction.Sequence, codeSerialization: true);
+                            CheckCascadeRow(reference, match.Row, match.Values, statement,
+                                ReferentialActionText(constraint.OnUpdate), updating: true, keys: keys);
                             scanned.Add(child.ObjectId);
                             update = new(child, match.Row, match.Values, (object?[])match.Values.Clone(), []);
                             updates.Add(key, update);
@@ -319,7 +319,7 @@ internal sealed partial class SqlPlanExecutor
                             var update = new SqlConstraintUpdate(plan.Table, target.Row, target.Values, values,
                                 AssignedOrdinals(plan.Assignments)) { SequenceValues = SqlSequenceExecution.Current?.CaptureRow() };
                             CheckDomains(bound, values, evaluator, [.. update.Assigned]);
-                            _ = SqlRowCodec.Encode(plan.Table, values, statement.Transaction.Sequence);
+                            _ = EncodeVersion(plan.Table, values, statement);
                             seeds.Add((plan.Table.ObjectId, target.Row), update);
                             var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget, referential: true);
                             memory?.Retain(target.Values);
@@ -341,7 +341,7 @@ internal sealed partial class SqlPlanExecutor
                     foreach (var seed in seeds.Values)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        EnsureLatestVersion(seed.Table, seed.Row, statement.Transaction.Sequence, codeSerialization: true);
+                        EnsureSeedVersion(seed, associations, statement);
                     }
                     using var attempt = statement.Metrics.BeginReferentialAttempt(_definitions.StatementMemoryBudget);
                     var rows = new Dictionary<(ulong ObjectId, SqlRowId Row), SqlConstraintUpdate>(seeds.Count);
@@ -398,7 +398,7 @@ internal sealed partial class SqlPlanExecutor
         foreach (var row in updates.Values)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (row.Row.IsStored) { EnsureLatestVersion(row.Table, row.Row, statement.Transaction.Sequence, codeSerialization: true); }
+            if (row.Row.IsStored) { EnsureWriteVersion(row.Table, row.Row, row.OldValues, statement, codeSerialization: true); }
         }
         await ReplaceConstraintVersionsAsync(updates, statement, bracket, cancellationToken).ConfigureAwait(false);
     }

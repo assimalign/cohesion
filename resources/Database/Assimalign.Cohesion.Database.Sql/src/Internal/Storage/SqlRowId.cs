@@ -6,7 +6,7 @@ using Assimalign.Cohesion.Database.Transactions;
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
-/// Names one version of a table row. Locks, index entries and undo use the same number.
+/// Names a clustered row or a record-page version. Locks, index entries and undo use the same number.
 /// </summary>
 internal readonly record struct SqlRowId(ulong Number) : IComparable<SqlRowId>
 {

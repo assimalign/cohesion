@@ -253,6 +253,7 @@ internal sealed partial class SqlPlanExecutor
                                 ((int)index.KeyOrders[ordinal] & 2) != 0 ? "DESC" : null,
                                 index.KeyOrders[ordinal] == SqlCatalogIndexKeyOrder.AscendingNullsLast ? "LAST" :
                                     index.KeyOrders[ordinal] == SqlCatalogIndexKeyOrder.DescendingNullsFirst ? "FIRST" : null,
+                                index.IsClustered ? "YES" : "NO",
                             ];
                         }
                         for (int ordinal = 0; ordinal < index.IncludedColumns.Count; ordinal++)
@@ -261,7 +262,7 @@ internal sealed partial class SqlPlanExecutor
                             [
                                 database, table.Schema, table.Name, index.Name, index.IncludedColumns[ordinal],
                                 (long)index.ColumnNames.Count + ordinal + 1, index.IsUnique ? "YES" : "NO", "NO",
-                                index.Predicate, "INCLUDE", null,
+                                index.Predicate, "INCLUDE", null, "NO",
                             ];
                         }
                     }

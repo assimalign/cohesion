@@ -54,6 +54,16 @@ internal class SqlDmlMemory : IDisposable
         }
     }
 
+    // The array of the row stays, because its owner is about to give it other cells.
+    internal void ReleaseCells(object?[] row)
+    {
+        foreach (var value in row)
+        {
+            if (value is not null && _objects.Remove(value, out var entry))
+            { Release(Math.Max(0, entry.Bytes - entry.HashBytes)); }
+        }
+    }
+
     internal void Retain(byte[] record) => Track(record, (24L + record.Length + 7) & ~7L, retain: true, 0);
 
     // Hash tables keep their original row/array charges. Credit any overlapping retained

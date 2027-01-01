@@ -253,12 +253,7 @@ internal sealed partial class SqlPlanExecutor
         foreach (var row in associations.Values)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            EnsureLatestVersion(table, row.Row, statement.Transaction.Sequence);
-            if (ReadVersionStamps(table, row.Row).Writer != row.Writer)
-            {
-                throw new SqlWriteConflictException(string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.DmlTargetVersionChanged, table.Schema, table.Name));
-            }
+            CheckTargetWriter(table, row, statement);
         }
     }
 

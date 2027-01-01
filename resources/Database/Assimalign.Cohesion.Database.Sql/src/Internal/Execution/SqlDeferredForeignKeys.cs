@@ -90,7 +90,8 @@ internal sealed class SqlDeferredForeignKeys
     private long PassedTo(SqlCatalogConstraint constraint)
         => _modes.TryGetValue(constraint, out var mode) ? mode.PassedTo : _all?.PassedTo ?? 0;
 
-    internal void Record(SqlStatementContext statement, SqlBoundReference reference, bool isParentRemoval, SqlRowId row)
+    internal void Record(SqlStatementContext statement, SqlBoundReference reference, bool isParentRemoval, SqlRowId row,
+        ReadOnlyMemory<byte> key = default)
     {
         if (SkipRecordingForTest) { return; }
         var identity = (reference.Constraint, isParentRemoval);
@@ -98,7 +99,7 @@ internal sealed class SqlDeferredForeignKeys
             !ReferenceEquals(check.Reference.Parent, reference.Parent))
         { _checks[identity] = check = new SqlDeferredForeignKeyCheck(reference, isParentRemoval); }
         _snapshot = statement.Transaction.IsolationLevel == IsolationLevel.ReadCommitted ? null : statement.Snapshot;
-        statement.Coordinator.VersionStore.RecordIndexEntryCreated(statement.Transaction.Sequence, check, default, row.Number);
+        statement.Coordinator.VersionStore.RecordIndexEntryCreated(statement.Transaction.Sequence, check, key, row.Number);
         _transaction.BeforeCommit = _validate;
     }
 
@@ -127,14 +128,25 @@ internal sealed class SqlDeferredForeignKeys
                 rows.Clear();
                 statement.Coordinator.ReadOwnWrites(statement.Transaction, () =>
                 {
-                    int count = Read(statement.Transaction, ref position, checks);
+                    ReadOnlyMemory<byte>[]? keys = null;
+                    foreach (var pair in _checks)
+                    {
+                        var check = pair.Value;
+                        if ((check.IsParentRemoval ? check.Reference.Parent : check.Reference.Child).ClusteredIndex is null) { continue; }
+                        keys = new ReadOnlyMemory<byte>[batchSize];
+                        break;
+                    }
+                    int count = Read(statement.Transaction, ref position, checks, keys);
+                    int index = -1;
                     foreach (var (check, location, recorded) in checks.AsSpan(0, count))
                     {
+                        index++;
                         var constraint = check.Reference.Constraint;
                         if (!IsPending(constraint, recorded, selected)) { continue; }
                         if (!parents.TryGetValue(constraint, out var parent))
                         { parents.Add(constraint, parent = executor.BindDeferredParent(check.Reference, statement)); }
-                        if (executor.ReadDeferredRow(parent, check.IsParentRemoval, new SqlRowId(location), cancellationToken) is { } row) { rows.Add(row); }
+                        if (executor.ReadDeferredRow(parent, check.IsParentRemoval, new SqlRowId(location), cancellationToken,
+                            keys is null ? default : keys[index].Span) is { } row) { rows.Add(row); }
                     }
                     return count;
                 }, cancellationToken);
@@ -172,9 +184,9 @@ internal sealed class SqlDeferredForeignKeys
     private long GetEnd(TransactionContext transaction) => _coordinator.VersionStore.GetLedgerPosition(transaction.Sequence);
 
     private int Read(TransactionContext transaction, ref long position,
-        Span<(SqlDeferredForeignKeyCheck Index, ulong Location, long Position)> checks)
+        Span<(SqlDeferredForeignKeyCheck Index, ulong Location, long Position)> checks, Span<ReadOnlyMemory<byte>> keys = default)
     {
-        try { return _coordinator.VersionStore.ReadIndexEntriesCreated(transaction.Sequence, ref position, checks); }
+        try { return _coordinator.VersionStore.ReadIndexEntriesCreated(transaction.Sequence, ref position, checks, keys); }
         catch (StorageTempException exception) { throw SqlSpilledResultSet.Translate(exception); }
     }
 

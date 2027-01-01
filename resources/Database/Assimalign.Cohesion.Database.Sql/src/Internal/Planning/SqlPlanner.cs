@@ -1258,7 +1258,7 @@ internal sealed partial class SqlPlanner
         }
 
         var partial = create.Predicate is null ? null : SqlPartialIndexPredicate.Declare(table, create, _catalog.DefaultCollation, _functions);
-        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.MapToArray(order => (SqlCatalogIndexKeyOrder)order), included, partial, posting);
+        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.MapToArray(order => (SqlCatalogIndexKeyOrder)order), included, partial, posting, create.IsClustered == true);
     }
 
     private SqlDropIndexPlan PlanDropIndex(SqlDropIndexExpression drop)

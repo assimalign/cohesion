@@ -68,7 +68,7 @@ internal sealed partial class SqlPlanExecutor
             if (range.IsComplete)
             {
                 metrics.AccessPath = $"seek:{leaf.Seek.Index.Name}";
-                metrics.RecordIndexEntry(scan.Source.Reads, range.Count);
+                if (!leaf.Seek.Index.IsClustered) { metrics.RecordIndexEntry(scan.Source.Reads, range.Count); }
                 metrics.RecordsExamined += range.Count;
                 if (work is not null) { work.Candidates += range.Count; }
                 metrics.RecordRowRead(range.Count);
@@ -76,6 +76,15 @@ internal sealed partial class SqlPlanExecutor
                 _definitions.ObserveSelectRetention?.Invoke("group-input", true, 0);
                 return;
             }
+        }
+        if (table.ClusteredIndex is not null)
+        {
+            foreach (var row in Scan(scan.Source, statement, token))
+            {
+                if (work is not null) { work.Candidates++; }
+                SqlCountFunction.AddRow(accumulator);
+            }
+            return;
         }
         metrics.AccessPath = "scan";
         var defaults = _definitions.Get(table, token).MissingValues;
@@ -99,6 +108,30 @@ internal sealed partial class SqlPlanExecutor
             DecodeRow(unit.Data, unit.Row, table, defaults, out _, out _, reads: scan.Source.Reads);
         }
         _definitions.ObserveSelectRetention?.Invoke("group-input", true, 0);
+    }
+
+    // A number can occur twice. The caller filters current candidates.
+    // Check held-only versions while the cursor still has their stamps.
+    private IEnumerable<(SqlRowId Row, object?[] Values)> ScanClusteredEither(SqlBoundConstraintKey key,
+        object?[] keys, TransactionSnapshot current, TransactionSnapshot held, SqlStatementContext statement,
+        CancellationToken cancellationToken)
+    {
+        var table = key.Table;
+        var endedBy = TransactionSequence.None;
+        foreach (var version in ScanVersions(table, cancellationToken, statement.Metrics))
+        {
+            if (IsVisibleVersion(version.Writer, version.Deleter, current))
+            { yield return (version.Row, version.Values); }
+            else if (IsVisibleVersion(version.Writer, version.Deleter, held) &&
+                MatchesConstraintKey(version.Row, version.Values, key, keys, statement))
+            { endedBy = version.Deleter; }
+        }
+        if (endedBy != TransactionSequence.None)
+        {
+            throw new SqlWriteConflictException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                _errorExecutorEnsureLatestVersionFailure, table.Schema, table.Name, endedBy));
+        }
+        if (_catalog.SnapshotPredatesReplacement(table, held)) { throw new SqlDefinitionChangedException(table); }
     }
 
     /// <summary>

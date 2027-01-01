@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 
+using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
@@ -57,7 +58,7 @@ internal static class SqlRowCodec
     /// The SQL record-space version stored in the catalog. It covers the catalog tuples,
     /// row layouts and physical index registrations, including posting methods and spatial bounds.
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 55;
+    internal const int RecordSpaceFormatVersion = 56;
 
     // What a row that moves values is brought down to, so that four of them share a page
     // (PostgreSQL's TOAST_TUPLE_TARGET, src/include/access/heaptoast.h:34-50).
@@ -79,6 +80,36 @@ internal static class SqlRowCodec
     /// </summary>
     internal const int VersionPrefixSize = StampHeaderSize + 1 + sizeof(ulong);
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static object?[] DecodeColumns(ref DatabaseKeyReader reader, SqlCatalogTable table,
+        out int storedColumnCount, SqlPlanExecutor? executor, bool target, SqlReadColumns? reads)
+    {
+        storedColumnCount = 0;
+        int count = table.Columns.Count;
+        var values = new object?[count + (target ? SqlRowId.FrameCells : 0)];
+        var dropped = table.DroppedColumnOrdinals;
+        if (reads?.Count == count) { reads = null; }
+        int end = reads is null ? table.PhysicalColumnCount
+            : reads.End == 0 ? 0 : table.GetPhysicalOrdinal(reads.End - 1) + 1;
+        int nextDrop = dropped.Count == 0 ? end : dropped[0];
+        for (int physical = 0, next = 0; physical < end && !reader.IsAtEnd; physical++)
+        {
+            // A record that ends early was written before the columns it lacks were added.
+            if (physical == nextDrop)
+            {
+                nextDrop = ++next < dropped.Count ? dropped[next] : end;
+                reader.Skip();
+                continue;
+            }
+
+            int ordinal = storedColumnCount++;
+            if (reads is not null && !reads.Contains(ordinal)) { reader.Skip(); continue; }
+            values[ordinal] = ReadStored(ref reader, table, table.Columns[ordinal], executor);
+        }
+
+        return values;
+    }
+
     /// <summary>
     /// Encodes a row version under a table definition: one component per physical column up
     /// to the last stored one. Earlier dropped and virtual ordinals contain only NULL.
@@ -86,12 +117,15 @@ internal static class SqlRowCodec
     /// <param name="table">The definition the version is written under.</param>
     /// <param name="values">The live columns' values, by position in <see cref="SqlCatalogTable.Columns"/>.</param>
     /// <param name="writer">The writing transaction's stamp.</param>
+    /// <param name="layout">The main tree layout, or null for a record page.</param>
+    /// <param name="key">The encoded clustering key, when present.</param>
     /// <returns>The stamped record, or a staged row when values are moved out of it (<see cref="SqlStagedRow"/>).</returns>
     /// <exception cref="SqlEvaluationException">The row does not fit, not even without its large values.</exception>
-    internal static byte[] Encode(SqlCatalogTable table, object?[] values, TransactionSequence writer)
+    internal static byte[] Encode(SqlCatalogTable table, object?[] values, TransactionSequence writer,
+        SqlIndexColumns? layout = null, IndexKey key = default)
     {
         var writerCodec = new DatabaseKeyWriter();
-        writerCodec.AppendInt64((long)table.ObjectId);
+        if (layout is null) { writerCodec.AppendInt64((long)table.ObjectId); }
 
         // A virtual slot has no payload. Omit the entire absent tail and
         // keep a NULL marker only when a later stored column needs its offset.
@@ -113,8 +147,9 @@ internal static class SqlRowCodec
                 continue;
             }
 
-            if (table.Columns[column].IsVirtual) { writerCodec.AppendNull(); }
-            else if (table.Columns[column].Enum is { } type && values[column] is { } value)
+            var definition = table.Columns[column];
+            if (definition.IsVirtual || layout?.FromKey(column) == true) { writerCodec.AppendNull(); }
+            else if (definition.Enum is { } type && values[column] is { } value)
             {
                 writerCodec.AppendInt32(type.Convert(value).Label.Id);
             }
@@ -123,62 +158,73 @@ internal static class SqlRowCodec
                 // The new version keeps pointing to the value the old one stored.
                 writerCodec.AppendString(large.Pointer.ToText(), SqlLargeValuePointer.Marker);
             }
-            else { AppendValue(writerCodec, table.Columns[column].Type.Type, SqlLargeValue.Read(values[column])); }
+            else { AppendValue(writerCodec, definition.Type.Type, SqlLargeValue.Read(values[column])); }
             column++;
         }
 
-        if (StampHeaderSize + writerCodec.Length > SlottedPage.MaxRecordSize)
+        int prefix = layout is null ? StampHeaderSize : SqlRowVersions.HeaderSize + key.Length;
+        int limit = layout is null ? SlottedPage.MaxRecordSize : BTreeIndex.MaxPayloadLength(key.Length);
+        if ((layout is null ? StampHeaderSize : 0) + writerCodec.Length > limit)
         {
             starts[stored] = writerCodec.Length;
-            return MoveLargeValues(table, values, writer, writerCodec.WrittenSpan, starts);
+            Span<byte> header = stackalloc byte[prefix];
+            header.Clear();
+            if (layout is null) { RecordVersionStamp.WriteWriter(header, writer); }
+            else { SqlRowVersions.WriteKey(header, key, staged: true); }
+            return MoveLargeValues(table, values, header, writerCodec.WrittenSpan, starts, limit, layout);
         }
-        byte[] payload = writerCodec.ToArray();
-        var record = new byte[StampHeaderSize + payload.Length];
-        RecordVersionStamp.WriteWriter(record, writer);
-        // Deleter starts at zero (no visible delete); bytes are already zeroed.
-        payload.CopyTo(record.AsSpan(StampHeaderSize));
-        return record;
+        if (layout is null)
+        {
+            byte[] payload = writerCodec.ToArray();
+            var record = new byte[StampHeaderSize + payload.Length];
+            RecordVersionStamp.WriteWriter(record, writer);
+            payload.CopyTo(record.AsSpan(StampHeaderSize));
+            return record;
+        }
+        var image = new byte[prefix + writerCodec.Length];
+        SqlRowVersions.WriteKey(image, key, staged: false);
+        writerCodec.WrittenSpan.CopyTo(image.AsSpan(prefix));
+        return image;
     }
 
     // The row does not fit. Move its largest values out, as PostgreSQL's toaster does
     // (src/backend/access/heap/heaptoast.c:156-233), until the row that is left takes a quarter
     // of a page. A value shorter than one kilobyte moves only when the row would not fit otherwise.
-    private static byte[] MoveLargeValues(SqlCatalogTable table, object?[] values, TransactionSequence writer,
-        ReadOnlySpan<byte> payload, ReadOnlySpan<int> starts)
+    private static byte[] MoveLargeValues(SqlCatalogTable table, object?[] values, ReadOnlySpan<byte> header,
+        ReadOnlySpan<byte> payload, ReadOnlySpan<int> starts, int limit, SqlIndexColumns? layout)
     {
         var moved = new bool[starts.Length - 1];
         var candidates = new List<(int Length, int Physical)>();
         for (int column = 0; column < values.Length; column++)
         {
             var definition = table.Columns[column];
-            if (values[column] is null || definition.IsVirtual || !IsMovable(definition)) { continue; }
+            if (values[column] is null || definition.IsVirtual || !IsMovable(definition) ||
+                layout is not null && Array.IndexOf(layout.Keys, column) >= 0) { continue; }
             int physical = table.GetPhysicalOrdinal(column);
             int length = starts[physical + 1] - starts[physical];
             if (length > SqlLargeValuePointer.Size) { candidates.Add((length, physical)); }
         }
         candidates.Sort(static (left, right) => left.Length != right.Length ? right.Length.CompareTo(left.Length) : left.Physical.CompareTo(right.Physical));
 
-        long size = (long)StampHeaderSize + payload.Length;
+        long size = (layout is null ? (long)StampHeaderSize : 0) + payload.Length;
         int movedLength = 0;
         int count = 0;
         foreach (var (length, physical) in candidates)
         {
-            if (size <= (length < MinimumLargeValue ? SlottedPage.MaxRecordSize : LargeRowTarget)) { break; }
+            if (size <= (length < MinimumLargeValue ? limit : LargeRowTarget)) { break; }
             moved[physical] = true;
             size -= length - SqlLargeValuePointer.Size;
             movedLength += length;
             count++;
         }
-        if (size > SlottedPage.MaxRecordSize)
+        if (size > limit)
         {
             // PostgreSQL heap/hio.c:527-534 rejects an oversized tuple before heap mutation.
-            throw SqlEvaluationException.RowTooLarge($"{table.Schema}.{table.Name}", (int)size, SlottedPage.MaxRecordSize);
+            throw SqlEvaluationException.RowTooLarge($"{table.Schema}.{table.Name}", (int)size, limit);
         }
 
-        Span<byte> stamp = stackalloc byte[StampHeaderSize];
-        stamp.Clear();
-        RecordVersionStamp.WriteWriter(stamp, writer);
-        return SqlStagedRow.Create(stamp, payload, starts, moved, (int)size, movedLength, count);
+        int recordLength = (int)size + (layout is null ? 0 : header.Length);
+        return SqlStagedRow.Create(header, payload, starts, moved, recordLength, movedLength, count);
     }
 
     // A label is stored as its number and every other type here has a fixed or short component.
@@ -193,11 +239,14 @@ internal static class SqlRowCodec
     /// <returns>The pointers, or null when every value is in the row.</returns>
     /// <exception cref="DatabaseTypeException">The record is malformed.</exception>
     internal static List<SqlLargeValuePointer>? ReadPointers(ReadOnlySpan<byte> record)
+        => ReadPayloadPointers(record[StampHeaderSize..]);
+
+    internal static List<SqlLargeValuePointer>? ReadPayloadPointers(ReadOnlySpan<byte> payload)
     {
         // Most rows have no pointer, and their texts need no decoding to tell.
-        if (record[StampHeaderSize..].IndexOf([(byte)DatabaseType.String, SqlLargeValuePointer.Marker.Id]) < 0) { return null; }
+        if (payload.IndexOf([(byte)DatabaseType.String, SqlLargeValuePointer.Marker.Id]) < 0) { return null; }
         List<SqlLargeValuePointer>? pointers = null;
-        var reader = new DatabaseKeyReader(record[StampHeaderSize..]);
+        var reader = new DatabaseKeyReader(payload);
         while (!reader.IsAtEnd)
         {
             if (reader.PeekType() != DatabaseType.String) { reader.Skip(); continue; }
@@ -340,27 +389,7 @@ internal static class SqlRowCodec
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlRowCodecDecodeDatabaseType2, objectId, table.ObjectId));
             }
 
-            var values = new object?[table.Columns.Count + (target ? SqlRowId.FrameCells : 0)];
-            var dropped = table.DroppedColumnOrdinals;
-            int end = reads is null || reads.Count == table.Columns.Count ? table.PhysicalColumnCount
-                : reads.End == 0 ? 0 : table.GetPhysicalOrdinal(reads.End - 1) + 1;
-            int nextDrop = dropped.Count == 0 ? end : dropped[0];
-            for (int physical = 0, next = 0; physical < end && !reader.IsAtEnd; physical++)
-            {
-                // A record that ends early was written before the columns it lacks were added.
-                if (physical == nextDrop)
-                {
-                    nextDrop = ++next < dropped.Count ? dropped[next] : end;
-                    reader.Skip();
-                    continue;
-                }
-
-                int ordinal = storedColumnCount++;
-                if (reads is not null && !reads.Contains(ordinal)) { reader.Skip(); continue; }
-                values[ordinal] = ReadStored(ref reader, table, table.Columns[ordinal], executor);
-            }
-
-            return values;
+            return DecodeColumns(ref reader, table, out storedColumnCount, executor, target, reads);
         }
         catch (Exception exception) when (exception is ArgumentException or OverflowException)
         {

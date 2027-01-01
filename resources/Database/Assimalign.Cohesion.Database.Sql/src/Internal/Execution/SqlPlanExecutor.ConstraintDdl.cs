@@ -136,11 +136,26 @@ internal sealed partial class SqlPlanExecutor
             }
 
             var columns = definition.Kind == SqlConstraintKind.PrimaryKey ? table.PrimaryKeyColumns : definition.Columns;
-            indexes.Add(new SqlCatalogIndex(table.ObjectId, ConstraintName(table, definition, i), columns, true, table.Owner, table.OwningSchema, isPrimaryKey: definition.Kind == SqlConstraintKind.PrimaryKey));
+            indexes.Add(new SqlCatalogIndex(table.ObjectId, ConstraintName(table, definition, i), columns, true, table.Owner, table.OwningSchema, isPrimaryKey: definition.Kind == SqlConstraintKind.PrimaryKey)
+                { IsClustered = definition.IsClustered == true });
         }
         if (!replaceExisting && !primaryCreated && table.PrimaryKeyColumns.Count > 0)
         {
             indexes.Add(new SqlCatalogIndex(table.ObjectId, $"PrimaryKey_{table.Name}", table.PrimaryKeyColumns, true, table.Owner, table.OwningSchema, isPrimaryKey: true));
+        }
+
+        SqlCatalogIndex? main = table.ClusteredIndex;
+        foreach (var index in indexes)
+        {
+            if (!index.IsClustered) { continue; }
+            RequireFirst(table, main);
+            main = index;
+        }
+        if (replaceExisting && main is not null && table.ClusteredIndex is null)
+        {
+            await ChangeClusteringAsync(ReadCurrentTable(table), table, indexes, null, "ALTER TABLE ADD CLUSTERED",
+                statement, cancellationToken).ConfigureAwait(false);
+            return true;
         }
 
         if (replaceExisting && publication is not null && indexes.Count != 0)
@@ -157,7 +172,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     await BuildIndexAsync(table, new IndexDefinition(metadata.Name, IndexKind.BTree, true),
                         metadata.ColumnNames.Select(column => FindColumnOrdinal(table, column)).ToArray(), statement,
-                        () => created.Add(metadata.Name), cancellationToken).ConfigureAwait(false);
+                        () => created.Add(metadata.Name), cancellationToken, empty: !replaceExisting).ConfigureAwait(false);
                 }
             }
             if (!await _catalog.PublishTableAsync(table, indexes, PublishedRegistrations(indexes),
@@ -195,6 +210,8 @@ internal sealed partial class SqlPlanExecutor
             throw SqlConstraintDeclaration.MultiplePrimaryKeys(plan.Table.Name, ConstraintName(plan.Table, plan.Constraint, 0));
         }
 
+        if (plan.Constraint.IsClustered == true)
+        { CheckClustering(plan.Table, "ALTER TABLE ADD CLUSTERED", statement, cancellationToken); }
         var parents = new SortedDictionary<ulong, SqlCatalogTable>();
         var constraints = BindConstraints(plan.Table, [plan.Constraint], parents);
         await LockReferencedTablesAsync(parents, statement, cancellationToken).ConfigureAwait(false);
@@ -204,7 +221,7 @@ internal sealed partial class SqlPlanExecutor
             ? new SqlCatalogColumn(column.Name, column.Type, false, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault, Generation = column.Generation, Enum = column.Enum, Spatial = column.Spatial } : column).ToArray();
         var replacement = new SqlCatalogTable(plan.Table.ObjectId, plan.Table.Schema, plan.Table.Name, columns,
             primary, plan.Table.Owner, plan.Table.OwningSchema, plan.Table.Constraints.Concat(constraints).ToArray(),
-            plan.Table.DroppedColumnOrdinals);
+            plan.Table.DroppedColumnOrdinals) { ClusteredIndex = plan.Table.ClusteredIndex };
         var snapshot = ConstraintCurrentSnapshot(statement);
         long total = statement.ProvisioningProgress is null ? 0 : Scan(new(plan.Table), statement, cancellationToken, snapshot).LongCount();
         _definitions.Get(replacement, cancellationToken).RequireBoundChecks();
@@ -280,18 +297,20 @@ internal sealed partial class SqlPlanExecutor
             throw SqlConstraintDeclaration.MultiplePrimaryKeys(table.Name, ConstraintName(table, primaryDefinition, primaryOrdinal));
         }
 
+        if (plan.Constraints.Any(item => item.IsClustered == true))
+        { CheckClustering(table, "ALTER TABLE ADD COLUMN CLUSTERED", statement, cancellationToken); }
         var primary = primaryDefinition?.Columns ?? table.PrimaryKeyColumns;
         // The added column takes the next physical ordinal: the replacement keeps the
         // table's dropped ordinals, so every existing column keeps its own (the catalog
         // refuses a replacement that does not).
         var provisional = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, columns, primary, table.Owner, table.OwningSchema,
-            table.Constraints, table.DroppedColumnOrdinals);
+            table.Constraints, table.DroppedColumnOrdinals) { ClusteredIndex = table.ClusteredIndex };
         var parents = new SortedDictionary<ulong, SqlCatalogTable>();
         var constraints = BindConstraints(provisional, plan.Constraints, parents);
         await LockReferencedTablesAsync(parents, statement, cancellationToken).ConfigureAwait(false);
         constraints = BindConstraints(provisional, plan.Constraints);
         var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, columns, primary, table.Owner, table.OwningSchema,
-            table.Constraints.Concat(constraints).ToArray(), table.DroppedColumnOrdinals);
+            table.Constraints.Concat(constraints).ToArray(), table.DroppedColumnOrdinals) { ClusteredIndex = table.ClusteredIndex };
         var declared = _definitions.GetDeclared(replacement, [.. _definitions.Get(table, cancellationToken).DefaultValues, boundDefault], cancellationToken);
         declared.RequireBoundChecks();
         if ((column.Generation is null || column.IsVirtual) && plan.Column.IsNullable && plan.Constraints.Count == 0)
@@ -329,7 +348,8 @@ internal sealed partial class SqlPlanExecutor
             var extraIndexes = plan.Constraints.Select((definition, index) => (definition, index))
                 .Where(item => item.definition.Kind is SqlConstraintKind.Unique or SqlConstraintKind.PrimaryKey)
                 .Select(item => new SqlCatalogIndex(table.ObjectId, ConstraintName(replacement, item.definition, item.index),
-                    item.definition.Columns, true, table.Owner, table.OwningSchema, item.definition.Kind == SqlConstraintKind.PrimaryKey)).ToArray();
+                    item.definition.Columns, true, table.Owner, table.OwningSchema, item.definition.Kind == SqlConstraintKind.PrimaryKey)
+                    { IsClustered = item.definition.IsClustered == true }).ToArray();
             SqlCatalogTable? prepared = null;
             await RewriteTableAsync(table, statement, cancellationToken,
                 (_, id) => prepared = new SqlCatalogTable(id, replacement.Schema, replacement.Name, columns,
@@ -414,7 +434,7 @@ internal sealed partial class SqlPlanExecutor
         }
         else if (index is not null && index.IsUnique)
         {
-            return await ExecuteDropIndexAsync(new SqlDropIndexPlan(plan.Table, plan.ConstraintName, false), statement, cancellationToken).ConfigureAwait(false);
+            return await ExecuteDropIndexAsync(new SqlDropIndexPlan(plan.Table, plan.ConstraintName, false), statement, cancellationToken, "DROP CONSTRAINT").ConfigureAwait(false);
         }
         else
         {
@@ -432,6 +452,11 @@ internal sealed partial class SqlPlanExecutor
         CancellationToken cancellationToken)
     {
         EnsureNotReferenced(table, key);
+        if (key.IsClustered)
+        {
+            await ChangeClusteringAsync(table, table, null, key, "DROP CONSTRAINT", statement, cancellationToken).ConfigureAwait(false);
+            return;
+        }
         var updated = await SelfCommitAsync(statement, _catalog.DropPrimaryKeyAsync(
             table.Schema, table.Name, key.Name, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
         await RemoveDroppedIndexesAsync(statement, [key], cancellationToken: CancellationToken.None).ConfigureAwait(false);

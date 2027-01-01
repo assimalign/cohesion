@@ -20,6 +20,9 @@ internal sealed partial class SqlCatalog
     private readonly Dictionary<ulong, (ulong ReplacementObjectId, TransactionSequence Marker, SqlCatalogSnapshot Before, SqlCatalogTable? Replacement)> _truncatedTables = new();
     private (ulong ObjectId, ulong ReplacementObjectId, TransactionSequence Marker)[] _orderedTruncations = [];
     private readonly Dictionary<SqlCatalogIndex, BTreeIndex> _truncatedIndexes = new(ReferenceEqualityComparer.Instance);
+    // The main trees of dropped and replaced tables, by table identity. A running statement can
+    // hold any earlier description of its table, so this lookup does not go through one.
+    private readonly Dictionary<ulong, BTreeIndex> _retiredMainTrees = new();
     // Unreachable build owners for TRUNCATE/rewrite replacements and CTAS alike.
     private readonly HashSet<ulong> _preparedTruncateOwners = new();
     private readonly HashSet<ulong> _truncateRetirementsPublishing = new();
@@ -180,7 +183,7 @@ internal sealed partial class SqlCatalog
         IReadOnlyList<SqlCatalogTable> replacements, IReadOnlyList<SqlCatalogIndex> indexes,
         IReadOnlyList<BTreeIndexRegistration> registrations, Dictionary<SqlCatalogIndex, BTreeIndex> retiredIndexes,
         bool restartIdentity, TransactionSequence marker, string actualObject, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken,
-        bool definitionChange = false)
+        bool definitionChange = false, bool createsIndex = false)
     {
         ulong[] treeOwners;
         lock (Writer())
@@ -248,7 +251,7 @@ internal sealed partial class SqlCatalog
                 var viewSlots = views.Select(view => (view.Key, Slot: new DefinitionSlot<SqlCatalogView>(view.View,
                     _storage.WriteCatalogRecord(transaction, view.Old.Location, view.Record)))).ToArray();
                 var oldIndexes = ids.SelectMany(IndexSlots).ToArray();
-                var publishRegistrations = StageRegistrations(transaction, oldIndexes, published, expected.Count, marker);
+                var publishRegistrations = StageRegistrations(transaction, oldIndexes, published, indexes, expected.Count, marker);
                 foreach (var slot in oldIndexes) { _storage.DeleteCatalogRecord(transaction, slot.Location.PageId, slot.Location.SlotIndex); }
                 var retired = expected.Select(table => (table.ObjectId, Location: _storage.WriteCatalogRecord(transaction, null,
                     SqlReclamationRecord.Encode(table.ObjectId, table.Schema, table.Name)))).ToArray();
@@ -287,6 +290,7 @@ internal sealed partial class SqlCatalog
                     _truncateRetirementsPublishing.EnsureCapacity(_truncateRetirementsPublishing.Count + expected.Count);
                     _truncatedTables.EnsureCapacity(_truncatedTables.Count + expected.Count);
                     _truncatedIndexes.EnsureCapacity(_truncatedIndexes.Count + retiredIndexes.Count);
+                    _retiredMainTrees.EnsureCapacity(_retiredMainTrees.Count + expected.Count);
                     _identitySequences.EnsureCapacity(_identitySequences.Count + replacements.Count);
                 }
                 ScriptSlot? receipt = null;
@@ -295,7 +299,7 @@ internal sealed partial class SqlCatalog
                     ValidateScriptPublication(publication, actualObject);
                     receipt = StageScript(transaction, CreateScriptReceipt(publication, _ddlGeneration, actualObject, false, false));
                 }
-                var publishChange = definitionChange ? StageCatalogChange(transaction, publication: publication, actualObject: actualObject) : null;
+                var publishChange = definitionChange ? StageCatalogChange(transaction, publication: publication, actualObject: actualObject, createsObject: createsIndex) : null;
                 return () =>
                 {
                     publishChange?.Invoke();
@@ -333,7 +337,11 @@ internal sealed partial class SqlCatalog
                         var replacement = mapping.GetValueOrDefault(table.ObjectId);
                         _truncatedTables.Add(table.ObjectId, (replacement?.ObjectId ?? 0, marker, before, replacement));
                     }
-                    foreach (var pair in retiredIndexes) { _truncatedIndexes.Add(pair.Key, pair.Value); }
+                    foreach (var (index, tree) in retiredIndexes)
+                    {
+                        _truncatedIndexes.Add(index, tree);
+                        if (index.IsClustered) { _retiredMainTrees.Add(index.TableObjectId, tree); }
+                    }
                     Volatile.Write(ref _orderedTruncations, ordered);
                     Volatile.Write(ref _storageBindingGeneration, bindingGeneration);
                     _snapshot = null;
@@ -381,6 +389,25 @@ internal sealed partial class SqlCatalog
             return _shownOwners.TryGetValue(table, out var shown) && shown.Sources.TryGetValue(planned, out var source) &&
                 _truncatedIndexes.TryGetValue(source, out index!);
         }
+    }
+
+    internal bool TryGetRetiredMainTree(ulong objectId, out BTreeIndex tree)
+    {
+        lock (_sync)
+        {
+            ThrowIfOffline();
+            return _retiredMainTrees.TryGetValue(objectId, out tree!);
+        }
+    }
+
+    private Action StageRetiredMainTrees(IReadOnlyDictionary<ulong, BTreeIndex>? trees)
+    {
+        if (trees is null) { return static () => { }; }
+        lock (_sync) { _retiredMainTrees.EnsureCapacity(_retiredMainTrees.Count + trees.Count); }
+        return () =>
+        {
+            foreach (var (objectId, tree) in trees) { _retiredMainTrees.Add(objectId, tree); }
+        };
     }
 
     private void RemoveOrderedTruncation(ulong objectId)

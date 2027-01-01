@@ -54,6 +54,7 @@ internal sealed partial class SqlCatalog
             {
                 if (!_tableNames.ContainsKey(group.Key) ||
                     !_indexes.TryGetValue((group.Key, tree.Definition.Name), out var slot) ||
+                    slot.Index.IsClustered != _registrations[(group.Key, tree.Definition.Name)].IsClustered ||
                     slot.Index.Kind != tree.Definition.Kind || slot.Index.IsUnique != tree.Definition.IsUnique || !roots.Add(tree.RootPageId) ||
                     !owners.Add(PhysicalIndexOwner(tree)))
                 { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
@@ -61,6 +62,14 @@ internal sealed partial class SqlCatalog
                     !spatial.Accepts(FindTableByObjectId(group.Key)?.FindColumn(slot.Index.ColumnNames[0])))
                 { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
                 indexes[position++] = slot.Index;
+            }
+            var table = FindTableByObjectId(group.Key)!;
+            foreach (var index in indexes)
+            {
+                if (!index.IsClustered) { continue; }
+                if (table.ClusteredIndex is not null || indexes.Any(item => item.Posting is not null))
+                { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
+                table.ClusteredIndex = index;
             }
             _tableIndexes.Add(group.Key, indexes);
         }

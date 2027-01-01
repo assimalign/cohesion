@@ -116,6 +116,13 @@ internal sealed class SqlCatalogTable
     // this owner, shown under the names a statement binds (SqlCatalog.ShowRetiredOwners).
     public ulong ObjectId { get; }
 
+    // Bound once, before publication. The same name can have a different storage owner
+    // in a reader's retained catalog. Each description carries that owner's key layout.
+    internal SqlCatalogIndex? ClusteredIndex { get; set; }
+
+    // A retired owner can have a key column that the present definition hides.
+    internal int[]? ShownClusteringOrdinals { get; set; }
+
     internal bool HasGeneratedColumns { get; }
     internal bool HasVirtualColumns { get; }
 

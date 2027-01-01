@@ -14,12 +14,12 @@ internal sealed class SqlDmlBatches : IDisposable
     private SqlRowPlaces.Reader? _reader;
     private long _reserved;
 
-    internal SqlDmlBatches(SqlStatementMetrics metrics, long budget, SqlDatabaseSession? owner)
+    internal SqlDmlBatches(SqlStatementMetrics metrics, long budget, SqlDatabaseSession? owner, bool clustered = false)
     {
         _metrics = metrics;
         _budget = budget;
         Owner = owner;
-        Places = new SqlRowPlaces(metrics, budget, owner);
+        Places = new SqlRowPlaces(metrics, budget, owner, clustered);
     }
 
     internal SqlDatabaseSession? Owner { get; }

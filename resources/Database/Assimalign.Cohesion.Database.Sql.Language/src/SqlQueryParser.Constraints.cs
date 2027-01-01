@@ -25,10 +25,11 @@ public sealed partial class SqlQueryParser
             bool primary = IsKeyword(ref lexer, "PRIMARY");
             Advance(ref lexer);
             if (primary) { ExpectDdlKeyword(ref lexer, "KEY"); }
+            bool? clustered = ParseClustering(ref lexer);
             if (columnName is null) { columns = ParseConstraintColumns(ref lexer); }
             RefuseConstraintTiming(ref lexer, primary ? "PRIMARY KEY" : "UNIQUE", unsupported: true);
             return new SqlConstraintDefinition(name,
-                primary ? SqlConstraintKind.PrimaryKey : SqlConstraintKind.Unique, columns);
+                primary ? SqlConstraintKind.PrimaryKey : SqlConstraintKind.Unique, columns) { IsClustered = clustered };
         }
 
         if (IsKeyword(ref lexer, "CHECK"))

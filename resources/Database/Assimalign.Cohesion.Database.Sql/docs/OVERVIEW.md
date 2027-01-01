@@ -21,19 +21,19 @@ Index DDL defaults to ASC NULLS FIRST and DESC NULLS LAST, matching ORDER BY (#1
 Schema declarations of deferrable foreign keys are not available yet.
 
 Default nullable indexes can remove sorts in both directions. When key orders are
-omitted, SQL and compiled schema v14 both use ASC NULLS FIRST. SQL format 55 stores the ordered
+omitted, SQL and compiled schema v14 both use ASC NULLS FIRST. SQL format 56 stores the ordered
 columns of an INCLUDE index. A reference that needs only the values supplied by a leaf can
 read the versioned index alone, including inside joins, aggregates and write sources.
 EXPLAIN ANALYZE reports the entries read and base rows fetched for that reference.
 
-CREATE INDEX supports USING FULLTEXT on character columns. Format 55 stores
+CREATE INDEX supports USING FULLTEXT on character columns. Format 56 stores
 posting roots and versioned analyzer descriptions. A matching to_tsvector
 expression can use the index for @@ and descending rank queries with LIMIT.
 See the [SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#full-text-search)
 for configurations, operators and limits.
 
 CREATE INDEX supports USING SPATIAL on geometry with a declared SRID and
-on geography. SQL format 55 stores the method and effective planar bounds.
+on geography. SQL format 56 stores the method and effective planar bounds.
 See [spatial indexes](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#spatial-indexes)
 for the supported predicates and exact evaluation rules. The index also serves
 `ORDER BY col <-> point LIMIT k`.
@@ -190,7 +190,7 @@ which shares the database's write-ahead log with row changes.
 - **SQL definitions and declared scripts (E4)** — database-local SQL functions use the same
   bound expression evaluator and scalar ABI as registered functions. SQL domains share type
   resolution and write enforcement with registered domains. Canonical definitions, dependencies,
-  ownership, script receipts and table reclamation intents persist in the catalog (format 55).
+  ownership, script receipts and table reclamation intents persist in the catalog (format 56).
   Declare fixed SQL with `database.Script(name, sql)` or compute scripts from database state
   with `database.Scripts(supply)`. Build calls each supplier after opening the database and
   before running any script. Use the borrowed session for reads
@@ -369,7 +369,7 @@ physical index registrations exported by `Database.Indexing`.
   `GetIndexRegistrations` returns the committed logical directory. SQL verifies
   the physical tree owners against the root headers before attaching the trees.
   Checkpoint and shutdown leave the directory unchanged.
-- **Record admission** — format 55 stores a script receipt in a header and ordered
+- **Record admission** — format 56 stores a script receipt in a header and ordered
   continuations. Unknown kinds and broken chains report CS06059. DDL generation advances in the transaction that publishes the catalog change.
 
 - **SQL definitions and scripts** — the current format retains format 10's function bodies, domains, dependencies,

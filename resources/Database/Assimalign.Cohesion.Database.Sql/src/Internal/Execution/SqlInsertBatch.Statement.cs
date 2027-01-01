@@ -9,7 +9,7 @@ internal sealed partial class SqlInsertBatch
 {
     // A sparse bitmap in blocks of 65,536 consecutive row numbers.
     private const int blockSize = 1 << 16;
-    private Dictionary<ulong, ulong[]>? _writtenRows;
+    private Dictionary<ulong, Array>? _writtenRows;
     private long _writtenBytes;
 
     private Dictionary<SqlCatalogConstraint, Dictionary<object?[], (long Order, object?[] Key)>>? _missing;
@@ -20,12 +20,18 @@ internal sealed partial class SqlInsertBatch
     // A batch that writes nothing still has to settle what the rows before it refer to.
     internal bool TracksParents => _batchKeys is { Count: > 0 } || _missingMemory.Bytes != 0;
 
-    internal void AddWrittenRow(SqlRowId row)
+    internal void AddWrittenRow(SqlRowId row, bool sparse = false)
     {
         ulong block = row.Number / blockSize;
         int bit = (int)(row.Number % blockSize);
         _writtenRows ??= [];
-        _writtenRows.TryGetValue(block, out ulong[]? words);
+        _writtenRows.TryGetValue(block, out var data);
+        if (sparse && data is not ulong[])
+        {
+            AddSparse(block, (ushort)bit, (ushort[]?)data);
+            return;
+        }
+        var words = (ulong[]?)data;
         int word = bit >> 6;
         if (words is null || word >= words.Length)
         {
@@ -40,12 +46,45 @@ internal sealed partial class SqlInsertBatch
         words[word] |= 1UL << bit;
     }
 
+    // A clustered update can touch one number per block. The first ushort
+    // counts the sorted suffix until a full bitmap costs less than growing it.
+    private void AddSparse(ulong block, ushort bit, ushort[]? offsets)
+    {
+        int count = offsets?[0] ?? 0;
+        int position = offsets is null ? ~1 : Array.BinarySearch(offsets, 1, count, bit);
+        if (position >= 0) { return; }
+        if (offsets is null || count + 1 == offsets.Length)
+        {
+            int size = offsets is null ? 8 : 2 * offsets.Length;
+            long bytes = Math.Min(size * 2, blockSize / 8) - (offsets?.Length ?? 0) * 2 + (offsets is null ? 64 : 0);
+            _metrics.ReservePlainSelectMemory(bytes, _budget);
+            _writtenBytes += bytes;
+            if (size * 2 >= blockSize / 8)
+            {
+                var words = new ulong[blockSize / 64];
+                for (int i = 1; i <= count; i++) { words[offsets![i] >> 6] |= 1UL << offsets[i]; }
+                words[bit >> 6] |= 1UL << bit;
+                _writtenRows![block] = words;
+                return;
+            }
+            Array.Resize(ref offsets, size);
+            _writtenRows![block] = offsets;
+        }
+        position = ~position;
+        Array.Copy(offsets, position, offsets, position + 1, count + 1 - position);
+        offsets[position] = bit;
+        offsets[0]++;
+    }
+
     internal bool HasWrittenRow(SqlRowId row)
     {
         if (_writtenRows is null) { return false; }
         ulong block = row.Number / blockSize;
         int bit = (int)(row.Number % blockSize);
-        return _writtenRows.TryGetValue(block, out ulong[]? words) && bit >> 6 < words.Length &&
+        if (!_writtenRows.TryGetValue(block, out var data)) { return false; }
+        if (data is ushort[] offsets) { return Array.BinarySearch(offsets, 1, offsets[0], (ushort)bit) >= 0; }
+        var words = (ulong[])data;
+        return bit >> 6 < words.Length &&
             (words[bit >> 6] & 1UL << bit) != 0;
     }
 

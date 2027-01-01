@@ -253,4 +253,7 @@
   <data name="UserPasswordExpected" xml:space="preserve"><value>Expected a quoted password or an @parameter.</value></data>
   <data name="UserOriginExpected" xml:space="preserve"><value>Expected a string literal for the external identity.</value></data>
   <data name="UserRoleExpected" xml:space="preserve"><value>Expected READER, WRITER or OWNER.</value></data>
+  <data name="ClusteredIndexOptions" xml:space="preserve">
+    <value>A clustered index cannot use USING, INCLUDE or WHERE.</value>
+  </data>
 </root>

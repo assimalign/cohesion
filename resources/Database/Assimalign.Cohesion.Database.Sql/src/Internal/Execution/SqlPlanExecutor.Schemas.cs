@@ -95,7 +95,8 @@ internal sealed partial class SqlPlanExecutor
         }
         foreach (var table in contents.Tables) { _catalog.EnsureNoFunctionReads(table); }
         foreach (var view in contents.Views) { _catalog.EnsureNoFunctionReads(view); }
-        await SelfCommitAsync(statement, _catalog.DropSchemaAsync(schema.Name, plan.Cascade, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
+        await SelfCommitAsync(statement, _catalog.DropSchemaAsync(schema.Name, plan.Cascade, cancellationToken,
+            statement.ScriptReceipt, FindMainTrees(contents.Tables))).ConfigureAwait(false);
         List<Exception>? failures = null;
         foreach (var child in contents.AffectedTables.Where(table => !table.Schema.Equals(schema.Name, StringComparison.OrdinalIgnoreCase)))
         {

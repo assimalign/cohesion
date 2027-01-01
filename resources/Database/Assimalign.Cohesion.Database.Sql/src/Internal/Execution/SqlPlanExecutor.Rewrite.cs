@@ -39,6 +39,11 @@ internal sealed partial class SqlPlanExecutor
         {
             throw new SqlDefinitionChangedException(table);
         }
+        if (table.ClusteredIndex is not null)
+        {
+            if (!definitionChange) { throw StorageChange(table, "REWRITE TABLE", hasRows: false); }
+            RequireEmpty(table, additionalIndexes is null ? "ALTER COLUMN TYPE" : "ADD COLUMN", statement, cancellationToken);
+        }
         describe ??= static (previous, id) => new SqlCatalogTable(id, previous.Schema, previous.Name,
             previous.Columns, previous.PrimaryKeyColumns, previous.Owner, previous.OwningSchema, previous.Constraints);
         await ReplaceTableStorageAsync([table], null, describe, transform, copyRows: true, restartIdentity: false,
@@ -48,22 +53,24 @@ internal sealed partial class SqlPlanExecutor
     private async Task ReplaceTableStorageAsync(SqlCatalogTable[] previous, IReadOnlyList<SqlCatalogTable>? named,
         Func<SqlCatalogTable, ulong, SqlCatalogTable>? describe, Func<object?[], object?[]>? transform,
         bool copyRows, bool restartIdentity, string actualObject, SqlStatementContext statement, CancellationToken cancellationToken,
-        Action<SqlCatalogTable, SqlCatalogIndex[]>? validate = null, bool definitionChange = false, IReadOnlyList<SqlCatalogIndex>? additionalIndexes = null)
+        Action<SqlCatalogTable, SqlCatalogIndex[]>? validate = null, bool definitionChange = false,
+        IReadOnlyList<SqlCatalogIndex>? additionalIndexes = null, SqlCatalogIndex? removedIndex = null, bool createsIndex = false)
     {
         var oldIndexes = previous.SelectMany(table => _catalog.GetIndexes(table.ObjectId)).ToArray();
         var retiredIndexes = new Dictionary<SqlCatalogIndex, BTreeIndex>(ReferenceEqualityComparer.Instance);
         foreach (var index in oldIndexes)
         {
-            if (_indexManager.TryGetIndex(index.TableObjectId, index.Name, out var tree)) { retiredIndexes.Add(index, tree); }
+            if (index.IsClustered) { retiredIndexes.Add(index, MainTree(previous.First(t => t.ObjectId == index.TableObjectId), index)); }
+            else if (_indexManager.TryGetIndex(index.TableObjectId, index.Name, out var tree)) { retiredIndexes.Add(index, tree); }
         }
         if (statement.ScriptReceipt is { } receipt)
         {
-            SqlCatalog.CheckScriptReceipt(receipt, actualObject, generationAdvance: definitionChange ? 1UL : 0UL);
+            SqlCatalog.CheckScriptReceipt(receipt, actualObject, generationAdvance: definitionChange ? 1UL : 0UL, createsObject: createsIndex);
         }
         var replacements = await _catalog.ReserveStorageReplacementAsync(previous, named, describe, cancellationToken).ConfigureAwait(false);
         var mapping = previous.Select((table, index) => (table.ObjectId, Replacement: replacements[index]))
             .ToDictionary(pair => pair.ObjectId, pair => pair.Replacement);
-        var indexes = oldIndexes.Select(index => index.WithTableObjectId(mapping[index.TableObjectId].ObjectId)).ToArray();
+        var indexes = oldIndexes.Where(index => !ReferenceEquals(index, removedIndex)).Select(index => index.WithTableObjectId(mapping[index.TableObjectId].ObjectId)).ToArray();
         if (additionalIndexes is { Count: > 0 })
         { indexes = indexes.Concat(additionalIndexes.Select(index => index.WithTableObjectId(replacements[0].ObjectId))).ToArray(); }
         var created = new List<SqlCatalogIndex>();
@@ -72,6 +79,13 @@ internal sealed partial class SqlPlanExecutor
         Exception? operationFailure = null;
         try
         {
+            foreach (var index in indexes)
+            {
+                if (!index.IsClustered) { continue; }
+                var owner = replacements.First(table => table.ObjectId == index.TableObjectId);
+                RequireFirst(owner, owner.ClusteredIndex);
+                owner.ClusteredIndex = index;
+            }
             if (copyRows) { RewriteStage?.Invoke("Reserved", checked((long)replacements[0].ObjectId)); }
             else { TruncateReserved?.Invoke(); }
             foreach (var table in replacements)
@@ -120,7 +134,12 @@ internal sealed partial class SqlPlanExecutor
             }
             if (copyRows)
             {
-                await CopyReplacementRowsAsync(previous[0], replacements[0], indexes, statement, transform, cancellationToken).ConfigureAwait(false);
+                // A clustered owner has passed the latest-state emptiness check.
+                // No record-page copy can produce or consume its main tree.
+                if (replacements[0].ClusteredIndex is null)
+                {
+                    await CopyReplacementRowsAsync(previous[0], replacements[0], indexes, statement, transform, cancellationToken).ConfigureAwait(false);
+                }
                 validate?.Invoke(replacements[0], indexes);
                 RewriteStage?.Invoke("Prepared", 0);
             }
@@ -135,7 +154,7 @@ internal sealed partial class SqlPlanExecutor
                     await _catalog.PublishStorageReplacementAsync(previous, named, replacements, indexes, PublishedRegistrations(indexes),
                         retiredIndexes, restartIdentity, marker.Sequence,
                         actualObject,
-                        statement.ScriptReceipt, cancellationToken, definitionChange).ConfigureAwait(false);
+                        statement.ScriptReceipt, cancellationToken, definitionChange, createsIndex).ConfigureAwait(false);
                     // Set before any observer can throw: publication is irrevocable, and cleanup
                     // must remove old handles even when cancellation or a test observer intervenes.
                     published = true;
@@ -230,7 +249,7 @@ internal sealed partial class SqlPlanExecutor
             do
             {
                 memory.Retain(scan.Current.Values);
-                batch.Add(scan.Current);
+                batch.Add((scan.Current.Row, scan.Current.Values, scan.Current.Writer, scan.Current.Deleter));
                 largeBytes += LargeValueBytes(scan.Current.Values);
             } while (batch.Count < 64 && largeBytes <= LargeBatchBytes && scan.MoveNext());
             // User callbacks and constraint evaluation must not hold the database-wide
