@@ -211,7 +211,7 @@ internal sealed partial class SqlPlanExecutor
         }
 
         if (plan.Constraint.IsClustered == true)
-        { CheckClustering(plan.Table, "ALTER TABLE ADD CLUSTERED", statement, cancellationToken); }
+        { CheckClustering(plan.Table, "ALTER TABLE ADD CLUSTERED", statement); }
         var parents = new SortedDictionary<ulong, SqlCatalogTable>();
         var constraints = BindConstraints(plan.Table, [plan.Constraint], parents);
         await LockReferencedTablesAsync(parents, statement, cancellationToken).ConfigureAwait(false);
@@ -221,12 +221,13 @@ internal sealed partial class SqlPlanExecutor
             ? new SqlCatalogColumn(column.Name, column.Type, false, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault, Generation = column.Generation, Enum = column.Enum, Spatial = column.Spatial } : column).ToArray();
         var replacement = new SqlCatalogTable(plan.Table.ObjectId, plan.Table.Schema, plan.Table.Name, columns,
             primary, plan.Table.Owner, plan.Table.OwningSchema, plan.Table.Constraints.Concat(constraints).ToArray(),
-            plan.Table.DroppedColumnOrdinals) { ClusteredIndex = plan.Table.ClusteredIndex };
+            plan.Table.DroppedColumnOrdinals) { ClusteredIndex = plan.Table.ClusteredIndex, RowNumberIndex = plan.Table.RowNumberIndex };
         var snapshot = ConstraintCurrentSnapshot(statement);
-        long total = statement.ProvisioningProgress is null ? 0 : Scan(new(plan.Table), statement, cancellationToken, snapshot).LongCount();
+        var progress = plan.Constraint.IsClustered == true ? null : statement.ProvisioningProgress;
+        long total = progress is null ? 0 : Scan(new(plan.Table), statement, cancellationToken, snapshot).LongCount();
         _definitions.Get(replacement, cancellationToken).RequireBoundChecks();
         long processed = 0;
-        statement.ProvisioningProgress?.Invoke(0, total);
+        progress?.Invoke(0, total);
         foreach (var (_, row) in Scan(new(plan.Table), statement, cancellationToken, snapshot))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -236,7 +237,7 @@ internal sealed partial class SqlPlanExecutor
                 if (!columns[i].IsVirtual && row[i] is not SqlLargeValue) { CoerceForColumn(row[i], columns[i]); }
             }
             ValidateRows(replacement, [row], statement, cancellationToken, current: true);
-            statement.ProvisioningProgress?.Invoke(++processed, total);
+            progress?.Invoke(++processed, total);
         }
 
         // The backfill binds the replacement version, which is the instance published below.
@@ -298,19 +299,23 @@ internal sealed partial class SqlPlanExecutor
         }
 
         if (plan.Constraints.Any(item => item.IsClustered == true))
-        { CheckClustering(table, "ALTER TABLE ADD COLUMN CLUSTERED", statement, cancellationToken); }
+        { CheckClustering(table, "ALTER TABLE ADD COLUMN CLUSTERED", statement); }
         var primary = primaryDefinition?.Columns ?? table.PrimaryKeyColumns;
         // The added column takes the next physical ordinal: the replacement keeps the
         // table's dropped ordinals, so every existing column keeps its own (the catalog
         // refuses a replacement that does not).
         var provisional = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, columns, primary, table.Owner, table.OwningSchema,
-            table.Constraints, table.DroppedColumnOrdinals) { ClusteredIndex = table.ClusteredIndex };
+            table.Constraints, table.DroppedColumnOrdinals) { ClusteredIndex = table.ClusteredIndex, RowNumberIndex = table.RowNumberIndex };
         var parents = new SortedDictionary<ulong, SqlCatalogTable>();
         var constraints = BindConstraints(provisional, plan.Constraints, parents);
         await LockReferencedTablesAsync(parents, statement, cancellationToken).ConfigureAwait(false);
         constraints = BindConstraints(provisional, plan.Constraints);
         var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, columns, primary, table.Owner, table.OwningSchema,
-            table.Constraints.Concat(constraints).ToArray(), table.DroppedColumnOrdinals) { ClusteredIndex = table.ClusteredIndex };
+            table.Constraints.Concat(constraints).ToArray(), table.DroppedColumnOrdinals)
+        {
+            ClusteredIndex = table.ClusteredIndex,
+            RowNumberIndex = table.RowNumberIndex,
+        };
         var declared = _definitions.GetDeclared(replacement, [.. _definitions.Get(table, cancellationToken).DefaultValues, boundDefault], cancellationToken);
         declared.RequireBoundChecks();
         if ((column.Generation is null || column.IsVirtual) && plan.Column.IsNullable && plan.Constraints.Count == 0)
@@ -380,7 +385,8 @@ internal sealed partial class SqlPlanExecutor
         // replacement metadata. Existing row bytes and MVCC stamps never change;
         // one durable catalog publication makes the complete addition visible.
         var snapshot = ConstraintCurrentSnapshot(statement);
-        long total = statement.ProvisioningProgress is null ? 0 : Scan(new(replacement), statement, cancellationToken, snapshot).LongCount();
+        var progress = plan.Constraints.Any(item => item.IsClustered == true) ? null : statement.ProvisioningProgress;
+        long total = progress is null ? 0 : Scan(new(replacement), statement, cancellationToken, snapshot).LongCount();
         var bound = plan.Column.DomainName is null ? null : _definitions.Get(replacement, cancellationToken);
         var virtualCheck = column.IsVirtual && !column.IsNullable ? declared.GenerationAt(columns.Length - 1) : null;
         var evaluator = bound is null && virtualCheck is null ? null : ExecutionEvaluator(null, cancellationToken, transactionTimestamp: statement.TransactionStart);
@@ -388,7 +394,7 @@ internal sealed partial class SqlPlanExecutor
         // Each existing row is assigned the new column's default, or NULL, of its domain (phase E3).
         int[]? added = bound is null ? null : [columns.Length - 1];
         long processed = 0;
-        statement.ProvisioningProgress?.Invoke(0, total);
+        progress?.Invoke(0, total);
         foreach (var (_, row) in Scan(new(replacement), statement, cancellationToken, snapshot))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -399,7 +405,7 @@ internal sealed partial class SqlPlanExecutor
                 CheckDomains(bound!, row, evaluator!, added);
             }
             ValidateRows(replacement, [row], statement, cancellationToken, current: true);
-            statement.ProvisioningProgress?.Invoke(++processed, total);
+            progress?.Invoke(++processed, total);
         }
 
         if (plan.Constraints.Count == 0)

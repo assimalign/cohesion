@@ -20,8 +20,9 @@ internal sealed partial class SqlCatalog
     private readonly Dictionary<ulong, (ulong ReplacementObjectId, TransactionSequence Marker, SqlCatalogSnapshot Before, SqlCatalogTable? Replacement)> _truncatedTables = new();
     private (ulong ObjectId, ulong ReplacementObjectId, TransactionSequence Marker)[] _orderedTruncations = [];
     private readonly Dictionary<SqlCatalogIndex, BTreeIndex> _truncatedIndexes = new(ReferenceEqualityComparer.Instance);
-    // The main trees of dropped and replaced tables, by table identity. A running statement can
-    // hold any earlier description of its table, so this lookup does not go through one.
+    // A main tree lives as long as its table identity. A row number tree can come and go
+    // on the same table, so keep each generation by its own physical owner. Both use
+    // the same allocator and remain pinned through the last statement on the old image.
     private readonly Dictionary<ulong, BTreeIndex> _retiredMainTrees = new();
     // Unreachable build owners for TRUNCATE/rewrite replacements and CTAS alike.
     private readonly HashSet<ulong> _preparedTruncateOwners = new();
@@ -250,7 +251,7 @@ internal sealed partial class SqlCatalog
                     _storage.WriteCatalogRecord(transaction, null, indexRecords[ordinal]))).ToArray();
                 var viewSlots = views.Select(view => (view.Key, Slot: new DefinitionSlot<SqlCatalogView>(view.View,
                     _storage.WriteCatalogRecord(transaction, view.Old.Location, view.Record)))).ToArray();
-                var oldIndexes = ids.SelectMany(IndexSlots).ToArray();
+                var oldIndexes = ids.SelectMany(AllIndexSlots).ToArray();
                 var publishRegistrations = StageRegistrations(transaction, oldIndexes, published, indexes, expected.Count, marker);
                 foreach (var slot in oldIndexes) { _storage.DeleteCatalogRecord(transaction, slot.Location.PageId, slot.Location.SlotIndex); }
                 var retired = expected.Select(table => (table.ObjectId, Location: _storage.WriteCatalogRecord(transaction, null,
@@ -272,7 +273,7 @@ internal sealed partial class SqlCatalog
                 // Reserve capacity under the image lock. Publication only installs
                 // preconstructed entries, including during memory pressure.
                 // Retained names keep their order. New names follow in publication order.
-                var tableIndexes = indexes.GroupBy(index => index.TableObjectId).Select(group =>
+                var tableIndexes = indexes.Where(index => !index.IsRowNumber).GroupBy(index => index.TableObjectId).Select(group =>
                     (Id: group.Key, Indexes: group.OrderBy(index =>
                         _registrations.GetValueOrDefault((group.Key, index.Name))?.Order ?? ulong.MaxValue).ToArray())).ToArray();
                 var retirements = retired.Select(item => new SqlReclamationIntent(item.Location.PageId, item.Location.SlotIndex)).ToArray();
@@ -290,7 +291,7 @@ internal sealed partial class SqlCatalog
                     _truncateRetirementsPublishing.EnsureCapacity(_truncateRetirementsPublishing.Count + expected.Count);
                     _truncatedTables.EnsureCapacity(_truncatedTables.Count + expected.Count);
                     _truncatedIndexes.EnsureCapacity(_truncatedIndexes.Count + retiredIndexes.Count);
-                    _retiredMainTrees.EnsureCapacity(_retiredMainTrees.Count + expected.Count);
+                    _retiredMainTrees.EnsureCapacity(_retiredMainTrees.Count + 2 * expected.Count);
                     _identitySequences.EnsureCapacity(_identitySequences.Count + replacements.Count);
                 }
                 ScriptSlot? receipt = null;
@@ -339,6 +340,11 @@ internal sealed partial class SqlCatalog
                     }
                     foreach (var (index, tree) in retiredIndexes)
                     {
+                        if (index.IsRowNumber)
+                        {
+                            _retiredMainTrees.Add(index.RowNumberOwner, tree);
+                            continue;
+                        }
                         _truncatedIndexes.Add(index, tree);
                         if (index.IsClustered) { _retiredMainTrees.Add(index.TableObjectId, tree); }
                     }

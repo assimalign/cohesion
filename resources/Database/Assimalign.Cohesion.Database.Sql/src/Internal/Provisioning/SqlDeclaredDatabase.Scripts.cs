@@ -124,7 +124,7 @@ internal sealed partial class SqlDeclaredDatabase
                     }
                 }
                 var created = Enumerable.Range(0, receipt.CompletedStatements)
-                    .Where(position => script.Statements[position].Statement.SqlExpression is SqlCreateTableExpression or SqlCreateTableAsExpression or SqlCreateIndexExpression or SqlCreateSchemaExpression or SqlCreateViewExpression)
+                    .Where(position => script.Statements[position].Statement.SqlExpression is SqlCreateTableExpression or SqlCreateTableAsExpression or SqlCreateIndexExpression { DropExisting: not true } or SqlCreateSchemaExpression or SqlCreateViewExpression)
                     .Select(position => expected[position]).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 if (!created.SetEquals(receipt.Objects))
                 {
@@ -173,7 +173,7 @@ internal sealed partial class SqlDeclaredDatabase
                         {
                             throw new SqlScriptException(SqlProvisioningCodes.ScriptStatementRefused, string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure, script.Name, create.Table.TableName), create.Location);
                         }
-                        if (request.Statement.SqlExpression is SqlCreateIndexExpression index &&
+                        if (request.Statement.SqlExpression is SqlCreateIndexExpression { DropExisting: not true } index &&
                             database.Catalog.TryGetTable(index.Table.SchemaName ?? SqlPlanner.DefaultSchema, index.Table.TableName, out var indexedTable) &&
                             database.Catalog.TryGetIndex(indexedTable.ObjectId, index.IndexName, out var existingIndex))
                         {

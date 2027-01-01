@@ -19,6 +19,25 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// </remarks>
 internal sealed class SqlCatalogIndex
 {
+    // Only extension 8 has neither a SQL name nor a column vector.
+    private SqlCatalogIndex(ulong table)
+    {
+        TableObjectId = table;
+        Name = string.Empty;
+        ColumnNames = [];
+        KeyOrders = [];
+        PredicateColumns = [];
+        PredicateFunctionCalls = [];
+        Owner = DatabaseObjectOwner.Adhoc;
+    }
+
+    internal static SqlCatalogIndex RowNumbers(ulong table) => new(table);
+    internal bool IsRowNumber => Name.Length == 0;
+
+    // Bound at registration or open. A drop and re-create can reuse the empty
+    // logical name on this table, but never this physical owner.
+    internal ulong RowNumberOwner { get; set; }
+
     // Missing key orders mean ASC NULLS FIRST for every column.
     public SqlCatalogIndex(
         ulong tableObjectId,

@@ -83,10 +83,15 @@ internal sealed partial class SqlCatalog
             {
                 var table = slot.Table;
                 var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, table.Columns, table.PrimaryKeyColumns,
-                    table.Owner, table.OwningSchema, table.Constraints.Where(constraint => !ReferencesDropped(constraint)).ToArray(), table.DroppedColumnOrdinals) { ClusteredIndex = table.ClusteredIndex };
+                    table.Owner, table.OwningSchema, table.Constraints.Where(constraint => !ReferencesDropped(constraint)).ToArray(),
+                    table.DroppedColumnOrdinals)
+                {
+                    ClusteredIndex = table.ClusteredIndex,
+                    RowNumberIndex = table.RowNumberIndex,
+                };
                 replacements.Add((slot, replacement, EncodeTable(replacement)));
             }
-            var indexes = identities.SelectMany(IndexSlots).ToArray();
+            var indexes = identities.SelectMany(AllIndexSlots).ToArray();
             Write(0, cancellationToken, transaction =>
             {
                 var pending = new Dictionary<ulong, (PageId PageId, int SlotIndex)>();

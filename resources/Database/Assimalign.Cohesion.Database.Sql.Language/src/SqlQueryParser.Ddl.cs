@@ -221,8 +221,32 @@ public sealed partial class SqlQueryParser
             predicate = ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.IndexPredicate);
         }
 
+        bool? dropExisting = null;
+        if (IsKeyword(ref lexer, "WITH"))
+        {
+            if (method != SqlIndexMethod.BTree) { AddSyntaxDiagnostic(ref lexer, IndexOptionsError(method)); }
+            if (ifNotExists) { AddSyntaxDiagnostic(ref lexer, ErrorMessages.IndexReplacementGuard); }
+            RequireSchemaClause(ref lexer, SqlClauses.IndexDropExisting);
+            Advance(ref lexer);
+            Expect(ref lexer, TokenType.LeftParen, "'('");
+            if (IsWord(ref lexer, "DROP_EXISTING")) { Advance(ref lexer); }
+            else { AddExpectedDiagnostic(ref lexer, "DROP_EXISTING"); }
+            Expect(ref lexer, TokenType.Equals, "'='");
+            if (IsWord(ref lexer, "ON") || IsWord(ref lexer, "OFF"))
+            {
+                dropExisting = IsWord(ref lexer, "ON");
+                Advance(ref lexer);
+            }
+            else { AddExpectedDiagnostic(ref lexer, "ON or OFF"); }
+            Expect(ref lexer, TokenType.RightParen, "')'");
+        }
+
         return new SqlCreateIndexExpression(indexName, table, columns.Build(), keyOrders.Build(), includedColumns, isUnique, ifNotExists, predicate, null,
-            Location.Create(1, 1, pos, _lastTokenEnd)) { IsClustered = clustered, Method = method, FullTextConfig = config, SpatialExtent = extent };
+            Location.Create(1, 1, pos, _lastTokenEnd))
+        {
+            IsClustered = clustered, Method = method, FullTextConfig = config,
+            SpatialExtent = extent, DropExisting = dropExisting,
+        };
     }
 
     private static string IndexOptionsError(SqlIndexMethod method)

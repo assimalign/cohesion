@@ -54,8 +54,40 @@ public sealed class SqlClusteringParserTests
             parsed.Diagnostics.ShouldBeEmpty();
             var index = parsed.SqlExpression.ShouldBeOfType<SqlCreateIndexExpression>();
             index.IsClustered.ShouldBe(clustered);
+            index.DropExisting.ShouldBeNull();
             SqlExpressionRenderer.Render(index).ShouldBe(sql);
         }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - Render the explicit trailing DROP_EXISTING option")]
+    [InlineData("ON", true)]
+    [InlineData("OFF", false)]
+    public void Render_IndexReplacement_ShouldPreserveOption(string option, bool enabled)
+    {
+        string sql = "CREATE UNIQUE NONCLUSTERED INDEX ix ON t (k DESC) INCLUDE (a) WHERE k > 0" +
+            $" WITH (DROP_EXISTING = {option})";
+        var parsed = new SqlQueryParser().Parse(sql + ";").ShouldBeOfType<SqlQueryStatement>();
+        parsed.Diagnostics.ShouldBeEmpty();
+        var index = parsed.SqlExpression.ShouldBeOfType<SqlCreateIndexExpression>();
+        index.DropExisting.ShouldBe(enabled);
+        SqlExpressionRenderer.Render(index).ShouldBe(sql);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - Parse points at the offending index option")]
+    [InlineData("ix ON t(k) WITH (other = ON)", "other")]
+    [InlineData("ix ON t(k) WITH (DROP_EXISTING = )", ")")]
+    [InlineData("ix ON t(k) WITH (DROP_EXISTING ON)", "ON)")]
+    [InlineData("ix ON t(k) WITH (DROP_EXISTING = TRUE)", "TRUE")]
+    [InlineData("IF NOT EXISTS ix ON t(k) WITH (DROP_EXISTING = OFF)", "WITH")]
+    [InlineData("ix ON t USING FULLTEXT(k) WITH (DROP_EXISTING = ON)", "DROP_EXISTING")]
+    [InlineData("ix ON t USING SPATIAL(k) WITH (DROP_EXISTING = OFF)", "DROP_EXISTING")]
+    public void Parse_InvalidReplacement_ShouldReportPosition(string tail, string token)
+    {
+        string sql = "CREATE INDEX " + tail + ";";
+        var parsed = new SqlQueryParser().Parse(sql).ShouldBeOfType<SqlQueryStatement>();
+        var error = parsed.Diagnostics.First(item => item.Severity == DiagnosticSeverity.Error);
+        error.Code.ShouldBe("CS00003");
+        error.Start.ShouldBe(sql.LastIndexOf(token, StringComparison.Ordinal));
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - Clustered indexes reject incompatible clauses at their first word")]

@@ -256,4 +256,7 @@
   <data name="ClusteredIndexOptions" xml:space="preserve">
     <value>A clustered index cannot use USING, INCLUDE or WHERE.</value>
   </data>
+  <data name="IndexReplacementGuard" xml:space="preserve">
+    <value>WITH (DROP_EXISTING) cannot be combined with IF NOT EXISTS.</value>
+  </data>
 </root>

@@ -58,7 +58,7 @@ internal static class SqlRowCodec
     /// The SQL record-space version stored in the catalog. It covers the catalog tuples,
     /// row layouts and physical index registrations, including posting methods and spatial bounds.
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 56;
+    internal const int RecordSpaceFormatVersion = 57;
 
     // What a row that moves values is brought down to, so that four of them share a page
     // (PostgreSQL's TOAST_TUPLE_TARGET, src/include/access/heaptoast.h:34-50).

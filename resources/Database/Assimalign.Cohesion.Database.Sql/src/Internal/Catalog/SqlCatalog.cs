@@ -78,6 +78,7 @@ internal sealed partial class SqlCatalog
     private const int indexExtensionVersion = 4;
     private const int fullTextExtensionVersion = 5;
     private const int clusteredExtensionVersion = 7;
+    private const int rowNumberExtensionVersion = 8;
     private const int spatialExtensionVersion = 6;
 
     private static string SizeRefusal(string format)
@@ -343,7 +344,7 @@ internal sealed partial class SqlCatalog
             // The table's index descriptions and registrations fall with it, in the
             // same self-committing transaction — a dropped table must not leave a
             // description promising an index, nor a registration re-attaching one.
-            var droppedIndexes = IndexSlots(slot.Table.ObjectId).ToArray();
+            var droppedIndexes = AllIndexSlots(slot.Table.ObjectId).ToArray();
             Write(unchecked((long)slot.Table.ObjectId), cancellationToken, transaction =>
             {
                 // The intent and unpublication share this commit. The worker retires
@@ -532,7 +533,7 @@ internal sealed partial class SqlCatalog
         lock (_sync)
         {
             ThrowIfOffline();
-            if (_indexes.TryGetValue((tableObjectId, name), out var slot))
+            if (name.Length != 0 && _indexes.TryGetValue((tableObjectId, name), out var slot))
             {
                 index = slot.Index;
                 return true;
@@ -546,14 +547,18 @@ internal sealed partial class SqlCatalog
     // Publish the description and its one matching live tree atomically. A description
     // without a registration could promise uniqueness that no tree enforces.
     internal ValueTask<SqlCatalogIndex> CreateIndexAsync(SqlCatalogIndex index, IReadOnlyList<BTreeIndexRegistration> registrations,
-        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null)
-        => WriteAsync(() => CreateIndexAttempt(index, registrations, cancellationToken, publication), cancellationToken);
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null,
+        SqlCatalogIndex? replaces = null, Action? exchange = null, SqlCatalogIndex? numbers = null,
+        BTreeIndex? retireNumbers = null)
+        => WriteAsync(() => CreateIndexAttempt(index, registrations, cancellationToken, publication, replaces,
+            exchange, numbers, retireNumbers), cancellationToken);
 
     private SqlCatalogIndex CreateIndexAttempt(
         SqlCatalogIndex index,
         IReadOnlyList<BTreeIndexRegistration> registrations,
         CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication)
+        SqlCatalogScriptPublication? publication, SqlCatalogIndex? replaces, Action? exchange,
+        SqlCatalogIndex? numbers, BTreeIndex? retireNumbers)
     {
         ArgumentNullException.ThrowIfNull(index);
         ArgumentNullException.ThrowIfNull(registrations);
@@ -566,7 +571,10 @@ internal sealed partial class SqlCatalog
             var table = FindTableByObjectId(index.TableObjectId)
                 ?? throw new SqlCatalogException("CS01051", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogCreateIndexCoreAsyncSqlCatalog, index.TableObjectId));
 
-            if (_indexes.ContainsKey((index.TableObjectId, index.Name)))
+            _indexes.TryGetValue((index.TableObjectId, index.Name), out var previous);
+            if (replaces is not null && !ReferenceEquals(previous?.Index, replaces))
+            { throw new SqlDefinitionChangedException(table); }
+            if (previous is not null && replaces is null)
             {
                 throw new SqlCatalogException("CS03049", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExecutionIndexExists, index.Name, table.Schema, table.Name));
             }
@@ -594,24 +602,61 @@ internal sealed partial class SqlCatalog
                 }
             }
 
-            var published = PublishedTrees(registrations, [index]);
+            SqlCatalogIndex[] descriptions = numbers is null ? [index] : [index, numbers];
+            var published = PublishedTrees(registrations, descriptions);
             Write(unchecked((long)index.TableObjectId), cancellationToken, transaction =>
             {
-                var location = _storage.WriteCatalogRecord(transaction, null, EncodeIndex(index));
-                var publishRegistrations = StageRegistrations(transaction, [], published, [index]);
+                var location = _storage.WriteCatalogRecord(transaction, previous?.Location, EncodeIndex(index));
+                IndexSlot? obsolete = null;
+                var publishNumbers = numbers is null && retireNumbers is null ? null :
+                    StageRowNumbers(transaction, table, numbers, retireNumbers, out obsolete);
+                var publishRegistrations = StageRegistrations(transaction,
+                    previous is null ? [] : obsolete is null ? [previous] : [previous, obsolete], published, descriptions);
                 var publishTrees = StageTreePublications(transaction, published, out completedOwners);
-                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Index(table.Schema, table.Name, index.Name), createsObject: true);
+                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Index(table.Schema, table.Name, index.Name), createsObject: previous is null);
                 return () =>
                 {
                     publishChange();
                     publishTrees();
                     publishRegistrations();
+                    publishNumbers?.Invoke();
+                    exchange?.Invoke();
                     SetIndexSlot(new IndexSlot(index, location));
                 };
             });
         }
         foreach (ulong owner in completedOwners) { EndIndexBuild(owner, true); }
+        if (replaces is not null) { IndexReclamationRequested?.Invoke(); }
         return index;
+    }
+
+    // The first and last posting change the table's lookup path. Keep old descriptions
+    // immutable for active statements and publish both roots under one image lock.
+    private Action StageRowNumbers(StorageTransaction transaction, SqlCatalogTable table, SqlCatalogIndex? numbers,
+        BTreeIndex? retiring, out IndexSlot? obsolete)
+    {
+        obsolete = null;
+        var key = (table.Schema, table.Name);
+        var next = _tables[key] with { Table = table.WithRowNumberIndex(numbers) };
+        if (numbers is not null)
+        {
+            var added = new IndexSlot(numbers, _storage.WriteCatalogRecord(transaction, null, EncodeIndex(numbers)));
+            return () =>
+            {
+                SetIndexSlot(added);
+                _tables[key] = next;
+            };
+        }
+        var old = table.RowNumberIndex!;
+        obsolete = _indexes[(table.ObjectId, old.Name)];
+        _storage.DeleteCatalogRecord(transaction, obsolete.Location.PageId, obsolete.Location.SlotIndex);
+        var retain = StageRetiredMainTrees(new Dictionary<ulong, BTreeIndex> { [old.RowNumberOwner] = retiring! });
+        return () =>
+        {
+            retain();
+            RemoveIndexSlot((table.ObjectId, old.Name));
+            _tables[key] = next;
+        };
     }
 
     internal Action<BTreeIndexRegistration>? DetachIndex { get; set; }
@@ -620,8 +665,10 @@ internal sealed partial class SqlCatalog
     // can be stale by the time the writer monitor is acquired.
     internal ValueTask DropIndexAsync(ulong tableObjectId, string name,
         IReadOnlyList<BTreeIndexRegistration> registrations,
-        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null, bool sessionDrop = false)
-        => WriteAsync(() => DropIndexAttempt(tableObjectId, name, registrations, cancellationToken, publication, sessionDrop), cancellationToken);
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null, bool sessionDrop = false,
+        BTreeIndex? retireNumbers = null)
+        => WriteAsync(() => DropIndexAttempt(tableObjectId, name, registrations, cancellationToken, publication,
+            sessionDrop, retireNumbers), cancellationToken);
 
     private void DropIndexAttempt(
         ulong tableObjectId,
@@ -629,7 +676,7 @@ internal sealed partial class SqlCatalog
         IReadOnlyList<BTreeIndexRegistration> registrations,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication,
-        bool sessionDrop)
+        bool sessionDrop, BTreeIndex? retireNumbers)
     {
         ArgumentNullException.ThrowIfNull(registrations);
         cancellationToken.ThrowIfCancellationRequested();
@@ -652,12 +699,16 @@ internal sealed partial class SqlCatalog
             Write(unchecked((long)tableObjectId), cancellationToken, transaction =>
             {
                 _storage.DeleteCatalogRecord(transaction, slot.Location.PageId, slot.Location.SlotIndex);
-                var publishRegistrations = StageRegistrations(transaction, [slot], []);
+                IndexSlot? obsolete = null;
+                var publishNumbers = retireNumbers is null ? null :
+                    StageRowNumbers(transaction, table, null, retireNumbers, out obsolete);
+                var publishRegistrations = StageRegistrations(transaction, obsolete is null ? [slot] : [slot, obsolete], []);
                 var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Index(table.Schema, table.Name, slot.Index.Name));
                 return () =>
                 {
                     publishChange();
                     publishRegistrations();
+                    publishNumbers?.Invoke();
                     RemoveIndexSlot((tableObjectId, name));
                 };
             });
@@ -969,6 +1020,7 @@ internal sealed partial class SqlCatalog
     private void ReplaceTable(TableSlot slot, SqlCatalogTable updated, SqlCatalogScriptPublication? publication, IReadOnlyList<IndexSlot>? droppedIndexes = null, string? actualObject = null, CancellationToken cancellationToken = default)
     {
         updated.ClusteredIndex = slot.Table.ClusteredIndex;
+        updated.RowNumberIndex = slot.Table.RowNumberIndex;
         ValidateColumns(updated.Schema, updated.Name, updated.Columns, updated.PrimaryKeyColumns);
         byte[] record = EncodeTable(updated);
 
@@ -1539,6 +1591,7 @@ internal sealed partial class SqlCatalog
         {
             SqlCatalogSpatial => spatialExtensionVersion,
             SqlCatalogAnalyzer => fullTextExtensionVersion,
+            _ when index.IsRowNumber => rowNumberExtensionVersion,
             _ => index.IsClustered ? clusteredExtensionVersion : indexExtensionVersion,
         }).AppendBoolean(index.IsPrimaryKey);
         AppendOptionalString(ref writer, index.Predicate);
@@ -1578,6 +1631,7 @@ internal sealed partial class SqlCatalog
         bool isUnique = reader.ReadBoolean();
         int columnCount = reader.ReadInt32();
 
+        if (columnCount < 0) { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
         var columns = new List<string>(columnCount);
         for (int i = 0; i < columnCount; i++)
         {
@@ -1586,6 +1640,16 @@ internal sealed partial class SqlCatalog
 
         var (owner, owningSchema) = ReadOwnership(ref reader);
         int version = reader.ReadInt32();
+        if (version == rowNumberExtensionVersion)
+        {
+            if (name.Length != 0 || columnCount != 0 || isUnique || owner != DatabaseObjectOwner.Adhoc ||
+                owningSchema is not null || reader.ReadBoolean() || ReadOptionalString(ref reader) is not null ||
+                reader.ReadInt32() != 0 || reader.ReadInt32() != 0 || reader.ReadInt32() != 0 || !reader.IsAtEnd)
+            { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
+            return SqlCatalogIndex.RowNumbers(tableObjectId);
+        }
+        if (string.IsNullOrWhiteSpace(name) || columnCount == 0)
+        { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
         if (version is not (indexExtensionVersion or fullTextExtensionVersion or spatialExtensionVersion or clusteredExtensionVersion))
         {
             throw new SqlCatalogException("CS06060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeIndexSqlCatalog, version));
@@ -1869,6 +1933,7 @@ internal sealed partial class SqlCatalog
                     throw new SqlCatalogException("CS05060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.PublishTableCoreAsyncSqlCatalog4, index.Name, table.Schema, table.Name));
                 }
             }
+            table.RowNumberIndex = existing?.Table.RowNumberIndex;
             table.ClusteredIndex = existing?.Table.ClusteredIndex ?? indexes.SingleOrDefault(index => index.IsClustered);
             var published = PublishedTrees(registrations, indexes);
             Write(unchecked((long)table.ObjectId), cancellationToken, transaction =>

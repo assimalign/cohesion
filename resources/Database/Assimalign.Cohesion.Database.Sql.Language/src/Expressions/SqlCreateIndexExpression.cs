@@ -86,6 +86,11 @@ public sealed class SqlCreateIndexExpression : SqlQueryExpression
     /// </summary>
     public bool IfNotExists { get; }
 
+    /// <summary>
+    /// Gets true for DROP_EXISTING = ON, false for OFF and null when the option is omitted.
+    /// </summary>
+    public bool? DropExisting { get; internal init; }
+
     /// <summary>Gets the optional predicate; only rows for which it is TRUE are indexed.</summary>
     public SqlExpression? Predicate { get; }
 

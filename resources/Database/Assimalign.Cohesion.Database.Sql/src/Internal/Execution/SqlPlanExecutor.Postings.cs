@@ -34,7 +34,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private static async ValueTask ChangePostingsAsync(SqlCatalogTable table, SqlStatementContext statement, SqlLiveIndex live,
-        PostingIndex posting, object?[] values, SqlRowId row, bool insert, CancellationToken token)
+        PostingIndex posting, object?[] values, SqlRowId row, bool insert, CancellationToken token, uint documents = uint.MaxValue)
     {
         // Row locks already established which physical version can be written.
         // A writer may have started before DDL or refreshed an upsert probe.
@@ -54,10 +54,11 @@ internal sealed partial class SqlPlanExecutor
         var analyzer = SqlTextSearch.Analyzer(live.Metadata.Analyzer!.Name);
         for (int column = 0; column < live.KeyOrdinals.Length; column++)
         {
+            if ((documents & (1u << column)) == 0) { continue; }
             var vector = AnalyzeColumn(analyzer, values[live.KeyOrdinals[column]]);
             var terms = new PostingTerm[vector.Lexemes.Count];
             for (int i = 0; i < terms.Length; i++) { terms[i] = PostingTerm.Encode(vector.Lexemes[i]); }
-            ulong document = row.Document(column);
+            ulong document = row.Document(column, live.KeyOrdinals.Length);
             var undo = insert
                 ? await posting.InsertAsync(bracket, snapshot, document, PostingTerm.GetDocumentLength(vector), terms, token).ConfigureAwait(false)
                 : await posting.DeleteAsync(bracket, snapshot, document, terms, token).ConfigureAwait(false);
@@ -66,7 +67,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private async Task BuildPostingsAsync(SqlCatalogTable table, SqlCatalogIndex metadata, PostingIndex posting,
-        int[] ordinals, SqlStatementContext statement, CancellationToken token)
+        int[] ordinals, SqlStatementContext statement, CancellationToken token, bool report = true)
     {
         // BulkBuild opens its own physical brackets outside the root apply.
         var gate = TransactionCheckpointInterlock.ForStorage(_storage);
@@ -93,7 +94,7 @@ internal sealed partial class SqlPlanExecutor
                 for (int column = 0; column < ordinals.Length; column++)
                 {
                     var vector = AnalyzeColumn(analyzer!, version.Values[ordinals[column]]);
-                    ulong document = version.Row.Document(column);
+                    ulong document = version.Row.Document(column, ordinals.Length);
                     input.AddDocument(document, PostingTerm.GetDocumentLength(vector));
                     foreach (var lexeme in vector.Lexemes) { input.AddPosting(PostingTerm.Encode(lexeme), document); }
                 }
@@ -119,7 +120,7 @@ internal sealed partial class SqlPlanExecutor
             // so ending it appends nothing. Catalog publication confirms the build.
             await statement.Coordinator.CommitAsync(builder, token).ConfigureAwait(false);
             _indexManager.MarkPostingBuild(table.ObjectId, metadata.Name, builder.Sequence);
-            statement.ProvisioningProgress?.Invoke(input.Count, input.Count);
+            if (report) { statement.ProvisioningProgress?.Invoke(input.Count, input.Count); }
         }
         finally
         {

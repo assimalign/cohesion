@@ -99,6 +99,8 @@ public static class SqlClauses
     /// <summary>Non-key columns stored in index leaf entries.</summary>
     public const string IndexInclude = "CREATE INDEX INCLUDE";
 
+    internal const string IndexDropExisting = "CREATE INDEX DROP_EXISTING";
+
     /// <summary>A partial index with an immutable row predicate.</summary>
     public const string PartialIndex = "CREATE INDEX WHERE";
 

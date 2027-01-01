@@ -434,7 +434,7 @@ public sealed class SqlLanguageConformanceTests
         // Named savepoint controls (#1726, XT-4) add exactly three measured clauses.
         // SQL/JSON query functions (#1722, SQ-N2) add three measured expression clauses.
         // Table COPY TO STDOUT (#1724, SQ-C1) adds one measured streaming clause.
-        SqlLanguageProfile.Instance.Clauses.Count().ShouldBe(101);
+        SqlLanguageProfile.Instance.Clauses.Count().ShouldBe(102);
         RequireExecutionCases(SqlLanguageProfile.Instance.Clauses, cases);
         cases.Keys.Except(SqlLanguageProfile.Instance.Clauses).ShouldBeEmpty("Cases must describe the current profile.");
 
@@ -1658,6 +1658,14 @@ public sealed class SqlLanguageConformanceTests
                 await ExpectRowsAsync(session, "SELECT id FROM t WHERE name='Ada' ORDER BY id+0;", [[1], [4]]);
                 session.LastStatementMetrics!.AccessPath.ShouldBe("scan");
                 await SqlConstraintAssertions.ThrowAsync(() => ExecuteAsync(session, "UPDATE t SET age=1 WHERE id=4;"));
+            }),
+        ["CREATE INDEX DROP_EXISTING"] = new("CREATE INDEX ix_replace ON t(name) WITH (DROP_EXISTING = ON);",
+            [.. _seed, "CREATE INDEX ix_replace ON t(age);"],
+            expression => expression is SqlCreateIndexExpression { DropExisting: true },
+            async (session, _) =>
+            {
+                await ExpectRowsAsync(session, "SELECT column_name FROM cohesion_schema.indexes WHERE index_name='ix_replace';",
+                    [["name"]]);
             }),
         [SqlClauses.IndexInclude] = new("CREATE INDEX IF NOT EXISTS ix_payload ON t(age) INCLUDE (name);", _seed,
             expression => expression is SqlCreateIndexExpression { IncludedColumns: ["name"] },

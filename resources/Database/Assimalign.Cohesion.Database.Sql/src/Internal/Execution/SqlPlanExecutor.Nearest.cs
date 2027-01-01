@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Types;
@@ -69,7 +70,7 @@ internal sealed partial class SqlPlanExecutor
             !_catalog.TryGetIndex(table.ObjectId, index.Name, out var live) || !ReferenceEquals(index, live))
         { return Sort("index unavailable on this snapshot"); }
 
-        // Each row version is one document of the index. Compare the search with the rows of the other plan.
+        // The document directory supplies the row count for comparison with the other plan.
         double rows = posting.GetCounters(SqlSpatialIndex.Overflow).EntryCount;
         double fetched = rows;
         if (plan.Access is SqlSpatialPath spatial)
@@ -89,15 +90,16 @@ internal sealed partial class SqlPlanExecutor
         // The entries of a covering index hold the rows. Another index fetches each row.
         int read = plan.Access is not SqlCoveredIndexPath && fetched * nearestFetchCost < rows ? nearestFetchCost : 1;
         if (read > 1 || plan.Access is SqlCoveredIndexPath) { rows = Math.Min(rows, fetched); }
-        var path = new SqlNearestPath(index, posting, grid, origin, (int)count, (long)rows, read, KeepsTies(plan.Access));
+        var path = new SqlNearestPath(index, posting, grid, origin, (int)count, (long)rows, read, KeepsTies(plan.Access, table));
         return path.WorkLimit < nearestMinimum + 4 * (nearestFetchCost + 1) * count
             ? Sort("too few rows for this LIMIT") : plan with { Path = path };
 
         SqlNearestSelectPlan Sort(string reason) => plan with { Reason = reason };
 
-        // The sort keeps rows at equal distances in the order in which it reads them. The search orders them
-        // by their place in the table, as a scan does, and as a B-tree does for the rows of one key.
-        static bool KeepsTies(SqlAccessPath access) => access is SqlScanPath or SqlSpatialPath ||
+        // Reference order is stable for record pages, spatial candidates and
+        // entries of one B-tree key. Main-tree scans instead break ties by key.
+        static bool KeepsTies(SqlAccessPath access, SqlCatalogTable table) => access is SqlSpatialPath ||
+            access is SqlScanPath && table.ClusteredIndex is null ||
             access is SqlIndexSeekPath seek && seek.Keys.FixedCount == seek.Index.ColumnNames.Count;
     }
 
@@ -111,13 +113,16 @@ internal sealed partial class SqlPlanExecutor
         long budget = _definitions.StatementMemoryBudget;
         // The search queue, its result, one posting cursor and the ranges of a ring.
         long workspace = 64 * 1024 + 160L * path.Count;
-        // One more row shows a tie with the last one.
+        // One extra NULL or secondary-range result detects a tie at the cutoff.
         int count = path.KeepsTies ? path.Count : path.Count + 1;
         if (metrics.RemainingHashMemory(budget, workspace + 320) < workspace + 320) { return GiveUp(); }
         using var memory = new SqlDmlMemory(metrics, budget);
         memory.Reserve(workspace);
 
         var table = plan.Table;
+        bool byMain = !path.KeepsTies && table.ClusteredIndex is not null &&
+            plan.Access is SqlScanPath or SqlIndexSeekPath { Index.IsClustered: true } or
+                SqlCoveredIndexPath { Seek.Index.IsClustered: true };
         var key = SqlNearestSelectPlan.Key(plan, 0)!;
         SqlNearestSelectPlan.IsDistance(key, out var column, out _);
         var defaults = _definitions.Get(table, token).MissingValues;
@@ -134,18 +139,64 @@ internal sealed partial class SqlPlanExecutor
         try
         {
             if (nullsFirst && !ReadUnmeasured(count)) { return GiveUp(); }
-            if (unmeasured.Count < count)
+            int needed = (byMain ? path.Count : count) - unmeasured.Count;
+            if (needed > 0)
             {
-                // The search asks for the distance of a reference before it asks for the next one.
-                matches = path.Grid.NearestAsync(path.Origin, path.Grid.Srid, count - unmeasured.Count, int.MaxValue,
-                    (range, _) => Candidates(range).ToAsyncEnumerable(), (_, _) => new(distance), token).AsTask().GetAwaiter().GetResult().Matches;
+                if (byMain)
+                {
+                    // Cell search stops only when the lower bound of every unread cell
+                    // is strictly greater than the last distance. Count all candidates
+                    // at or below it. Asking for one more winner can open a whole ring.
+                    var scores = new List<double>();
+                    matches = Search(needed, (_, _) =>
+                    {
+                        memory.Reserve(16);
+                        scores.Add(distance);
+                        return new(distance);
+                    });
+                    if (matches.Count == needed && scores.Count > needed)
+                    {
+                        double cutoff = matches[^1].Distance;
+                        int inside = 0;
+                        foreach (double score in scores)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (score <= cutoff && ++inside > needed) { return GiveUp(); }
+                        }
+                    }
+                }
+                else { matches = Search(needed, (_, _) => new(distance)); }
             }
             else if (path.Grid.IsGeography)
             {
                 // The sort fails on an invalid geography. Its cover has the root of each face.
                 foreach (SqlRowId reference in Postings(IndexKey.FromUInt64(path.Grid.CellAt(path.Origin, 0).Id))) { Admits(reference, measure: true); }
             }
-            if (Exhausted() || !nullsFirst && !ReadUnmeasured(count - matches.Count)) { return GiveUp(); }
+            int remaining = count - matches.Count;
+            if (byMain && matches.Count == path.Count) { remaining = 0; }
+            if (Exhausted() || !nullsFirst && !ReadUnmeasured(remaining)) { return GiveUp(); }
+            if (byMain)
+            {
+                int firstMeasured = nullsFirst ? unmeasured.Count : 0;
+                if (matches.Count + unmeasured.Count > path.Count) { return GiveUp(); }
+
+                var rows = new SqlRowId[matches.Count + unmeasured.Count];
+                if (nullsFirst) { unmeasured.CopyTo(rows); }
+                else if (unmeasured.Count != 0) { unmeasured.CopyTo(rows, matches.Count); }
+                for (int start = 0; start < matches.Count;)
+                {
+                    int end = start;
+                    do
+                    {
+                        rows[firstMeasured + end] = new SqlRowId(matches[end].EntryReference);
+                        end++;
+                    } while (end < matches.Count && matches[end].Distance == matches[start].Distance);
+                    OrderByMain(rows, firstMeasured + start, end - start);
+                    start = end;
+                }
+                OrderByMain(rows, nullsFirst ? 0 : matches.Count, unmeasured.Count);
+                return FetchPostings(plan.Source, rows, statement, token).Select(row => row.Values);
+            }
             for (int i = 1; !path.KeepsTies && i < matches.Count; i++)
             { if (matches[i].Distance == matches[i - 1].Distance) { return GiveUp(); } }
         }
@@ -156,6 +207,33 @@ internal sealed partial class SqlPlanExecutor
         var measured = matches.Select(match => new SqlRowId(match.EntryReference));
         SqlRowId[] references = [.. nullsFirst ? unmeasured.Concat(measured) : measured.Concat(unmeasured)];
         return FetchPostings(plan.Source, references, statement, token).Select(row => row.Values);
+
+        // The search asks for the distance of a reference before it asks for the next one.
+        SpatialNearestMatch[] Search(int limit, Func<ulong, CancellationToken, ValueTask<double>> score)
+            => path.Grid.NearestAsync(path.Origin, path.Grid.Srid, limit, int.MaxValue,
+                (range, _) => Candidates(range).ToAsyncEnumerable(), score, token).AsTask().GetAwaiter().GetResult().Matches;
+
+        void OrderByMain(SqlRowId[] rows, int start, int length)
+        {
+            if (length < 2) { return; }
+            using var keys = new SqlDmlMemory(statement.Metrics, _definitions.StatementMemoryBudget);
+            keys.Reserve(24L + 24L * length);
+            var entries = new (ReadOnlyMemory<byte> Key, SqlRowId Row)[length];
+            for (int i = 0; i < length; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var row = rows[start + i];
+                var bytes = PostingClusteringKey(plan.Table, row, statement);
+                keys.Reserve(32L + bytes.Length);
+                entries[i] = (bytes, row);
+            }
+            Array.Sort(entries, static (left, right) =>
+            {
+                int order = left.Key.Span.SequenceCompareTo(right.Key.Span);
+                return order != 0 ? order : left.Row.CompareTo(right.Row);
+            });
+            for (int i = 0; i < length; i++) { rows[start + i] = entries[i].Row; }
+        }
 
         // The rows with a NULL or empty shape tie. The sort keeps them in the order of the scan.
         bool ReadUnmeasured(int limit)
@@ -168,11 +246,11 @@ internal sealed partial class SqlPlanExecutor
                 foreach (SqlRowId reference in Postings(term))
                 {
                     if (Admits(reference, measure: false)) { unmeasured.Add(reference); }
-                    if (Exhausted() || !path.KeepsTies && unmeasured.Count > 1) { return false; }
+                    if (Exhausted() || !path.KeepsTies && !byMain && unmeasured.Count > 1) { return false; }
                     if (unmeasured.Count - before == limit) { break; }
                 }
             }
-            unmeasured.Sort();
+            if (!byMain) { unmeasured.Sort(); }
             return true;
         }
 
@@ -220,7 +298,7 @@ internal sealed partial class SqlPlanExecutor
             }
             visited++;
             spent += nearestFetchCost;
-            if (FetchPosting(plan.Source, reference, defaults, statement) is not { } values || !evaluator.Matches(plan.Where, values)) { return false; }
+            if (FetchPosting(plan.Source, reference, defaults, statement, token) is not { } values || !evaluator.Matches(plan.Where, values)) { return false; }
             admitted++;
             if (measure) { distance = (double)evaluator.Evaluate(key, values)!; }
             return true;

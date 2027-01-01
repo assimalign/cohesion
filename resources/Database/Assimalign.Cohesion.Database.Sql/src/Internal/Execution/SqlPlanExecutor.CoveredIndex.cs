@@ -205,6 +205,24 @@ internal sealed partial class SqlPlanExecutor
             ErrorMessages.ClusteredTreeMissing, index.Name, table.Schema, table.Name));
     }
 
+    private BTreeIndex RowNumberTree(SqlCatalogTable table)
+    {
+        if (table.RowNumberIndex is { } numbers &&
+            (_indexManager.TryGetIndex(table.ObjectId, numbers.Name, out var tree, numbers.RowNumberOwner) ||
+             _catalog.TryGetRetiredMainTree(numbers.RowNumberOwner, out tree))) { return tree; }
+        throw new StorageCorruptionException(default, ErrorMessages.IndexShapeInvalid);
+    }
+
+    private BTreeIndex? LastPostingTree(SqlCatalogTable table, SqlCatalogIndex? removed)
+    {
+        if (table.RowNumberIndex is null || removed?.Posting is null) { return null; }
+        foreach (var other in _catalog.GetIndexes(table.ObjectId))
+        {
+            if (other.Posting is not null && other != removed) { return null; }
+        }
+        return RowNumberTree(table);
+    }
+
     private Dictionary<ulong, BTreeIndex>? FindMainTrees(IReadOnlyList<SqlCatalogTable> tables)
     {
         Dictionary<ulong, BTreeIndex>? trees = null;
@@ -212,6 +230,8 @@ internal sealed partial class SqlPlanExecutor
         {
             if (table.ClusteredIndex is { } main && _indexManager.TryGetIndex(table.ObjectId, main.Name, out var tree))
             { (trees ??= []).Add(table.ObjectId, tree); }
+            if (table.RowNumberIndex is { } numbers)
+            { (trees ??= []).Add(numbers.RowNumberOwner, RowNumberTree(table)); }
         }
         return trees;
     }
