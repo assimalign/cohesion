@@ -281,4 +281,5 @@ The log has no XML, YAML or JSON form, no lock table, no identity by file path, 
 contexts or labels. C# methods and conditions split a log and select change sets. A tag would name a
 rollback target, and here the program that starts is the target. Two limits belong to the engine: a
 table that a script made cannot be renamed (`CS03302`, #2507), and an interrupted script cannot change
-its text, even when nothing of it has committed (`CS03201`, #2254).
+its text (`CS03201`, #2254). Today that holds even when nothing of it has committed. #2265 saves the
+receipt with the first commit, so such a script can then be corrected.
