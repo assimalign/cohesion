@@ -375,19 +375,31 @@ internal sealed partial class SqlPlanExecutor
             out var spilled, isDistinct ? null : limit, isDistinct ? null : offset, retainRows, spillOwner, isDistinct, limit, offset, hashInput);
         if (spilled is not null) { return spilled; }
 
-        return FinishSelect(projected, projections, limit, offset, isDistinct, evaluator, cancellationToken, memory: memory);
+        return FinishSelect(projected, projections, limit, offset, isDistinct, evaluator, cancellationToken, memory: memory,
+            spillOwner: retainRows is null ? spillOwner : null);
     }
 
     private DatabaseResult FinishSelect(List<object?[]> projected, IReadOnlyList<SqlProjection> projections,
         SqlRowCount? limit, SqlRowCount? offset, bool isDistinct, SqlExpressionEvaluator evaluator, CancellationToken cancellationToken,
-        Collation[]? projectionCollations = null, SqlWindowMemory? memory = null)
+        Collation[]? projectionCollations = null, SqlWindowMemory? memory = null, SqlDatabaseSession? spillOwner = null)
     {
-        long retainedBytes = isDistinct && memory is null ? AdmitSelectRows(projected, cancellationToken) : 0;
+        long retainedBytes = 0;
         try
         {
             if (isDistinct)
             {
-                projected = Deduplicate(projected, projections, evaluator, cancellationToken, projectionCollations, memory);
+                try
+                {
+                    if (memory is null) { retainedBytes = AdmitSelectRows(projected, cancellationToken); }
+                    projected = Deduplicate(projected, projections, evaluator, cancellationToken, projectionCollations, memory);
+                }
+                catch (SqlExecutionException failure) when (memory is null && spillOwner?.Database.Engine.TempSpace is not null &&
+                    failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
+                {
+                    SqlOperatorSpillRefusal.RecordOutputHandoff(_metrics!, failure);
+                    return DeduplicateInFile(projected, projections, limit, offset, evaluator, projectionCollations,
+                        ref retainedBytes, spillOwner, cancellationToken);
+                }
             }
 
             return MaterializeProjected(projections, isDistinct ? ApplyRowWindow(projected, limit, offset) : projected);
@@ -532,12 +544,12 @@ internal sealed partial class SqlPlanExecutor
             {
                 // PostgreSQL planner.c:6703-6763 postpones volatile outputs independent of
                 // sorting. Alias/ordinal keys need only their referenced, non-sequence outputs.
-                using var sources = new SqlRowCollector(orderBy, evaluator.SubqueryValues, limit, offset, cancellationToken, _metrics, SelectBufferBudget, output: memory);
+                using var sources = new SqlRowCollector(orderBy, evaluator.SubqueryValues, limit, offset, cancellationToken, _metrics, SelectBufferBudget, output: memory, catalog: _catalog, projected: false);
                 var completed = OutputSlots(outputSlots);
                 foreach (var source in matches)
                 {
                     var orderedRow = OrderingRow(source, projections, completed, evaluator, cancellationToken);
-                    var keys = new object?[orderBy.Count];
+                    var keys = sources.Keys();
                     for (int index = 0; index < keys.Length; index++) { keys[index] = evaluator.Evaluate(orderBy[index].Key, orderedRow); }
                     sources.Add(orderedRow, keys);
                 }
@@ -569,23 +581,36 @@ internal sealed partial class SqlPlanExecutor
                     if (_metrics is not null) { _metrics.PeakOrderedRows = Math.Max(_metrics.PeakOrderedRows, sources.Count); }
                     if (sources.Count == 0) { return []; }
                     List<object?[]> sorted;
-                    try { sorted = SortRows(sources, orderBy, evaluator, cancellationToken,
-                        spillOwner is not null && orderBy.TrueForAll(order => order.Collation.IsFixed)); }
+                    try
+                    {
+                        bool handoffAllowed = spillOwner is not null && orderBy.TrueForAll(order => order.Collation.IsFixed);
+                        sorted = !_catalog.ForceValueSortForTest && RecursiveState is null && SqlByteOrder.CanEncode(orderBy)
+                            ? SortEncodedRows(sources, orderBy, evaluator, cancellationToken, handoffAllowed, sourceBytes.Bytes, spillOwner)
+                            : SortRows(sources, orderBy, evaluator, cancellationToken, handoffAllowed);
+                    }
                     catch (SqlSortBudgetHandoff handoff)
                     {
                         spilled = MaterializeSortHandoff(handoff, sources, ref sourceBytes, projections, orderBy,
                             resultLimit, resultOffset, isDistinct, evaluator, cancellationToken, spillOwner!);
                         return [];
                     }
-                    foreach (var source in sorted) { RetainSelectRow(ref sortedBytes, source); }
+                    bool inPlace = ReferenceEquals(sorted, sources);
+                    if (!inPlace)
+                    {
+                        foreach (var source in sorted) { RetainSelectRow(ref sortedBytes, source); }
+                    }
                     var projected = new List<object?[]>(sorted.Count);
                     try
                     {
-                        foreach (var source in sorted)
+                        for (int i = 0; i < sorted.Count; i++)
                         {
-                            var output = ProjectRow(source, projections, evaluator, cancellationToken);
+                            var output = ProjectRow(sorted[i], projections, evaluator, cancellationToken);
                             memory?.Retain(output);
-                            if (memory is not null || RetainStagedSortSource(projected, output, ref outputBytes, orderBy, spillOwner, cancellationToken)) { projected.Add(output); }
+                            // The rows of a sort in place can fill the limit. Each one leaves when
+                            // it is projected, so a file of the output can count on the others.
+                            if (inPlace) { DrainRow(sources, i, ref sourceBytes); }
+                            if (memory is not null || RetainStagedSortSource(projected, output, ref outputBytes,
+                                orderBy, spillOwner, cancellationToken, sequential: inPlace, waiting: inPlace ? sourceBytes.Bytes : 0)) { projected.Add(output); }
                         }
                         cancellationToken.ThrowIfCancellationRequested();
                         if (outputBytes.Spool is SqlStagedSortSource outputSpool)
@@ -603,12 +628,12 @@ internal sealed partial class SqlPlanExecutor
                 catch (Exception exception) { SqlStagedSortSource.Release(ref sourceBytes, exception); throw; }
                 finally { SqlStagedSortSource.Release(ref sourceBytes); }
             }
-            using var rows = new SqlRowCollector(orderBy, evaluator.SubqueryValues, limit, offset, cancellationToken, _metrics, SelectBufferBudget, output: memory);
+            using var rows = new SqlRowCollector(orderBy, evaluator.SubqueryValues, limit, offset, cancellationToken, _metrics, SelectBufferBudget, output: memory, catalog: _catalog);
             foreach (var source in matches)
             {
                 var output = ProjectRow(source, projections, evaluator, cancellationToken);
                 var orderedRow = source;
-                if (outputSlots is { Count: > 0 })
+                if (outputSlots is { Count: > 0 } && !rows.ReadsOutput)
                 {
                     // Output aliases/ordinals follow the source slots. This combined row is
                     // transient: only completed outputs and fixed keys survive this iteration.
@@ -616,11 +641,12 @@ internal sealed partial class SqlPlanExecutor
                     source.CopyTo(orderedRow, 0);
                     output.CopyTo(orderedRow, source.Length);
                 }
-                var keys = orderBy.Count == 0 ? Array.Empty<object?>() : new object?[orderBy.Count];
+                var keys = rows.Keys();
                 for (int i = 0; i < keys.Length; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    keys[i] = evaluator.Evaluate(orderBy[i].Key, orderedRow);
+                    keys[i] = rows.ReadsOutput ? SqlLargeValue.Read(output[orderBy[i].OutputIndex])
+                        : evaluator.Evaluate(orderBy[i].Key, orderedRow);
                 }
                 rows.Add(output, keys, spillOwner);
                 if (rows.IsComplete) { break; }
@@ -652,6 +678,20 @@ internal sealed partial class SqlPlanExecutor
                 : NormalizeGroupValue(evaluator.Evaluate(projection.Value!, source, copySharedBinary: true), projection.Type);
         }
         return orderedRow;
+    }
+
+    internal static bool ApplicationKey(SqlBoundExpression? expression)
+    {
+        if (expression is null or SqlBoundColumn or SqlBoundSlot or SqlBoundConstant) { return false; }
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (expression is SqlBoundCall call && !SqlStandardLibrary.Contains(call.Function)) { return true; }
+        if (expression is SqlBoundCase choice)
+        {
+            if (ApplicationKey(choice.ElseResult)) { return true; }
+            foreach (var clause in choice.Whens) { if (ApplicationKey(clause.Result)) { return true; } }
+        }
+        if (expression is SqlBoundCoalesce coalesce && coalesce.Arguments.Exists(ApplicationKey)) { return true; }
+        return AnyChild(expression, ApplicationKey);
     }
 
     private static bool ContainsVolatileCall(SqlBoundExpression? expression)
@@ -737,7 +777,7 @@ internal sealed partial class SqlPlanExecutor
         return output;
     }
 
-    private static int CompareOrderingValues(object? left, object? right, int direction, int nullComparison, Collation collation)
+    internal static int CompareOrderingValues(object? left, object? right, int direction, int nullComparison, Collation collation)
     {
         // NULL placement is independent of direction; the default was resolved during binding.
         if (left is null) { return right is null ? 0 : nullComparison; }
@@ -746,7 +786,8 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private List<object?[]> SortRows(List<object?[]> rows, IReadOnlyList<SqlBoundOrdering> orderBy,
-        SqlExpressionEvaluator evaluator, CancellationToken cancellationToken, bool captureBudgetRefusal = false)
+        SqlExpressionEvaluator evaluator, CancellationToken cancellationToken, bool captureBudgetRefusal = false,
+        SqlByteOrder? prefix = null)
     {
         SqlSelectMemory keyBytes = default, sortedBytes = default;
         try
@@ -754,15 +795,37 @@ internal sealed partial class SqlPlanExecutor
             cancellationToken.ThrowIfCancellationRequested();
             int operations = 0;
             var collations = orderBy.MapToArray(ordering => ordering.Collation.Resolve(evaluator.SubqueryValues));
+            // The bytes of a prefix hold copies of its values. A key without a volatile call or a
+            // subquery gives the original again, so a wide value that rows share counts once.
+            var plain = prefix is null ? [] : orderBy.MapToArray(ordering => !ContainsVolatileCall(ordering.Key) && !HasRetentionSubquery(ordering.Key));
             // The keys of a row are evaluated once, before the sort compares any of them.
             var keyed = new (object?[] Row, object?[] Keys)[rows.Count];
             for (int i = 0; i < keyed.Length; i++)
             {
-                var keys = new object?[orderBy.Count];
-                for (int key = 0; key < keys.Length; key++)
+                PollCancellation();
+                object?[] keys;
+                if (prefix is null)
                 {
-                    PollCancellation();
-                    keys[key] = evaluator.Evaluate(orderBy[key].Key, rows[i]);
+                    keys = new object?[orderBy.Count];
+                    for (int key = 0; key < keys.Length; key++)
+                    {
+                        PollCancellation();
+                        keys[key] = evaluator.Evaluate(orderBy[key].Key, rows[i]);
+                    }
+                }
+                else if (i == prefix.Count)
+                {
+                    keys = prefix.Keys;
+                    prefix.Clear();
+                    prefix = null;
+                }
+                else
+                {
+                    keys = prefix.Values(i, null);
+                    for (int key = 0; key < keys.Length; key++)
+                    {
+                        if (plain[key]) { keys[key] = evaluator.Evaluate(orderBy[key].Key, rows[i]); }
+                    }
                 }
                 keyed[i] = (rows[i], keys);
                 try
@@ -794,7 +857,7 @@ internal sealed partial class SqlPlanExecutor
                     return left.CompareTo(right);
                 });
                 var sorted = new List<object?[]>(order.Length);
-                foreach (int index in order) { sorted.Add(keyed[index].Row); }
+                foreach (int index in order) { PollCancellation(); sorted.Add(keyed[index].Row); }
                 cancellationToken.ThrowIfCancellationRequested();
                 return sorted;
             }

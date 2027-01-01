@@ -135,7 +135,7 @@ internal sealed partial class SqlPlanExecutor
             bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
             using var collected = new SqlRowCollector(plan.OrderBy, _subqueryValues,
                 plan.IsDistinct ? null : plan.Limit, plan.IsDistinct ? null : plan.Offset,
-                cancellationToken, statement.Metrics, SelectBufferBudget, output: SqlWindowMemory.TakeOutput(_metrics, plan.Projections));
+                cancellationToken, statement.Metrics, SelectBufferBudget, output: SqlWindowMemory.TakeOutput(_metrics, plan.Projections), catalog: _catalog);
             Collation[]? projectionCollations = null;
             foreach (var (key, states) in groups)
             {
@@ -187,7 +187,7 @@ internal sealed partial class SqlPlanExecutor
                     {
                         projectionCollations = CaptureProjectionCollations(plan.Projections, evaluator, projectionCollations, cancellationToken);
                     }
-                    var orderingKeys = plan.OrderBy.Count == 0 ? Array.Empty<object?>() : new object?[plan.OrderBy.Count];
+                    var orderingKeys = collected.Keys();
                     for (int i = 0; i < orderingKeys.Length; i++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -248,7 +248,7 @@ internal sealed partial class SqlPlanExecutor
             bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
             using var collected = new SqlRowCollector(plan.OrderBy, _subqueryValues,
                 plan.IsDistinct ? null : plan.Limit, plan.IsDistinct ? null : plan.Offset,
-                cancellationToken, statement.Metrics, SelectBufferBudget, output: SqlWindowMemory.TakeOutput(_metrics, plan.Projections));
+                cancellationToken, statement.Metrics, SelectBufferBudget, output: SqlWindowMemory.TakeOutput(_metrics, plan.Projections), catalog: _catalog);
             Collation[]? projectionCollations = null;
             foreach (var (key, states) in groups)
             {
@@ -303,7 +303,7 @@ internal sealed partial class SqlPlanExecutor
                     {
                         projectionCollations = CaptureProjectionCollations(plan.Projections, evaluator, projectionCollations, cancellationToken);
                     }
-                    var orderingKeys = plan.OrderBy.Count == 0 ? Array.Empty<object?>() : new object?[plan.OrderBy.Count];
+                    var orderingKeys = collected.Keys();
                     for (int i = 0; i < orderingKeys.Length; i++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();

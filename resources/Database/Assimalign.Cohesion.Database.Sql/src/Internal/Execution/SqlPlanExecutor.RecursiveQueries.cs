@@ -175,7 +175,7 @@ internal sealed partial class SqlPlanExecutor
         using var sortMemory = ordering.Count == 0 ? null : new SqlWindowMemory(statement.Metrics,
             _definitions.StatementMemoryBudget, statementBudgetOnly: true);
         var collector = ordering.Count == 0 ? null : new SqlRowCollector(ordering, frame,
-            distinct ? null : limit, distinct ? null : offset, cancellationToken, statement.Metrics, SelectBufferBudget);
+            distinct ? null : limit, distinct ? null : offset, cancellationToken, statement.Metrics, SelectBufferBudget, catalog: _catalog, projected: false, recursive: true);
         bool deferred = collector is not null && !distinct && ordering is not SqlDistinctOnOrdering &&
             (HasSequenceProjection(projections) && !OrderingUsesSequence(projections, outputSlots?.Values) ||
                 outputSlots is not { Count: > 0 } && projections.Exists(projection => ContainsVolatileCall(projection.Value)));
@@ -200,7 +200,7 @@ internal sealed partial class SqlPlanExecutor
                 if (deferred) { ordered = output; }
                 else if (outputSlots is { Count: > 0 })
                 { ordered = new object?[input.Length + output.Length]; input.CopyTo(ordered, 0); output.CopyTo(ordered, input.Length); }
-                var keys = new object?[ordering.Count];
+                var keys = collector.Keys();
                 for (int index = 0; index < keys.Length; index++)
                 {
                     await PrepareRecursiveExpressionAsync(ordering[index].Key, ordered, frame, statement, cancellationToken).ConfigureAwait(false);

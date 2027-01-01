@@ -81,6 +81,7 @@ public sealed partial class SqlSortSpillConformanceTests
         builder.Functions.Add(SqlScalarFunction.Create("observe", (int value) => { calls++; return value; }));
         await using var engine = await builder.BuildAsync(CancellationToken.None);
         await using var session = await (await engine.CreateDatabaseAsync("db", CancellationToken.None)).CreateSessionAsync(CancellationToken.None);
+        session.Database.Catalog.ForceValueSortForTest = true;
         await SqlRecursiveSpillCorpus.SeedAsync(session);
         var differences = new List<string>();
 

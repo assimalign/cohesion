@@ -46,11 +46,13 @@ internal sealed class SqlStagedSortSource : IDisposable
         { var failure = SqlSpilledResultSet.Translate(exception); if (!_sharedStatement) { SqlSpilledResultSet.ReleaseAfterFailure(Statement, failure); } throw failure; }
         catch (Exception exception) { if (!_sharedStatement) { SqlSpilledResultSet.ReleaseAfterFailure(Statement, exception); } throw; }
     }
+    // Rows that still wait for their projection leave the ledger one by one after the first
+    // write. The file counts on their bytes as it counts on those of the rows that it takes.
     internal static void Add(List<object?[]> rows, object?[] row, ref SqlSelectMemory memory,
-        SqlStatementMetrics metrics, long budget, SqlDatabaseSession owner, CancellationToken token, bool sequential = false)
+        SqlStatementMetrics metrics, long budget, SqlDatabaseSession owner, CancellationToken token, bool sequential = false, long waiting = 0)
     {
         if (memory.Spool is SqlStagedSortSource existing) { existing.Append(row, token); return; }
-        var source = new SqlStagedSortSource(owner, metrics, budget, budget - metrics.HashMemoryBytes + memory.Bytes, sequential);
+        var source = new SqlStagedSortSource(owner, metrics, budget, budget - metrics.HashMemoryBytes + memory.Bytes + waiting, sequential);
         try
         {
             for (int i = 0; i < rows.Count; i++)

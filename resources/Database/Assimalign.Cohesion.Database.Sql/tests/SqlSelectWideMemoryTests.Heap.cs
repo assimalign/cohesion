@@ -75,6 +75,7 @@ public sealed partial class SqlSelectWideMemoryTests
         builder.Options.StatementMemoryBudget = 1L << 30;
         await using var engine = await builder.BuildAsync(CancellationToken.None);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         SqlDatabaseSession executionSession = session;
         foreach (string command in new[]
@@ -180,6 +181,7 @@ public sealed partial class SqlSelectWideMemoryTests
             try
             {
                 var retryDatabase = await retryEngine.CreateDatabaseAsync("db", CancellationToken.None);
+                retryDatabase.Catalog.ForceValueSortForTest = true;
                 retrySession = await retryDatabase.CreateSessionAsync(CancellationToken.None);
                 foreach (string command in new[]
                 {

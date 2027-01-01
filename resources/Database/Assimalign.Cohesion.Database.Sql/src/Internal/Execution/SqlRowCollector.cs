@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlRowCollector : IDisposable
 {
     private readonly IReadOnlyList<SqlBoundOrdering> _orderBy;
-    private readonly Collation[] _collations;
+    private Collation[] _collations;
     private readonly SqlSubqueryValues? _subqueries;
     private readonly bool _canBound;
     private readonly CancellationToken _cancellationToken;
@@ -23,7 +23,10 @@ internal sealed partial class SqlRowCollector : IDisposable
     private readonly object? _owner;
     private readonly long _limit; // -1 means unbounded; SQL row counts are nonnegative.
     private readonly long _offset;
-    private readonly List<Entry> _ordered = [];
+    private object _ordering;
+    private List<Entry> Ordered => (List<Entry>)_ordering;
+    private SqlByteOrder? ByteOrder => _ordering as SqlByteOrder;
+    internal bool ReadsOutput => ByteOrder is { ReadsOutput: true };
     private readonly List<object?[]> _rows = [];
     private readonly long _budget;
     private readonly bool _publishPeak;
@@ -35,7 +38,7 @@ internal sealed partial class SqlRowCollector : IDisposable
 
     internal SqlRowCollector(IReadOnlyList<SqlBoundOrdering> orderBy, SqlSubqueryValues? subqueries,
         SqlRowCount? limit, SqlRowCount? offset, CancellationToken cancellationToken, SqlStatementMetrics? metrics, long budget, bool publishPeak = true,
-        SqlWindowMemory? output = null)
+        SqlWindowMemory? output = null, SqlCatalog? catalog = null, bool projected = true, bool recursive = false)
     {
         _orderBy = orderBy;
         _subqueries = subqueries;
@@ -47,7 +50,20 @@ internal sealed partial class SqlRowCollector : IDisposable
         _offset = offset?.Count ?? 0;
         // Do not size an allocation or narrow a count from user input. A sum beyond
         // Int64.MaxValue is indistinguishable from an unbounded materialized input.
-        _collations = new Collation[orderBy.Count];
+        bool bytes = catalog is { ForceValueSortForTest: false } && !recursive && WindowMemory is null
+            && SqlByteOrder.CanEncode(orderBy) && (_budget == 0 || Metrics is null ||
+                _budget - Metrics.HashMemoryBytes >= 512 + 8L * orderBy.Count);
+        if (orderBy.Count != 0) { catalog?.ObserveSortForTest?.Invoke(bytes ? "bytes" : "values"); }
+        _collations = bytes && orderBy is not SqlDistinctOnOrdering ? [] : new Collation[orderBy.Count];
+        if (bytes)
+        {
+            _ordering = new SqlByteOrder(orderBy, this, cancellationToken)
+            {
+                HasOutput = projected,
+                ReadsOutput = projected && orderBy.TrueForAll(order => order.OutputIndex >= 0),
+            };
+        }
+        else { _ordering = new List<Entry>(); }
         _canBound = _limit >= 0;
         // Deferred collations follow the last qualifying row, so retain full sorting.
         for (int i = 0; i < orderBy.Count; i++) { _canBound &= orderBy[i].Collation.IsFixed; }
@@ -61,7 +77,9 @@ internal sealed partial class SqlRowCollector : IDisposable
     internal bool HasOrderBy => _orderBy.Count != 0;
     internal bool IsComplete => _limit == 0 || _orderBy.Count == 0 && (_limit >= 0) && _visited >= Bound;
 
-    internal int RetainedCount => _orderBy.Count == 0 ? _rows.Count : _ordered.Count;
+    internal int RetainedCount => _orderBy.Count == 0 || ByteOrder is not null ? _rows.Count : Ordered.Count;
+
+    internal object?[] Keys() => ByteOrder?.Keys ?? (_orderBy.Count == 0 ? [] : new object?[_orderBy.Count]);
 
     /// <summary>Discards an already projected unordered sequence row within OFFSET without retaining it.</summary>
     internal bool SkipSequenceOffset()
@@ -79,7 +97,12 @@ internal sealed partial class SqlRowCollector : IDisposable
         { distinct.CaptureKeys(output, keys); }
         var windowMemory = WindowMemory;
         if (_memory.Spool is Spill spill)
-        { AppendSpilled(spill, output, keys); _visited++; return output; }
+        {
+            AppendSpilled(spill, output, keys);
+            if (ByteOrder is not null) { Array.Clear(keys); }
+            _visited++;
+            return output;
+        }
         bool chargesPlainMemory = _budget != 0 && Metrics is not null && windowMemory is null;
         if (_orderBy.Count == 0 && windowMemory is not null)
         {
@@ -108,6 +131,14 @@ internal sealed partial class SqlRowCollector : IDisposable
             windowMemory?.ReleaseRow(output);
             return output;
         }
+        if (ByteOrder is { } order)
+        {
+            var returned = AddEncoded(order, output, keys, ordinal, spillOwner, sharedStatement);
+            // A rejected candidate must not keep a large value reachable. A
+            // fallback to value comparisons takes ownership of the key array.
+            if (ByteOrder is not null) { Array.Clear(keys); }
+            return returned;
+        }
         var entry = new Entry(output, keys, ordinal);
         // Capture while this qualifying row's subqueries are still available. A later
         // rejected row can advance/clear the frame before Finish runs.
@@ -116,18 +147,18 @@ internal sealed partial class SqlRowCollector : IDisposable
         {
             windowMemory?.Reserve(24); // stable-sort entry capacity and growth
             if (chargesPlainMemory && !AdmitEntry(entry, spillOwner, sharedStatement)) { return output; }
-            _ordered.Add(entry);
+            Ordered.Add(entry);
             RecordRetainedCount();
             return null;
         }
         // Max-heap: the worst retained key (latest input on ties) is at the root.
         // PostgreSQL src/backend/utils/sort/tuplesort.c:2482-2523 uses the same reversed-order bound;
         // this implementation keeps the stable input ordinal explicitly.
-        if (_ordered.Count < Bound)
+        if (Ordered.Count < Bound)
         {
             windowMemory?.Reserve(24); // stable-sort entry capacity and growth
             if (chargesPlainMemory && !AdmitEntry(entry, spillOwner, sharedStatement)) { return output; }
-            _ordered.Add(entry);
+            Ordered.Add(entry);
             RecordRetainedCount();
             return null;
         }
@@ -136,15 +167,15 @@ internal sealed partial class SqlRowCollector : IDisposable
             // Build only when the bound is exceeded: LIMIT >= input pays for one sort,
             // without per-row sifting. Unlike tuplesort.c:1126-1144's 2x staging,
             // overflow-triggered heapification preserves an exact OFFSET + LIMIT bound.
-            for (int parent = _ordered.Count / 2 - 1; parent >= 0; parent--)
+            for (int parent = Ordered.Count / 2 - 1; parent >= 0; parent--)
             {
-                SiftDown(parent, _ordered[parent]);
+                SiftDown(parent, Ordered[parent]);
             }
             _hasHeap = true;
         }
-        if (_ordered.Count > 0 && Compare(entry, _ordered[0]) < 0)
+        if (Ordered.Count > 0 && Compare(entry, Ordered[0]) < 0)
         {
-            var replaced = _ordered[0];
+            var replaced = Ordered[0];
             // Credit the replaced entry before admitting its replacement.
             bool wide = false;
             long difference = chargesPlainMemory
@@ -172,33 +203,46 @@ internal sealed partial class SqlRowCollector : IDisposable
     {
         _cancellationToken.ThrowIfCancellationRequested();
         if (_orderBy.Count == 0) { Dispose(); return _rows; }
-        if (_ordered.Count > 0 || resolveEmptyCollations) { ResolveCollations(); }
-        try { _ordered.Sort(Compare); }
+        if (ByteOrder is { } order)
+        {
+            order.SortAndPermute(_rows);
+            int skip = includeOffset ? 0 : (int)Math.Min(_offset, _rows.Count);
+            if (skip > 0) { _rows.RemoveRange(0, skip); }
+            if (_orderBy is SqlDistinctOnOrdering distinct && _rows.Count > 0)
+            {
+                ResolveCollations();
+                SqlPlanExecutor.CaptureDistinctOnCollations(Metrics, distinct, _collations);
+            }
+            Dispose();
+            return _rows;
+        }
+        if (Ordered.Count > 0 || resolveEmptyCollations) { ResolveCollations(); }
+        try { Ordered.Sort(Compare); }
         catch (InvalidOperationException exception) when (exception.InnerException is DatabaseException or OperationCanceledException)
         {
             ExceptionDispatchInfo.Throw(exception.InnerException);
             throw;
         }
         _cancellationToken.ThrowIfCancellationRequested();
-        int start = includeOffset ? 0 : (int)Math.Min(_offset, _ordered.Count);
-        int count = includeOffset ? (int)Math.Min(Bound, _ordered.Count)
-            : (int)Math.Min((_limit >= 0 ? _limit : _ordered.Count), _ordered.Count - start);
+        int start = includeOffset ? 0 : (int)Math.Min(_offset, Ordered.Count);
+        int count = includeOffset ? (int)Math.Min(Bound, Ordered.Count)
+            : (int)Math.Min((_limit >= 0 ? _limit : Ordered.Count), Ordered.Count - start);
         for (int i = start; i < start + count; i++)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            _rows.Add(_ordered[i].Output);
+            _rows.Add(Ordered[i].Output);
         }
         if (WindowMemory is { } windowMemory)
         {
-            for (int i = 0; i < _ordered.Count; i++)
+            for (int i = 0; i < Ordered.Count; i++)
             {
-                windowMemory.ReleaseRow(_ordered[i].Keys);
-                if (i < start || i >= start + count) { windowMemory.ReleaseRow(_ordered[i].Output); }
+                windowMemory.ReleaseRow(Ordered[i].Keys);
+                if (i < start || i >= start + count) { windowMemory.ReleaseRow(Ordered[i].Output); }
             }
         }
         if (_orderBy is SqlDistinctOnOrdering distinctOn && _rows.Count > 0)
         { SqlPlanExecutor.CaptureDistinctOnCollations(Metrics, distinctOn, _collations); }
-        _ordered.Clear();
+        Ordered.Clear();
         Dispose();
         return _rows;
     }
@@ -243,6 +287,7 @@ internal sealed partial class SqlRowCollector : IDisposable
     {
         try
         {
+            ByteOrder?.Clear();
             var spool = _memory.Spool;
             if (spool is null) { return; }
             _memory.Spool = null;
@@ -255,20 +300,20 @@ internal sealed partial class SqlRowCollector : IDisposable
 
     private void RecordRetainedCount()
     {
-        if (_publishPeak && Metrics is not null) { Metrics.PeakOrderedRows = Math.Max(Metrics.PeakOrderedRows, _ordered.Count); }
+        if (_publishPeak && Metrics is not null) { Metrics.PeakOrderedRows = Math.Max(Metrics.PeakOrderedRows, RetainedCount); }
     }
 
     private void SiftDown(int parent, Entry entry)
     {
-        while (parent < _ordered.Count / 2)
+        while (parent < Ordered.Count / 2)
         {
             int child = parent * 2 + 1;
-            if (child + 1 < _ordered.Count && Compare(_ordered[child], _ordered[child + 1]) < 0) { child++; }
-            if (Compare(entry, _ordered[child]) >= 0) { break; }
-            _ordered[parent] = _ordered[child];
+            if (child + 1 < Ordered.Count && Compare(Ordered[child], Ordered[child + 1]) < 0) { child++; }
+            if (Compare(entry, Ordered[child]) >= 0) { break; }
+            Ordered[parent] = Ordered[child];
             parent = child;
         }
-        _ordered[parent] = entry;
+        Ordered[parent] = entry;
     }
 
     private void ResolveCollations(bool refresh = false)

@@ -171,7 +171,7 @@ internal sealed partial class SqlPlanExecutor
             bool stream = skip && ordering.Count == 0;
             long remaining = offset?.Count ?? 0;
             using var collector = new SqlRowCollector(ordering, _subqueryValues, skip ? null : limit, offset,
-                cancellationToken, statement.Metrics, SelectBufferBudget);
+                cancellationToken, statement.Metrics, SelectBufferBudget, catalog: _catalog, projected: false);
             await foreach (var source in LockInputsAsync(input, shared, statement, cancellationToken).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -193,7 +193,7 @@ internal sealed partial class SqlPlanExecutor
                     using var rowScope = SqlSequenceExecution.Current?.BeginRow();
                     candidate = OrderingRow(source, projections, orderedOutputs, evaluator, cancellationToken);
                 }
-                var keys = new object?[ordering.Count];
+                var keys = collector.Keys();
                 for (int i = 0; i < keys.Length; i++)
                 {
                     await PrepareSubqueriesAsync(ordering[i].Key, candidate, statement, cancellationToken).ConfigureAwait(false);

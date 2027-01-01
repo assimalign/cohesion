@@ -146,6 +146,9 @@ internal partial class SqlWindowMemory : IDisposable
     // The bytes of the statement that are not the window's own.
     internal long OtherBytes => _metrics.HashMemoryBytes - _reserved;
 
+    // The limit of the statement. It bounds what a sort of the window keeps for repeated values.
+    internal long SortBudget => _budget;
+
     // What a row needs here at least. Its numbers and flags may share their values with other rows.
     internal static long LeastRowBytes(object?[] row)
     {

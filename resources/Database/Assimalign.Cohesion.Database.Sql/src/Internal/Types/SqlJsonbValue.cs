@@ -24,6 +24,9 @@ internal sealed class SqlJsonbValue
 
     internal byte[] Key => Volatile.Read(ref _key) ?? PublishKey();
 
+    // A recovered sort key never supplies a result cell or a JSON operand.
+    internal static SqlJsonbValue ForComparison(byte[] key) => new([]) { _key = key };
+
     private byte[] PublishKey()
     {
         byte[] key = EncodeKey(Text);
