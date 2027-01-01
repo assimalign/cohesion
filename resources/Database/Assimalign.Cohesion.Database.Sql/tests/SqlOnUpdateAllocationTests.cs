@@ -22,10 +22,12 @@ public sealed class SqlOnUpdateAllocationTests
 
     // .NET 11.0.0 x64 Release minima for 64 writes with page write-back deferred.
     [Theory(DisplayName = "Cohesion Test [Sql] - Ordinary writes: preserve pre-action Release allocations on nonempty paths (#1723)")]
-    [InlineData("INSERT INTO t VALUES(1,1) ON CONFLICT(id) DO UPDATE SET v=excluded.v", "", 1_476_568L)]
-    [InlineData("INSERT INTO p VALUES(2,2,2) ON CONFLICT(id) DO UPDATE SET k=excluded.k", "DELETE FROM p WHERE id=2", 1_619_496L)]
-    [InlineData("DELETE FROM t WHERE id=1", "INSERT INTO t VALUES(1,1)", 1_307_072L)]
-    [InlineData("UPDATE p SET v=v WHERE id=1", "", 2_076_760L, 1_566_168L)]
+    [InlineData("INSERT INTO t VALUES(1,1) ON CONFLICT(id) DO UPDATE SET v=excluded.v",
+        "", 862_232L)]
+    [InlineData("INSERT INTO p VALUES(2,2,2) ON CONFLICT(id) DO UPDATE SET k=excluded.k",
+        "DELETE FROM p WHERE id=2", 820_776L)]
+    [InlineData("DELETE FROM t WHERE id=1", "INSERT INTO t VALUES(1,1)", 496_640L)]
+    [InlineData("UPDATE p SET v=v WHERE id=1", "", 785_688L, 785_688L)]
     public async Task ExecuteAsync_NoActionCanFire_ShouldKeepBaseAllocations(string sql, string reset, long baseline, long? exact = null)
     {
         // Arrange: reset outside each measurement so every request performs its advertised write.
@@ -57,8 +59,7 @@ public sealed class SqlOnUpdateAllocationTests
         // Assert
         _output.WriteLine($"{sql}: {minimum} B/64 = {minimum / 64.0:F4} B/request");
         minimum.ShouldBeLessThanOrEqualTo(baseline);
-        // The target list holds four row names and the replacement list holds one.
-        // Together their elements occupy 40 fewer bytes per write (2,560 bytes per round).
+        // The parent UPDATE also pins the exact minimum on x64.
         if (exact is long expected && RuntimeInformation.ProcessArchitecture == Architecture.X64)
         { minimum.ShouldBe(expected); }
 

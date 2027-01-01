@@ -1447,11 +1447,9 @@ Neo4j `54a7dcf7c25` and RavenDB `83399cb8bc8`.
   over the body in place, assigns the LSN, and issues no system call. Nothing is allocated per
   frame: a test appends 200 frames after warm-up and allocates under 1 KiB in all (each append
   used to allocate its frame, 8 KiB for a page image). A checkpoint record's active list is
-  encoded straight into its frame too. Since #1253 a page record's payload (a full page image,
-  a page delta) is encoded into a pooled scratch buffer and copied into its frame; the
-  transaction's pre-image of each page it touches is the one allocation left on the write path,
-  kept as its encoded runs because rollback and the commit's delta both need it ("The memory
-  bound of pre-images").
+  encoded straight into its frame too. A page record's payload is encoded into a pooled scratch
+  buffer and copied into its frame. The bracket holds its own pre-image until commit or rollback
+  completes ("The memory bound of pre-images").
 - **Three positions.** `LastLsn` is the last LSN assigned, `WrittenLsn` the last one that left
   the buffer (the file holds it, or a checkpoint retired it), and `DurableLsn` the last one a
   durable flush confirmed — PostgreSQL's insert, write and flush positions.
@@ -1553,15 +1551,16 @@ ordinary B-tree space created by splits. User rollback does not shrink the index
    journal starts at ("Checkpoints") — appends a `FullPageImage` of the page as it stands, then
    stamps the pooled page with that record's LSN (and marks it dirty, so the stamp is never lost
    to a clean eviction). A page above the redo point already has its image in the journal
-   (invariant P, "Recovery replay rules"); its first touch journals nothing and leaves its LSN
+   (invariant P, "Recovery replay rules"). Unless the page spills, its first touch leaves its LSN
    alone. PostgreSQL makes the same decision per registered buffer: `needs_backup = (page_lsn <=
    RedoRecPtr)` (`XLogRecordAssemble`, `src/backend/access/transam/xloginsert.c:684-699`). Its
    image is taken after the change and carries it; here the image is the page *before* the
    bracket's change, so it is committed content whatever becomes of the bracket.
    For an allocation this image is the unowned `Reclaimed` page, before initialization.
-2. **Every first touch keeps a pre-image in memory.** The page as the bracket found it, encoded
-   as its non-zero byte runs, with the LSN of the page's last record (its *base LSN*). Rollback
-   restores it, and commit diffs against it ("The memory bound of pre-images" bounds them).
+2. **Every first touch records a pre-image.** The bracket keeps the page as it found it and the
+   LSN of its last record (the *base LSN*). It keeps either a private copy, the page's non-zero
+   byte runs or the location of its image in the journal ("The memory bound of pre-images").
+   Rollback restores the page at that LSN. Commit compares against the same content.
 3. **The write-ahead gate.** The buffer pool may steal (evict) a dirty page at any time, but
    its write-back first forces the journal durable up to the page's LSN, which is at or above
    the LSN of the page's full image since the checkpoint (invariant P) — so any uncommitted
@@ -1704,63 +1703,56 @@ one run; RavenDB's Voron diffs in the same 32-byte blocks (`DiffPages.ComputeDif
 
 ### The memory bound of pre-images (#1253)
 
-A bracket keeps the pre-image of every page it touches until it completes: rollback restores
-from it (rule 5), and since format 3 the commit's deltas are computed against it. Format 2 kept
-an 8 KiB copy per page, so a bracket's memory was 8 KiB × the pages it touched, whatever the
-pool's size; a `CREATE INDEX` runs in one durable bracket and held a copy of every page it built.
-Two measures bound it now:
+**A copy on first touch.** A warm page already has a record above the redo point. The bracket
+copies all 8,192 bytes before exposing the page for changes. Commit checks the base LSN and
+computes the delta directly against the copy. Rollback can restore that copy in one pass.
+The checksum and LSN stay outside the runs whichever representation the bracket keeps.
 
-- **Compact pre-images.** A pre-image is kept as its full image encoding, the page's non-zero
-  byte runs. An allocation's pre-image contains just its id and reclaimed type, and
-  a page with a large zeroed gap costs only its used bytes. Almost every page an index
-  build touches is one it allocated. In `StoragePreImageTests` a bracket that allocates
-  ten times a 128-page pool and fills each page halfway peaks below 2% of the 10 MiB of
-  full copies, including the table, and spills nothing. A SQL
-  `CREATE INDEX` building 3,508 pages over a 1 MiB pool raised the managed heap by 4.4–5.1 MiB
-  at its peak, against 31.8–33.4 MiB in format 2 ("Measurements (#1253)"). The Sql suite guards
-  it (`SqlCreateIndexMemoryTests`, #1253 review): a file-backed `CREATE INDEX` builds 1,446
-  pages, eleven times a 1 MiB pool, in one bracket. It now reads the existing pre-image byte
-  accounting inside commit, with every pre-image held, and requires less than 2% of the index's
-  fixed page bytes with no spills and release after commit. The former whole-process live-heap
-  quarter bound also included runtime/worker state and varied across platforms; it did not
-  isolate pre-images. Pool capacity plus compact pre-images account for at most 12% here.
-- **The spill past a budget.** Each bracket admits pre-images against `PreImageBudget`,
-  half the buffer pool's capacity and at least 16 MiB (16 MiB for the default 32 MiB pool
-  and for the 1 MiB minimum). A spill costs a full image in the journal. A generous
-  floor lets common brackets keep journaling warm deltas. The #1236 benchmark's 1,000-insert brackets keep up
-  to 455 leaf pre-images, about 2.7 MB, and a quarter of a 1 MiB pool (the first budget tried) made
-  them journal an image per leaf. Past the budget, a first touch journals the page's full image
-  even when rule F does not ask for one,
-  stamps the page with it, and keeps only where its frame lies; the commit reads the
-  image back to compute its delta, and a rollback reads it back to restore the page. The frame
-  is still in the append buffer or already on the journal file, and a checkpoint cannot truncate
-  it while the bracket is active. A spill image is an ordinary full page image, so recovery and
-  invariant P need nothing new: it is committed content, redundant at worst. The journal is the
-  spill area because it already holds the images rule F wrote and needs no file of its own; the
-  cost is an image per spilled page (`StoragePreImageTests`: with a 1 MiB budget, a bracket
-  rewriting ten times a 128-page pool of 7 KB records never holds more than the budget, and
-  commits or rolls back correctly, also after a crash).
+**Short images.** A page at or below the redo point needs a journal image anyway (rule F).
+After stamping its base LSN, the bracket keeps the encoded runs if they occupy at most
+4,096 bytes. That saves at least half the page's payload and covers the small reclaimed
+header on every allocation (invariant A). Longer images use a copy while one fits.
+In `StoragePreImageTests` one bracket allocates ten times a 128-page pool, fills each page
+halfway and holds less than 2% of the 10 MiB of full copies, including the table.
+`SqlCreateIndexMemoryTests` checks the bound per sorted chunk of at most 64 rows.
 
-**Count spilled locations (#1282).** A probe of 100,000 calls to `RecordSpilledPreImage`
-allocated 18,111,120 bytes including table growth, or 181.11 B/entry. The last two arrays
-held 156,437 slots in 9,386,272 bytes, or 93.86 B/entry at that occupancy. The previous
-charge was zero. On 64-bit .NET each capacity slot costs 60 bytes (56 for the entry,
-four for its bucket), plus 52 bytes per table for headers and alignment. Charging capacity
-covers the empty slots too. The transaction and storage totals now include those 9,386,272
-bytes. Replaced arrays cease to count when the table grows.
+**One owner until the bracket ends.** Each storage lends buffers from a stack under its
+transaction lock. The first loan reserves all 1,024 slots. The bracket overwrites every byte,
+records the buffer once and keeps it through the last possible restore attempt. A refused
+commit or failed page append leaves every pre-image available for rollback. Only one commit
+or rollback may run on a bracket at a time. After the commit record, a failure fences the
+storage and ends the bracket committed. In all cases only `EndBracket` removes the active
+bracket, returns its copies and clears the pre-image table under the transaction lock.
+The stack keeps up to 1,024 idle buffers (8 MiB of page data) across all brackets. At the
+limit the bracket drops its remaining copies immediately. Returning copies never allocates.
+A deferred confirmation uses the commit LSN alone.
 
-The bracket reserves an eighth of the budget for the table. Without a reserve,
-charging the table as it grew took the 1,280-page test above to 1,150,760 bytes
-on a 1 MiB budget. An eighth leaves room for its 115,912-byte table even if
-encoded runs fill their share. The bracket allows for table growth, then keeps the
-runs only if their array (24-byte header, rounded up to eight bytes with its payload)
-fits alongside the larger of the table and its reserve. A 16 MiB budget thus admits at
-most 14 MiB of runs. The table can still grow past the reserve or even the budget. A
-million entries need at least 60 MB. A location cannot itself spill, so the bracket
-charges the excess and spills every further image once the budget is exhausted.
-This keeps large DDL and `INSERT ... SELECT` brackets possible. `StoragePreImageTests`
-crosses a 768-byte budget with locations alone, then allocates another page and verifies
-that both commit and rollback release the full charge.
+**Two limits per bracket.** `PreImageBudget` is five quarters of the buffer pool capacity,
+at least 40 MiB. Each bracket keeps the largest limit it sees on first touches, so shrinking
+the pool leaves space for compact images beside outstanding loans. Three fifths of the
+budget (at least 24 MiB) admits copies. When another copy would exceed that limit, the
+bracket keeps subsequent pages as runs while they fit the total budget. This leaves half a
+pool, at least 16 MiB, available for compact images even when the first pages were sparse
+and their copies cost much more than their encoded runs.
+
+Each limit reserves one eighth for the table. Admission includes the larger of that reserve
+and the actual table after growth. With the minimum limits that leaves 21 MiB for copies
+and short images, enough for 2,680 copies, and at least 14 MiB more for runs when the table
+fits the reserve. Even if the table grows larger, it is charged only once.
+
+**Accounting and spill.** The bracket creates its table on the first touch. On 64-bit .NET,
+`PreImageBytes` charges each array its payload and 24-byte header rounded up to eight bytes.
+A page copy costs 8,216 bytes. The table costs 52 bytes plus 60 per capacity slot (56 for
+the entry and four for the bucket), including spare slots and spilled locations. For example,
+100,000 locations in 156,437 slots cost 9,386,272 bytes. Storage counts active brackets,
+excluding buffers back on the stack.
+
+When the runs would exceed the total limit, the first touch journals a full page image,
+stamps its LSN and keeps just the location. Commit and rollback read it from the append
+buffer or journal file. No checkpoint can truncate it while the bracket is active.
+A spilled image contains committed bytes, so recovery applies it under rule F like any
+other full page image. Locations themselves cannot spill. If the table alone exceeds the
+budget, the bracket charges the excess and spills every subsequent image.
 
 Voron bounds the scratch pages of a write transaction with scratch files
 (`MaxScratchBufferSize`, 256 MiB, `src/Voron/StorageEnvironmentOptions.cs:272`) because its
@@ -1795,10 +1787,10 @@ nothing a reader could check. Both kinds of reader saw it half done:
   `SqlUniqueViolationRollbackRaceTests`' heap-page race (a committer and failing inserts sharing
   the write page, readers seeking the newest keys) failed 3 of 3 runs, two within 0.3 s.
 
-**A record page is restored in one copy that the read confirms against.** `RestorePage` builds
-the restored page in a scratch buffer first (the live page's bytes, then the pre-image over them,
-including the journal read of a spilled pre-image), and only then copies it over the live page in
-one pass. The bytes the pre-image shares with the page keep their value throughout, so committed
+**A record page is restored in one copy that the read confirms against.** `RestorePage` uses
+the bracket's page copy directly or decodes the runs into scratch space first, reading any
+spill from the journal. It copies the complete private image over the live page in one pass.
+The bytes the pre-image shares with the page keep their value throughout, so committed
 records beside the failed bracket's inserts never change at all. The copy is bracketed by the
 buffer-pool frame's restore sequence, a sequence lock: the restore makes it odd before the copy and
 even again after, and the three pinned record reads (`TryReadRecord`, the unit iterator, and the
@@ -1886,7 +1878,7 @@ does not take.
   samples exceeded the before median. Allocation stayed 136 bytes/read and 48.003760
   bytes/update; the latter amortizes first touch. The private writer gate and ordered epoch cost 51.7465 ns/update
   in this small in-memory kernel workload. These are descriptive measurements, not timing
-  assertions; correctness requires the D1 ordering. Rollback still copies a page twice.
+  assertions. Correctness requires the D1 ordering.
 
 **A latched structure's pages are restored last, under its latch.** `StoragePageLatch` is the
 tree latch, owned by the storage so a rollback can take it. A structure whose readers take no
@@ -3501,9 +3493,8 @@ What the rows show:
 
 - **Warm workloads journal 29–76× less.** A page touched again in the checkpoint interval costs
   its delta: 51 bytes for a one-byte change, 154 bytes per random-reference insert (4,491 before),
-  662 bytes for a three-page SQL statement (50,201 before). A warm commit's per-page cost falls by
-  about half, and a warm first touch costs an encode of the pre-image (no append, no LSN, no gate
-  fsync on a steal), about half of format 2's too.
+  662 bytes for a three-page SQL statement. A warm first touch within the budget needs
+  no append or LSN stamp.
 - **Cold workloads still gain.** A first touch since the checkpoint journals the page's image, so
   the cold touch costs about what format 2's did, and its image is the page's used bytes (6,104 of
   8,192 here). The critic's case — an index far larger than the pool, checkpointed often enough
@@ -3523,9 +3514,8 @@ What the rows show:
   of format 3 reopened that journal from a file in 37 s. Recovery always rewrites every page with
   a record in the journal; it no longer skips one already at its target LSN ("Recovery replay
   rules").
-- **A large bracket's memory is bounded.** The `CREATE INDEX` build held a full copy of every page
-  it allocated (32 MiB of pre-images for a 27 MiB index); it now holds their encodings, a few dozen
-  bytes each.
+- **A large bracket's memory is bounded.** An allocated page's pre-image holds the reclaimed
+  header's non-zero runs, a few dozen bytes.
 
 ### After the #1253 review (2026-10-05)
 
@@ -3543,11 +3533,8 @@ exactly wherever the workloads were the same (50,201 → 662 bytes per SQL state
 - **Recovery from a physical file** replayed format 3's 50 MB journal at 3.7–4.6 ms per MB in the
   performance review (183–231 ms) against about 13 ms per MB for format 2, consistent with the
   5–8 ms per MB above; the engines' `CheckpointJournalSize` documentation now states it.
-- **Peak memory of a large bracket** is a suite test: `SqlCreateIndexMemoryTests` ("The memory
-  bound of pre-images") builds 1,446 index pages over a 1 MiB pool and keeps 1.1 MiB on the heap
-  at the bracket's peak. The performance review measured a 75×-pool `UPDATE` that spilled 5,456
-  pre-images, held its counted pre-images at exactly the 16 MiB budget, and ran no slower than
-  format 2's.
+- **Peak memory of a large bracket.** The performance review measured a 75×-pool `UPDATE`
+  that spilled 5,456 pre-images and held its counted pre-images at 16 MiB.
 - **The review's fixes cost nothing measurable on the paths above**: a commit reads one more flag,
   the open's page scan reads one more header field per page (and the whole page only for a page
   above the redo point that recovery did not rebuild), and the consistency check's new audits run

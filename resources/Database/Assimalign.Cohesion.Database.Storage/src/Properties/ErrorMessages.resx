@@ -44,6 +44,9 @@
   <data name="StorageThrowIfLsnMovedFailure" xml:space="preserve"><value>Page {0} carries LSN {1}, but its storage transaction found it at LSN {2}: the page was changed outside the transaction, and its changes cannot be journaled.</value></data>
   <data name="StorageRollbackTransactionFailure" xml:space="preserve"><value>Storage transaction {0} cannot roll back: its commit record (LSN {1}) is in the journal, so recovery redoes its changes.</value></data>
   <data name="StorageValidateTransactionFailure" xml:space="preserve"><value>Storage transaction {0} has already completed.</value></data>
+  <data name="StorageTransactionCompleting" xml:space="preserve">
+    <value>Storage transaction {0} is already committing or rolling back.</value>
+  </data>
   <data name="StorageRegisterTouchFailure" xml:space="preserve"><value>Page {0} is write-locked by transaction {1}.</value></data>
   <data name="StorageReadHeaderStorageIO" xml:space="preserve"><value>Invalid storage file: it holds {0} bytes, less than its {1}-byte header page.</value></data>
   <data name="StorageReadHeaderStorageIO2" xml:space="preserve"><value>Invalid storage file: header magic number mismatch, and no header slot verifies.</value></data>

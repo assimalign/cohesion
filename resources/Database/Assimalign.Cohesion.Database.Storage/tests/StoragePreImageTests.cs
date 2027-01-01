@@ -13,10 +13,7 @@ using Assimalign.Cohesion.Database.Storage.Units;
 namespace Assimalign.Cohesion.Database.Storage.Tests;
 
 /// <summary>
-/// The memory bound of a storage transaction's pre-images (#1253): a pre-image is kept as its
-/// encoded non-zero runs, so a page the transaction allocated costs a few dozen bytes; past the
-/// pre-image budget the rest spill to the journal as full page images, read back for the commit's
-/// deltas or the rollback.
+/// The memory bound on a bracket's page copies, compact images and spilled locations.
 /// </summary>
 public sealed class StoragePreImageTests
 {
@@ -31,7 +28,7 @@ public sealed class StoragePreImageTests
     [Fact(DisplayName = "Cohesion Test [Storage] - Pre-images: a bracket that allocates ten times the pool keeps compact pre-images and spills none")]
     public void Commit_IndexBuildTouchingTenTimesThePool_ShouldKeepCompactPreImages()
     {
-        // Arrange: a 128-page (1 MiB) pool; its default budget is the 16 MiB minimum.
+        // Arrange a 128-page (1 MiB) pool with the minimum budget.
         var storage = MemoryStorage.Create(poolValue); // abandoned: a process crash
         var pages = new List<PageId>();
 
@@ -77,8 +74,8 @@ public sealed class StoragePreImageTests
     public void Bracket_TouchingTenTimesThePoolOfFullPages_ShouldStayWithinTheBudget(bool commit)
     {
         // Arrange: 1,280 pages, each holding one 7,000-byte record, all imaged in this checkpoint
-        // interval, so no first touch below needs an image of its own. Their 9 MB of pre-images
-        // would fit the default 16 MiB budget; a budget of the pool's size (1 MiB) stands in for a
+        // interval, so no first touch below needs an image of its own. Their copies
+        // would fit the default budget. A budget of the pool's size (1 MiB) stands in for a
         // bracket larger than the default.
         var storage = MemoryStorage.Create(poolValue); // abandoned: a process crash
         storage.PreImageBudget = (long)poolValue * Page.Size;
@@ -128,6 +125,48 @@ public sealed class StoragePreImageTests
             storage.ReadBytes(rows[i].PageId, rows[i].Slot).ShouldBe(Record(i, version), $"row {i} in memory");
             recovered.ReadBytes(rows[i].PageId, rows[i].Slot).ShouldBe(Record(i, version), $"row {i} recovered");
         }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Sparse pages fit and idle copies are bounded")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Commit_SparsePages_ShouldLimitIdleBuffers(bool shrink)
+    {
+        // Copies of every page would exceed the budget after its table reserve.
+        using var storage = MemoryStorage.Create(poolValue);
+        var pages = new PageId[5000];
+        using (var setup = storage.BeginTransaction())
+        {
+            for (int i = 0; i < pages.Length; i++)
+            {
+                using var handle = storage.AllocatePageForWrite(setup, PageType.Index);
+                pages[i] = handle.Id;
+            }
+            setup.Commit();
+        }
+
+        // Act
+        if (shrink) { storage.BufferPoolCapacity = 8192; }
+        long budget = storage.PreImageBudget;
+        int copies;
+        using (var large = storage.BeginTransaction())
+        {
+            for (int i = 0; i < pages.Length; i++)
+            {
+                if (shrink && i == 4500) { storage.BufferPoolCapacity = poolValue; }
+                storage.OpenPageForWrite(large, pages[i]).Dispose();
+            }
+            copies = large.PreImages.Values.Count(image => image.Copy is not null);
+            copies.ShouldBeGreaterThanOrEqualTo(2350);
+            if (shrink) { copies.ShouldBe(pages.Length); }
+            else { copies.ShouldBeLessThan(pages.Length); }
+            large.SpilledPreImages.ShouldBe(0);
+            large.PreImageBytes.ShouldBeLessThanOrEqualTo(budget);
+            large.Commit();
+        }
+        storage.RetainedPreImageBuffers.ShouldBe(1024);
+        storage.Checkpoint();
+        storage.RetainedPreImageBuffers.ShouldBe(1024);
     }
 
     [Theory(DisplayName = "Cohesion Test [Storage] - Pre-images: a spilled pre-image reads back from the append buffer and from the journal file")]

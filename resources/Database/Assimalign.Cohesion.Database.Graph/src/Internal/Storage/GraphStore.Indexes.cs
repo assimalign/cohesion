@@ -177,7 +177,8 @@ internal sealed partial class GraphStore
 
             var admission = TransactionCheckpointInterlock.ForStorage(_storage);
             using var build = index.BulkBuild(entries.Select(static e =>
-                (e.Key, e.EntryReference, new BTreeEntryVersion(e.Writer, 0))), cancellationToken).GetEnumerator();
+                new BTreeBuildEntry(e.Key, e.EntryReference, new BTreeEntryVersion(e.Writer, 0))),
+                cancellationToken).GetEnumerator();
             while (true)
             {
                 AfterTextIndexMutation?.Invoke("build-chunk-start");
