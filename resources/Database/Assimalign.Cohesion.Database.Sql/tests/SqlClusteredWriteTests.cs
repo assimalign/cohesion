@@ -336,7 +336,10 @@ public sealed class SqlClusteredWriteTests
         await Execute(session, "INSERT INTO t VALUES(1,1)");
         await Execute(session, "INSERT INTO s VALUES(1)");
         await using var held = await session.BeginTransactionAsync(IsolationLevel.Snapshot);
+        await using var change = await other.BeginTransactionAsync();
         await Execute(other, first);
+        await change.CommitAsync();
+        if (first == "UPDATE t SET n=9") { text += $" {change.Context.Sequence} "; }
 
         // Act
         var error = await Should.ThrowAsync<DatabaseException>(() => Execute(session, second));

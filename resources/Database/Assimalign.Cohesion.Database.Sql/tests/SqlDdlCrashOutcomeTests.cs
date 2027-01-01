@@ -290,7 +290,7 @@ public sealed class SqlDdlCrashOutcomeTests
         bool freedWithIntent = false;
         database.TableReclamation.AfterBatch = (owner, _) =>
         {
-            if (owner == initial && !database.DataStorage.HasOwnerPages(owner))
+            if (owner == initial && database.DataStorage.GetOwnerPageCount(owner) == 0)
             {
                 freedWithIntent = SqlTestCatalog.HasIntent(database, owner);
                 database.DataStorage.EnsureCommitDurable(database.DataStorage.WriteAheadJournal.LastLsn);

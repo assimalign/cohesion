@@ -250,14 +250,47 @@ public sealed class StoragePageManager
     /// </exception>
     public StoragePageHandle GetPage(PageId pageId)
     {
+        CheckAllocated(pageId);
+        return _bufferPool.Pin(pageId, _stream);
+    }
+
+    /// <summary>
+    /// Runs a synchronous reader under a page pin, without allocating a handle for a cached page.
+    /// </summary>
+    /// <remarks>
+    /// As with <see cref="GetPage"/>, the caller holds the structure's read latch or otherwise
+    /// excludes changes to the page. The pin ends when the reader returns or throws.
+    /// </remarks>
+    /// <typeparam name="TState">The reader's state, which can live on the stack.</typeparam>
+    /// <param name="pageId">The allocated page to inspect.</param>
+    /// <param name="state">The reader's input and result.</param>
+    /// <param name="reader">Reads the page body without changing it.</param>
+    /// <exception cref="ArgumentNullException">The reader is null.</exception>
+    /// <exception cref="StorageIOException">The page is unallocated or is the file header.</exception>
+    public void ReadPage<TState>(PageId pageId, ref TState state, StoragePageReader<TState> reader)
+        where TState : allows ref struct
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        CheckAllocated(pageId);
+        if (_bufferPool.PinIfResident(pageId) is { } frame)
+        {
+            try { reader(frame.Page.AsBodySpan(), ref state); }
+            finally { _bufferPool.Unpin(frame); }
+            return;
+        }
+
+        using var handle = _bufferPool.Pin(pageId, _stream);
+        reader(handle.Page.AsBodySpan(), ref state);
+    }
+
+    private void CheckAllocated(PageId pageId)
+    {
         ThrowIfHeaderPage(pageId);
 
         if (!_freeSpaceMap.IsAllocated(pageId))
         {
             throw new StorageIOException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.PageNotAllocated, (long)pageId));
         }
-
-        return _bufferPool.Pin(pageId, _stream);
     }
 
     /// <summary>

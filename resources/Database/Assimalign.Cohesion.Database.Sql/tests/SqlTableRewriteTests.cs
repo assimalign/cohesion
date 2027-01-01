@@ -147,7 +147,7 @@ public sealed partial class SqlTableRewriteTests
         (await RowsAsync(session, "SELECT id FROM t WHERE id=1", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(1);
         await ReclamationWait.WaitDoneAsync(database, [preparedOwner], timeout.Token);
         preparedOwner.ShouldBeGreaterThan(previous.ObjectId);
-        database.DataStorage.HasOwnerPages(preparedOwner).ShouldBeFalse();
+        database.DataStorage.GetOwnerPageCount(preparedOwner).ShouldBe(0);
         await database.RewriteTableAsync(previous, timeout.Token);
         await ReclamationWait.WaitDoneAsync(database, [previous.ObjectId], timeout.Token);
     }
@@ -271,7 +271,7 @@ public sealed partial class SqlTableRewriteTests
             database.TableReclamation.AfterBatch = (owner, _) =>
             {
                 Interlocked.Increment(ref reclaimedBatches);
-                if (!database.DataStorage.HasOwnerPages(owner))
+                if (database.DataStorage.GetOwnerPageCount(owner) == 0)
                 {
                     // This boundary is inside reclamation, after committed frees and before
                     // the catalog removes the intent. Checkpoint here too.
@@ -325,8 +325,8 @@ public sealed partial class SqlTableRewriteTests
             await ReclamationWait.WaitDoneAsync(database, [table.ObjectId == old ? preparedOwner : old], timeout.Token);
             database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
             database.DataStorage.GetOwnerPages(table.ObjectId).ShouldBe(livePages);
-            database.DataStorage.HasOwnerPages(table.ObjectId).ShouldBeTrue();
-            database.DataStorage.HasOwnerPages(table.ObjectId == old ? preparedOwner : old).ShouldBeFalse();
+            database.DataStorage.GetOwnerPageCount(table.ObjectId).ShouldBeGreaterThan(0);
+            database.DataStorage.GetOwnerPageCount(table.ObjectId == old ? preparedOwner : old).ShouldBe(0);
             (await RowsAsync(session, "SELECT id FROM t ORDER BY id", timeout.Token)).Select(row => (int)row[0]!).ShouldBe(Enumerable.Range(1, 66));
             (await RowsAsync(session, "SELECT id FROM t WHERE id=66", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(66);
         }

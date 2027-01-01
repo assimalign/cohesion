@@ -86,7 +86,7 @@ public sealed class StorageStaleTouchTests
         failures.ShouldBe(1);
         var failed = (PageId)(storage.FreeSpaceMap.TotalPageCount - 1);
         storage.FreeSpaceMap.IsAllocated(failed).ShouldBeFalse();
-        storage.HasOwnerPages(17).ShouldBeFalse();
+        storage.GetOwnerPageCount(17).ShouldBe(0);
         storage.GetOwnerPages(17).ShouldBeEmpty();
         storage.GetOwnerIndexPages(17).ShouldBeEmpty();
         storage.FreeOwnerPages(transaction, 17).ShouldBe(0);

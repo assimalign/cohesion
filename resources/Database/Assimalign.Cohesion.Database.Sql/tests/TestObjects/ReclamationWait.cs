@@ -19,7 +19,7 @@ internal static class ReclamationWait
         // Discovery can look idle before it publishes a fence. Check the retired owners
         // directly, include their catalog intents and let the last purge visit finish.
         while (database.Catalog.CaptureTableReclamations().Length != 0 ||
-            owners.Any(owner => database.DataStorage.HasOwnerPages(owner) ||
+            owners.Any(owner => database.DataStorage.GetOwnerPageCount(owner) != 0 ||
                 database.DataStorage.GetOwnerIndexPageCount(owner) != 0 || SqlTestCatalog.HasIntent(database, owner)) ||
             !purge.WaitForLanes(TimeSpan.Zero))
         { await Task.Delay(5, cancellationToken); }

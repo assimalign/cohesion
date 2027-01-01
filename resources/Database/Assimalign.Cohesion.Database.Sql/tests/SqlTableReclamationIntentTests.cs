@@ -68,7 +68,7 @@ public sealed class SqlTableReclamationIntentTests
                 // Persist the final free before the worker can delete the intent.
                 database.TableReclamation.AfterBatch = (retiring, freed) =>
                 {
-                    if (retiring == owner && freed > 0 && !database.DataStorage.HasOwnerPages(owner) &&
+                    if (retiring == owner && freed > 0 && database.DataStorage.GetOwnerPageCount(owner) == 0 &&
                         database.DataStorage.GetOwnerIndexPageCount(owner) == 0)
                     {
                         database.DataStorage.EnsureCommitDurable(database.DataStorage.WriteAheadJournal.LastLsn);

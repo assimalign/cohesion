@@ -202,18 +202,26 @@ internal sealed partial class SqlPlanExecutor
     {
         if (table.ClusteredIndex is not { } main) { return null; }
         var key = RowKey(table, target.TargetValues);
-        if (!MainTree(table, main).TryReadLive(key.Encoded.Span, target.Row.Number, out var live))
+        if (!TryFindForWrite(table, target.Row, key.Encoded.Span, keep: true, out var version, out var payload))
         { throw VersionConflict(table, target.Row, default, codeSerialization: true); }
-        KeepChecked(statement, table, target.Row, live);
-        if (target.Writer == live.Version.Writer) { return target; }
+        KeepChecked(statement, target.Row, version, payload);
+        if (target.Writer == version.Writer) { return target; }
         if (statement.Transaction.IsolationLevel != IsolationLevel.ReadCommitted)
-        { throw VersionConflict(table, target.Row, live.Version.Writer, codeSerialization: true); }
+        { throw VersionConflict(table, target.Row, version.Writer, codeSerialization: true); }
+
+        // The exclusive row lock spans both lookups. Reuse a payload read for large values.
+        if (payload is null)
+        {
+            if (!MainTree(table, main).TryReadLive(key.Encoded.Span, target.Row.Number, out var live))
+            { throw VersionConflict(table, target.Row, default, codeSerialization: true); }
+            payload = live.Payload;
+        }
         var values = DecodeClustered(table, _definitions.Get(table).GetIndex(main), target.Row,
-            key.Encoded.Span, live.Payload.Span, null, token);
+            key.Encoded.Span, payload.Value.Span, null, token);
         var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
         memory.Retain(values);
         memory.Reserve(128);
-        return new(target.Row, live.Version.Writer, values, values);
+        return new(target.Row, version.Writer, values, values);
     }
 
     private async Task RecheckMergeActionsAsync(SqlMergePlan plan, List<MergeWrite> writes,
@@ -524,7 +532,7 @@ internal sealed partial class SqlPlanExecutor
                         if (!MatchesIndex(plan.Table, live.Metadata, values, prepared: true) || PartialNullKey(live.Metadata, live.KeyOrdinals, values)) { continue; }
                         var key = BuildIndexKey(plan.Table, live.KeyOrdinals, values, live.Metadata.KeyOrders);
                         statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!.Reserve(128L + key.Length);
-                        var conflict = (await live.Index.FindLiveEntryAsync(statement.Transaction, key, cancellationToken).ConfigureAwait(false))?.EntryReference;
+                        var conflict = await live.Index.FindLiveReferenceAsync(statement.Transaction, key, cancellationToken).ConfigureAwait(false);
                         if (!proposedKeys.Add((live.Metadata.Name, key)) || conflict is { } number && !removed.Contains(new SqlRowId(number)))
                         { throw TranslateUniqueViolation(plan.Table, new IndexUniqueViolationException(live.Metadata.Name, key)); }
                     }

@@ -13021,10 +13021,10 @@ NativeAOT smoke copies rows and verifies no-data evaluation suppression over the
 Tests pin snapshots before builder commit, between commit and publication, and after publication;
 a copy below the confirmation limit makes its first wait after reservation at builder commit.
 Abandonment tests capture the owner through TableAsStage, assert it is listed pending while a
-statement pin prevents reclamation, and assert HasOwnerPages is false after the pin ends and the
-worker drains. Destination assignment is tested independently of source evaluation: a conversion
-failure after a checkpointed copied batch leaves no table and reclaims the whole owner, both in
-process and after crash.
+statement pin prevents reclamation, and assert that `GetOwnerPageCount` returns zero after the
+pin ends and the worker drains. Destination assignment is tested independently of source
+evaluation. A conversion failure after a checkpointed copied batch leaves no table and reclaims
+the whole owner, both in process and after a crash.
 PostgreSQL references: createas.c:90-109,167-185,242-283,342-349 (SELECT n completion),
 rewrite/rewriteHandler.c:1301-1312 (domain default fallback) and makefuncs.c:565-582. Source constraint omission and complete
 output-list validation are explicit dialect choices recorded in DIALECT.md.

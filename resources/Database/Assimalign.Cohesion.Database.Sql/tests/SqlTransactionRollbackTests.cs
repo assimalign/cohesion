@@ -184,7 +184,7 @@ public sealed class SqlTransactionRollbackTests
         // checkpointing into it, which is what the assertion below is actually about.
         await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
-        database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+        database.DataStorage.GetOwnerPageCount(owner).ShouldBe(0);
         SqlTestCatalog.HasIntent(database, owner).ShouldBeFalse();
         database.Coordinator.Checkpoint();
     }

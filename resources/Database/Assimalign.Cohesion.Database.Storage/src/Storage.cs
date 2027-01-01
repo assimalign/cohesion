@@ -2499,20 +2499,16 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Reports whether the specified owner has allocated data pages without loading pages
-    /// or allocating a page-directory snapshot. The query takes constant time.
+    /// Counts the owner's allocated record pages without copying its page directory.
     /// </summary>
-    /// <param name="ownerId">The owner whose record chain to inspect.</param>
-    /// <returns>True when the owner has data pages; otherwise false.</returns>
-    /// <remarks>
-    /// This describes physical allocation, including retained versions. Releasing an owner's
-    /// final page becomes visible here when its transaction commits, as with <see cref="GetOwnerPages"/>.
-    /// </remarks>
-    public bool HasOwnerPages(ulong ownerId)
+    /// <param name="ownerId">The physical record owner to inspect.</param>
+    /// <returns>The number of record pages currently held by the owner.</returns>
+    /// <remarks>Runs in constant time. A release becomes visible when its storage transaction commits.</remarks>
+    public int GetOwnerPageCount(ulong ownerId)
     {
         lock (_ownerLock)
         {
-            return _ownerPages.TryGetValue(ownerId, out var pages) && pages.Count != 0;
+            return _ownerPages.TryGetValue(ownerId, out var pages) ? pages.Count : 0;
         }
     }
 

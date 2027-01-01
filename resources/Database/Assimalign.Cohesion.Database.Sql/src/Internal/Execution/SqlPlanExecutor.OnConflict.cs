@@ -128,12 +128,22 @@ internal sealed partial class SqlPlanExecutor
                         pendingConflict = true;
                         break;
                     }
-                    if (await arbiter.Index.FindLiveEntryAsync(statement.Transaction, key, cancellationToken).ConfigureAwait(false) is { } live)
+                    if (table.ClusteredIndex is not null && !arbiter.Metadata.IsClustered)
                     {
-                        conflict = new SqlRowId(live.EntryReference);
-                        clusteringKey = ArbiterRowKey(table, arbiter, key, live);
-                        break;
+                        // Only a secondary arbiter carries the clustering key in its payload.
+                        var live = await arbiter.Index.FindLiveEntryAsync(statement.Transaction, key, cancellationToken).ConfigureAwait(false);
+                        if (live is not { } entry) { continue; }
+                        conflict = new SqlRowId(entry.EntryReference);
+                        clusteringKey = entry.Payload.Slice(sizeof(ushort), SqlRowVersions.ReadClusteringKey(entry.Payload.Span).Length);
                     }
+                    else
+                    {
+                        var live = await arbiter.Index.FindLiveReferenceAsync(statement.Transaction, key, cancellationToken).ConfigureAwait(false);
+                        if (live is not { } number) { continue; }
+                        conflict = new SqlRowId(number);
+                        if (arbiter.Metadata.IsClustered) { clusteringKey = key.Encoded; }
+                    }
+                    break;
                 }
 
                 SqlUpsertWrite write;
@@ -390,14 +400,6 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    // The key that leads from the arbiter's entry to the clustered row.
-    private static ReadOnlyMemory<byte> ArbiterRowKey(SqlCatalogTable table, SqlLiveIndex arbiter, IndexKey key, BTreeEntry live)
-    {
-        if (table.ClusteredIndex is null) { return default; }
-        return arbiter.Metadata.IsClustered ? key.Encoded :
-            live.Payload.Slice(sizeof(ushort), SqlRowVersions.ReadClusteringKey(live.Payload.Span).Length);
-    }
-
     // DO NOTHING asks no more of the row than its writer. Bytes that do not name a version
     // of the table reach the decoder, which reports the damage.
     private object?[] ReadArbiterRow(SqlCatalogTable table, SqlRowId row, ReadOnlySpan<byte> key, bool update,
@@ -405,10 +407,17 @@ internal sealed partial class SqlPlanExecutor
     {
         if (table.ClusteredIndex is { } main)
         {
-            if (!MainTree(table, main).TryReadLive(key, row.Number, out var entry))
+            var tree = MainTree(table, main);
+            if (!update)
+            {
+                if (!tree.TryFindLive(key, row.Number, out var version))
+                { throw SqlRowVersions.MissingLiveRow(table, row); }
+                writer = version.Writer;
+                return [];
+            }
+            if (!tree.TryReadLive(key, row.Number, out var entry))
             { throw SqlRowVersions.MissingLiveRow(table, row); }
             writer = entry.Version.Writer;
-            if (!update) { return []; }
             KeepChecked(statement, table, row, entry);
             return DecodeClustered(table, bound.GetIndex(main), row, key, entry.Payload.Span, null, token);
         }

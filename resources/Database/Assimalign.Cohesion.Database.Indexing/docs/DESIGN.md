@@ -1345,11 +1345,12 @@ row-number binding never compare equal because their ledger keys have different 
 
 ## Latest live-entry lookup (#1118)
 
-On a unique tree, `FindLiveEntryAsync` acquires the exclusive lock on
+On a unique tree, `FindLiveReferenceAsync` and `FindLiveEntryAsync` acquire the exclusive lock on
 `LockResource.Entry(tableObjectId, key.Hash())` before the read latch when the manager supplies
-locks. The transaction keeps the lock to completion. The result is the live `BTreeEntry`, including
-its own payload, or null. A nonunique tree throws `InvalidOperationException`. SQL uses the entry
-reference in its conflict and merge checks.
+locks. The transaction keeps the lock to completion. Both return null on a miss and throw
+`InvalidOperationException` on a nonunique tree. `FindLiveReferenceAsync` returns only the
+reference. `FindLiveEntryAsync` returns a `BTreeEntry` with its own copy of the payload. SQL
+needs that copy when a secondary arbiter carries the clustering key of a row.
 
 The key lock stabilizes which row owns the key. A replacement can change that row's version and
 payload under the row lock alone. A caller that needs the latest committed bytes must hold the row
@@ -1639,6 +1640,7 @@ the replaced version so the caller can record its deletion followed by the new c
 `TryReadVisible` reads the visible entry for a unique key or for a key and row number.
 `TryReadLive` reads the latest live entry for a key and row number under the caller's row lock.
 Both return an owned copy of just the payload, together with the reference and version.
+For a key and row number, `TryFindVisible` and `TryFindLive` return just the writer and step.
 `BTreeEntryUndo` appends the creating writer and step to the encoded key of each effect.
 The ledger copies those bytes at registration. Undo erases exactly the new entry and then
 clears the deleter of the old entry if the stamp still matches. Missing entries are harmless.
@@ -1701,7 +1703,7 @@ knows:
 | Insert and build path | `(key, reference, writer, step)` | one descent |
 | Erase or clear a named version | `(key, reference, writer, step)` | one descent and an exact comparison |
 | Delete and clear by deleter alone | after the reference | one descent and a backward search by stamp |
-| Live or snapshot row read | after the key or reference | one descent and a backward search |
+| Live or snapshot row lookup | after the key or reference | one descent and a backward search |
 | Replace | full new identity | one descent and a search for the live version |
 | Equality and inclusive range seek | `(key, -inf)` | one descent, then the range's entries |
 | Exclusive range start | `(key, +inf)` | one descent, then the range's entries |
@@ -2641,17 +2643,24 @@ last this takes one entry, even in a long run. Otherwise the search must still p
 the dead entries that sort after it. The index keeps the creator's sequence for this
 test. An index attached on open predates every snapshot in the new session.
 
-`TryReadVisible` accepts a unique key or a key and reference. `TryReadLive` takes a key and
-reference under the caller's row lock. Each copies just the selected payload into an exact array
-while the descent or backward walk still pins the leaf. A miss copies nothing.
+For a key and reference, `TryFindVisible` and `TryFindLive` return a `BTreeEntryVersion`.
+`TryReadVisible` and `TryReadLive` return the reference, version and a copy of the selected
+payload. The visible read also accepts a unique key alone. One read latch covers the descent
+and the backward walk. Every visit borrows the page body for the search and releases its pin
+before the next visit. On resident pages the version lookup allocates nothing. The read copies
+the payload while the leaf is pinned. A caller that needs both the version and the bytes uses
+one read or keeps the row locked across the two lookups.
 
 `BTreeIndex.EstimateRange(IndexKeyRange)` answers how large a range is when `CountRange` would read
-too many leaves. Both bounds have a path from the root. The nodes on the paths tell how many
-children lie between them, and up to eight children, evenly spread over the range, are read to learn
-how full they are. One is not enough: a full node has twice the entries of one that was just split,
-and changes to the oldest keys of a range fill only its first leaves. The estimate reads at most ten
-pages on each level, whatever the size of the range. It includes the entries that wait for pruning.
-It is exact when at most eight nodes of each level lie between the two paths.
+too many leaves. The two bounds share a pin on every common page. The separators beside the
+lower bound can establish that both bounds take the same child. On a shared leaf the next two
+entries can settle a short range. Otherwise the upper bound has its own binary search.
+The nodes on the paths tell how many children lie between them. The estimate samples up to
+eight evenly spaced children to learn how full they are. A full node has twice the entries of
+one that was just split, and changes to the oldest keys of a range fill only its first leaves.
+The estimate reads at most ten pages on each level, whatever the size of the range. It includes
+the entries that wait for pruning. It is exact when at most eight nodes of each level lie
+between the two paths.
 
 `BTreeIndex.TrySampleKey(double, out IndexKey)` copies the key of one entry near a place in the
 order of the index, from 0 for the first entry to 1 for the last one. It is one descent that takes

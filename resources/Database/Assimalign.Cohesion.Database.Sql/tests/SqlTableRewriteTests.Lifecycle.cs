@@ -359,8 +359,8 @@ public sealed partial class SqlTableRewriteTests
         (await RowsAsync(session, "SELECT id FROM t ORDER BY id", timeout.Token)).Select(row => (int)row[0]!).ShouldBe(Enumerable.Range(1, 192));
         await ReclamationWait.WaitDoneAsync(database, [cancel ? preparedOwner : previous.ObjectId], timeout.Token);
         preparedOwner.ShouldBeGreaterThan(previous.ObjectId);
-        database.DataStorage.HasOwnerPages(cancel ? preparedOwner : previous.ObjectId).ShouldBeFalse();
-        database.DataStorage.HasOwnerPages(Table(database).ObjectId).ShouldBeTrue();
+        database.DataStorage.GetOwnerPageCount(cancel ? preparedOwner : previous.ObjectId).ShouldBe(0);
+        database.DataStorage.GetOwnerPageCount(Table(database).ObjectId).ShouldBeGreaterThan(0);
         database.IndexManager.ExportRegistrations().ShouldAllBe(index => index.ObjectId == Table(database).ObjectId);
     }
 }

@@ -328,15 +328,13 @@ or recovery error still reaches the caller. `ProvisioningFailure` is the other n
 in-memory publication failed after a catalog commit and recovery must decide the published state. Both reuse the
 existing offline write fence and add no new events or on-disk storage format.
 
-`HasOwnerPages(ownerId)` is a constant-time data-page allocation query beside `GetOwnerPages`.
-`GetOwnerIndexPageCount(ownerId)` probes the separate index directory with the same constant-time,
-allocation-free contract (#1808). Retirement checks both directories before removing an intent;
-a short release batch cannot prove that the physical owner is empty.
-It reads the native owner directory without loading a page or copying its ids. The existing
-owner-scoped iterator snapshots the entire directory before its first `MoveNext`, so it is not
-a bounded presence probe. Final-slot deletion, commit, rollback and recovery maintain the same
-directory; retained versions keep a chain populated. SQL uses this query to classify deferred
-work without adding table-size work to Build. No model metadata or new interface enters Storage.
+`GetOwnerPageCount(ownerId)` counts the physical record pages in the owner's chain, including
+pages that hold retained versions. `GetOwnerIndexPageCount(ownerId)` counts its index pages
+separately. Each takes the owner lock and reads the size of the corresponding set, or zero
+for an absent owner. Both run in constant time without loading a page or copying page ids.
+A release changes the count on commit. A rollback preserves the owner's existing pages.
+Open rebuilds both directories from the recovered headers. SQL checks both counts before
+retiring an owner because a short release batch can leave pages in either directory.
 
 The physical layer of the Data Platform kernel (area architecture:
 [docs/resources/Database/DESIGN.md](../../../../docs/resources/Database/DESIGN.md) §3.2). This document records the design
@@ -756,7 +754,10 @@ are `unsafe` overlays — the pool guarantees pointer stability for the handle's
   pages are zeroed before publication. Cold loads allocate a concurrent-map node;
   a completion record and task are created only on the first waiter for that fault.
   Completions are never reused across faults, so delayed waiters retain their own
-  result. Cached pins allocate only their existing handle.
+  result. `GetPage` allocates a handle for a cached pin. `StoragePageManager.ReadPage` lends
+  the page body to a synchronous reader and releases the pin when it returns or throws. On a
+  resident page it pins the frame directly. The caller keeps the page stable during the read,
+  for example by holding a tree latch.
 - **Failed loads never poison the cache**: a page that fails checksum verification is
   not cached; its buffer goes straight back to the recycle stack and the exception
   propagates. The same holds for a page whose header claims an overflow area that does

@@ -515,7 +515,31 @@ public sealed partial class BTreeIndex
     /// <exception cref="OperationCanceledException">Lock acquisition is canceled.</exception>
     /// <exception cref="TransactionDeadlockException">The key lock closes a wait cycle.</exception>
     /// <exception cref="IndexCorruptionException">A tree page is damaged.</exception>
-    public async ValueTask<BTreeEntry?> FindLiveEntryAsync(TransactionContext transaction, IndexKey key, CancellationToken cancellationToken = default)
+    public ValueTask<BTreeEntry?> FindLiveEntryAsync(TransactionContext transaction, IndexKey key, CancellationToken cancellationToken = default)
+        => FindLiveEntryCoreAsync(transaction, key, copy: true, cancellationToken);
+
+    /// <summary>
+    /// Locks a unique key and finds its live reference without copying the payload.
+    /// </summary>
+    /// <remarks>
+    /// As with <see cref="FindLiveEntryAsync"/>, the transaction keeps the exclusive key lock.
+    /// This stabilizes ownership. A replacement can still change the version under the row lock.
+    /// </remarks>
+    /// <param name="transaction">The transaction that owns the key lock.</param>
+    /// <param name="key">The complete unique index key.</param>
+    /// <param name="cancellationToken">Cancellation token for lock acquisition.</param>
+    /// <returns>The live entry reference, or null if no live entry exists.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">The index is not unique.</exception>
+    /// <exception cref="OperationCanceledException">Lock acquisition is canceled.</exception>
+    /// <exception cref="TransactionDeadlockException">The key lock closes a wait cycle.</exception>
+    /// <exception cref="IndexCorruptionException">A tree page is damaged.</exception>
+    public async ValueTask<ulong?> FindLiveReferenceAsync(TransactionContext transaction, IndexKey key,
+        CancellationToken cancellationToken = default)
+        => (await FindLiveEntryCoreAsync(transaction, key, copy: false, cancellationToken).ConfigureAwait(false))?.EntryReference;
+
+    private async ValueTask<BTreeEntry?> FindLiveEntryCoreAsync(TransactionContext transaction, IndexKey key, bool copy,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(transaction);
         cancellationToken.ThrowIfCancellationRequested();
@@ -525,7 +549,7 @@ public sealed partial class BTreeIndex
             await _lockManager.AcquireAsync(transaction.Sequence, LockResource.Entry(_objectId, key.Hash()),
                 LockMode.Exclusive, cancellationToken).ConfigureAwait(false);
         }
-        return TryReadEntry(null, key.Encoded.Span, null, out var entry) ? entry : null;
+        return TryReadEntry(null, key.Encoded.Span, null, copy, out var entry) ? entry : null;
     }
 
     /// <summary>

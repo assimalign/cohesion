@@ -47,7 +47,7 @@ public sealed partial class SqlCreateTableAsTests
             // Force the first nonfinal bracket through the durable checkpoint before
             // conversion of row 65; capture the exact failure-point crash image.
             database.Coordinator.Checkpoint(timeout.Token);
-            database.DataStorage.HasOwnerPages(owner).ShouldBeTrue();
+            database.DataStorage.GetOwnerPageCount(owner).ShouldBeGreaterThan(0);
             int rows = 0;
             using (var iterator = database.DataStorage.GetUnitIterator(owner))
             { while (iterator.MoveNext()) { rows++; } }
@@ -76,13 +76,13 @@ public sealed partial class SqlCreateTableAsTests
         statement.Metrics.HashMemoryBytes.ShouldBe(0);
         database.Catalog.TryGetTable("dbo", "copy", out _).ShouldBeFalse();
         await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
-        database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+        database.DataStorage.GetOwnerPageCount(owner).ShouldBe(0);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         await using var recovered = SqlDatabaseEngine.Create("ctas-conversion-recover", new() { StorageStrategy = crash.ShouldNotBeNull() });
         var reopened = await recovered.OpenDatabaseAsync("db", timeout.Token);
         reopened.Catalog.TryGetTable("dbo", "copy", out _).ShouldBeFalse();
         await ReclamationWait.WaitDoneAsync(reopened, [owner], timeout.Token);
-        reopened.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+        reopened.DataStorage.GetOwnerPageCount(owner).ShouldBe(0);
         reopened.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         await using var retry = await reopened.CreateSessionAsync(timeout.Token);
         await ExecAsync(retry, "CREATE TABLE copy AS SELECT id FROM src", timeout.Token);
@@ -177,13 +177,13 @@ public sealed partial class SqlCreateTableAsTests
                 table.ObjectId.ShouldBe(prepared);
                 (await RowsAsync(session, "SELECT * FROM copy ORDER BY id", timeout.Token)).Select(r => (int)r[0]!).ShouldBe(Enumerable.Range(1, 65));
                 await ReclamationWait.WaitDoneAsync(database, [], timeout.Token);
-                database.DataStorage.HasOwnerPages(prepared).ShouldBeTrue();
+                database.DataStorage.GetOwnerPageCount(prepared).ShouldBeGreaterThan(0);
             }
             else
             {
                 absent++;
                 await ReclamationWait.WaitDoneAsync(database, [prepared], timeout.Token);
-                database.DataStorage.HasOwnerPages(prepared).ShouldBeFalse();
+                database.DataStorage.GetOwnerPageCount(prepared).ShouldBe(0);
                 await ExecAsync(session, "CREATE TABLE copy AS SELECT id FROM src", timeout.Token);
             }
             database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();

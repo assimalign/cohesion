@@ -53,24 +53,46 @@ internal sealed partial class SqlPlanExecutor
             ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.ClusteredRowGone, table.Schema, table.Name)
             : string.Format(CultureInfo.CurrentCulture, _errorExecutorEnsureLatestVersionFailure, table.Schema, table.Name, other);
 
-    // Until a checked version ends, the statement keeps what that takes, not the image of the row.
-    private SqlStatementReferences.CheckedRow KeepChecked(SqlStatementContext statement, SqlCatalogTable table, SqlRowId row, in BTreeEntry live)
+    private bool HasLargeValues(SqlCatalogTable table)
+        => _storage.GetOwnerPageCount(SqlStorage.LargeValueOwner(table.ObjectId)) != 0;
+
+    // When a write can retire large values, take their pointers and the version from one entry.
+    private bool TryFindForWrite(SqlCatalogTable table, SqlRowId row, ReadOnlySpan<byte> key, bool keep,
+        out BTreeEntryVersion version, out ReadOnlyMemory<byte>? payload)
     {
-        var pointers = _storage.HasOwnerPages(SqlStorage.LargeValueOwner(table.ObjectId))
-            ? SqlRowCodec.ReadPayloadPointers(live.Payload.Span) : null;
-        return statement.References.CheckedRows.Entries[row] = new(live.Version, pointers);
+        var tree = MainTree(table, table.ClusteredIndex!);
+        if (keep && HasLargeValues(table))
+        {
+            bool found = tree.TryReadLive(key, row.Number, out var live);
+            version = live.Version;
+            payload = live.Payload;
+            return found;
+        }
+        payload = null;
+        return tree.TryFindLive(key, row.Number, out version);
     }
 
-    private BTreeEntry CheckSnapshotVersion(SqlCatalogTable table, SqlRowId row, ReadOnlySpan<byte> key,
-        SqlStatementContext statement, bool codeSerialization = false)
+    // Until a checked version ends, the statement keeps what that takes, not the image of the row.
+    private void KeepChecked(SqlStatementContext statement, SqlCatalogTable table, SqlRowId row, in BTreeEntry live)
+        => KeepChecked(statement, row, live.Version, HasLargeValues(table) ? live.Payload : (ReadOnlyMemory<byte>?)null);
+
+    private static SqlStatementReferences.CheckedRow KeepChecked(SqlStatementContext statement, SqlRowId row,
+        BTreeEntryVersion version, ReadOnlyMemory<byte>? payload)
+    {
+        var pointers = payload is { } bytes ? SqlRowCodec.ReadPayloadPointers(bytes.Span) : null;
+        return statement.References.CheckedRows.Entries[row] = new(version, pointers);
+    }
+
+    private void CheckSnapshotVersion(SqlCatalogTable table, SqlRowId row, ReadOnlySpan<byte> key,
+        SqlStatementContext statement, bool codeSerialization = false, bool keep = false)
     {
         statement.Metrics.RecordRowRead();
-        if (!MainTree(table, table.ClusteredIndex!).TryReadLive(key, row.Number, out var live) ||
-            live.Version.Writer != statement.Transaction.Sequence && !statement.Snapshot.IsVisible(live.Version.Writer))
+        if (!TryFindForWrite(table, row, key, keep, out var version, out var payload) ||
+            version.Writer != statement.Transaction.Sequence && !statement.Snapshot.IsVisible(version.Writer))
         {
-            throw VersionConflict(table, row, live.Version.Writer, codeSerialization);
+            throw VersionConflict(table, row, version.Writer, codeSerialization);
         }
-        return live;
+        if (keep) { KeepChecked(statement, row, version, payload); }
     }
 
     // A frame, a locked referential action or the upsert arbiter can already
@@ -85,8 +107,7 @@ internal sealed partial class SqlPlanExecutor
         }
         if (!statement.References.CheckedRows.Entries.ContainsKey(row))
         {
-            KeepChecked(statement, table, row,
-                CheckSnapshotVersion(table, row, RowKey(table, values).Encoded.Span, statement, codeSerialization));
+            CheckSnapshotVersion(table, row, RowKey(table, values).Encoded.Span, statement, codeSerialization, keep: true);
         }
     }
 
@@ -114,10 +135,10 @@ internal sealed partial class SqlPlanExecutor
         if (!statement.References.CheckedRows.Entries.TryGetValue(target.Row, out var row))
         {
             statement.Metrics.RecordRowRead();
-            if (!MainTree(table, table.ClusteredIndex).TryReadLive(RowKey(table, target.TargetValues).Encoded.Span,
-                target.Row.Number, out var live))
+            if (!TryFindForWrite(table, target.Row, RowKey(table, target.TargetValues).Encoded.Span,
+                keep: true, out var version, out var payload))
             { throw VersionConflict(table, target.Row, default, codeSerialization); }
-            row = KeepChecked(statement, table, target.Row, live);
+            row = KeepChecked(statement, target.Row, version, payload);
         }
         if (row.Version.Writer != target.Writer) { throw VersionConflict(table, target.Row, row.Version.Writer, codeSerialization); }
     }

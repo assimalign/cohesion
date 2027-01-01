@@ -357,6 +357,41 @@ public class StorageBufferPoolTests
         pool.Dispose();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Storage] - Page readers release cold and cached pins even on failure")]
+    public void ReadPage_ThrowingReader_ShouldReleaseItsPinAndCheckAllocation()
+    {
+        // Arrange
+        using var stream = NewStream();
+        using var pool = new StorageBufferPool(1);
+        var manager = new StoragePageManager(stream, pool, new StorageFreeSpaceMap());
+        PageId id;
+        using (var page = manager.AllocatePage(PageType.Data))
+        {
+            id = page.Id;
+            page.Page.AsBodySpan()[0] = 42;
+            page.MarkDirty();
+        }
+        pool.Evict(id, stream);
+
+        // Act
+        int sum = 0;
+        Should.Throw<InvalidOperationException>(() => manager.ReadPage(id, ref sum, Inspect));
+        Should.Throw<InvalidOperationException>(() => manager.ReadPage(id, ref sum, Inspect));
+        pool.Evict(id, stream);
+
+        // Assert
+        pool.Count.ShouldBe(0);
+        Should.Throw<StorageIOException>(() => manager.ReadPage((PageId)0L, ref sum, Inspect));
+        Should.Throw<StorageIOException>(() => manager.ReadPage((PageId)7L, ref sum, Inspect));
+        sum.ShouldBe(84);
+
+        static void Inspect(scoped Span<byte> body, ref int sum)
+        {
+            sum += body[0];
+            throw new InvalidOperationException();
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Storage] - PageManager: reading an unallocated page throws")]
     public void GetPage_UnallocatedPage_ShouldThrow()
     {
