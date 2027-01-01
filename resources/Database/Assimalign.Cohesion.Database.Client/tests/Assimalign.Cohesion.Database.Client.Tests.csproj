@@ -29,7 +29,12 @@
 		     driver (tests are exempt from the area layering rules). -->
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Tcp" />
+		<!-- Exercise the base contracts through every shipped client. -->
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Client" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph.Client" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Documents.Client" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.KeyValuePair.Client" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Blob.Client" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Connections.InMemory" />
 		<!-- Dial-failure tests (owner decision 39): a refused TCP dial and the TLS layer's
 		     handshake failures. -->

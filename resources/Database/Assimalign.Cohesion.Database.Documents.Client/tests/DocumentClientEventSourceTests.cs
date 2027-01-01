@@ -60,6 +60,26 @@ public sealed class DocumentClientEventSourceTests
         clientEvents.Events.SelectMany(e => e.Payload ?? []).OfType<string>().Any(text => text.Contains("SELECT", StringComparison.Ordinal)).ShouldBeFalse();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Documents.Client] - A refused query writes one failed exchange of the shared client")]
+    public async Task QueryAsync_RefusedQuery_ShouldWriteOneFailedExchange()
+    {
+        // Arrange
+        await using var harness = await DocumentClientTestHarness.StartAsync();
+        await using var connection = await harness.Client.ConnectAsync(harness.Token);
+        var source = EventSource.GetSources().Single(s => s.Name == "Assimalign.Cohesion.Database.Client");
+        using var events = new EventSourceRecorder(source, EventLevel.Verbose);
+
+        // Act
+        var failure = await Should.ThrowAsync<DocumentClientException>(async () =>
+            await connection.QueryAsync("MERGE INTO items", cancellationToken: harness.Token));
+
+        // Assert: the code and the type, never the message, which can quote the query.
+        connection.IsOpen.ShouldBeTrue();
+        events.Events.Where(e => e.EventName == "ExchangeFailed").ShouldHaveSingleItem()
+            .Payload.ShouldBe(["documents", failure.Code.ToString(), typeof(DocumentClientException).FullName]);
+        events.Events.ShouldNotContain(e => e.EventId == 0);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Documents.Client] - Repeatable errors throttle and report suppressed failures")]
     public async Task QueryAsync_RepeatedFailures_ShouldThrottleErrorsAndKeepStartStopPairs()
     {

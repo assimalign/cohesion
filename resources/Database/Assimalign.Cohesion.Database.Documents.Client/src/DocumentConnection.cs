@@ -14,31 +14,11 @@ namespace Assimalign.Cohesion.Database.Documents.Client;
 /// <remarks>Results own their data and are materialized before returning. Dispose returns a healthy
 /// session to the shared pool after rolling back any open or failed text transaction. Use OQL
 /// BEGIN/START, COMMIT and ROLLBACK on this connection to control its transaction.</remarks>
-[global::System.Diagnostics.DebuggerDisplay("DocumentConnection {Database,nq}")]
-[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.Client.DocumentConnection.DebugView))]
-public sealed class DocumentConnection : IAsyncDisposable
+public sealed class DocumentConnection : DatabaseConnection
 {
-    private readonly DatabaseConnection _connection;
-    // Operation diagnostics may finish after disposal has returned the shared lease.
-    private readonly string _database;
-    // Lock order: wrapper operation lock -> shared lease admission lock. The shared lease
-    // releases its lock before frame I/O, cancellation, joining or pool return; no pool lock
-    // or storage latch is acquired here. Reset runs only after the admitted exchange joins.
-    private readonly object _operationLock = new();
-    private Task? _disposeTask;
-    private int _disposed;
-
-    internal DocumentConnection(DatabaseConnection connection)
+    internal DocumentConnection()
     {
-        _connection = connection;
-        _database = connection.Database;
     }
-
-    /// <summary>Gets the database selected at the handshake.</summary>
-    public string Database => _database;
-
-    /// <summary>Gets whether this rental is open.</summary>
-    public bool IsOpen => Volatile.Read(ref _disposed) == 0 && _connection.IsOpen;
 
     /// <summary>Executes OQL and materializes positional rows or whole JSON documents.</summary>
     /// <param name="statement">The OQL statement.</param>
@@ -166,36 +146,10 @@ public sealed class DocumentConnection : IAsyncDisposable
     public async ValueTask<IReadOnlyList<string>> GetCollectionsAsync(CancellationToken cancellationToken = default)
         => (await CommandAsync(DocumentProtocolOperation.ListCollections, "", "", null, default, cancellationToken).ConfigureAwait(false)).Collections;
 
-    /// <summary>Closes this rental and discards its session.</summary>
-    /// <returns>The noncancellable teardown.</returns>
-    public ValueTask AbortAsync()
-    {
-        lock (_operationLock)
-        {
-            if (_disposeTask is not null) { return new(_disposeTask); }
-            Volatile.Write(ref _disposed, 1);
-            _disposeTask = _connection.AbortAsync().AsTask();
-            return new(_disposeTask);
-        }
-    }
-
-    /// <summary>Rolls back open or failed transactions and returns a certified idle session to the pool, once only.</summary>
-    /// <returns>The completion of the return.</returns>
-    public ValueTask DisposeAsync()
-    {
-        lock (_operationLock)
-        {
-            if (_disposeTask is not null) { return new(_disposeTask); }
-            Volatile.Write(ref _disposed, 1);
-            _disposeTask = _connection.DisposeAsync().AsTask();
-            return new(_disposeTask);
-        }
-    }
-
     private ValueTask<DocumentExchangeResult> CommandAsync(DocumentProtocolOperation operation, string collection, string id,
         DocumentVersion? expectedVersion, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfClosed();
         if (operation != DocumentProtocolOperation.ListCollections) { ArgumentException.ThrowIfNullOrWhiteSpace(collection); }
         if (operation is DocumentProtocolOperation.Get or DocumentProtocolOperation.Put or DocumentProtocolOperation.Delete)
         {
@@ -206,29 +160,15 @@ public sealed class DocumentConnection : IAsyncDisposable
 
     private async ValueTask<DocumentExchangeResult> RunAsync(string operation, DocumentExchange exchange, CancellationToken cancellationToken)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfClosed();
         long timestamp = DocumentClientEventSource.Log.GetTimestamp();
         bool started = DocumentClientEventSource.Log.QueryStart(this, operation);
         Exception? failure = null;
         DocumentExchangeResult? result = null;
         try
         {
-            try
-            {
-                ValueTask<DocumentExchangeResult> execution;
-                lock (_operationLock)
-                {
-                    // Register with the shared rental under the same lock as its return. In
-                    // particular, QueryStart listeners can pause or dispose this wrapper.
-                    ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-                    execution = _connection.ExecuteAsync(exchange, cancellationToken);
-                }
-                return result = await execution.ConfigureAwait(false);
-            }
-            catch (DatabaseClientException exception)
-            {
-                throw new DocumentClientException(exception.Code, exception.Message, exception);
-            }
+            // Admission checks again if a QueryStart listener disposed this connection.
+            return result = await base.ExecuteAsync(exchange, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (DocumentClientEventSource.CaptureFailure(exception, out failure))
         {
@@ -240,17 +180,5 @@ public sealed class DocumentConnection : IAsyncDisposable
             DocumentClientEventSource.Log.QueryEnded(this, operation, started, failure,
                 result is null ? -1 : result.Result.Count + result.Collections.Count + (result.Document.HasValue ? 1 : 0), timestamp);
         }
-    }
-
-    private sealed class DebugView
-    {
-        private readonly global::Assimalign.Cohesion.Database.Documents.Client.DocumentConnection _target;
-
-        public DebugView(global::Assimalign.Cohesion.Database.Documents.Client.DocumentConnection value)
-        {
-            _target = value;
-        }
-
-        public string Database => _target.Database;
     }
 }

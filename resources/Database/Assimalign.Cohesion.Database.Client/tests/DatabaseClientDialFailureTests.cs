@@ -24,7 +24,7 @@ namespace Assimalign.Cohesion.Database.Client.Tests;
 
 /// <summary>
 /// Owner decision 39 of 2026-10-07: a failed transport dial reaches the caller of
-/// <see cref="DatabaseClient.RentAsync"/> as a <see cref="DatabaseClientException"/> with
+/// <see cref="DatabaseClient.ConnectAsync"/> as a <see cref="DatabaseClientException"/> with
 /// <see cref="ProtocolErrorCode.ConnectionFailure"/>, the endpoint in its message and the
 /// transport's exception inside. The caller's cancellation and a disposed object pass through
 /// unchanged.
@@ -34,18 +34,20 @@ public sealed class DatabaseClientDialFailureTests
     private static readonly IPEndPoint _scriptedEndPoint = new(IPAddress.Loopback, DatabaseConnectionSettings.DefaultPort);
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Dial: a port nothing listens on fails with ConnectionFailure and the socket error")]
-    public async Task RentAsync_NothingListening_ShouldThrowConnectionFailure()
+    public async Task ConnectAsync_NothingListening_ShouldThrowConnectionFailure()
     {
         // Arrange
         using var unreachable = new UnreachableEndPoint();
         await using var client = CreateClient(new TcpConnectionFactory(), unreachable.EndPoint);
 
         // Act
-        var first = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(ClientTestHarness.Timeout()));
+        var first = await Should.ThrowAsync<TestClientException>(async () =>
+            await client.ConnectAsync(ClientTestHarness.Timeout()));
 
         // The pool holds one connection, so a second rent dials again only if the failed dial
         // released its slot; a leaked slot makes it wait until its token cancels instead.
-        var second = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(ClientTestHarness.Timeout()));
+        var second = await Should.ThrowAsync<TestClientException>(async () =>
+            await client.ConnectAsync(ClientTestHarness.Timeout()));
 
         // Assert
         first.Code.ShouldBe(ProtocolErrorCode.ConnectionFailure);
@@ -60,7 +62,7 @@ public sealed class DatabaseClientDialFailureTests
     [InlineData("tls")]
     [InlineData("timeout")]
     [InlineData("aborted")]
-    public async Task RentAsync_TransportFailure_ShouldWrapWithConnectionFailure(string failure)
+    public async Task ConnectAsync_TransportFailure_ShouldWrapWithConnectionFailure(string failure)
     {
         // Arrange
         Exception original = failure switch
@@ -74,7 +76,8 @@ public sealed class DatabaseClientDialFailureTests
         await using var client = CreateClient(ScriptedConnectionFactory.Failing(() => original), _scriptedEndPoint);
 
         // Act
-        var exception = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(ClientTestHarness.Timeout()));
+        var exception = await Should.ThrowAsync<TestClientException>(async () =>
+            await client.ConnectAsync(ClientTestHarness.Timeout()));
 
         // Assert
         exception.Code.ShouldBe(ProtocolErrorCode.ConnectionFailure);
@@ -84,7 +87,7 @@ public sealed class DatabaseClientDialFailureTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Dial: a canceled dial throws OperationCanceledException and frees its slot")]
-    public async Task RentAsync_CanceledDuringDial_ShouldThrowOperationCanceledException()
+    public async Task ConnectAsync_CanceledDuringDial_ShouldThrowOperationCanceledException()
     {
         // Arrange
         var factory = ScriptedConnectionFactory.Stalled();
@@ -92,14 +95,15 @@ public sealed class DatabaseClientDialFailureTests
         using var cancellation = new CancellationTokenSource();
 
         // Act
-        Task<DatabaseConnection> rent = client.RentAsync(cancellation.Token).AsTask();
+        Task<TestConnection> rent = client.ConnectAsync(cancellation.Token).AsTask();
         await factory.Dialing.WaitAsync(TimeSpan.FromSeconds(10));
         await cancellation.CancelAsync();
         var exception = await Should.ThrowAsync<OperationCanceledException>(rent);
 
         // The pool holds one connection: a second rent reaches the dial only if the first freed its slot.
         using var second = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
-        await Should.ThrowAsync<OperationCanceledException>(async () => await client.RentAsync(second.Token));
+        await Should.ThrowAsync<OperationCanceledException>(async () =>
+            await client.ConnectAsync(second.Token));
 
         // Assert
         exception.ShouldNotBeAssignableTo<DatabaseClientException>();
@@ -108,7 +112,7 @@ public sealed class DatabaseClientDialFailureTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Dial: a transport failure after the caller canceled is the caller's cancellation")]
-    public async Task RentAsync_TransportFailsAfterCallerCanceled_ShouldThrowOperationCanceledException()
+    public async Task ConnectAsync_TransportFailsAfterCallerCanceled_ShouldThrowOperationCanceledException()
     {
         // Arrange: the transport tears the socket down on the caller's cancellation and reports
         // the aborted socket instead of a cancellation, as a third-party factory may.
@@ -126,7 +130,7 @@ public sealed class DatabaseClientDialFailureTests
         OperationCanceledException? exception = null;
         try
         {
-            await client.RentAsync(cancellation.Token);
+            await client.ConnectAsync(cancellation.Token);
         }
         catch (OperationCanceledException caught)
         {
@@ -135,7 +139,8 @@ public sealed class DatabaseClientDialFailureTests
 
         // The pool holds one connection: a second rent reaches the dial only if the first freed its
         // slot. Under a live token the same transport failure is a dial failure.
-        var second = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(ClientTestHarness.Timeout()));
+        var second = await Should.ThrowAsync<TestClientException>(async () =>
+            await client.ConnectAsync(ClientTestHarness.Timeout()));
 
         // Assert
         exception.ShouldNotBeNull();
@@ -150,13 +155,13 @@ public sealed class DatabaseClientDialFailureTests
     [InlineData("db.example.com:5740", "db.example.com:5740")]
     [InlineData("localhost", "localhost:5740")]
     [InlineData("[::1]:6000", "[::1]:6000")]
-    public async Task RentAsync_ConnectionStringEndPoint_ShouldNameHostAndPort(string endpoint, string expected)
+    public async Task ConnectAsync_ConnectionStringEndPoint_ShouldNameHostAndPort(string endpoint, string expected)
     {
         // Arrange: a connection string gives a DnsEndPoint, whose own text is
         // "Unspecified/host:port".
         var settings = DatabaseConnectionSettings.Parse($"Database={ClientTestHarness.DatabaseName};Principal=tester;Endpoint={endpoint};MaxPoolSize=1");
         settings.EndPoint.ShouldBeOfType<DnsEndPoint>();
-        await using var client = DatabaseClient.Create(new DatabaseClientOptions
+        await using var client = TestClient.Create(new TestClientOptions
         {
             Settings = settings,
             ConnectionFactory = ScriptedConnectionFactory.Failing(() => new SocketException((int)SocketError.ConnectionRefused)),
@@ -164,7 +169,8 @@ public sealed class DatabaseClientDialFailureTests
         });
 
         // Act
-        var exception = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(ClientTestHarness.Timeout()));
+        var exception = await Should.ThrowAsync<TestClientException>(async () =>
+            await client.ConnectAsync(ClientTestHarness.Timeout()));
 
         // Assert
         exception.Code.ShouldBe(ProtocolErrorCode.ConnectionFailure);
@@ -173,7 +179,7 @@ public sealed class DatabaseClientDialFailureTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Dial: a TLS handshake timeout is the transport's cancellation and is wrapped")]
-    public async Task RentAsync_TlsHandshakeTimeout_ShouldThrowConnectionFailure()
+    public async Task ConnectAsync_TlsHandshakeTimeout_ShouldThrowConnectionFailure()
     {
         // Arrange: nothing accepts on the in-memory listener, so the TLS handshake never hears back
         // and the TLS layer cancels it at its own timeout while the caller's token stays live.
@@ -186,7 +192,8 @@ public sealed class DatabaseClientDialFailureTests
         await using var client = CreateClient(factory, listener.EndPoint);
 
         // Act
-        var exception = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(ClientTestHarness.Timeout()));
+        var exception = await Should.ThrowAsync<TestClientException>(async () =>
+            await client.ConnectAsync(ClientTestHarness.Timeout()));
 
         // Assert
         exception.Code.ShouldBe(ProtocolErrorCode.ConnectionFailure);
@@ -196,7 +203,7 @@ public sealed class DatabaseClientDialFailureTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Dial: a TLS alert from the server is wrapped with the TLS failure inside")]
-    public async Task RentAsync_TlsAlert_ShouldThrowConnectionFailure()
+    public async Task ConnectAsync_TlsAlert_ShouldThrowConnectionFailure()
     {
         // Arrange: the server end answers the client hello with a fatal handshake_failure alert.
         await using var listener = new InMemoryConnectionListener();
@@ -219,7 +226,8 @@ public sealed class DatabaseClientDialFailureTests
         DatabaseClientException exception;
         try
         {
-            exception = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(ClientTestHarness.Timeout()));
+            exception = await Should.ThrowAsync<TestClientException>(async () =>
+                await client.ConnectAsync(ClientTestHarness.Timeout()));
         }
         finally
         {
@@ -233,21 +241,22 @@ public sealed class DatabaseClientDialFailureTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Dial: a disposed transport object throws ObjectDisposedException unwrapped")]
-    public async Task RentAsync_DisposedTransport_ShouldThrowObjectDisposedException()
+    public async Task ConnectAsync_DisposedTransport_ShouldThrowObjectDisposedException()
     {
         // Arrange
         var disposed = new ObjectDisposedException("transport");
         await using var client = CreateClient(ScriptedConnectionFactory.Failing(() => disposed), _scriptedEndPoint);
 
         // Act
-        var exception = await Should.ThrowAsync<ObjectDisposedException>(async () => await client.RentAsync(ClientTestHarness.Timeout()));
+        var exception = await Should.ThrowAsync<ObjectDisposedException>(async () =>
+            await client.ConnectAsync(ClientTestHarness.Timeout()));
 
         // Assert
         exception.ShouldBeSameAs(disposed);
     }
 
-    private static DatabaseClient CreateClient(IDuplexConnectionFactory factory, EndPoint endPoint)
-        => DatabaseClient.Create(new DatabaseClientOptions
+    private static TestClient CreateClient(IDuplexConnectionFactory factory, EndPoint endPoint)
+        => TestClient.Create(new TestClientOptions
         {
             Settings = new DatabaseConnectionSettings
             {

@@ -77,14 +77,10 @@ internal static class QueryRunner
                 || exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
             {
                 error = WireSession.Describe(exception);
-                AddDiagnostics(diagnostics, statement, exception switch
+                if (exception is DatabaseClientException client)
                 {
-                    SqlClientException sql => sql.Diagnostics,
-                    DocumentClientException documents => documents.Diagnostics,
-                    GraphClientException graph => graph.Diagnostics,
-                    DatabaseClientException client => client.Diagnostics,
-                    _ => [],
-                });
+                    AddDiagnostics(diagnostics, statement, client.Diagnostics);
+                }
                 stopped = !request.ContinueOnError;
             }
             finally

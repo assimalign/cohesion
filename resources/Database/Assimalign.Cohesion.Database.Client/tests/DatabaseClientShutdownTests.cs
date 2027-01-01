@@ -22,7 +22,7 @@ public sealed class DatabaseClientShutdownTests
         long openBefore = DatabaseClientEventSource.Log.CurrentConnections;
         long rentedBefore = DatabaseClientEventSource.Log.CurrentRentedConnections;
         await using var harness = new StreamingClientTestHarness();
-        var connection = await harness.Client.RentAsync(timeout.Token);
+        var connection = await harness.Client.ConnectAsync(timeout.Token);
         Task? shutdown = null;
         using var listener = new ReturnShutdownListener(() => shutdown = harness.Client.DisposeAsync().AsTask());
 
@@ -37,7 +37,8 @@ public sealed class DatabaseClientShutdownTests
         listener.Closes.ShouldBe(1);
         DatabaseClientEventSource.Log.CurrentConnections.ShouldBe(openBefore);
         DatabaseClientEventSource.Log.CurrentRentedConnections.ShouldBe(rentedBefore);
-        await Should.ThrowAsync<ObjectDisposedException>(async () => await harness.Client.RentAsync(timeout.Token));
+        await Should.ThrowAsync<ObjectDisposedException>(async () =>
+            await harness.Client.ConnectAsync(timeout.Token));
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Shutdown: parked renters fail as disposed without waiting for a rental to return")]
@@ -47,9 +48,9 @@ public sealed class DatabaseClientShutdownTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         long openBefore = DatabaseClientEventSource.Log.CurrentConnections;
         await using var harness = new StreamingClientTestHarness();
-        await using var connection = await harness.Client.RentAsync(timeout.Token);
-        Task<DatabaseConnection> first = harness.Client.RentAsync(CancellationToken.None).AsTask();
-        Task<DatabaseConnection> second = harness.Client.RentAsync(CancellationToken.None).AsTask();
+        await using var connection = await harness.Client.ConnectAsync(timeout.Token);
+        Task<TestConnection> first = harness.Client.ConnectAsync(CancellationToken.None).AsTask();
+        Task<TestConnection> second = harness.Client.ConnectAsync(CancellationToken.None).AsTask();
         first.IsCompleted.ShouldBeFalse();
         second.IsCompleted.ShouldBeFalse();
 

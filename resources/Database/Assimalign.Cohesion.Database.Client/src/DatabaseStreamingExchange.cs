@@ -19,9 +19,8 @@ namespace Assimalign.Cohesion.Database.Client;
 /// </para>
 /// <para>
 /// Only <see cref="DatabaseConnection.ExecuteStreamingAsync(DatabaseStreamingExchange, CancellationToken)"/>
-/// and <see cref="DatabaseClient.ExecuteStreamingAsync(DatabaseStreamingExchange, CancellationToken)"/> run
-/// the phases, in that order, so their entry points are internal to Database.Client and the constructor is
-/// protected. An implementation never retains or disposes the connection's reader or writer, and never
+/// runs the phases, in that order. Their entry points are internal to Database.Client.
+/// An implementation never retains or disposes the connection's reader or writer, and never
 /// disposes the content destination it is handed.
 /// </para>
 /// </remarks>
@@ -34,7 +33,7 @@ public abstract class DatabaseStreamingExchange
     /// <param name="family">The exact message family instance the operation requires.</param>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="family"/> is null.</exception>
     /// <remarks>
-    /// Protected, not private protected: the streaming exchanges live in the Graph and Blob clients.
+    /// The Blob client and application protocols can implement streaming exchanges.
     /// </remarks>
     protected DatabaseStreamingExchange(ProtocolMessageFamily family)
     {

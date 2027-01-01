@@ -76,7 +76,7 @@ public sealed class DatabaseClientEventSourceTests
 
         // Act: open and rent, run a statement, return; rent the pooled session again, run a failing
         // statement the connection survives, return; dispose the client, which closes the session.
-        await using (DatabaseConnection first = await client.RentAsync(Timeout()))
+        await using (SqlConnection first = await client.ConnectAsync(Timeout()))
         {
             await first.ExecuteAsync("SELECT id FROM users", cancellationToken: Timeout());
             connectionsWhileOpen = DatabaseClientEventSource.Log.CurrentConnections;
@@ -84,9 +84,9 @@ public sealed class DatabaseClientEventSourceTests
         }
 
         long rentedAfterReturn = DatabaseClientEventSource.Log.CurrentRentedConnections;
-        await using (DatabaseConnection second = await client.RentAsync(Timeout()))
+        await using (SqlConnection second = await client.ConnectAsync(Timeout()))
         {
-            failure = await Should.ThrowAsync<DatabaseClientException>(async () =>
+            failure = await Should.ThrowAsync<SqlClientException>(async () =>
                 await second.ExecuteAsync("SELECT id FROM missing_table", cancellationToken: Timeout()));
             second.IsOpen.ShouldBeTrue();
         }
@@ -143,7 +143,7 @@ public sealed class DatabaseClientEventSourceTests
         failure.Code.ShouldNotBe(ProtocolErrorCode.Internal);
         failure.Code.ShouldNotBe(ProtocolErrorCode.ProtocolViolation);
         failure.Message.ShouldContain("missing_table", Case.Sensitive);
-        exchangeFailed.Payload.ShouldBe([database, failure.Code.ToString(), typeof(DatabaseClientException).FullName],
+        exchangeFailed.Payload.ShouldBe([database, failure.Code.ToString(), typeof(SqlClientException).FullName],
             "The server's statement-level message can quote the statement; the core writes the code and type only.");
 
         var closed = events[6];
@@ -153,23 +153,23 @@ public sealed class DatabaseClientEventSourceTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - DatabaseClientEventSource: Should report a dial to a dead endpoint once as a failed open")]
-    public async Task RentAsync_DeadEndPoint_ShouldReportConnectionOpenFailedOnce()
+    public async Task ConnectAsync_DeadEndPoint_ShouldReportConnectionOpenFailedOnce()
     {
         // Arrange
         string database = UniqueDatabase();
         using var unreachable = new UnreachableEndPoint();
-        await using var client = DatabaseClient.Create(new DatabaseClientOptions
+        await using var client = SqlClient.Create(new SqlClientOptions
         {
             Settings = new DatabaseConnectionSettings { Database = database, Principal = "tester", EndPoint = unreachable.EndPoint, MaxPoolSize = 1 },
             ConnectionFactory = new TcpConnectionFactory(),
-            Family = SqlProtocol.Family,
         });
         using var recorder = new EventSourceRecorder(DatabaseClientEventSource.Log, EventLevel.Verbose);
         long failuresBefore = DatabaseClientEventSource.Log.TotalConnectionFailures;
         long connectionsBefore = DatabaseClientEventSource.Log.CurrentConnections;
 
         // Act
-        var exception = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(Timeout()));
+        var exception = await Should.ThrowAsync<SqlClientException>(async () =>
+            await client.ConnectAsync(Timeout()));
 
         // Assert
         exception.Code.ShouldBe(ProtocolErrorCode.ConnectionFailure);
@@ -187,7 +187,7 @@ public sealed class DatabaseClientEventSourceTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - DatabaseClientEventSource: Should report a refused authentication once as a failed open, not a broken connection")]
-    public async Task RentAsync_AuthenticationRejected_ShouldReportConnectionOpenFailedOnce()
+    public async Task ConnectAsync_AuthenticationRejected_ShouldReportConnectionOpenFailedOnce()
     {
         // Arrange
         string database = UniqueDatabase();
@@ -197,7 +197,8 @@ public sealed class DatabaseClientEventSourceTests
         long connectionsBefore = DatabaseClientEventSource.Log.CurrentConnections;
 
         // Act
-        var exception = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(Timeout()));
+        var exception = await Should.ThrowAsync<SqlClientException>(async () =>
+            await client.ConnectAsync(Timeout()));
 
         // Assert
         exception.Code.ShouldBe(ProtocolErrorCode.AuthenticationFailed);
@@ -208,7 +209,7 @@ public sealed class DatabaseClientEventSourceTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - DatabaseClientEventSource: Should report a login with a password without the password")]
-    public async Task RentAsync_Password_ShouldNotWriteIt()
+    public async Task ConnectAsync_Password_ShouldNotWriteIt()
     {
         // Arrange
         const string right = "correct horse battery staple";
@@ -229,18 +230,17 @@ public sealed class DatabaseClientEventSourceTests
         // Act
         for (int i = 0; i < failures.Length; i++)
         {
-            await using var client = DatabaseClient.Create(new DatabaseClientOptions
+            await using var client = SqlClient.Create(new SqlClientOptions
             {
                 Settings = new DatabaseConnectionSettings { Database = database, Principal = "ada", Password = i == 0 ? right : wrong, EndPoint = listener.EndPoint },
                 ConnectionFactory = listener.CreateFactory(),
-                Family = SqlProtocol.Family,
             });
-            failures[i] = await Record.ExceptionAsync(async () => await (await client.RentAsync(Timeout())).DisposeAsync());
+            failures[i] = await Record.ExceptionAsync(async () => await (await client.ConnectAsync(Timeout())).DisposeAsync());
         }
 
         // Assert
         failures[0].ShouldBeNull();
-        failures[1].ShouldBeOfType<DatabaseClientException>().Code.ShouldBe(ProtocolErrorCode.AuthenticationFailed);
+        failures[1].ShouldBeOfType<SqlClientException>().Code.ShouldBe(ProtocolErrorCode.AuthenticationFailed);
         var events = recorder.Events.Where(e => Equals(e.Payload?[0], database)).ToArray();
         events.Select(e => e.EventName).ShouldBe(["ConnectionOpened", "ConnectionRented", "ConnectionReturned", "ConnectionClosed", "ConnectionOpenFailed"]);
         events.SelectMany(e => e.Payload!).OfType<string>().ShouldNotContain(text => text.Contains("correct horse", StringComparison.Ordinal));
@@ -254,11 +254,10 @@ public sealed class DatabaseClientEventSourceTests
         string database = UniqueDatabase();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var listener = new InMemoryConnectionListener();
-        await using var client = DatabaseClient.Create(new DatabaseClientOptions
+        await using var client = SqlClient.Create(new SqlClientOptions
         {
             Settings = new DatabaseConnectionSettings { Database = database, Principal = "tester", EndPoint = listener.EndPoint, MaxPoolSize = 1 },
             ConnectionFactory = listener.CreateFactory(),
-            Family = SqlProtocol.Family,
         });
         Task peer = AnswerStatementWithConnectionFailureAsync(listener, timeout.Token);
         using var recorder = new EventSourceRecorder(DatabaseClientEventSource.Log, EventLevel.Verbose);
@@ -266,9 +265,9 @@ public sealed class DatabaseClientEventSourceTests
         DatabaseClientException exception;
 
         // Act
-        await using (DatabaseConnection connection = await client.RentAsync(timeout.Token))
+        await using (SqlConnection connection = await client.ConnectAsync(timeout.Token))
         {
-            exception = await Should.ThrowAsync<DatabaseClientException>(async () =>
+            exception = await Should.ThrowAsync<SqlClientException>(async () =>
                 await connection.ExecuteAsync("SELECT 1", cancellationToken: timeout.Token));
         }
 
@@ -304,8 +303,11 @@ public sealed class DatabaseClientEventSourceTests
         long rentedBefore = DatabaseClientEventSource.Log.CurrentRentedConnections;
 
         // Act
-        var exception = await Should.ThrowAsync<DatabaseClientException>(async () =>
-            await harness.Client.ExecuteStreamingAsync(StreamingClientTestHarness.CreateExchange(), timeout.Token));
+        var connection = await harness.Client.ConnectAsync(timeout.Token);
+        var exception = await Should.ThrowAsync<TestClientException>(async () =>
+            await connection.ExecuteStreamingAsync(
+                StreamingClientTestHarness.CreateExchange(), timeout.Token));
+        connection.IsOpen.ShouldBeFalse();
 
         // Assert: the caller sees the exchange's failure, and the gauges are back where they started.
         exception.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
@@ -326,7 +328,7 @@ public sealed class DatabaseClientEventSourceTests
         ]);
 
         // A statement-level server error is written by its code and type, never its message.
-        events[2].Payload.ShouldBe([database, nameof(ProtocolErrorCode.ExecutionFailure), typeof(DatabaseClientException).FullName]);
+        events[2].Payload.ShouldBe([database, nameof(ProtocolErrorCode.ExecutionFailure), typeof(TestClientException).FullName]);
 
         var released = events[5];
         released.EventId.ShouldBe(8);
@@ -482,12 +484,11 @@ public sealed class DatabaseClientEventSourceTests
             return new LoopbackServer(engine, listener, server, database);
         }
 
-        public DatabaseClient CreateClient()
-            => DatabaseClient.Create(new DatabaseClientOptions
+        public SqlClient CreateClient()
+            => SqlClient.Create(new SqlClientOptions
             {
                 Settings = new DatabaseConnectionSettings { Database = _database, Principal = "tester", EndPoint = Listener.EndPoint, MaxPoolSize = 1 },
                 ConnectionFactory = Listener.CreateFactory(),
-                Family = SqlProtocol.Family,
             });
 
         public async ValueTask DisposeAsync()

@@ -34,8 +34,7 @@ public sealed class WireSessionTests
     public void Describe_ClientDiagnostic_ShouldShowEngineCodeAndMessage(string client, string code)
     {
         // Arrange
-        var failure = new DatabaseClientException(ProtocolErrorCode.ExecutionFailure, "Command failed.",
-            [new(ProtocolDiagnosticSeverity.Error, code, "Engine detail.", null, null, 1)], null);
+        var failure = new DiagnosticException(code);
         Exception exception = client switch
         {
             nameof(SqlClientException) => new SqlClientException(SqlClientErrorKind.ExecutionFailure,
@@ -54,6 +53,15 @@ public sealed class WireSessionTests
 
         // Assert
         text.ShouldBe($"{code}: Engine detail.");
+    }
+
+    private sealed class DiagnosticException : DatabaseClientException
+    {
+        internal DiagnosticException(string code)
+            : base(ProtocolErrorCode.ExecutionFailure, "Command failed.",
+                [new() { Code = code, Message = "Engine detail." }], null)
+        {
+        }
     }
 
     /// <summary>

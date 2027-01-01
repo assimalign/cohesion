@@ -11,6 +11,7 @@ using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Tests;
 using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Protocol;
@@ -35,13 +36,13 @@ public sealed class GraphTypeWireTests
             : new InMemoryConnectionListener();
         await using var server = GraphDatabaseServer.Create(engine, new() { Listener = listener });
         await server.StartAsync(token);
-        await using var client = DatabaseClient.Create(new DatabaseClientOptions
+        await using var client = TestClient.Create(new TestClientOptions
         {
             Family = GraphProtocol.Family,
             Settings = new DatabaseConnectionSettings { Database = "graph", EndPoint = listener.EndPoint },
             ConnectionFactory = tcp ? new TcpConnectionFactory() : ((InMemoryConnectionListener)listener).CreateFactory(),
         });
-        await using var connection = await client.RentAsync(token);
+        await using var connection = await client.ConnectAsync(token);
 
         // Act
         (await connection.ExecuteAsync("SHOW CURRENT GRAPH TYPE", cancellationToken: token)).Rows.ShouldBeEmpty();
@@ -52,10 +53,13 @@ public sealed class GraphTypeWireTests
         await connection.ExecuteAsync("INSERT (:A)-[:R {p:1}]->(:B)", cancellationToken: token);
         foreach (string text in new[] { "INSERT (:B)-[:R {p:1}]->(:A)", "MATCH (a:A) REMOVE a:A", "MERGE (:B)-[:R {p:1}]->(:A)" })
         {
-            var error = await Should.ThrowAsync<DatabaseClientException>(async () => await connection.ExecuteAsync(text, cancellationToken: token));
+            var error = await Should.ThrowAsync<TestClientException>(async () =>
+                await connection.ExecuteAsync(text, cancellationToken: token));
             error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03013");
         }
-        var refused = await Should.ThrowAsync<DatabaseClientException>(async () => await connection.ExecuteAsync("ALTER CURRENT GRAPH TYPE ALTER {(:B)-[:R =>]->(:A)}", cancellationToken: token));
+        var refused = await Should.ThrowAsync<TestClientException>(async () =>
+            await connection.ExecuteAsync("ALTER CURRENT GRAPH TYPE ALTER {(:B)-[:R =>]->(:A)}",
+                cancellationToken: token));
 
         // Assert
         refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03010");
@@ -69,7 +73,8 @@ public sealed class GraphTypeWireTests
         row[1].ShouldBe("CLOSED");
         row[2].ShouldBe(canonical + " CLOSED");
         const string write = "INSERT (:Outside)";
-        var outside = await Should.ThrowAsync<DatabaseClientException>(async () => await connection.ExecuteAsync(write, cancellationToken: token));
+        var outside = await Should.ThrowAsync<TestClientException>(async () =>
+            await connection.ExecuteAsync(write, cancellationToken: token));
         outside.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03014");
         await connection.ExecuteAsync("ALTER CURRENT GRAPH TYPE OPEN", cancellationToken: token);
         (await connection.ExecuteAsync(write, cancellationToken: token)).AffectedCount.ShouldBe(1);
@@ -96,24 +101,26 @@ public sealed class GraphTypeWireTests
             : new InMemoryConnectionListener();
         await using var server = GraphDatabaseServer.Create(engine, new() { Listener = listener });
         await server.StartAsync(token);
-        await using var client = DatabaseClient.Create(new DatabaseClientOptions
+        await using var client = TestClient.Create(new TestClientOptions
         {
             Family = GraphProtocol.Family,
             Settings = new DatabaseConnectionSettings { Database = "graph", EndPoint = listener.EndPoint },
             ConnectionFactory = tcp ? new TcpConnectionFactory() : ((InMemoryConnectionListener)listener).CreateFactory(),
         });
-        await using var connection = await client.RentAsync(token);
+        await using var connection = await client.ConnectAsync(token);
 
         // Act / Assert
         foreach (var (query, code) in new[] { ("INSERT (:N {p:1})", "CG03012"), ("INSERT (:N:I)", "CG03003"), ("INSERT (:N:I {p:'bad'})", "CG03003") })
         {
-            var error = await Should.ThrowAsync<DatabaseClientException>(async () => await connection.ExecuteAsync(query, cancellationToken: token));
+            var error = await Should.ThrowAsync<TestClientException>(async () =>
+                await connection.ExecuteAsync(query, cancellationToken: token));
             error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
             error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
             (await connection.ExecuteAsync("RETURN 1", cancellationToken: token)).Rows.ShouldHaveSingleItem()[0].ShouldBe(1L);
         }
         (await connection.ExecuteAsync("INSERT (:N:I {p:1,extra:TRUE})", cancellationToken: token)).AffectedCount.ShouldBe(1);
-        var removal = await Should.ThrowAsync<DatabaseClientException>(async () => await connection.ExecuteAsync("MATCH (n:N) REMOVE n:I", cancellationToken: token));
+        var removal = await Should.ThrowAsync<TestClientException>(async () =>
+            await connection.ExecuteAsync("MATCH (n:N) REMOVE n:I", cancellationToken: token));
         removal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03012");
         (await connection.ExecuteAsync("INSERT (:Unknown {extra:1})", cancellationToken: token)).AffectedCount.ShouldBe(1);
         await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE DROP {(:N =>)}", token);

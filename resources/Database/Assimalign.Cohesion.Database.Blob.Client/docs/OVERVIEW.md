@@ -1,7 +1,8 @@
 # Blob wire client
 
 `Assimalign.Cohesion.Database.Blob.Client` provides typed uploads, downloads, deletion,
-properties, blob prefix listing, container discovery and container statistics over the Blob wire family. It targets .NET 11 and NativeAOT,
+properties, blob prefix listing, container discovery and container statistics over the Blob wire
+family. It targets .NET 11 and NativeAOT,
 uses explicit binary codecs, and requires neither reflection nor Microsoft.Extensions.
 
 `BlobClient.Create` composes `DatabaseConnectionSettings` and an `IDuplexConnectionFactory`.
@@ -17,7 +18,7 @@ await using var client = BlobClient.Create(new BlobClientOptions
 });
 await using var connection = await client.ConnectAsync(cancellationToken);
 
-await foreach (BlobContainerProperties container in connection.GetContainersAsync(cancellationToken))
+await foreach (var container in connection.GetContainersAsync(cancellationToken))
 {
     Console.WriteLine(container.Name);
 }
@@ -27,9 +28,9 @@ await using (Stream download = await connection.DownloadAsync("images", "cover",
 {
     await download.CopyToAsync(destination, cancellationToken);
 }
-BlobProperties? properties = await connection.GetPropertiesAsync("images", "cover", cancellationToken);
-BlobContainerStatistics statistics = await connection.GetContainerStatisticsAsync("images", cancellationToken);
-await foreach (BlobProperties item in connection.GetBlobsAsync("images", "covers/", cancellationToken))
+var properties = await connection.GetPropertiesAsync("images", "cover", cancellationToken);
+var statistics = await connection.GetContainerStatisticsAsync("images", cancellationToken);
+await foreach (var item in connection.GetBlobsAsync("images", "covers/", cancellationToken))
 {
     Console.WriteLine(item.Name);
 }
@@ -38,7 +39,8 @@ bool deleted = await connection.DeleteAsync("images", "cover", cancellationToken
 
 `GetContainersAsync` streams the names and ownership of containers in the connection's database,
 in ordinal name order and from the server session's snapshot. `Owner` is `Adhoc` or `Schema`.
-`OwningSchema` is null for ad hoc containers. Container creation and drop are in-process engine operations.
+`OwningSchema` is null for ad hoc containers. Container creation
+and drop are in-process engine operations.
 `GetContainerStatisticsAsync` walks the named container's blob catalog under the session snapshot.
 The result carries the visible blob count, total content bytes and latest modification time.
 `LastModified` is null for an empty container.
@@ -59,12 +61,22 @@ exchange while waiting for the consumer. Dispose streams and enumerators before 
 another operation. Dispose rented connections before the client; healthy connections return
 to the shared pool. Disposing a connection cancels and waits for its current exchange.
 
+`BlobClient` derives from `DatabaseClient` and `BlobConnection` from `DatabaseConnection`.
+The connection keeps `Database`, `Principal`, `ServerVersion` and `Capabilities` after close.
+Catch `BlobClientException` for this model or `DatabaseClientException` across models.
+A transport failure is the direct `InnerException`.
+
+`AbortAsync` cancels and joins a running download, then closes the session. A canceled read
+cannot verify the downloaded content. Discard partial bytes and dispose the stream.
+Repeated disposal or abort waits for the first call to finish.
+
 `BlobClientException.Code` preserves a server's stable `ProtocolErrorCode`; local truncation
 or malformed frames map to `ProtocolViolation`, a failed dial in `ConnectAsync` maps to
 `ConnectionFailure` (the transport's exception stays inside), and other transport failures map
 to `Internal`.
 Every failed Blob exchange closes its connection, including rejected metadata operations.
-Server codes are available in `BlobClientException.Diagnostics`. Rent a fresh connection after a failed exchange. Missing blob metadata
+Server codes are available in `BlobClientException.Diagnostics`. Rent a fresh connection after a
+failed exchange. Missing blob metadata
 returns null, deletion of a missing object returns false, and downloading a missing object throws.
 
 The token passed to `DownloadAsync` remains active after that method returns. A canceled
@@ -79,14 +91,16 @@ arrives has an uncertain outcome: the complete object may have been published. T
 does not provide exactly-once retry or a way to resolve that acknowledgement race.
 
 See [DESIGN.md](DESIGN.md) for queue, pooling, and failure details, and the
-[Blob engine wire specification](../../Assimalign.Cohesion.Database.Blob/docs/DESIGN.md#blob-wire-family)
+[Blob engine wire specification](
+../../Assimalign.Cohesion.Database.Blob/docs/DESIGN.md#blob-wire-family)
 for payload layouts.
 
 ## Blob diagnostic conventions (#1470)
 
 Exception and diagnostic templates use the project's build-generated `ErrorMessages` resources.
 Parameterized templates format with the current culture; abort/cancellation templates used in
-normal cleanup are cached. The [Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
+normal cleanup are cached. The
+[Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
 assigns this family its two-letter prefix and categorized five-digit identities.
 Existing SQLSTATE meanings, numeric wire error kinds, frame layouts and disk formats are preserved.
 Structured diagnostics keep their code outside the message. Compiler diagnostic identifiers and
@@ -94,14 +108,13 @@ standard .NET argument guards retain their own contracts.
 
 ## Host transaction refusal evidence
 
-An upload refused because its container is absent sends `CB01001: message` in
-the existing Error frame. The host transaction retains the original unprefixed, structured
-`CB01001` abort cause; its later commit reports `CB04001`, preserves that cause instance and
-commits nothing. Repeated commit after terminal session cleanup retains the same cause.
-`BlobClientException.Diagnostics` remains empty under the existing Blob wire contract.
+For an upload to a missing container, `BlobClientException.Diagnostics` carries `CB01001`.
+The `Error` frame carries the plain message and `ExecutionFailure`. The host transaction
+retains the structured cause. An attempted commit reports `CB04001` and commits nothing.
 
 ## Debugger inspection (#1470)
 
-Client debugger inspection uses captured metadata and constant capabilities without touching the connection or download stream.
+Client debugger inspection uses captured metadata without touching the transport or stream.
 
-Eligible types follow the [Database conventions](../../Assimalign.Cohesion.Database/docs/CONVENTIONS.md) debugger display/proxy rules. Views are private and read-only; inspection does not change the public API, execution paths, error contracts, storage formats or protocol bytes.
+The private, read-only debugger views follow the
+[Database conventions](../../Assimalign.Cohesion.Database/docs/CONVENTIONS.md).

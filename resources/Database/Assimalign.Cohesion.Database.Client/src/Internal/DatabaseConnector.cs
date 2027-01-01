@@ -37,16 +37,20 @@ internal sealed class DatabaseConnector
     private ProtocolTransactionStatus? _transactionStatus;
     private bool _hasRetainedState;
 
-    internal DatabaseConnector(IDuplexConnectionFactory connectionFactory, DatabaseConnectionSettings settings, ProtocolMessageFamily family, string database, PasswordKeyCache passwordKey)
+    internal DatabaseConnector(DatabaseClient owner, IDuplexConnectionFactory connectionFactory,
+        ProtocolMessageFamily family, string database, PasswordKeyCache passwordKey)
     {
         _connectionFactory = connectionFactory;
-        _settings = settings;
+        Owner = owner;
+        _settings = owner.Settings;
         Family = family;
         Database = database;
         Principal = _settings.Principal;
         _password = _settings.Password;
         _passwordKey = passwordKey;
     }
+
+    internal DatabaseClient Owner { get; }
 
     /// <summary>
     /// Gets the database this connection is bound to.
@@ -151,7 +155,7 @@ internal sealed class DatabaseConnector
                         ProtocolPayload.ReadUInt16(ready.Payload.Span, ref position));
                     if (!ProtocolVersion.TryNegotiate(version, out _)) { code = ProtocolErrorCode.UnsupportedVersion; }
                 }
-                throw MarkBroken(new DatabaseClientException(code, exception.Message, exception));
+                throw MarkBroken(Owner.CreateException(code, exception.Message, exception));
             }
         }
         catch (DatabaseClientException exception) when (CaptureOpenFailure(exception, out openFailure))
@@ -195,7 +199,7 @@ internal sealed class DatabaseConnector
 
         if (!LoginMethods.TryDecodeChallenge(challenge.Span, out string[] methods))
         {
-            throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, ErrorMessages.LoginMessageMalformed));
+            throw MarkBroken(Owner.CreateException(ProtocolErrorCode.ProtocolViolation, ErrorMessages.LoginMessageMalformed));
         }
 
         if (_password is null)
@@ -229,7 +233,7 @@ internal sealed class DatabaseConnector
         ProtocolFrame answer = await ExpectChallengeAsync(cancellationToken).ConfigureAwait(false);
         if (!ScramSha256.TryReadServerFirst(answer.Payload.Span, nonce, out string serverFirst, out nonce, out byte[] salt, out int rounds))
         {
-            throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, ErrorMessages.LoginMessageMalformed));
+            throw MarkBroken(Owner.CreateException(ProtocolErrorCode.ProtocolViolation, ErrorMessages.LoginMessageMalformed));
         }
 
         byte[] key = await _passwordKey.GetAsync(password, salt, rounds, cancellationToken).ConfigureAwait(false);
@@ -243,7 +247,7 @@ internal sealed class DatabaseConnector
         answer = await ExpectChallengeAsync(cancellationToken).ConfigureAwait(false);
         if (!ScramSha256.TryReadServerFinal(answer.Payload.Span, out byte[] signature))
         {
-            throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, ErrorMessages.LoginMessageMalformed));
+            throw MarkBroken(Owner.CreateException(ProtocolErrorCode.ProtocolViolation, ErrorMessages.LoginMessageMalformed));
         }
 
         if (!CryptographicOperations.FixedTimeEquals(signature, ScramSha256.Sign(ScramSha256.GetServerKey(key), conversation)))
@@ -266,10 +270,10 @@ internal sealed class DatabaseConnector
 
         return frame.Type == type
             ? frame
-            : throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, string.Format(CultureInfo.CurrentCulture, failure, frame.Type)));
+            : throw MarkBroken(Owner.CreateException(ProtocolErrorCode.ProtocolViolation, string.Format(CultureInfo.CurrentCulture, failure, frame.Type)));
     }
 
-    private DatabaseClientException RefuseLogin(string message) => MarkBroken(new DatabaseClientException(ProtocolErrorCode.AuthenticationFailed, message));
+    private DatabaseClientException RefuseLogin(string message) => MarkBroken(Owner.CreateException(ProtocolErrorCode.AuthenticationFailed, message));
 
     /// <summary>
     /// Records a failed open and declines it, so the exception filter that calls it never catches;
@@ -309,7 +313,7 @@ internal sealed class DatabaseConnector
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new DatabaseClientException(ProtocolErrorCode.ConnectionFailure, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectorDialAsyncDatabaseClient, Describe(endPoint)), exception);
+            throw Owner.CreateException(ProtocolErrorCode.ConnectionFailure, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectorDialAsyncDatabaseClient, Describe(endPoint)), exception);
         }
         catch (Exception exception) when (cancellationToken.IsCancellationRequested && exception is not (OperationCanceledException or ObjectDisposedException or OutOfMemoryException))
         {
@@ -320,7 +324,7 @@ internal sealed class DatabaseConnector
             // Broad on purpose: IDuplexConnectionFactory is an open seam and each transport throws its
             // own types (SocketException, IOException, AuthenticationException, TimeoutException,
             // ConnectionAbortedException), so a list would let the next transport's failure escape.
-            throw new DatabaseClientException(ProtocolErrorCode.ConnectionFailure, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectorDialAsyncDatabaseClient2, Describe(endPoint), exception.Message), exception);
+            throw Owner.CreateException(ProtocolErrorCode.ConnectionFailure, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectorDialAsyncDatabaseClient2, Describe(endPoint), exception.Message), exception);
         }
     }
 
@@ -360,11 +364,11 @@ internal sealed class DatabaseConnector
                 }
                 if (terminal is null)
                 {
-                    throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.Internal, ErrorMessages.ConnectionNotOpen));
+                    throw MarkBroken(Owner.CreateException(ProtocolErrorCode.Internal, ErrorMessages.ConnectionNotOpen));
                 }
                 if (terminal.Value.Type is not (ProtocolMessageType.Error or ProtocolMessageType.Diagnostics))
                 {
-                    throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation,
+                    throw MarkBroken(Owner.CreateException(ProtocolErrorCode.ProtocolViolation,
                         string.Format(CultureInfo.CurrentCulture, ErrorMessages.TerminalFrameUnexpected, terminal.Value.Type)));
                 }
                 throw await FromErrorFrameAsync(terminal.Value, cancellationToken).ConfigureAwait(false);
@@ -392,22 +396,11 @@ internal sealed class DatabaseConnector
             // from a server's error frame: a peer that is not a conforming server. The decoded
             // exception is not kept as the inner exception, so no exception chain carries the code
             // for anything but a failed dial.
-            throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectorExecuteAsyncDatabaseClient, nameof(ProtocolErrorCode.ConnectionFailure), exception.Message)));
-        }
-        catch (DatabaseClientException exception)
-        {
-            DatabaseClientEventSource.Log.ExchangeFailed(this, exception);
-
-            // The exchange knows whether it consumed a terminal, reusable response.
-            if (!exchange.IsResponseComplete)
-            {
-                _isOpen = false;
-            }
-            throw;
+            throw MarkBroken(Owner.CreateException(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectorExecuteAsyncDatabaseClient, nameof(ProtocolErrorCode.ConnectionFailure), exception.Message)));
         }
         catch (ProtocolException exception)
         {
-            throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, exception.Message, exception));
+            throw MarkBroken(Owner.CreateException(ProtocolErrorCode.ProtocolViolation, exception.Message, exception));
         }
         catch (Exception exception) when (IsTransportFailure(exception) && _exchangeWriter!.HasUnfinishedWrite)
         {
@@ -416,7 +409,7 @@ internal sealed class DatabaseConnector
         }
         catch (Exception exception) when (IsTransportFailure(exception))
         {
-            throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.Internal, ErrorMessages.ConnectorExecuteAsyncDatabaseClient2, exception));
+            throw MarkBroken(Owner.CreateException(ProtocolErrorCode.Internal, ErrorMessages.ConnectorExecuteAsyncDatabaseClient2, exception));
         }
         catch (OperationCanceledException exception)
         {
@@ -428,14 +421,21 @@ internal sealed class DatabaseConnector
             { exception.Data[nameof(DatabaseConnector)] = cleanup; } // Preserve cancellation for open transport implementations.
             throw;
         }
-        catch
+        catch (Exception exception) when (ObserveFailure(exception, exchange.IsResponseComplete))
         {
-            if (!exchange.IsResponseComplete)
-            {
-                _isOpen = false;
-            }
+            // Unreachable: the filter observes the failure and declines it.
             throw;
         }
+    }
+
+    // A filter, so that a refusal passes without another throw.
+    private bool ObserveFailure(Exception exception, bool isResponseComplete)
+    {
+        if (exception is DatabaseClientException failure) { DatabaseClientEventSource.Log.ExchangeFailed(this, failure); }
+
+        // The exchange knows whether it consumed a terminal, reusable response.
+        if (!isResponseComplete) { _isOpen = false; }
+        return false;
     }
 
     private async ValueTask ReadTransactionStatusAsync()
@@ -660,7 +660,7 @@ internal sealed class DatabaseConnector
         {
             // Keep the original failure if the read fails, also behind Diagnostics, or the wait ends.
         }
-        return MarkBroken(new DatabaseClientException(ProtocolErrorCode.Internal, message, failure));
+        return MarkBroken(Owner.CreateException(ProtocolErrorCode.Internal, message, failure));
     }
 
     /// <summary>
@@ -686,16 +686,16 @@ internal sealed class DatabaseConnector
         }
         catch (ProtocolException exception)
         {
-            throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, exception.Message, exception));
+            throw MarkBroken(Owner.CreateException(ProtocolErrorCode.ProtocolViolation, exception.Message, exception));
         }
         catch (Exception exception) when (IsTransportFailure(exception))
         {
-            throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.Internal, ErrorMessages.ExpectFrameAsyncDatabaseClient, exception));
+            throw MarkBroken(Owner.CreateException(ProtocolErrorCode.Internal, ErrorMessages.ExpectFrameAsyncDatabaseClient, exception));
         }
 
         if (frame is null)
         {
-            throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.Internal, ErrorMessages.HandshakeClosed));
+            throw MarkBroken(Owner.CreateException(ProtocolErrorCode.Internal, ErrorMessages.HandshakeClosed));
         }
 
         return frame.Value;
@@ -740,15 +740,15 @@ internal sealed class DatabaseConnector
         }
         catch (ProtocolException exception)
         {
-            return MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, exception.Message, exception));
+            return MarkBroken(Owner.CreateException(ProtocolErrorCode.ProtocolViolation, exception.Message, exception));
         }
 
         if (error.Code == ProtocolErrorCode.ConnectionFailure)
         {
-            return MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectorExecuteAsyncDatabaseClient, nameof(ProtocolErrorCode.ConnectionFailure), error.Message)));
+            return MarkBroken(Owner.CreateException(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectorExecuteAsyncDatabaseClient, nameof(ProtocolErrorCode.ConnectionFailure), error.Message)));
         }
 
-        return MarkBroken(new DatabaseClientException(error.Code, error.Message, diagnostics, null));
+        return MarkBroken(Owner.CreateException(error.Code, error.Message, diagnostics: ClientDiagnostics.Decode(diagnostics)));
     }
 
     private sealed class DebugView

@@ -11,8 +11,6 @@ using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.Database.Tests;
 using Assimalign.Cohesion.Database.Types;
 
-using Assimalign.Cohesion.Database.Sql.Protocol;
-
 namespace Assimalign.Cohesion.Database.Client.Tests;
 
 /// <summary>
@@ -23,20 +21,20 @@ namespace Assimalign.Cohesion.Database.Client.Tests;
 public class DatabaseClientTests
 {
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Mutable settings are checked before sending startup")]
-    public async Task RentAsync_DatabaseNameContract_ShouldCheckCurrentSettings()
+    public async Task ConnectAsync_DatabaseNameContract_ShouldCheckCurrentSettings()
     {
         // Arrange
         var factory = ScriptedConnectionFactory.Stalled();
-        await using var client = DatabaseClient.Create(new DatabaseClientOptions
+        await using var client = SqlClient.Create(new SqlClientOptions
         {
             Settings = DatabaseConnectionSettings.For(new Uri("tcp://localhost:5740"), "app"),
-            Family = SqlProtocol.Family,
             ConnectionFactory = factory,
         });
         client.Settings.Database = "CON";
 
         // Act
-        var failure = await Should.ThrowAsync<DatabaseClientException>(() => client.RentAsync(ClientTestHarness.Timeout()).AsTask());
+        var failure = await Should.ThrowAsync<SqlClientException>(() =>
+            client.ConnectAsync(ClientTestHarness.Timeout()).AsTask());
 
         // Assert
         factory.Dials.ShouldBe(0);
@@ -45,15 +43,16 @@ public class DatabaseClientTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - An idle connection cannot hide an invalid settings change")]
-    public async Task RentAsync_ChangedName_ShouldCheckBeforeReuse()
+    public async Task ConnectAsync_ChangedName_ShouldCheckBeforeReuse()
     {
         // Arrange
         await using var harness = await ClientTestHarness.StartAsync();
-        await using (var first = await harness.Client.RentAsync(ClientTestHarness.Timeout())) { }
+        await using (var first = await harness.Client.ConnectAsync(ClientTestHarness.Timeout())) { }
         harness.Client.Settings.Database = " app";
 
         // Act
-        var failure = await Should.ThrowAsync<DatabaseClientException>(() => harness.Client.RentAsync(ClientTestHarness.Timeout()).AsTask());
+        var failure = await Should.ThrowAsync<SqlClientException>(() =>
+            harness.Client.ConnectAsync(ClientTestHarness.Timeout()).AsTask());
 
         // Assert
         failure.Code.ShouldBe(ProtocolErrorCode.DatabaseNotFound);
@@ -66,17 +65,16 @@ public class DatabaseClientTests
     {
         // Arrange
         await using var listener = new Assimalign.Cohesion.Connections.InMemory.InMemoryConnectionListener();
-        var options = new DatabaseClientOptions
+        var options = new SqlClientOptions
         {
             Settings = new DatabaseConnectionSettings { Database = name, EndPoint = listener.EndPoint },
             ConnectionFactory = listener.CreateFactory(),
-            Family = SqlProtocol.Family,
         };
 
         // Act
         var failure = await Record.ExceptionAsync(async () =>
         {
-            await using var client = DatabaseClient.Create(options);
+            await using var client = SqlClient.Create(options);
         });
 
         // Assert
@@ -89,20 +87,25 @@ public class DatabaseClientTests
     {
         // Arrange
         await using var harness = await ClientTestHarness.StartAsync();
-        await using var connection = await harness.Client.RentAsync(ClientTestHarness.Timeout());
+        await using var connection = await harness.Client.ConnectAsync(ClientTestHarness.Timeout());
 
         // Act
-        var result = await connection.ExecuteAsync("SELECT id, name FROM users ORDER BY id", cancellationToken: ClientTestHarness.Timeout());
+        var result = await connection.QueryAsync("SELECT id, name FROM users ORDER BY id",
+            cancellationToken: ClientTestHarness.Timeout());
 
         // Assert
         result.AffectedCount.ShouldBe(-1);
         result.Columns.Count.ShouldBe(2);
-        result.Columns[0].ShouldBe(new DatabaseClientColumn("id", DatabaseType.Int32));
-        result.Columns[1].ShouldBe(new DatabaseClientColumn("name", DatabaseType.String, 100));
+        result.Columns[0].ShouldBe(new SqlColumn("id", 0, DatabaseType.Int32));
+        result.Columns[1].ShouldBe(new SqlColumn("name", 1, DatabaseType.String, 100));
 
-        result.Rows.Count.ShouldBe(2);
-        result.Rows[0].ShouldBe([1, "ada"]);
-        result.Rows[1].ShouldBe([2, "grace"]);
+        result.Count.ShouldBe(2);
+        result[0].FieldCount.ShouldBe(2);
+        result[0][0].ShouldBe(1);
+        result[0][1].ShouldBe("ada");
+        result[1].FieldCount.ShouldBe(2);
+        result[1][0].ShouldBe(2);
+        result[1][1].ShouldBe("grace");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Execute: parameters round-trip through the shared value codec")]
@@ -110,17 +113,18 @@ public class DatabaseClientTests
     {
         // Arrange
         await using var harness = await ClientTestHarness.StartAsync();
-        await using var connection = await harness.Client.RentAsync(ClientTestHarness.Timeout());
+        await using var connection = await harness.Client.ConnectAsync(ClientTestHarness.Timeout());
 
         // Act
-        var result = await connection.ExecuteAsync(
+        var result = await connection.QueryAsync(
             "SELECT name FROM users WHERE id = @id",
             new Dictionary<string, object?> { ["id"] = 2 },
             ClientTestHarness.Timeout());
 
         // Assert
-        var row = result.Rows.ShouldHaveSingleItem();
-        row.ShouldBe(["grace"]);
+        var row = result.ShouldHaveSingleItem();
+        row.FieldCount.ShouldBe(1);
+        row[0].ShouldBe("grace");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Execute: statement results carry the affected count")]
@@ -128,15 +132,16 @@ public class DatabaseClientTests
     {
         // Arrange
         await using var harness = await ClientTestHarness.StartAsync();
-        await using var connection = await harness.Client.RentAsync(ClientTestHarness.Timeout());
+        await using var connection = await harness.Client.ConnectAsync(ClientTestHarness.Timeout());
 
         // Act
-        var result = await connection.ExecuteAsync("INSERT INTO users (id, name) VALUES (3, 'lin')", cancellationToken: ClientTestHarness.Timeout());
+        var result = await connection.QueryAsync("INSERT INTO users (id, name) VALUES (3, 'lin')",
+            cancellationToken: ClientTestHarness.Timeout());
 
         // Assert
         result.AffectedCount.ShouldBe(1);
         result.Columns.ShouldBeEmpty();
-        result.Rows.ShouldBeEmpty();
+        result.ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Errors: server error frames surface as client exceptions with the wire code")]
@@ -144,38 +149,43 @@ public class DatabaseClientTests
     {
         // Arrange
         await using var harness = await ClientTestHarness.StartAsync();
-        await using var connection = await harness.Client.RentAsync(ClientTestHarness.Timeout());
+        await using var connection = await harness.Client.ConnectAsync(ClientTestHarness.Timeout());
 
         // Act: an unknown command → ParseFailure; a missing table → ExecutionFailure
-        var parseFailure = await Should.ThrowAsync<DatabaseClientException>(
-            async () => await connection.ExecuteAsync("MERGE INTO users;", cancellationToken: ClientTestHarness.Timeout()));
+        var parseFailure = await Should.ThrowAsync<SqlClientException>(
+            async () => await connection.QueryAsync("MERGE INTO users;",
+                cancellationToken: ClientTestHarness.Timeout()));
 
-        var executionFailure = await Should.ThrowAsync<DatabaseClientException>(
-            async () => await connection.ExecuteAsync("SELECT id FROM missing_table", cancellationToken: ClientTestHarness.Timeout()));
+        var executionFailure = await Should.ThrowAsync<SqlClientException>(
+            async () => await connection.QueryAsync("SELECT id FROM missing_table",
+                cancellationToken: ClientTestHarness.Timeout()));
 
         // Assert: codes map, and the connection is still usable afterwards
         parseFailure.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
         executionFailure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         connection.IsOpen.ShouldBeTrue();
 
-        var result = await connection.ExecuteAsync("SELECT id FROM users WHERE id = 1", cancellationToken: ClientTestHarness.Timeout());
-        result.Rows.ShouldHaveSingleItem();
+        var result = await connection.QueryAsync("SELECT id FROM users WHERE id = 1",
+            cancellationToken: ClientTestHarness.Timeout());
+        result.ShouldHaveSingleItem();
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Pooling: returning and re-renting reuses the authenticated session")]
-    public async Task RentAsync_AfterReturn_ShouldReuseAuthenticatedSession()
+    public async Task ConnectAsync_AfterReturn_ShouldReuseAuthenticatedSession()
     {
         // Arrange
         await using var harness = await ClientTestHarness.StartAsync();
 
         // Act: rent, execute, return; then rent again
-        var first = await harness.Client.RentAsync(ClientTestHarness.Timeout());
+        var first = await harness.Client.ConnectAsync(ClientTestHarness.Timeout());
         Guid sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
-        await first.ExecuteAsync("SELECT id FROM users WHERE id = 1", cancellationToken: ClientTestHarness.Timeout());
+        await first.QueryAsync("SELECT id FROM users WHERE id = 1",
+            cancellationToken: ClientTestHarness.Timeout());
         await first.DisposeAsync();
 
-        var second = await harness.Client.RentAsync(ClientTestHarness.Timeout());
-        await second.ExecuteAsync("SELECT id FROM users WHERE id = 2", cancellationToken: ClientTestHarness.Timeout());
+        var second = await harness.Client.ConnectAsync(ClientTestHarness.Timeout());
+        await second.QueryAsync("SELECT id FROM users WHERE id = 2",
+            cancellationToken: ClientTestHarness.Timeout());
 
         // Assert: a new lease reuses the same authenticated server session.
         second.ShouldNotBeSameAs(first);
@@ -186,15 +196,15 @@ public class DatabaseClientTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Pooling: an exhausted pool waits for a return")]
-    public async Task RentAsync_AtPoolLimit_ShouldWaitForReturn()
+    public async Task ConnectAsync_AtPoolLimit_ShouldWaitForReturn()
     {
         // Arrange
         await using var harness = await ClientTestHarness.StartAsync(configureSettings: settings => settings.MaxPoolSize = 1);
-        var first = await harness.Client.RentAsync(ClientTestHarness.Timeout());
+        var first = await harness.Client.ConnectAsync(ClientTestHarness.Timeout());
         Guid sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
 
         // Act: the second rent blocks until the first connection returns
-        Task<DatabaseConnection> pending = harness.Client.RentAsync(ClientTestHarness.Timeout()).AsTask();
+        Task<SqlConnection> pending = harness.Client.ConnectAsync(ClientTestHarness.Timeout()).AsTask();
         await Task.Delay(100);
         pending.IsCompleted.ShouldBeFalse();
 
@@ -208,14 +218,14 @@ public class DatabaseClientTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Errors: a server at capacity surfaces Unavailable on open")]
-    public async Task RentAsync_ServerAtCapacity_ShouldSurfaceUnavailable()
+    public async Task ConnectAsync_ServerAtCapacity_ShouldSurfaceUnavailable()
     {
         // Arrange: MaxSessions=1, and a first client connection holding the slot
         await using var harness = await ClientTestHarness.StartAsync(configureServer: options => options.MaxSessions = 1);
-        await using var holder = await harness.Client.RentAsync(ClientTestHarness.Timeout());
+        await using var holder = await harness.Client.ConnectAsync(ClientTestHarness.Timeout());
 
         // A second client with its own pool (the first pool would just queue)
-        var second = DatabaseClient.Create(new DatabaseClientOptions
+        var second = SqlClient.Create(new SqlClientOptions
         {
             Settings = new DatabaseConnectionSettings
             {
@@ -223,28 +233,49 @@ public class DatabaseClientTests
                 EndPoint = harness.Listener.EndPoint,
             },
             ConnectionFactory = harness.Listener.CreateFactory(),
-            Family = SqlProtocol.Family,
         });
 
         await using (second)
         {
             // Act / Assert
-            var exception = await Should.ThrowAsync<DatabaseClientException>(
-                async () => await second.RentAsync(ClientTestHarness.Timeout()));
+            var exception = await Should.ThrowAsync<SqlClientException>(
+                async () => await second.ConnectAsync(ClientTestHarness.Timeout()));
 
             exception.Code.ShouldBe(ProtocolErrorCode.Unavailable);
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Client] - Options: creation validates settings and factory")]
-    public void Create_WithIncompleteOptions_ShouldThrow()
+    [Fact(DisplayName = "Cohesion Test [Database.Client] - Options: creation names each missing part")]
+    public void Create_WithIncompleteOptions_ShouldNameTheMissingPart()
     {
-        // Act / Assert
-        Should.Throw<ArgumentNullException>(() => DatabaseClient.Create(null!));
-        Should.Throw<ArgumentException>(() => DatabaseClient.Create(new DatabaseClientOptions()));
-        Should.Throw<ArgumentException>(() => DatabaseClient.Create(new DatabaseClientOptions
+        // Arrange
+        var settings = DatabaseConnectionSettings.For(new Uri("tcp://localhost:5740"), "app");
+        var factory = ScriptedConnectionFactory.Stalled();
+
+        // Act
+        var noOptions = Should.Throw<ArgumentNullException>(() => SqlClient.Create(null!));
+        var noSettings = Should.Throw<ArgumentException>(() => SqlClient.Create(new SqlClientOptions { ConnectionFactory = factory }));
+        var noFactory = Should.Throw<ArgumentException>(() => SqlClient.Create(new SqlClientOptions { Settings = settings }));
+        var noEndPoint = Should.Throw<ArgumentException>(() => SqlClient.Create(new SqlClientOptions
         {
-            Settings = new DatabaseConnectionSettings { Database = "app" }, // no endpoint, no factory
+            Settings = new DatabaseConnectionSettings { Database = "app" },
+            ConnectionFactory = factory,
         }));
+        var noFamily = Should.Throw<ArgumentNullException>(() => TestClient.Create(new TestClientOptions
+        {
+            Settings = settings,
+            ConnectionFactory = factory,
+            Family = null!,
+        }));
+
+        // Assert
+        noOptions.ParamName.ShouldBe("options");
+        noSettings.ParamName.ShouldBe("options");
+        noSettings.Message.ShouldStartWith("Connection settings are required.", Case.Sensitive);
+        noFactory.ParamName.ShouldBe("options");
+        noFactory.Message.ShouldStartWith("A connection factory is required.", Case.Sensitive);
+        noEndPoint.ParamName.ShouldBe("options");
+        noEndPoint.Message.ShouldStartWith("The settings must carry an endpoint", Case.Sensitive);
+        noFamily.ParamName.ShouldBe("family");
     }
 }

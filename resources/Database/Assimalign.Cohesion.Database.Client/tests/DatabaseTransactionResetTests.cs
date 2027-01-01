@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.Protocol;
-using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.Database.Sql.Protocol;
 using Shouldly;
 using Xunit;
@@ -25,7 +24,7 @@ public sealed class DatabaseTransactionResetTests
         // A 30-second hang guard bounds a broken scripted-peer protocol; duration decides nothing.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var listener = new InMemoryConnectionListener();
-        await using var client = DatabaseClient.Create(new()
+        await using var client = TestClient.Create(new()
         {
             Family = SqlProtocol.Family,
             Settings = new() { Database = "sql", EndPoint = listener.EndPoint, MaxPoolSize = 1 },
@@ -34,24 +33,26 @@ public sealed class DatabaseTransactionResetTests
         Task peer = ServeAsync(listener, scenario, timeout.Token);
         try
         {
-            await using var first = await client.RentAsync(timeout.Token);
+            await using var first = await client.ConnectAsync(timeout.Token);
             if (scenario == "primary-error")
             {
                 var expected = new InvalidOperationException("Original complete statement failure.");
                 (await Should.ThrowAsync<InvalidOperationException>(async () =>
-                    await first.ExecuteAsync(new CompleteFailureExchange(expected), timeout.Token))).ShouldBeSameAs(expected);
+                    await first.ExecuteAsync(new StatementExchange("BEGIN", expected), timeout.Token)))
+                    .ShouldBeSameAs(expected);
                 first.IsOpen.ShouldBeFalse();
             }
             else if (scenario is "invalid-status" or "wrong-frame")
             {
-                (await Should.ThrowAsync<DatabaseClientException>(async () =>
-                    await first.ExecuteAsync("BEGIN", cancellationToken: timeout.Token))).Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
+                (await Should.ThrowAsync<TestClientException>(async () =>
+                    await first.ExecuteAsync(new StatementExchange("BEGIN"), timeout.Token)))
+                    .Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
                 first.IsOpen.ShouldBeFalse();
             }
-            else { await first.ExecuteAsync("BEGIN", cancellationToken: timeout.Token); }
+            else { await first.ExecuteAsync(new StatementExchange("BEGIN"), timeout.Token); }
             await first.DisposeAsync();
-            await using var next = await client.RentAsync(timeout.Token);
-            (await next.ExecuteAsync("SELECT clean", cancellationToken: timeout.Token)).AffectedCount.ShouldBe(0);
+            await using var next = await client.ConnectAsync(timeout.Token);
+            (await next.ExecuteAsync(new StatementExchange("SELECT clean"), timeout.Token)).ShouldBe(0);
         }
         finally
         {
@@ -112,21 +113,28 @@ public sealed class DatabaseTransactionResetTests
         await channel.Writer.FlushAsync(token);
     }
 
-    private sealed class CompleteFailureExchange : DatabaseProtocolExchange<bool>
+    private sealed class StatementExchange : DatabaseProtocolExchange<long>
     {
-        private readonly Exception _failure;
+        private readonly string _statement;
+        private readonly Exception? _failure;
 
-        internal CompleteFailureExchange(Exception failure)
+        internal StatementExchange(string statement, Exception? failure = null)
             : base(SqlProtocol.Family, transactionStatus: true)
         {
+            _statement = statement;
             _failure = failure;
         }
 
-        protected override async ValueTask<bool> ExecuteCoreAsync(ProtocolFrameReader reader, ProtocolFrameWriter writer, CancellationToken token)
+        protected override async ValueTask<long> ExecuteCoreAsync(ProtocolFrameReader reader,
+            ProtocolFrameWriter writer, CancellationToken token)
         {
-            await writer.WriteFrameAsync(new((ProtocolMessageType)64, ProtocolExecuteMessage.Create("BEGIN").Encode()), token);
+            await writer.WriteFrameAsync(new((ProtocolMessageType)64,
+                ProtocolExecuteMessage.Create(_statement).Encode()), token);
             await writer.FlushAsync(token);
-            (await reader.ReadFrameAsync(token))!.Value.Type.ShouldBe((ProtocolMessageType)67);
+            var complete = (await reader.ReadFrameAsync(token)).ShouldNotBeNull();
+            complete.Type.ShouldBe((ProtocolMessageType)67);
+            long count = ProtocolResultCompleteMessage.Decode(complete.Payload.Span).AffectedCount;
+            if (_failure is null) { return count; }
             MarkResponseComplete();
             throw _failure;
         }

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Protocol;
-
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Client;
@@ -20,11 +19,8 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Client;
 /// retryable first-updater-wins write conflict (only in a snapshot transaction that the
 /// server's host opened for the session: another one changed the same key after its snapshot).
 /// </remarks>
-public sealed class KeyValueClientException : Exception
+public sealed class KeyValueClientException : DatabaseClientException
 {
-    /// <summary>Gets the read-only diagnostic collection supplied by the server.</summary>
-    public IReadOnlyList<Diagnostic> Diagnostics { get; } = Array.Empty<Diagnostic>();
-
     /// <summary>
     /// Initializes a new <see cref="KeyValueClientException"/>.
     /// </summary>
@@ -32,10 +28,8 @@ public sealed class KeyValueClientException : Exception
     /// <param name="code">The underlying wire error code.</param>
     /// <param name="message">The error message.</param>
     public KeyValueClientException(KeyValueClientErrorKind kind, ProtocolErrorCode code, string message)
-        : base(message)
+        : this(kind, code, message, null)
     {
-        Kind = kind;
-        Code = code;
     }
 
     /// <summary>
@@ -46,42 +40,16 @@ public sealed class KeyValueClientException : Exception
     /// <param name="message">The error message.</param>
     /// <param name="innerException">The underlying cause.</param>
     public KeyValueClientException(KeyValueClientErrorKind kind, ProtocolErrorCode code, string message, Exception? innerException)
-        : base(message, innerException)
+        : base(code, message, (innerException as DatabaseClientException)?.Diagnostics ?? [], innerException)
     {
-        if (innerException is DatabaseClientException client) { Diagnostics = client.Diagnostics; }
         Kind = kind;
-        Code = code;
     }
 
-    /// <summary>
-    /// Gets the key-value-scoped failure category.
-    /// </summary>
-    public KeyValueClientErrorKind Kind { get; }
-
-    /// <summary>
-    /// Gets the underlying wire error code.
-    /// </summary>
-    public ProtocolErrorCode Code { get; }
-
-    /// <summary>
-    /// Indicates whether the failure left the connection usable. Command-level
-    /// failures and completed malformed results allow reuse. A refused login gives no connection.
-    /// </summary>
-    public bool ConnectionUsable => Kind is KeyValueClientErrorKind.ParseFailure
-        or KeyValueClientErrorKind.ExecutionFailure
-        or KeyValueClientErrorKind.TransactionAborted
-        or KeyValueClientErrorKind.MalformedResult;
-
-    /// <summary>
-    /// Translates a shared-core <see cref="DatabaseClientException"/> into a
-    /// key-value-scoped exception, mapping its wire code onto a
-    /// <see cref="KeyValueClientErrorKind"/>.
-    /// </summary>
-    /// <param name="exception">The core exception to translate.</param>
-    /// <returns>The key-value-scoped exception.</returns>
-    internal static KeyValueClientException FromClientException(DatabaseClientException exception)
+    internal KeyValueClientException(ProtocolErrorCode code, string message,
+        IReadOnlyList<Diagnostic> diagnostics, Exception? innerException)
+        : base(code, message, diagnostics, innerException)
     {
-        KeyValueClientErrorKind kind = exception.Code switch
+        Kind = code switch
         {
             ProtocolErrorCode.ConnectionFailure => KeyValueClientErrorKind.ConnectionFailure,
             ProtocolErrorCode.UnsupportedVersion => KeyValueClientErrorKind.ConnectionFailure,
@@ -95,7 +63,19 @@ public sealed class KeyValueClientException : Exception
             ProtocolErrorCode.Unavailable => KeyValueClientErrorKind.Unavailable,
             _ => KeyValueClientErrorKind.Internal,
         };
-
-        return new KeyValueClientException(kind, exception.Code, exception.Message, exception);
     }
+
+    /// <summary>
+    /// Gets the key-value-scoped failure category.
+    /// </summary>
+    public KeyValueClientErrorKind Kind { get; }
+
+    /// <summary>
+    /// Indicates whether the failure left the connection usable. Command-level
+    /// failures and completed malformed results allow reuse. A refused login gives no connection.
+    /// </summary>
+    public bool ConnectionUsable => Kind is KeyValueClientErrorKind.ParseFailure
+        or KeyValueClientErrorKind.ExecutionFailure
+        or KeyValueClientErrorKind.TransactionAborted
+        or KeyValueClientErrorKind.MalformedResult;
 }

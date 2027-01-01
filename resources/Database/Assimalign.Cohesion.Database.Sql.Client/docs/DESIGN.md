@@ -20,7 +20,7 @@ nonzero lower bounds, `object[]` and unsupported element types fail with
 A cell uses tag 21, a scalar element byte, a four-byte big-endian count,
 a low-bit-first null map and tagless scalar payloads. The result header
 adds one trailing element byte only for array columns. `SqlColumn` and
-`DatabaseClientColumn` expose it as `ElementType`. MaxLength is the element
+`SqlProtocolColumn` expose it as `ElementType`. MaxLength is the element
 length.
 
 A present cell always materializes as a typed array whose elements allow
@@ -43,7 +43,8 @@ rebuilt index. The existing exchange carries the result without client API or pr
 ## Join-order search over the existing exchange (#1629, SQ-Z1/SQ-Z2)
 
 InMemory and TCP return stable written-column results after cost-based join reassociation.
-EXPLAIN carries chosen_order, reordered, exact_dp/greedy_connected/bound and search work counts in existing
+EXPLAIN carries chosen_order, reordered,
+exact_dp/greedy_connected/bound and search work counts in existing
 plan detail columns. No client API, capability, frame or protocol version changes are required.
 The wire corpus exercises identity-order pushdown for a 12-relation join over both transports
 and pins reordered=false, the heuristic name, collapse limit and deterministic component-pair
@@ -52,14 +53,14 @@ nested-loop buffers; moving a singleton ahead of the original three-row driver i
 
 ## Savepoint lifecycle conformance (#1726, XT-5)
 
-Explicit wire lifecycle probes require canceled-before-dispatch controls to take no kernel admission;
+Explicit wire lifecycle probes require canceled-before-dispatch
+controls to take no kernel admission;
 the shared client breaks the canceled exchange and aborts its transport (#1789), so root rollback
-and scope cleanup complete before the caller disposes the lease. The prior expectation that the
-transaction remains active until lease return is superseded by immediate transport teardown. They also require
+and scope cleanup complete before the caller disposes the lease. The probes also require
 offline storage to outrank CK04009 with a complete Ready E exchange, and session/database close to
 drain a physically admitted control on both transports.
 
-The shared failure schedule now checks index erase/clear, memory before/after restoration and
+The shared failure schedule checks index erase/clear, memory before/after restoration and
 three physical undo brackets on both transports. A failed undo returns CK04009 and Ready E;
 retry or whole rollback is followed by exact committed rows. A fenced pool return clears the
 same authenticated session's names and effects. Progress-counted, non-parallel stress returns
@@ -82,7 +83,9 @@ is rolled back; tests rent the exact authenticated server session again and prov
 and uncommitted rows are absent. Faulted partial undo uses existing Ready E and pool rollback.
 A closed database with a live undo fence returns CS04005 followed by Ready E on both transports;
 repeated requests keep the same session open.
-Recorded-adapter I/O failures and second-batch physical undo failures are statement errors. Both InMemory and TCP retain the connection, report CK04009 followed by Ready E, and support retry of the target or whole rollback with exact committed contents.
+Recorded-adapter I/O failures and second-batch physical undo failures are statement errors. Both
+InMemory and TCP retain the connection, report CK04009 followed by Ready E, and support retry of the
+target or whole rollback with exact committed contents.
 
 ## Directed index keys over the existing exchange (#1631, SQ-K1)
 
@@ -100,8 +103,10 @@ FIRST for DESC NULLS FIRST through the existing metadata columns.
 ## Partial indexes over the existing exchange (#1630, SQ-P1/SQ-P2)
 
 InMemory and TCP execute CREATE INDEX WHERE, predicate transitions, NULL-distinct partial
-uniqueness, views over `COHESION_SCHEMA.INDEXES` and coded predicate refusals. Failed transitions leave
-rows intact and connections usable. ON CONFLICT target-WHERE inference, subset access and EXPLAIN proof text use the same exchanges
+uniqueness, views over `COHESION_SCHEMA.INDEXES` and coded
+predicate refusals. Failed transitions leave
+rows intact and connections usable. ON CONFLICT target-WHERE inference, subset access
+and EXPLAIN proof text use the same exchanges
 on both transports. Untargeted and unproven targets retain their prior refusal/membership behavior.
 No client API or protocol format changes are required.
 
@@ -125,7 +130,8 @@ bucket and CS05079 budget refusals and reusable connections. ROWS/default-peer a
 FILTER, Boolean/statistical and value functions preserve types, NULLs and frame diagnostics on
 both transports; EXPLAIN includes frame boundaries and transition visits. RANGE offsets,
 GROUPS, every exclusion and IGNORE NULLS use the same exchange. The wire corpus also checks
-CS02074-02076 and CS05086-05088 with reusable connections. No client surface or protocol format changes.
+CS02074-02076 and CS05086-05088 with reusable connections. No
+client surface or protocol format changes.
 
 ## Owned identity wire surface (#1717, SQ-S3)
 
@@ -137,13 +143,22 @@ or protocol changes are required.
 
 ## Sequence wire surface (#1717, SQ-S2)
 
-The ordinary execute exchange carries sequence DDL, functions, NEXT VALUE FOR, EXPLAIN and INFORMATION_SCHEMA.SEQUENCES on InMemory and TCP. Undefined session state and explicit-transaction DDL refusals remain structured execution failures with usable connections. Session currval/lastval survive rollback and remain isolated between logical connections: pool return clears them with the family-declared DISCARD ALL only when Ready reports retained state, after any required rollback. The two-byte Ready reports transaction state and retained state. A one-slot pool and queued waiter exercise exact exchange counts on both transports: idle 0, SELECT 1, BEGIN plus return 2, nextval plus reset 2, and nextval plus user DISCARD 2. Existing client methods and protocol identifiers remain unchanged.
+The ordinary execute exchange carries sequence DDL, functions, NEXT VALUE FOR, EXPLAIN and
+INFORMATION_SCHEMA.SEQUENCES on InMemory and TCP. Undefined session state and
+explicit-transaction DDL refusals remain structured execution failures with usable connections.
+Session currval/lastval survive rollback and remain isolated between logical connections: pool
+return clears them with the family-declared DISCARD ALL only when Ready reports retained state,
+after any required rollback. The two-byte Ready reports transaction state and retained state. A
+one-slot pool and queued waiter exercise exact exchange counts on both transports: idle 0,
+SELECT 1, BEGIN plus return 2, nextval plus reset 2, and nextval plus user DISCARD 2. Existing
+client methods and protocol identifiers remain unchanged.
 
 ## Terminal TCP conformance (#1087)
 
 The real SqlClient and model server run missing-database handshakes on InMemory and
 loopback TCP for at least one second and 200 consecutive coded refusals per transport. The
-tests assert DatabaseNotFound and ConnectionFailure kind and reuse a one-slot pool to expose leaked failed rentals.
+tests assert DatabaseNotFound and ConnectionFailure kind and reuse a
+one-slot pool to expose leaked failed rentals.
 TCP also covers 200 authentication and capacity refusals through the typed client, 200
 unsupported-major handshakes through the public protocol (production clients send Current),
 and 200 idle and graceful-stop notices surfaced by the next concrete-client operation.
@@ -162,7 +177,7 @@ change is required.
 
 The existing exchange carries resolved common types and CS02080/CS02022 binding refusals,
 including skipped invalid literals, while preserving connection reuse. Runtime incomparable-sort
-coverage uses a native polymorphic result; a mixed INTEGER/unknown-text CASE now refuses before sorting.
+coverage uses a native polymorphic result; a mixed INTEGER/unknown-text CASE refuses before sorting.
 No client API or protocol format changes are required.
 
 ## JSON access wire conformance (#1722, SQ-N1)
@@ -189,7 +204,11 @@ disconnect cancellation for LIKE and ILIKE. No public client API or wire layout 
 
 ## Contract-only dependencies
 
-Direct references are Database.Client, Sql.Protocol, Database.Types, Database.Protocol and Connections. Wire contracts live in each model Protocol assembly, shared by client and engine. This client has no engine, area-root, storage, transaction, indexing, model parser or schema reference. Cache.Client remains an empty placeholder. Engine-free trimming and NativeAOT coverage lives in Database.Client/samples/Assimalign.Cohesion.Database.Client.AotSample.
+Direct references are Database.Client, Sql.Protocol, Database.Types, Database.Protocol and
+Connections. Wire contracts live in each model Protocol assembly, shared by client and engine. This
+client has no engine, area-root, storage, transaction, indexing, model parser or schema reference.
+Cache.Client remains an empty placeholder. Engine-free trimming and NativeAOT coverage lives in
+Database.Client/samples/Assimalign.Cohesion.Database.Client.AotSample.
 
 ## MERGE (#1715, SQ-M2/SQ-M3)
 
@@ -229,7 +248,20 @@ NULL Boolean cell through the ordinary result codec.
 
 ## Client exception ownership
 
-`SqlClientException` derives directly from `System.Exception`. It preserves constructors, wire codes, inner exception and connection-usability behavior. Its locally declared Diagnostics is never null: explicit diagnostics are defensively copied into a read-only snapshot, stably ordered by offset with unlocated entries last. SQL and Graph wrappers copy from DatabaseClientException or their own nested client exception. Documents retains its explicit diagnostics parameter and returns an empty collection when none was supplied. Engine-side DatabaseException remains in the area root; catching it intentionally no longer catches remote client failures.
+`SqlClient` derives from `DatabaseClient`. Its `Create` factory takes `SqlClientOptions`,
+which inherits `Settings` and `ConnectionFactory` from `DatabaseClientOptions`. The options also
+accept a `SqlClientObserver`.
+`SqlClient.ConnectAsync` awaits the base method and casts once to `SqlConnection`.
+`SqlConnection` inherits exchange admission from `DatabaseConnection` and supplies
+SQL commands, COPY and its observer callbacks.
+
+`SqlClientException` derives from `DatabaseClientException`. The shared client calls
+`SqlClient.CreateExceptionCore` for its own failures. The inherited `Code` gives the
+protocol category and `Diagnostics` holds a read-only snapshot, empty when the server supplies
+none. A transport failure is the direct `InnerException`. The model also supplies `Kind` and
+`ConnectionUsable`.
+
+## Schema and query conformance
 
 CREATE/DROP SCHEMA (#1030) travel through the existing execute exchange. Wire coverage pins
 cross-connection namespace visibility, RESTRICT failure, CASCADE's retained external table,
@@ -243,7 +275,13 @@ validation as ExecutionFailure with a reusable connection. No client API or payl
 Non-recursive WITH queries and INSERT/UPDATE/DELETE (#1116) travel through the
 existing SQL execute exchange. Wire tests pin results, exact affected counts and
 modifying-body ParseFailure diagnostics, preserving connection reuse
-and stored rows after rejection. WITH RECURSIVE (#1719, SQ-R1/SQ-R2) executes UNION ALL and DISTINCT fixpoints, shared scans and outer LIMIT demand. InMemory/TCP regressions cover values, NULL identity, EXPLAIN iteration/row counters, CS02066/CS02067 compatibility errors, CS05067 memory refusal and connection reuse. Invalid anchor references retain CS01055. Windows over finite fixpoints execute. For unbounded inputs, blocking consumers that retain input refuse with CS05067 when they exhaust StatementMemoryBudget; bounded-state consumers run until cancellation, including infinite COUNT and top-K sorts. No client API or wire payload changes.
+and stored rows after rejection. WITH RECURSIVE (#1719, SQ-R1/SQ-R2) executes UNION ALL and DISTINCT
+fixpoints, shared scans and outer LIMIT demand. InMemory/TCP regressions cover values, NULL
+identity, EXPLAIN iteration/row counters, CS02066/CS02067 compatibility errors, CS05067 memory
+refusal and connection reuse. Invalid anchor references retain CS01055. Windows over finite
+fixpoints execute. For unbounded inputs, blocking consumers that retain input refuse with CS05067
+when they exhaust StatementMemoryBudget; bounded-state consumers run until cancellation, including
+infinite COUNT and top-K sorts. No client API or wire payload changes.
 
 Blank derived output names fail planning with CS05013 and arrive as an
 ExecutionFailure with ConnectionUsable true. The connection and an explicit
@@ -257,7 +295,8 @@ parameters and explicit transactions; failed writes preserve rows. No protocol c
 
 Execution, conversion, persisted-expression and DDL failures also retain structured diagnostics
 (#1653): CS02046–066, existing CS02022/024 and definition CS03302/003. The engine
-discards persisted-expression offsets before attaching the statement span; the server sends the code in Diagnostics. Both transports cover execution and DDL refusals; engine-owned wire regressions also
+discards persisted-expression offsets before attaching the statement span; the server sends the code
+in Diagnostics. Both transports cover execution and DDL refusals; engine-owned wire regressions also
 include a damaged stored DEFAULT and a default-conversion wrapper, preserving the carrier,
 ExecutionFailure and a reusable connection. SQLSTATE mappings
 remain documented in the SQL dialect; no client API or protocol format changes.
@@ -291,7 +330,8 @@ protocol version, frame or metadata format changes.
 
 Both transports pin dangling-reference rejection without writes, moving self-references,
 and consistent mutually referenced key swaps with NO ACTION under Snapshot and ReadCommitted.
-RESTRICT now refuses existing references immediately, including direct self-reference reassignment (#1723). Tests begin through the existing server-session API to choose isolation;
+RESTRICT refuses existing references immediately, including direct self-reference reassignment
+(#1723). Tests begin through the existing server-session API to choose isolation;
 the UPDATE, error, result and COMMIT exchanges all use the wire. No protocol changes.
 
 ## INSERT ... ON CONFLICT (#1118)
@@ -323,11 +363,13 @@ through the client.
 
 ## Parameter contract (#1102)
 
-The server refuses vector parameters with `CS05057`, and a vector result from a peer is a protocol violation.
+The server refuses vector parameters with `CS05057`, and a vector
+result from a peer is a protocol violation.
 
 SqlParameterCollection strips one leading sigil and keeps ordinal case-sensitive bare
 names; `$name`, `@name` and numeric names such as `$1` follow the
-[shared parameter contract](../../Assimalign.Cohesion.Database.Language/docs/DESIGN.md#parameter-contract-1102).
+[shared parameter contract](
+../../Assimalign.Cohesion.Database.Language/docs/DESIGN.md#parameter-contract-1102).
 Add and the indexer continue to replace a previously normalized name. A raw request
 map containing two keys for one bare name is rejected by the server with CS01023.
 An unbound reference fails with CS01020 before rows are accessed; wire execution
@@ -337,7 +379,7 @@ failures keep the connection usable, including on empty tables. No protocol chan
 ## Character metadata (#1437)
 
 SQL result-header format 2 carries name, DatabaseType and nullable MaxLength. Both SqlColumn and
-DatabaseClientColumn retain the length. A CHAR(n) column reports Character (19) with n; its row
+SqlProtocolColumn retain the length. A CHAR(n) column reports Character (19) with n; its row
 value remains the padded CLR string, so GetString/GetValue and parameter round trips preserve
 padding. The header's Int32 -2 discriminator refuses older payloads. Rebuild client and server
 together; the shared handshake and row tuple encoding are unchanged.
@@ -401,13 +443,19 @@ No wire or client API changes.
 
 NATURAL and qualified SELECT wildcards (#1792, SQ-J3) use the existing result codec on
 InMemory and TCP. Wire tests compare complete typed rows after NATURAL and USING joins,
-including qualified physical columns. Both transports carry LATERAL output and located binding refusals.
-A row-valued COUNT(t.*) reports CK00001 ParseFailure. The connection remains reusable after either refusal. There is no client API or protocol change.
+including qualified physical columns. Both transports carry
+LATERAL output and located binding refusals.
+A row-valued COUNT(t.*) reports CK00001 ParseFailure. The connection remains reusable after either
+refusal. There is no client API or protocol change.
 
 LEFT null values, N-way, CROSS, comma and USING results use the existing SQL frames and
 production materializer. No nullability field or frame-writing change is introduced.
 Wire tests run every join case over InMemory and loopback TCP, pin exact values and
-multiplicities, and the row-valued wildcard exclusion. RIGHT [OUTER] and RIGHT USING (#1525) carry null-extended written-left values, merged right spelling, coerced decimal values, original column ordinals and cleared lengths on both transports; direct joined-DML refusals carry CS05069 and keep the connection usable. Engine nullability remains engine metadata; no nullability field is added to the wire. USING
+multiplicities, and the row-valued wildcard exclusion. RIGHT [OUTER] and RIGHT USING (#1525)
+carry null-extended written-left values, merged right spelling, coerced decimal values,
+original column ordinals and cleared lengths on both transports; direct joined-DML refusals
+carry CS05069 and keep the connection usable. Engine nullability remains engine metadata; no
+nullability field is added to the wire. USING
 wildcard alias/ordinal ordering, decimal common-type values in both input orders, qualified
 types and cleared character lengths use the same production frames and materializer.
 
@@ -432,17 +480,14 @@ format or client API changes.
 ## SQL-owned exchange
 
 `SqlClient.Create` binds the pool to `SqlProtocol.Family`.
-`SqlExecuteExchange` derives from `DatabaseProtocolExchange<DatabaseClientResult>`:
+`SqlExecuteExchange` derives from `DatabaseProtocolExchange<SqlProtocolResult>`:
 it encodes parameters with `DatabaseValueCodec`, writes the execute request,
 consumes SQL's header/data/completion exchange, and materializes values.
 `SqlConnection` projects this result into `SqlResultSet`.
 
-`SqlProtocolConnectionExtensions`, an `extension(DatabaseConnection)` block, provides
-the same operation as `ExecuteAsync` on a rented `DatabaseConnection` bound to SQL's
-exact family instance. It stays an extension because the connection lives in
-Database.Client, which references no model package.
-`DatabaseClientResult` and `DatabaseClientColumn` moved to this package's
-namespace.
+`SqlProtocolResult` and `SqlProtocolColumn` are internal. The protected exchange method
+on `DatabaseConnection` lets `SqlConnection` run the exchange while callers work with
+`SqlResultSet` and `SqlColumn`.
 
 `Database.Sql.Protocol` supplies codecs without parsing SQL or inspecting plans.
 Both engine and client consume that contract assembly independently; the client's
@@ -456,13 +501,16 @@ DateOnly, TimeOnly, DateTime, DateTimeOffset, TimeSpan and byte[] tuple encoding
 metadata. N strings remain String. No protocol format changes. CS00008 content errors and
 CK00001 year-month exclusions arrive as ParseFailure and leave the connection usable.
 TIMESTAMP assignment returns Kind Unspecified; TIMESTAMPTZ preserves its offset, following the
-[dialect normalization rule](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#timestamp-normalization-1110).
+[dialect normalization rule](
+../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#timestamp-normalization-1110).
 
 ## Explicit casts (#1119)
 
 The expanded built-in CAST matrix uses the existing scalar type tags and result metadata.
 Wire tests cover float, temporal, interval, UUID, BYTEA, JSON and JSONB values, canonical text,
-conversion refusals and connection reuse after a floating arithmetic overflow. A JSONB result carries its canonical UTF-8 text in the existing binary cell with JSONB column metadata. The SQL cast or destination column supplies the JSONB type for an input parameter.
+conversion refusals and connection reuse after a floating arithmetic overflow. A JSONB result
+carries its canonical UTF-8 text in the existing binary cell with JSONB column metadata. The SQL
+cast or destination column supplies the JSONB type for an input parameter.
 
 ## RETURNING and affected counts (#1117)
 
@@ -488,17 +536,17 @@ wire. SQL parsing remains the server's responsibility.
 
 ## Lifecycle, errors, and telemetry
 
-The typed connection captures its immutable database name when it receives the shared lease
-(#1313). Operation diagnostics can finish after disposal returns that lease, whose members then
-refuse access. The cached name keeps diagnostics independent of the returned rental.
+The connection inherits `Database`, `Principal`, `ServerVersion` and `Capabilities` from
+`DatabaseConnection`. These values stay readable after disposal, so diagnostics can finish
+after the session returns to the pool. Disposal and abort share one completion task.
 
 Disposing a typed connection returns its shared authenticated session; disposing
 the client closes its pool. Connections support one exchange at a time.
 
 `SqlConnection.AbortAsync` discards a rental and closes its session instead of
 returning it to the pool. Use it when SQL session state cannot be reset, including
-a failed ROLLBACK or uncertain COMMIT. It delegates to the shared client's discard
-operation and is not cancellable. Discarding prevents session leakage; it cannot
+a failed ROLLBACK or uncertain COMMIT. The inherited method cannot be canceled.
+Discarding prevents session leakage. It cannot
 undo an already published transaction.
 
 SQL transactions currently use ordinary `BEGIN`, `COMMIT` and `ROLLBACK` commands
@@ -515,17 +563,20 @@ the client provides no automatic replay or reconciliation operation.
 
 **Pool reset (#1540):** server status certifies a clean session. Return rolls back
 an unfinished transaction before pooling; reset failure or invalid status discards the
-connector. `DisposeAsync_WithExplicitTransaction_ShouldRollbackBeforeNextRental` is enabled. A disposed core lease rejects SQL extension calls permanently,
-even when its authenticated session is rented again.
+connector. `DisposeAsync_WithExplicitTransaction_ShouldRollbackBeforeNextRental` covers this
+behavior.
 
 In-process sessions carry engine codes in `DatabaseException.Diagnostics` (#1103).
-SQL Error carries plain message text. Client exceptions retain the complete structured carrier. Cancellation tests that execute sessions directly
+SQL Error carries plain message text. Client exceptions retain the complete structured carrier.
+Cancellation tests that execute sessions directly
 assert structured codes, while their wire counterparts keep their original text assertions.
 CAST value failures follow the same contract: invalid text carries CS02022 (PostgreSQL
 22P02), numeric overflow CS02002 (22003), and division by zero CS02001 (22012).
-A value failure receives ExecutionFailure and keeps the connection usable. In-process regression tests assert code and source span.
+A value failure receives ExecutionFailure and keeps the connection usable. In-process regression
+tests assert code and source span.
 
-Negative and fractional LIMIT/OFFSET counts carry CS02018 in Diagnostics and ExecutionFailure in Error. The connection remains usable.
+Negative and fractional LIMIT/OFFSET counts carry CS02018 in Diagnostics and ExecutionFailure in
+Error. The connection remains usable.
 
 NOT NULL failures retain CS03024 (SQLSTATE 23502) in the structured diagnostics,
 with the unchanged column-specific missing-default or explicit-NULL detail. DEFAULT
@@ -533,7 +584,7 @@ VALUES, DEFAULT items and UPDATE DEFAULT use that same contract. SqlInsertValues
 covers success, syntax rejection and constraint rejection over InMemory and loopback TCP,
 then queries and writes on the same connection to verify it remains usable.
 
-`SqlClientException : Exception` maps stable wire codes to SQL error kinds
+`SqlClientException` maps stable wire codes to SQL error kinds
 and retains the original code. The shared pool invalidates incomplete exchanges,
 including cancellation and decoder failure. Completed parse/execution failures
 keep the connection reusable.
@@ -551,7 +602,7 @@ terminal. ParseFailure after result frames and terminal errors still invalidate 
 Server SELECT buffers separately share StatementMemoryBudget (default 64 MiB); CS05067 can
 precede frame encoding when retained rows exhaust that grant (#1776, SQ-L1b). Wire-limit tests
 use an explicit 256 MiB SELECT grant to reach the 16 MiB frame refusal. A wide cell (at least
-256 B) now charges once per retaining buffer by reference identity plus a fixed 64 B entry
+256 B) charges once per retaining buffer by reference identity plus a fixed 64 B entry
 (SQ-L1c), so a response above 64 MiB sharing one payload succeeds at the default grant.
 RETURNING keeps its existing DML accounting and test grants.
 
@@ -575,12 +626,10 @@ cancellation cannot undo that publication or turn its in-process result into fai
 disconnect can lose the response while the definition remains committed. Later function/domain
 execution receives its own statement token; pre-commit table/default binding remains cancellable.
 
-A failed dial reaches `ConnectAsync` as the core's `DatabaseClientException` with
-`ProtocolErrorCode.ConnectionFailure` (owner decision 39; the core's `DESIGN.md`,
-"Lifecycle and errors"). The mapper translates it like a handshake rejection, to
-`SqlClientErrorKind.ConnectionFailure` with `ConnectionUsable` false, and the core
-exception, which keeps the transport's exception, is the inner exception. A canceled
-dial throws `OperationCanceledException` unchanged (`SqlClientDialFailureTests`).
+A failed dial causes `ConnectAsync` to throw `SqlClientException` with
+`ProtocolErrorCode.ConnectionFailure` and the transport exception as its direct cause.
+Its `Kind` is `SqlClientErrorKind.ConnectionFailure` and `ConnectionUsable` is false.
+Caller cancellation propagates as `OperationCanceledException` (`SqlClientDialFailureTests`).
 
 Observers receive synchronous primitive callbacks before execution, on completion,
 and on failure. Observer exceptions are swallowed so telemetry cannot change the
@@ -608,8 +657,10 @@ failure writes event 3 and then `CommandStop` with `Error`: a coded failure the 
 connection raised (`SqlClientException`, with its kind and code) or an uncoded one (an overlapping
 exchange, a disposed connection: kind and code empty). A cancellation, which is how a timeout
 surfaces, writes `CommandStop` with `Cancelled` and no failure. The failure is captured by an
-exception filter that declines it and written from the `finally`, so it reaches the caller unchanged.
-A command failure is an Error, including a statement rejected by the server (#1343 Q1). As `System.Net.Http`'s `RequestStop`, `CommandStop` is
+exception filter that declines it and written from the
+`finally`, so it reaches the caller unchanged.
+A command failure is an Error, including a statement rejected by the server (#1343 Q1). As
+`System.Net.Http`'s `RequestStop`, `CommandStop` is
 written only for a command whose `CommandStart` was written, so a listener that attaches mid-command
 sees no stop without its start; event 3 is written either way.
 
@@ -618,12 +669,13 @@ the server's message: a parse error's quotes a fragment of the statement, a lite
 (`Malformed numeric literal '…'`), so event 3 writes the error kind, the wire code and the
 exception's type only (the area's failure rule). Event 4 makes visible an observer failure the
 client swallows; the command's outcome is unchanged, and the hook's own exception keeps its message.
-The connection itself is the shared core's (`Assimalign.Cohesion.Database.Client`). No counters: a
+The shared client tracks connection events. No counters: a
 process-wide count updated per command would be a contention point. The command path already takes
 the timestamp its observer receives, so the events add only `IsEnabled` checks while nobody listens.
 
 `SqlClientEventSourceTests` checks the name, the strict manifest, a succeeding and a failing command
-under an observer whose every hook throws (each event once, in order, with its payload, the failure's
+under an observer whose every hook throws (each event once,
+in order, with its payload, the failure's
 stop after it, no statement text and no server message), a cancelled command (a `Cancelled` stop and
 no failure), that start and stop need the `Commands` keyword, and, by direct writes, an uncoded
 failure (empty kind and code) and a stop written only after a written start. The test assembly's
@@ -642,11 +694,13 @@ advertises eight frames of at most 16 KiB each. If it waits at a full window for
 without progress, it ends the session with CS07001. The client skips acknowledgment for a
 final partial window. An acknowledgment
 for an exact final window can cross CopyComplete on the wire, so the server accepts that count
-once before the next request. The [protocol design](../../Assimalign.Cohesion.Database.Sql.Protocol/docs/DESIGN.md#sql-outbound-window)
+once before the next request. The [protocol design](
+../../Assimalign.Cohesion.Database.Sql.Protocol/docs/DESIGN.md#sql-outbound-window)
 defines the payloads and error codes.
 
 The client checks opening metadata, chunk lengths and order, diagnostics placement and
-terminal byte counts, then the existing core drains Ready. A statement Error marks the response complete for Ready
+terminal byte counts, then the existing core drains Ready. A statement
+Error marks the response complete for Ready
 draining. Before CopyStart it preserves connection and transaction; a late Error keeps its
 diagnostic and partial output but discards the incomplete transfer, avoiding a pending delivery
 acknowledgment after a server timeout. Cancellation,
@@ -654,7 +708,8 @@ malformed/incomplete responses and destination failures abort and join the renta
 delivery wrapper preserves the original destination exception outside transport-I/O translation;
 the caller receives that original exception after teardown. The destination stays open and must
 honor cancellation and avoid reentering the same connection from its write callbacks. Destination
-exceptions retain their original type and instance, including exceptions other than IOException. Existing command events and
+exceptions retain their original type and instance, including exceptions other
+than IOException. Existing command events and
 observer hooks cover COPY. There is no new public interface, reflection, generic virtual member,
 SQL parsing dependency, or shared-client boundary expansion.
 
@@ -666,41 +721,19 @@ materialization is ordinary SQL client policy; COPY has its own incremental API.
 Parsing, ORM behavior and retries
 remain outside the current surface.
 
-## Concrete types (concrete-types plan, phase 5, #1261)
+## Observer and connection lifetime
 
-The package exposes the following concrete types.
+The sealed `SqlConnection` shares its name with `Microsoft.Data.SqlClient.SqlConnection`.
+A file that imports both namespaces aliases one.
 
-| Type | Shape | Was |
-|---|---|---|
-| `SqlClient` | sealed; `Create(SqlClientOptions)` over a private constructor | the static `SqlClient` factory, `ISqlClient` and the internal `DefaultSqlClient` |
-| `SqlConnection` | sealed; internal constructor; moved out of `Internal/` | `ISqlConnection` and the internal `SqlConnection` |
-| `SqlClientObserver` | abstract; protected constructor; `protected internal virtual` hooks with empty bodies | `ISqlClientObserver` |
-| `SqlProtocolConnectionExtensions` | `extension(DatabaseConnection)` block | an old-style `this IDatabaseConnection` extension |
+`SqlClientObserver` is an abstract application hook. An application overrides only the
+protected callbacks it needs. Because the hooks are protected outside the assembly, a caller
+that needs several sinks can dispatch to them inside one subclass.
 
-- **Why the observer is abstract.** It is an inverted seam (`database-area.md`, rule 2): the
-  application supplies it through `SqlClientOptions.Observer` and the connection fires it; no
-  observer ships. Its constructor is protected because applications derive from it (rule 3),
-  and it carries the deviation marker. Because the hooks have empty bodies, an observer overrides
-  only what it records; one that implemented the interface had to implement all three.
-  `SqlClientTests.QueryAsync_WithPartialThrowingObserver_ShouldKeepEachCommandOutcome` covers a
-  one-hook observer that throws.
-- **Typed surface.** `ConnectAsync` returns the sealed `SqlConnection`, which wraps the core's
-  sealed `DatabaseConnection`; nothing casts. `Settings` reads the core's settings.
-- **What changed for a caller.** `ISqlClient` and `ISqlConnection` become `SqlClient` and
-  `SqlConnection` (phase 5 retyped the former `Sdk.ApplicationModel` `EnabledWeb` fixture),
-  and an observer overrides `protected` hooks instead of implementing public ones.
-  An observer cannot forward to another observer instance: outside this assembly the hooks are
-  protected (CS1540), so an application that needs several sinks fans out inside one subclass
-  (owner decision 38, 2026-10-07).
-  The sealed `SqlConnection` shares its name with `Microsoft.Data.SqlClient.SqlConnection`; a
-  file that imports both namespaces aliases one.
-- **Disposal is final for the instance.** The pool now reuses an internal connector behind a new core lease on
-  every rent (#1313); `SqlConnection` keeps its own disposed flag, as `GraphConnection` and
-  `BlobConnection` do: after `DisposeAsync` or `AbortAsync` every command throws
-  `ObjectDisposedException` before the observer runs, and a second dispose or an abort does
-  nothing. Before the P5 review a stale `SqlConnection` ran its commands on whichever caller had
-  rented the session next, and a second dispose returned that caller's rental
-  (`SqlClientTests.QueryAsync_AfterDisposeAndReRent_ShouldThrowObjectDisposedException`).
+After explicit disposal or abort, a command throws `ObjectDisposedException` before notifying
+an observer. If an incomplete COPY releases the session first, a later command still calls
+`OnExecuting` and starts its trace before exchange admission rejects it. Repeated disposal or
+abort waits for the first return and cannot affect a later caller.
 
 ## Aggregate modifiers (#1115)
 
@@ -724,7 +757,8 @@ diagnostics and permit a subsequent query on the same connection.
 Function/domain DDL and calls use the existing statement transport and server environment without
 client ABI or wire-format changes. Dependency/admission refusals carry categorized `CS` identities
 (`CS033xx` for registered definitions) in diagnostics and wire execution-failure text, as assigned
-by the [Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md), and leave connections usable. SqlDomainWireTests exercises SQL-defined
+by the [Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md), and
+leave connections usable. SqlDomainWireTests exercises SQL-defined
 functions in SELECT, WHERE, CHECK and DEFAULT alongside SQL domain enforcement.
 
 ## Duplex transport composition
@@ -757,7 +791,8 @@ immediately before Error, ResultComplete or CopyComplete. Error carries the prot
 category and plain detail. The client preserves codes, severity, messages and source
 locations in the diagnostic collection. Ready carries the resulting transaction status.
 
-DatabaseClientResult.Diagnostics and SqlResultSet.Diagnostics expose ProtocolDiagnostic values. SqlClientException retains the shared core exception and copies its existing diagnostics carrier.
+`SqlResultSet.Diagnostics` exposes `ProtocolDiagnostic` values. The exchange supplies
+`Diagnostic` values directly to `SqlClientException` for a statement failure.
 
 Set-operation type mismatches reuse CS02003 (42804), retaining the one-based output
 position and both types. INSERT set-source width/type errors use the same exchange and
@@ -801,9 +836,15 @@ No client API or protocol format changes are needed.
 
 ## Dedicated test actors (#1285)
 
-Deadline-dependent peers and busy test drivers use the linked Storage test helper's LongRunning threads. Ordinary async driver continuations stay on their actor scheduler, without changing SynchronizationContext. Existing deadlines of 25 seconds or more are hang guards. Runner settings impose no parallel-thread cap. See the [scheduling audit](../../Assimalign.Cohesion.Database.Storage/docs/TEST-HYGIENE-AUDIT.md) for every original Task.Run site, the exact journal counters and the physical index-work guards.
+Deadline-dependent peers and busy test drivers use the linked Storage test helper's LongRunning
+threads. Ordinary async driver continuations stay on their actor scheduler, without changing
+SynchronizationContext. Existing deadlines of 25 seconds or more are hang guards. Runner settings
+impose no parallel-thread cap. See the
+[scheduling audit](../../Assimalign.Cohesion.Database.Storage/docs/TEST-HYGIENE-AUDIT.md) for every
+original Task.Run site, the exact journal counters and the physical index-work guards.
 
-Reference consulted: RavenDB test/StressTests/Voron/InvalidReleasesOfScratchPages.cs:39–68 and :71–103 use LongRunning stress drivers. No code was copied.
+Reference consulted: RavenDB test/StressTests/Voron/InvalidReleasesOfScratchPages.cs:39–68 and
+:71–103 use LongRunning stress drivers. No code was copied.
 
 ## Transaction isolation text (#1012)
 
@@ -833,36 +874,18 @@ short: an idle writer blocks other writers.
 
 Exception and diagnostic templates use the project's build-generated `ErrorMessages` resources.
 Parameterized templates format with the current culture; abort/cancellation templates used in
-normal cleanup are cached. The [Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
+normal cleanup are cached. The
+[Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
 assigns this family its two-letter prefix and categorized five-digit identities.
 Existing SQLSTATE meanings, numeric wire error kinds, frame layouts and disk formats are preserved.
 Structured diagnostics keep their code outside the message. Compiler diagnostic identifiers and
 standard .NET argument guards retain their own contracts.
 
-## Rules audit after main cleanup
-
-Private test constants use repository casing. The transaction-outcome guidance is self-contained:
-connection loss after COMMIT can remain uncertain, and the client supplies no automatic replay
-or reconciliation operation. The removed mapper package is no longer a documentation dependency.
-Wire bytes, diagnostics, pooling and public APIs are unchanged.
-
 ## Debugger inspection
 
-Concrete source types with explicit nonpublic instance state use a private nested DebugView
-and debugger display/proxy attributes. The view is the last member in the same type file and
-exposes only reviewed public/protected state through read-only properties. Exception and
-EventSource types remain excluded. A type with no state to filter keeps its normal member view;
-a type whose base supplies both debugger attributes inherits that view.
-
-Inspection does not perform I/O, take lifecycle locks, mutate state, invoke application callbacks,
-or materialize lazy results. The additions are debugger metadata and nested helper types; existing
-instance fields, runtime operations, error identities, data formats and protocol contracts do
-not change. SDK source is outside this rule's scope.
-
-Connection inspection reads its existing database name without checking connection health,
-taking the shared exchange lock, dialing, or returning a lease. Result views read already
-materialized columns/diagnostics and row counts; row and parameter views do not enumerate values
-or call typed conversions. Client exchange behavior and wire framing remain unchanged.
+`SqlClient` and `SqlConnection` inherit their debugger views. Inspection performs no transport
+work. Result views read materialized columns, diagnostics and row counts. Row and parameter
+views neither enumerate values nor call typed conversions.
 
 ## Waiting for a journal checkpoint (#1283)
 

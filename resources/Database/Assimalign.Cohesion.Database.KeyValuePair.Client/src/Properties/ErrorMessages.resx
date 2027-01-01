@@ -4,8 +4,6 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
-  <data name="KeyValueClientCreateArgument" xml:space="preserve"><value>Connection settings are required.</value></data>
-  <data name="KeyValueClientCreateArgument2" xml:space="preserve"><value>A connection factory is required.</value></data>
   <data name="KeyValueConnectionScanAsyncArgument" xml:space="preserve"><value>A prefix scan cannot combine with explicit start/end bounds.</value></data>
   <data name="MalformedResultKeyValueClient" xml:space="preserve"><value>The server's result for '{0}' does not match the key-value result contract ({1}).</value></data>
   <data name="ValueConnectionPutAsyncKeyValueClient" xml:space="preserve"><value>an applied write must carry its new etag</value></data>

@@ -1,5 +1,4 @@
 using Assimalign.Cohesion.Connections;
-using Assimalign.Cohesion.Database.Protocol;
 
 namespace Assimalign.Cohesion.Database.Client;
 
@@ -7,7 +6,8 @@ namespace Assimalign.Cohesion.Database.Client;
 /// Options composing a database client: the connection settings and the
 /// transport driver that dials the server.
 /// </summary>
-public sealed class DatabaseClientOptions
+// Deviates from the repo interface-first rule per design decision: Database engines are concrete-first — abstract bases with protected cores and sealed model leaves (owner, 2026-10-04; database-area.md).
+public abstract class DatabaseClientOptions
 {
     /// <summary>
     /// Gets or sets the connection settings (database, principal, endpoint,
@@ -22,8 +22,4 @@ public sealed class DatabaseClientOptions
     /// named in a connection string.
     /// </summary>
     public IDuplexConnectionFactory? ConnectionFactory { get; set; }
-
-    /// <summary>Gets or sets the model family permanently bound to this pool.
-    /// Use the family instance exported by the selected model package.</summary>
-    public ProtocolMessageFamily? Family { get; set; }
 }

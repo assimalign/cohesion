@@ -26,31 +26,30 @@ public sealed class DatabaseStatementResponsePhaseTests
         // Arrange: the scripted peer leaves a completion frame after a partial-response error.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var listener = new InMemoryConnectionListener();
-        await using var client = DatabaseClient.Create(new DatabaseClientOptions
+        await using var client = SqlClient.Create(new SqlClientOptions
         {
             Settings = new DatabaseConnectionSettings
             {
                 Database = "sql", EndPoint = listener.EndPoint, MaxPoolSize = 1,
             },
             ConnectionFactory = listener.CreateFactory(),
-            Family = SqlProtocol.Family,
         });
         Task server = ServeAsync(listener, code, timeout.Token);
         try
         {
-            var original = await client.RentAsync(timeout.Token);
-            var failure = await Should.ThrowAsync<DatabaseClientException>(async () =>
+            var original = await client.ConnectAsync(timeout.Token);
+            var failure = await Should.ThrowAsync<SqlClientException>(async () =>
                 await original.ExecuteAsync("SELECT partial", cancellationToken: timeout.Token));
 
             // Act: the real code survives, but the pool must discard this unfinished response.
             failure.Code.ShouldBe(code);
             failure.Message.ShouldBe("Failure after result frames.");
             await original.DisposeAsync();
-            await using var next = await client.RentAsync(timeout.Token);
+            await using var next = await client.ConnectAsync(timeout.Token);
 
             // Assert: the replacement executes a clean response, never the leftover completion.
             // The scripted peer accepts a second handshake before serving this clean response.
-            var result = await next.ExecuteAsync("SELECT clean", cancellationToken: timeout.Token);
+            var result = await next.QueryAsync("SELECT clean", cancellationToken: timeout.Token);
             result.AffectedCount.ShouldBe(0);
         }
         finally

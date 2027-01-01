@@ -9,6 +9,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Tests;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Protocol;
@@ -39,7 +40,7 @@ public sealed class GraphCatalogClientTests
         await using var server = GraphDatabaseServer.Create(engine, new() { Listener = listener });
         await server.StartAsync(timeout.Token);
         await using var client = CreateClient(listener, "own");
-        await using var connection = await client.RentAsync(timeout.Token);
+        await using var connection = await client.ConnectAsync(timeout.Token);
 
         var labels = await connection.ExecuteAsync("SHOW LABELS", cancellationToken: timeout.Token);
         labels.Columns.Select(column => column.Name).ShouldBe(["DATABASE_NAME", "LABEL_ID", "LABEL_NAME"]);
@@ -73,10 +74,10 @@ public sealed class GraphCatalogClientTests
         await using var server = GraphDatabaseServer.Create(engine, new() { Listener = listener });
         await server.StartAsync(timeout.Token);
         await using var client = CreateClient(listener, "graph");
-        await using var connection = await client.RentAsync(timeout.Token);
+        await using var connection = await client.ConnectAsync(timeout.Token);
 
         // Act
-        var error = await Should.ThrowAsync<DatabaseClientException>(async () =>
+        var error = await Should.ThrowAsync<TestClientException>(async () =>
             await connection.ExecuteAsync("INSERT (:Managed {name: 7})", cancellationToken: timeout.Token));
 
         // Assert
@@ -114,12 +115,12 @@ public sealed class GraphCatalogClientTests
         await server.StartAsync(timeout.Token);
         await using var ownClient = CreateClient(listener, "own");
         await using var otherClient = CreateClient(listener, "other");
-        await using var own = await ownClient.RentAsync(timeout.Token);
-        await using var other = await otherClient.RentAsync(timeout.Token);
+        await using var own = await ownClient.ConnectAsync(timeout.Token);
+        await using var other = await otherClient.ConnectAsync(timeout.Token);
         (await own.ExecuteAsync("SHOW LABELS", cancellationToken: timeout.Token)).Rows.ShouldHaveSingleItem()[2].ShouldBe("own_label");
         (await other.ExecuteAsync("SHOW LABELS", cancellationToken: timeout.Token)).Rows.ShouldHaveSingleItem()[2].ShouldBe("other_label");
 
-        var error = await Should.ThrowAsync<DatabaseClientException>(async () =>
+        var error = await Should.ThrowAsync<TestClientException>(async () =>
             await own.ExecuteAsync("SHOW LABELS FROM other", cancellationToken: timeout.Token));
         error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
         (await own.ExecuteAsync("SHOW LABELS", cancellationToken: timeout.Token)).Rows.ShouldHaveSingleItem()[0].ShouldBe("own");
@@ -140,9 +141,9 @@ public sealed class GraphCatalogClientTests
         await using var server = GraphDatabaseServer.Create(engine, new() { Listener = listener });
         await server.StartAsync(timeout.Token);
         await using var client = CreateClient(listener, "own");
-        await using var connection = await client.RentAsync(timeout.Token);
+        await using var connection = await client.ConnectAsync(timeout.Token);
 
-        var error = await Should.ThrowAsync<DatabaseClientException>(async () =>
+        var error = await Should.ThrowAsync<TestClientException>(async () =>
             await connection.ExecuteAsync(statement, cancellationToken: timeout.Token));
         error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
         error.Message.ShouldBe("Graph catalog introspection is read-only.");
@@ -163,7 +164,7 @@ public sealed class GraphCatalogClientTests
         await using var server = GraphDatabaseServer.Create(engine, new() { Listener = listener });
         await server.StartAsync(timeout.Token);
         await using var client = CreateClient(listener, "own");
-        await using var connection = await client.RentAsync(timeout.Token);
+        await using var connection = await client.ConnectAsync(timeout.Token);
         (await connection.ExecuteAsync("SHOW LABELS", cancellationToken: timeout.Token)).Rows.ShouldBeEmpty();
         server.Sessions.ShouldHaveSingleItem();
         await server.StopAsync(timeout.Token);
@@ -173,8 +174,8 @@ public sealed class GraphCatalogClientTests
         engine.TryGetDatabase("own", out _).ShouldBeTrue();
     }
 
-    private static DatabaseClient CreateClient(TcpConnectionListener listener, string database)
-        => DatabaseClient.Create(new DatabaseClientOptions
+    private static TestClient CreateClient(TcpConnectionListener listener, string database)
+        => TestClient.Create(new TestClientOptions
         {
             Family = GraphProtocol.Family,
             Settings = new DatabaseConnectionSettings { Database = database, EndPoint = listener.EndPoint },

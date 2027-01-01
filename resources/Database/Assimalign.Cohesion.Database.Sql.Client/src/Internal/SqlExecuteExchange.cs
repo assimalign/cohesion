@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Internal;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Types;
 
@@ -13,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Sql.Client.Internal;
 
 [global::System.Diagnostics.DebuggerDisplay("SqlExecuteExchange")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Client.Internal.SqlExecuteExchange.DebugView))]
-internal sealed class SqlExecuteExchange : DatabaseProtocolExchange<DatabaseClientResult>
+internal sealed class SqlExecuteExchange : DatabaseProtocolExchange<SqlProtocolResult>
 {
     private readonly ProtocolExecuteMessage _request;
 
@@ -22,9 +23,9 @@ internal sealed class SqlExecuteExchange : DatabaseProtocolExchange<DatabaseClie
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(statement);
         var encoded = new Dictionary<string, byte[]>(parameters?.Count ?? 0);
-        var parameterWriter = new DatabaseKeyWriter();
         if (parameters is not null)
         {
+            var parameterWriter = new DatabaseKeyWriter();
             foreach ((string name, object? value) in parameters)
             {
                 parameterWriter.Reset();
@@ -39,12 +40,12 @@ internal sealed class SqlExecuteExchange : DatabaseProtocolExchange<DatabaseClie
         _request = new ProtocolExecuteMessage(statement, encoded);
     }
 
-    protected override async ValueTask<DatabaseClientResult> ExecuteCoreAsync(ProtocolFrameReader reader, ProtocolFrameWriter writer, CancellationToken cancellationToken)
+    protected override async ValueTask<SqlProtocolResult> ExecuteCoreAsync(ProtocolFrameReader reader, ProtocolFrameWriter writer, CancellationToken cancellationToken)
     {
         await writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)SqlProtocolMessageType.Execute, _request.Encode()), cancellationToken).ConfigureAwait(false);
         await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
 
-        IReadOnlyList<DatabaseClientColumn> columns = [];
+        IReadOnlyList<SqlProtocolColumn> columns = [];
         var rows = new List<object?[]>();
         IReadOnlyList<ProtocolDiagnostic> diagnostics = [];
         bool hasDiagnostics = false;
@@ -52,7 +53,7 @@ internal sealed class SqlExecuteExchange : DatabaseProtocolExchange<DatabaseClie
         while (true)
         {
             ProtocolFrame frame = await reader.ReadFrameAsync(cancellationToken).ConfigureAwait(false)
-                ?? throw new DatabaseClientException(ProtocolErrorCode.Internal, ErrorMessages.ExecuteCoreAsyncDatabaseClient);
+                ?? throw new SqlClientException(ProtocolErrorCode.Internal, ErrorMessages.ExecuteCoreAsyncDatabaseClient, [], null);
             if (hasDiagnostics && frame.Type != ProtocolMessageType.Error && frame.Type != (ProtocolMessageType)SqlProtocolMessageType.ResultComplete)
             {
                 throw new ProtocolException(ErrorMessages.DiagnosticsOrderInvalid);
@@ -63,11 +64,11 @@ internal sealed class SqlExecuteExchange : DatabaseProtocolExchange<DatabaseClie
                 {
                     hasResultFrames = true;
                     ProtocolResultHeaderMessage header = ProtocolResultHeaderMessage.Decode(frame.Payload.Span);
-                    var decoded = new List<DatabaseClientColumn>(header.Columns.Count);
+                    var decoded = new List<SqlProtocolColumn>(header.Columns.Count);
                     foreach ((string name, byte type, int? maxLength, byte? elementType) in header.Columns)
                     {
                         if ((DatabaseType)type is DatabaseType.Vector) { throw new ProtocolException(ErrorMessages.VectorResultUnsupported); }
-                        decoded.Add(new DatabaseClientColumn(name, (DatabaseType)type, maxLength, (DatabaseType?)elementType));
+                        decoded.Add(new SqlProtocolColumn(name, (DatabaseType)type, maxLength, (DatabaseType?)elementType));
                     }
                     columns = decoded;
                     break;
@@ -79,7 +80,7 @@ internal sealed class SqlExecuteExchange : DatabaseProtocolExchange<DatabaseClie
                 case (byte)SqlProtocolMessageType.ResultComplete:
                 {
                     ProtocolResultCompleteMessage complete = ProtocolResultCompleteMessage.Decode(frame.Payload.Span);
-                    return new DatabaseClientResult(columns, rows, complete.AffectedCount, diagnostics);
+                    return new SqlProtocolResult(columns, rows, complete.AffectedCount, diagnostics);
                 }
                 case (byte)ProtocolMessageType.Diagnostics:
                     diagnostics = ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries;
@@ -95,15 +96,15 @@ internal sealed class SqlExecuteExchange : DatabaseProtocolExchange<DatabaseClie
                     {
                         MarkResponseComplete();
                     }
-                    throw new DatabaseClientException(error.Code, error.Message, diagnostics, null);
+                    throw new SqlClientException(error.Code, error.Message, ClientDiagnostics.Decode(diagnostics), null);
                 }
                 default:
-                    throw new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExecuteCoreAsyncDatabaseClient2, frame.Type));
+                    throw new SqlClientException(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExecuteCoreAsyncDatabaseClient2, frame.Type), [], null);
             }
         }
     }
 
-    internal static object?[] DecodeRow(ReadOnlySpan<byte> payload, IReadOnlyList<DatabaseClientColumn> columns)
+    internal static object?[] DecodeRow(ReadOnlySpan<byte> payload, IReadOnlyList<SqlProtocolColumn> columns)
     {
         try
         {

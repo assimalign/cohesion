@@ -7,7 +7,8 @@ session's host-owned transaction and kernel savepoint, following the existing tr
 corpus. Both protocols keep their existing lack of transaction-control messages. The shared
 failure schedule exercises index erase/clear, memory restoration before/after mutation and
 three physical undo brackets; target retry or whole rollback must permit an exact subsequent
-commit. Test-only accessors reach the existing coordinator/context; shipped boundaries do not change.
+commit. Test-only accessors reach the existing
+coordinator/context; shipped boundaries do not change.
 
 Wire adapter recovery covers target, outer and root over InMemory and TCP, including index
 and memory failures reached only after newer real undo brackets have committed.
@@ -16,22 +17,34 @@ and memory failures reached only after newer real undo brackets have committed.
 
 The real KeyValueClient and model server run missing-database handshakes on InMemory and
 loopback TCP for at least one second and 200 consecutive coded refusals per transport. The
-tests assert DatabaseNotFound and ConnectionFailure kind and reuse a one-slot pool to expose leaked failed rentals.
+tests assert DatabaseNotFound and ConnectionFailure kind and reuse a
+one-slot pool to expose leaked failed rentals.
 TCP also covers 200 authentication and capacity refusals through the typed client, 200
 unsupported-major handshakes through the public protocol (production clients send Current),
 and 200 idle and graceful-stop notices surfaced by the next concrete-client operation.
 
 ## Contract-only dependencies
 
-Direct references are Database.Client, KeyValuePair.Protocol, Database.Types, Database.Protocol and Connections. Wire contracts live in each model Protocol assembly, shared by client and engine. This client has no engine, area-root, storage, transaction, indexing, model parser or schema reference. Cache.Client remains an empty placeholder. Engine-free trimming and NativeAOT coverage lives in Database.Client/samples/Assimalign.Cohesion.Database.Client.AotSample.
+Direct references are Database.Client, KeyValuePair.Protocol, Database.Types, Database.Protocol and
+Connections. Wire contracts live in each model Protocol assembly, shared by client and engine. This
+client has no engine, area-root, storage, transaction, indexing, model parser or schema reference.
+Cache.Client remains an empty placeholder. Engine-free trimming and NativeAOT coverage lives in
+Database.Client/samples/Assimalign.Cohesion.Database.Client.AotSample.
 
 ## Client exception ownership
 
-`KeyValueClientException` derives directly from `System.Exception`. It preserves constructors, wire codes,
-inner exception and connection-usability behavior. Its locally declared `Diagnostics` has the
-read-only collection that the server sent, such as `CV06105` for an entry that is too large, and it is
-empty when there is none. Engine-side `DatabaseException` remains in the area root; catching it no longer
-catches remote client failures.
+`KeyValueClient` derives from `DatabaseClient`. Its `Create` factory takes `KeyValueClientOptions`,
+which inherits `Settings` and `ConnectionFactory` from `DatabaseClientOptions`. The options also
+accept a `KeyValueClientObserver`.
+`KeyValueClient.ConnectAsync` awaits the base method and casts once to `KeyValueConnection`.
+`KeyValueConnection` inherits exchange admission from `DatabaseConnection` and supplies
+the command grammar, materialized scans and observer callbacks.
+
+`KeyValueClientException` derives from `DatabaseClientException`. The shared client calls
+`KeyValueClient.CreateExceptionCore` for its own failures. The inherited `Code` gives the
+protocol category and `Diagnostics` holds a read-only snapshot, empty when the server supplies
+none. A transport failure is the direct `InnerException`. The model also supplies `Kind` and
+`ConnectionUsable`.
 
 The key-value client owns command construction, parameter encoding, result
 materialization, typed outcomes, error mapping, and telemetry. The shared client
@@ -62,7 +75,8 @@ flowchart LR
 `KeyValueExecuteExchange`, a `DatabaseProtocolExchange<KeyValueProtocolResult>`,
 encodes parameters, writes the command, and materializes the complete response
 before returning its private result to the typed connection.
-The model's [command specification](../../Assimalign.Cohesion.Database.KeyValuePair/docs/COMMANDS.md)
+The model's
+[command specification](../../Assimalign.Cohesion.Database.KeyValuePair/docs/COMMANDS.md)
 defines command grammar and operation result shapes. Payload layouts are unchanged; see
 [coded command failures](#coded-command-failures-1105) for negotiation and error text.
 
@@ -90,18 +104,21 @@ and the query affected count after consuming ResultComplete. A mismatched result
 `KeyValueClientFunction` per registered overload. The result carries the function name,
 ordered `DatabaseType` parameters, return type and whether the registration calls the
 body on NULL input. No registrations yield an empty list. Both catalog methods return the
-same materialized collection shape as `ScanAsync`. See [COMMANDS.md](../../Assimalign.Cohesion.Database.KeyValuePair/docs/COMMANDS.md#function-discovery).
+same materialized collection shape as `ScanAsync`. See
+[COMMANDS.md](../../Assimalign.Cohesion.Database.KeyValuePair/docs/COMMANDS.md#function-discovery).
 
 The client sends an empty ListFunctions request (68) for the connected database.
 
 ## Database statistics
 
-`GetStatisticsAsync` returns one `KeyValueClientStatistics` value. It sends an empty `Statistics` request for the connected database. After ResultComplete
+`GetStatisticsAsync` returns one `KeyValueClientStatistics` value. It sends an empty `Statistics`
+request for the connected database. After ResultComplete
 the client checks affected count `-1`, the two ordered Int64 columns, one row
 and two nonnegative Int64 values. Invalid shapes raise `MalformedResult`. These
 refusals leave the connection usable.
 
-The [engine counter](../../Assimalign.Cohesion.Database.KeyValuePair/docs/DESIGN.md#database-statistics)
+The [engine counter](
+../../Assimalign.Cohesion.Database.KeyValuePair/docs/DESIGN.md#database-statistics)
 returns a fresh committed count plus any changes pending in this session.
 `ApproximateBytes` sums raw live key and value lengths. It excludes encoding,
 version history, indexes and storage overhead. The engine updates a fixed record
@@ -117,12 +134,14 @@ in a snapshot transaction that the host opened for the session does, as `Executi
 Unconditional put returns its new etag directly.
 
 `WriteAsync` sends any number of puts and deletes as one
-[`WRITE`](../../Assimalign.Cohesion.Database.KeyValuePair/docs/COMMANDS.md#semantics-and-result-shapes)
+[`WRITE`](
+../../Assimalign.Cohesion.Database.KeyValuePair/docs/COMMANDS.md#semantics-and-result-shapes)
 command. All of them apply, or none of them does.
 
 - **The list goes out as it is.** The client refuses only an empty list. That a key has one write at
   most is the server's rule, and its refusal (`CV00004`) keeps the connection usable.
-- **It returns one `KeyValueWriteResult` for each write**, and `Applied` is the same in all of them. A
+- **It returns one `KeyValueWriteResult` for each write**,
+  and `Applied` is the same in all of them. A
   type for the whole outcome would have to carry the same list of etags. On a miss these are the
   current ones, so the caller knows which entries it has to read again.
 - **One command is one frame**, so a request holds at most 16 MiB with its keys, values and command
@@ -130,11 +149,11 @@ command. All of them apply, or none of them does.
 
 ## Errors, lifecycle, and telemetry
 
-The typed connection captures its immutable database name when it receives the shared lease
-(#1313). Operation diagnostics can finish after disposal returns that lease, whose members then
-refuse access. The cached name keeps diagnostics independent of the returned rental.
+The connection inherits `Database`, `Principal`, `ServerVersion` and `Capabilities` from
+`DatabaseConnection`. These values stay readable after disposal, so diagnostics can finish
+after the session returns to the pool. Disposal and abort share one completion task.
 
-`KeyValueClientException : Exception` maps wire codes to model error
+`KeyValueClientException` maps wire codes to model error
 kinds and preserves the code. `MalformedResult` identifies a completed response
 that does not match the typed operation's values; no unread frames remain.
 Framing/decoder failure or cancellation during an exchange invalidates the shared
@@ -142,12 +161,14 @@ connection. A result row whose bytes cannot be decoded is such a failure and is 
 `ProtocolViolation`. Disposing a healthy typed connection returns its session to the pool;
 disposing the client disposes that pool.
 
-A failed dial reaches `ConnectAsync` as the core's `DatabaseClientException` with
-`ProtocolErrorCode.ConnectionFailure` (owner decision 39; the core's `DESIGN.md`,
-"Lifecycle and errors"). It maps to `KeyValueClientErrorKind.ConnectionFailure`, like a
-handshake rejection, and the core exception, which keeps the transport's exception, is
-the inner exception. A canceled dial throws `OperationCanceledException` unchanged
-(`KeyValueClientDialFailureTests`).
+`AbortAsync` cancels and joins a running `ScanAsync` exchange, including a wait for more rows.
+The scan observes cancellation without returning partial results. The session closes and
+cannot reenter the pool. A subsequent connection needs another session.
+
+A failed dial causes `ConnectAsync` to throw `KeyValueClientException` with
+`ProtocolErrorCode.ConnectionFailure` and the transport exception as its direct cause.
+Its `Kind` is `KeyValueClientErrorKind.ConnectionFailure` and `ConnectionUsable` is false.
+Caller cancellation propagates as `OperationCanceledException` (`KeyValueClientDialFailureTests`).
 
 Observers report grammar text, counts, and elapsed time. Key/value bytes are never
 included. Observer exceptions cannot fault an operation or mask its exception. An
@@ -208,45 +229,28 @@ Wire transactions, typed serialization, caching, retry policy, and rent-time
 liveness pings remain outside this surface. `WriteAsync` covers the writes that belong
 together without holding locks between two requests.
 
-## Phase 29 composition migration
+## TCP test composition
 
-The TCP end-to-end fixture now registers `AddKeyValueEngine` with a nested deferred
+The TCP end-to-end fixture registers `AddKeyValueEngine` with a nested deferred
 `AddServer` factory. Build constructs the engine and listener/server, then the
 fixture retrieves the engine from the built context for provisioning. The
 application owns the engine and the engine owns its server/listener; disposing
 the application closes this whole graph before the restart-recovery composition.
-Wire/client behavior and protocol remain unchanged.
 
-## Concrete types (concrete-types plan, phase 5, #1261)
+## Scan results
 
-The package exposes the following concrete types.
+`ScanAsync` returns an array, empty when nothing matches. `GetAsync` returns null for a
+key with no visible entry.
 
-| Type | Shape | Was |
-|---|---|---|
-| `KeyValueClient` | sealed; `Create(KeyValueClientOptions)` over a private constructor | the static `KeyValueClient` factory, `IKeyValueClient` and the internal `DefaultKeyValueClient` |
-| `KeyValueConnection` | sealed; internal constructor; moved out of `Internal/` | `IKeyValueConnection` and the internal `KeyValueConnection` |
-| `KeyValueClientObserver` | abstract; protected constructor; `protected internal virtual` hooks with empty bodies | `IKeyValueClientObserver` |
+## Observer and connection lifetime
 
-- **Why the observer is abstract.** It is an inverted seam (`database-area.md`, rule 2): the
-  application supplies it through `KeyValueClientOptions.Observer` and the connection fires it; no
-  observer ships. Its constructor is protected (rule 3), and it carries the deviation marker.
-  `KeyValueClientTests.PutAsync_WithPartialThrowingObserver_ShouldNotFaultCommands` covers a
-  one-hook observer that throws.
-- **Result collections.** `ScanAsync` returns an array, empty when nothing matches, never null
-  (rule 9). `GetAsync` returns null for a key with no visible entry: null means absent there, which
-  the rule leaves alone.
-- **What changed for a caller.** `IKeyValueClient` and `IKeyValueConnection` become
-  `KeyValueClient` and `KeyValueConnection`, and an
-  observer overrides `protected` hooks instead of implementing public ones. An observer cannot
-  forward to another observer instance: outside this assembly the hooks are protected (CS1540),
-  so an application that needs several sinks fans out inside one subclass (owner decision 38, 2026-10-07).
-- **Disposal is final for the instance.** The pool now reuses an internal connector behind a new core lease on
-  every rent (#1313); `KeyValueConnection` keeps its own disposed flag, as `GraphConnection` and
-  `BlobConnection` do: after `DisposeAsync` every command throws `ObjectDisposedException` before
-  the observer runs, and a second dispose does nothing. Before the P5 review a stale
-  `KeyValueConnection` ran its commands on whichever caller had rented the session next, and a
-  second dispose returned that caller's rental
-  (`KeyValueClientTests.GetAsync_AfterDisposeAndReRent_ShouldThrowObjectDisposedException`).
+`KeyValueClientObserver` is an abstract application hook. An application overrides only the
+protected callbacks it needs. Because the hooks are protected outside the assembly, a caller
+that needs several sinks can dispatch to them inside one subclass.
+
+The connection checks disposal before invoking an observer. A command on a disposed connection
+throws `ObjectDisposedException`, even after the pool gives the session to another caller.
+Repeated disposal or abort waits for the first return and cannot affect a later caller.
 
 ## Duplex transport composition
 
@@ -265,13 +269,15 @@ A coded command error arrives as Diagnostics followed by Error. The client expos
 the model code through KeyValueClientException.Diagnostics and the protocol category
 through KeyValueClientException.Code. ListFunctions (68) and Statistics (69) are
 available on every connection.
-Empty command text receives ParseFailure and diagnostic CV00001. A statement failure leaves the session ready.
+Empty command text receives ParseFailure and diagnostic CV00001. A
+statement failure leaves the session ready.
 
 ## KeyValuePair diagnostic conventions (#1470)
 
 Exception and diagnostic templates use the project's build-generated `ErrorMessages` resources.
 Parameterized templates format with the current culture; abort/cancellation templates used in
-normal cleanup are cached. The [Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
+normal cleanup are cached. The
+[Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
 assigns this family its two-letter prefix and categorized five-digit identities.
 Existing SQLSTATE meanings, numeric wire error kinds, frame layouts and disk formats are preserved.
 Structured diagnostics keep their code outside the message. Compiler diagnostic identifiers and
@@ -279,9 +285,12 @@ standard .NET argument guards retain their own contracts.
 
 ## Debugger inspection (#1470)
 
-Client debugger views expose the captured database name, stored materialized-result metadata and owned-row field counts. They omit live connection state, transport settings and row-value buffers, and perform no result enumeration or decoding.
+Client debugger views expose the captured database name, stored materialized-result metadata and
+owned-row field counts. They omit live connection state, transport settings and row-value buffers,
+and perform no result enumeration or decoding.
 
-Eligible types follow the [Database conventions](../../Assimalign.Cohesion.Database/docs/CONVENTIONS.md) debugger display/proxy rules. Views are private and read-only; inspection does not change the public API, execution paths, error contracts, storage formats or protocol bytes.
+The private, read-only debugger views follow the
+[Database conventions](../../Assimalign.Cohesion.Database/docs/CONVENTIONS.md).
 
 ## Registered scalar CALL
 

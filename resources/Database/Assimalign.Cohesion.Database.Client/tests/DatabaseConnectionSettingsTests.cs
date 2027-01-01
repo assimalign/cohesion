@@ -6,6 +6,7 @@ using System.Reflection;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Client.Internal;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Tests;
 
@@ -45,7 +46,7 @@ public class DatabaseConnectionSettingsTests
         else
         {
             string expected = name.Trim().Length == 0 ? $"{DatabaseNameCases.Rule} The name is empty." : message;
-            parsed.ShouldBeOfType<DatabaseClientException>().Message.ShouldBe(expected);
+            parsed.ShouldBeOfType<DatabaseSettingsException>().Message.ShouldBe(expected);
         }
     }
 

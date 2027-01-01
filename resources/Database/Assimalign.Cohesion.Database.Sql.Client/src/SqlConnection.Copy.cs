@@ -4,7 +4,6 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Client.Internal;
 
@@ -33,7 +32,7 @@ public sealed partial class SqlConnection
     /// The destination must honor cancellation and must not reenter this connection from its write callbacks.</remarks>
     public async ValueTask<long> CopyToAsync(string statement, Stream destination, CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfClosed();
         ArgumentException.ThrowIfNullOrWhiteSpace(statement);
         ArgumentNullException.ThrowIfNull(destination);
         if (!destination.CanWrite) { throw new ArgumentException(ErrorMessages.CopyDestinationInvalid, nameof(destination)); }
@@ -48,12 +47,13 @@ public sealed partial class SqlConnection
         try
         {
             exchange = new SqlCopyExchange(statement, destination);
-            rows = await _connection.ExecuteAsync(exchange, cancellationToken).ConfigureAwait(false);
+            rows = await base.ExecuteAsync(exchange, cancellationToken).ConfigureAwait(false);
         }
-        catch (DatabaseClientException exception)
+        catch (SqlClientException exception)
         {
-            reported = _connection.IsOpen && exchange is not { Started: true } ? SqlClientException.FromClientException(exception) : SqlClientException.FromStreamingException(exception);
-            failure = reported;
+            if (!IsOpen || exchange is { Started: true }) { exception.MarkConnectionUnusable(); }
+            failure = reported = exception;
+            throw;
         }
         catch (SqlCopyDeliveryException exception) { failure = exception.Failure; exception.Rethrow(); throw; }
         catch (Exception exception) when (SqlClientEventSource.CaptureFailure(exception, out failure)) { throw; }
@@ -61,20 +61,22 @@ public sealed partial class SqlConnection
         {
             try
             {
-                if (exchange is { Entered: true } && (!exchange.Terminal || !_connection.IsOpen))
+                if (exchange is { Entered: true } && (!exchange.Terminal || !IsOpen))
                 {
                     // Execute has released admission before abort joins transport teardown.
                     // Preserve the original delivery/protocol failure if teardown fails too.
-                    try { await _connection.AbortAsync().ConfigureAwait(false); }
+                    try { await ReleaseFailedExchangeAsync().ConfigureAwait(false); }
                     catch (Exception exception) when (failure is not null && exception is not OutOfMemoryException) { }
                 }
             }
-            finally { SqlClientEventSource.Log.CommandEnded(this, startWritten, failure, rows, -1, start); }
-        }
-        if (reported is not null)
-        {
-            NotifyFailed(statement, reported, Stopwatch.GetElapsedTime(start));
-            throw reported;
+            finally
+            {
+                SqlClientEventSource.Log.CommandEnded(this, startWritten, failure, rows, -1, start);
+                if (reported is not null)
+                {
+                    NotifyFailed(statement, reported, Stopwatch.GetElapsedTime(start));
+                }
+            }
         }
         NotifyExecuted(statement, rows, -1, Stopwatch.GetElapsedTime(start));
         return rows;
