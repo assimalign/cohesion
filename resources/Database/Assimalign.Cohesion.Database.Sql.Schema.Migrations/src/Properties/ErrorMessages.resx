@@ -16,4 +16,9 @@
   <data name="SchemaCollision" xml:space="preserve"><value>Cannot {0} '{1}'. A database object or registered type already uses that name.</value></data>
   <data name="SchemaScriptTooLarge" xml:space="preserve"><value>The generated SQL for '{0}' exceeds the supported script length.</value></data>
   <data name="SchemaDropBlocked" xml:space="preserve"><value>Cannot drop schema '{0}' because it holds '{0}.{1}'. The schema declaration does not contain this object.</value></data>
+  <data name="ChangeSetIdInvalid" xml:space="preserve"><value>A change set ID has at most {0} characters and no control characters.</value></data>
+  <data name="ChangeSetDuplicate" xml:space="preserve"><value>Change set '{0}' is already declared.</value></data>
+  <data name="ChangeSetAuthorInvalid" xml:space="preserve"><value>A change set author has at most {0} characters.</value></data>
+  <data name="ChangeSetEmpty" xml:space="preserve"><value>Change set '{0}' has no SQL. Call Sql(...) on it.</value></data>
+  <data name="ChangeLogNotBuilt" xml:space="preserve"><value>The SQL change log is a design scaffold. '{0}' is not built yet.</value></data>
 </root>

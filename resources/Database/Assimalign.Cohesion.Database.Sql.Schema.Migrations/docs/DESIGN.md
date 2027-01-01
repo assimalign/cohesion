@@ -167,3 +167,109 @@ statement itself.
 The add-on uses the schema serializer and a source-generated JSON context for the size check.
 The SQL NativeAOT sample exercises explicit registration, script execution and the recorded
 digest. There is no reflection-based discovery or dynamic compilation.
+
+## Change log (scaffold)
+
+> The declaration works. The run side throws `NotImplementedException` when the engine builds, before
+> the database changes. The rules below wait for the owner's approval.
+
+`ChangeLog(...)` adds authored change sets to a database. A change set is SQL with a permanent ID. It
+runs once, in order, and the database keeps a readable row about it. The model is Liquibase's, and
+the rules differ where a program provisions its own database at startup.
+
+```csharp
+builder.AddDatabase("shop", database =>
+{
+    database.ChangeLog(log =>
+    {
+        log.ChangeSet("2027-01-users")
+            .Sql("CREATE TABLE Users (Id INT CONSTRAINT PK_Users PRIMARY KEY, First VARCHAR(50), Last VARCHAR(50));")
+            .Rollback("DROP TABLE Users;");
+        log.ChangeSet("2027-02-full-name")
+            .Comment("One name column instead of two.")
+            .Sql("""
+                ALTER TABLE Users ADD COLUMN FullName VARCHAR(100);
+                UPDATE Users SET FullName = First || ' ' || Last;
+                ALTER TABLE Users DROP COLUMN First;
+                ALTER TABLE Users DROP COLUMN Last;
+                """);
+    });
+});
+```
+
+### One source of changes
+
+With a change log, only change sets change the database. A `Schema` declaration beside it runs no SQL.
+It states what the finished log must produce, and the build refuses a difference. Without a change
+log, `Schema` works as described above.
+
+The two cannot both generate changes. A change set that moves data needs the state between two
+declarations, and the schema planner never stops there. In the example it would add `FullName` and
+drop `First` and `Last` in one script, so the UPDATE never finds all three columns. Spreading the
+change over two releases helps only a database that installs both. One that skips a release loses the
+names.
+
+### Build sequence
+
+```mermaid
+flowchart TD
+    Read["Read dbo.__cohesion_changes and the cl1 receipts"] --> Adopt{"Tables, but no change log?"}
+    Adopt -->|yes| Match["Rehearse the log until its catalog equals the real one"]
+    Adopt -->|no| Plan["Plan the pending steps"]
+    Match --> Plan
+    Plan --> Any{"Anything pending?"}
+    Any -->|no| Done["Return no script"]
+    Any -->|yes| Rehearse["Run the whole log on an empty database in memory"]
+    Rehearse --> Check["Compare its catalog with the Schema declaration"]
+    Check --> Render["Return one script per pending change set"]
+```
+
+The supplier plans and the engine runs, as for a schema transition. Every refusal happens before the
+first script runs.
+
+- **Rehearsal.** The engine runs the complete log on an empty in-memory database that has the same
+  registered types, functions and default collation. It finds a mistake that does not depend on data
+  while the real database is still untouched. The log therefore has to create every object it uses.
+- **Schema check.** The declaration runs on a second in-memory database, and the two catalogs are
+  compared through the system views. Names compare without case and column order does not count. The
+  views do not show an index method or a text analyzer yet, so the check cannot see those.
+- **Adoption.** A database that has tables and no change log is compared with the rehearsal after each
+  change set. The log up to the first match is recorded as `Adopted` and does not run. Without a match
+  the build refuses.
+
+### Planning rules
+
+| Recorded | In the log | Result |
+| --- | --- | --- |
+| Interrupted | Same text | Resume after the last committed statement |
+| Interrupted | Other text or absent | Refuse |
+| No, or rolled back | Yes | Run, also before a change set that already ran |
+| Yes | Same checksum | Skip |
+| Yes | Other checksum | Refuse, or run again with `RunOnChange` |
+| Yes, and a declared change set ran after it | No | Refuse |
+| Yes, and newer than every declared one | No | Leave it, or undo it with `AllowRollback` |
+
+The checksum covers the tokens of the SQL, so comments and layout do not count. Author, comment and
+rollback SQL do not count either. Verify refuses anything pending.
+
+A rollback is the older program with `AllowRollback`. The program does not know the newer change sets,
+so their rollback SQL comes from the recorded rows, newest first. A newer change set without rollback
+SQL stops the build.
+
+### Record and scripts
+
+`dbo.__cohesion_changes` is an ordinary table with one row per execution. A run-on-change or a
+rollback adds a row. Script `cl1.log` creates it. Every step is one script, `cl1.<run>.apply.<id>` or
+`cl1.<run>.undo.<id>`, and its last statement inserts the row. The engine commits each statement with
+its receipt, so a change cannot be applied and stay unrecorded. All steps of one build share a run.
+
+A change set is not atomic. The engine refuses DDL in an explicit transaction, and each statement
+commits on its own. Receipts prevent session DDL on the table. An application can still delete rows,
+and a receipt without its row stops the build.
+
+### Left out
+
+The log has no XML, YAML or JSON form, no lock table, no identity by file path, no run-always and no
+contexts or labels. C# methods and conditions split a log and select change sets. A tag would name a
+rollback target, and here the program that starts is the target. Two limits belong to the engine: a
+table that a script made cannot be renamed (`CS03302`), and an interrupted script cannot change its text.
