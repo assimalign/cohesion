@@ -267,13 +267,18 @@ its receipt, so a change cannot be applied and stay unrecorded. All steps of one
 A database without a change log records each automatic schema transition in the same table, as
 `schema.<revision>`, so that one query shows the history of any database.
 
-A change set is not atomic. The engine refuses DDL in an explicit transaction, and each statement
-commits on its own. Receipts prevent session DDL on the table. An application can still delete rows,
-and a receipt without its row stops the build.
+The developer decides what commits together, by writing `BEGIN` and `COMMIT` in the SQL of a change
+set or of its rollback. Every other statement commits on its own, and nothing is wrapped
+automatically. The engine has to allow both commands in a script first (#2265, today `CS03203`). The
+log row stays outside: it commits right after the SQL, and the receipts make the next build insert it
+after a crash in between. SQL that leaves its transaction open is refused before anything runs,
+because the row would otherwise join that transaction. Receipts prevent session DDL on the table. An
+application can still delete rows, and a receipt without its row stops the build.
 
 ### Left out
 
 The log has no XML, YAML or JSON form, no lock table, no identity by file path, no run-always and no
 contexts or labels. C# methods and conditions split a log and select change sets. A tag would name a
 rollback target, and here the program that starts is the target. Two limits belong to the engine: a
-table that a script made cannot be renamed (`CS03302`), and an interrupted script cannot change its text.
+table that a script made cannot be renamed (`CS03302`, #2507), and an interrupted script cannot change
+its text, even when nothing of it has committed (`CS03201`, #2254).

@@ -9,9 +9,10 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 /// Declares one change set: the SQL that runs once, and what the log records about it.
 /// </summary>
 /// <remarks>
-/// Each statement commits on its own, because the engine runs no DDL inside an explicit
-/// transaction. An interrupted change set resumes after its last committed statement and keeps its
-/// original text until it is finished. Put one change in one change set.
+/// Each statement commits on its own. Nothing wraps a change set in a transaction automatically:
+/// the SQL itself says what commits together, with <c>BEGIN</c> and <c>COMMIT</c>, once the engine
+/// allows them in a script. An interrupted change set resumes after its last committed statement and
+/// keeps its original text until it is finished. Put one change in one change set.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("SqlChangeSetBuilder")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
