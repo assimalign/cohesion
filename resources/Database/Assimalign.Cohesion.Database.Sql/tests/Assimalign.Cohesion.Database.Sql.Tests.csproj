@@ -15,6 +15,10 @@
 		     the exit came first and a heap reading lost memory the gate could not see. Workers never time
 		     out here; the gate refuses to run without this setting. -->
 		<RuntimeHostConfigurationOption Include="System.Threading.ThreadPool.ThreadTimeoutMs" Value="-1" />
+		<!-- A thread gets 1.5 MB of stack on Windows and macOS and usually 8 MB on Linux, and the same code
+		     needs more of it on Windows. A pull request runs on Linux only. There every thread gets 1 MB here,
+		     so that a chain of readers that is too deep for Windows fails before the merge. -->
+		<RuntimeHostConfigurationOption Include="System.Threading.DefaultStackSize" Value="1048576" Condition="$([MSBuild]::IsOSPlatform('Linux'))" />
 	</ItemGroup>
 
 	<ItemGroup>

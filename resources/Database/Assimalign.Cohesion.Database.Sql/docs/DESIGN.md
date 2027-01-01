@@ -4896,7 +4896,11 @@ furthest reader advances its producer. Working and intermediate tables are disjo
 immutable ranges of that buffer. This avoids duplicate payload storage while
 preserving PostgreSQL's iteration boundaries. An outer LIMIT, EXISTS or scalar
 subquery can stop production early, including when a CTE has multiple readers.
-Long chains of nested pulls resume on a fresh stack every 32 producers in both directions.
+Nested readers stack their frames. So before and after a nested query is read or closed, the
+executor looks at how much of the thread's stack is used (`SqlExecutionStack`), and after 256 KB
+it goes on with a thread of the pool. Reading and closing a long WITH list then does not depend
+on the size of a stack, which is 1.5 MB on Windows and macOS and usually 8 MB on Linux. The
+planner walks the list on the caller's stack and refuses one that does not fit with CS05004.
 ORDER BY, grouping and INTERSECT/EXCEPT still need their complete inputs.
 Within recursive statements, windows, sorts and set operations consume completed inputs; blocking consumers
 that retain unbounded input exhaust StatementMemoryBudget with CS05067. Grouping of native
