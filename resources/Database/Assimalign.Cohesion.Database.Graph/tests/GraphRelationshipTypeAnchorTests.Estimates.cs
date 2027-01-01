@@ -49,8 +49,10 @@ public sealed partial class GraphRelationshipTypeAnchorTests
 
         // Assert
         (await CheckAnchorAsync()).ShouldBe(paths);
-        // Each old version has a record, a directory entry and a posting. An edge has two adjacency entries too.
-        purged.ShouldBe(rollback ? 0 : relationship ? 400 : 240);
+        // Each old version has a record, which only the purge removes. Its directory entry, its
+        // posting, and the two adjacency entries of an edge, can go to the index worker first.
+        if (rollback) { purged.ShouldBe(0); }
+        else { purged.ShouldBeInRange(80, relationship ? 400 : 240); }
 
         async Task<List<string>> CheckAnchorAsync()
         {
