@@ -10,6 +10,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Tests;
 using Assimalign.Cohesion.Database.Documents.Protocol;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Types;
@@ -65,19 +66,19 @@ public sealed class DocumentReturningWireTests
         await using var observer = await harness.Client.ConnectAsync(harness.Token);
         await observer.CreateCollectionAsync("items", harness.Token);
         await observer.PutAsync("items", "a", "{\"n\":1}"u8.ToArray(), cancellationToken: harness.Token);
-        await using var requester = DatabaseClient.Create(new()
+        await using var requester = TestClient.Create(new()
         {
             Settings = new DatabaseConnectionSettings { Database = "documents", Principal = "requester", EndPoint = harness.Listener.EndPoint },
             ConnectionFactory = harness.Factory,
             Family = DocumentProtocol.Family,
         });
-        await using var connection = await requester.RentAsync(harness.Token);
+        await using var connection = await requester.ConnectAsync(harness.Token);
         var serverSession = harness.Server.Sessions.Single(session => session.Principal?.Identity?.Name == "requester");
         if (explicitTransaction) { await connection.ExecuteAsync(new Internal.DocumentExchange("BEGIN", null), harness.Token); }
 
         // Act
-        var failure = await Should.ThrowAsync<DatabaseClientException>(async () => await connection.ExecuteAsync(
-            new InterruptedReturningExchange(), harness.Token));
+        var failure = await Should.ThrowAsync<TestClientException>(async () =>
+            await connection.ExecuteAsync(new InterruptedReturningExchange(), harness.Token));
 
         // Assert: join that closed session's cleanup before reading the rollback outcome.
         failure.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);

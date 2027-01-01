@@ -14,8 +14,6 @@ internal sealed partial class SqlPlanExecutor
     // Only recursive statements need the producer tables and scratch space.
     private RecursiveExecution? RecursiveState => (_materializedRelations as RecursiveRelationRows)?.Execution;
     private SqlWindowMemory? RecursiveScratch => RecursiveState is null ? null : SqlWindowMemory.RecursiveFor(_metrics);
-    // The depth of nested pulls fits beside the executor's flags in the same eight bytes.
-    private int _producerDepth;
     internal static Action<long, long, long>? RecursiveProgress { get; set; }
 
     private async Task<DatabaseResult> ExecuteRecursiveStatementAsync(SqlPlan plan, SqlStatementContext statement,
@@ -98,7 +96,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 bool next;
                 using (statement.Metrics.EnterRelationAnalysis(relation))
-                { next = await producer.MoveNextAsync().ConfigureAwait(false); }
+                { next = await SqlExecutionStack.MoveNextAsync(producer).ConfigureAwait(false); }
                 if (!next) { break; }
                 yield return producer.Current;
             }
@@ -313,22 +311,8 @@ internal sealed partial class SqlPlanExecutor
                     _producer = _executor.ReadRecursiveQueryAsync(operand?.Query ?? _relation.Query,
                         _frame is null ? null : new SqlSubqueryValues(_frame), _statement, _cancellationToken).GetAsyncEnumerator(_cancellationToken);
                 }
-                // A deep WITH can stack joins and windows on the way down and inline their
-                // continuations on the way back. Break both chains without reading ahead.
-                const int pullsPerStack = 32;
-                bool next;
-                try
-                {
-                    if (++_executor._producerDepth % pullsPerStack == 0)
-                    { await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding); }
-                    next = await _producer.MoveNextAsync().ConfigureAwait(false);
-                }
-                finally
-                {
-                    if (_executor._producerDepth-- % pullsPerStack == 0)
-                    { await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding); }
-                }
-                if (next)
+                // The producer reads the tables before this one in the list, so a long list is a deep chain.
+                if (await SqlExecutionStack.MoveNextAsync(_producer).ConfigureAwait(false))
                 {
                     _cancellationToken.ThrowIfCancellationRequested();
                     var row = _producer.Current;
@@ -373,7 +357,7 @@ internal sealed partial class SqlPlanExecutor
         internal async ValueTask CloseAsync()
         {
             var producer = _producer; _producer = null;
-            if (producer is not null) { await producer.DisposeAsync().ConfigureAwait(false); }
+            if (producer is not null) { await SqlExecutionStack.CloseAsync(producer).ConfigureAwait(false); }
         }
         private bool Admit(object?[] row, SqlRecursiveUnionPlan plan)
         {

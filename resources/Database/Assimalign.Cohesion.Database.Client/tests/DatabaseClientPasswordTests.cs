@@ -15,7 +15,6 @@ using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Client;
-using Assimalign.Cohesion.Database.Sql.Protocol;
 
 using static Assimalign.Cohesion.Database.Client.Tests.ScriptedClientPeer;
 
@@ -39,7 +38,7 @@ public sealed class DatabaseClientPasswordTests
         => Rfc2898DeriveBytes.Pbkdf2(password, Convert.FromBase64String(salt), 600_000, HashAlgorithmName.SHA256, 32));
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Password: a client with the password of the connection string logs in on every connection")]
-    public async Task RentAsync_RightPassword_ShouldLogIn()
+    public async Task ConnectAsync_RightPassword_ShouldLogIn()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -50,11 +49,12 @@ public sealed class DatabaseClientPasswordTests
         await using var client = CreateClient(listener, settings);
 
         // Act
-        await using var first = await client.RentAsync(timeout.Token);
-        await using var second = await client.RentAsync(timeout.Token);
+        await using var first = await client.ConnectAsync(timeout.Token);
+        await using var second = await client.ConnectAsync(timeout.Token);
 
         // Assert
-        (await second.ExecuteAsync("SELECT 1", cancellationToken: timeout.Token)).Rows.Count.ShouldBe(1);
+        (await second.QueryAsync("SELECT 1",
+            cancellationToken: timeout.Token)).Count.ShouldBe(1);
         engine.Servers.Single().Sessions.Select(session => (session.Principal!.Identity!.Name, session.Role))
             .ShouldBe([("Ada", DatabaseRole.Owner), ("Ada", DatabaseRole.Owner)]);
     }
@@ -63,7 +63,7 @@ public sealed class DatabaseClientPasswordTests
     [InlineData("ada", "correct horse; battery \"staple\"")]
     [InlineData("ada", "x")]
     [InlineData("grace", password)]
-    public async Task RentAsync_WrongPassword_ShouldRefuseAndFreeSlot(string principal, string attempt)
+    public async Task ConnectAsync_WrongPassword_ShouldRefuseAndFreeSlot(string principal, string attempt)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -74,7 +74,8 @@ public sealed class DatabaseClientPasswordTests
         // Act and assert: the second login needs the only slot.
         for (int i = 0; i < 2; i++)
         {
-            var error = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(timeout.Token));
+            var error = await Should.ThrowAsync<SqlClientException>(async () =>
+                await client.ConnectAsync(timeout.Token));
             error.Code.ShouldBe(ProtocolErrorCode.AuthenticationFailed);
             error.Message.ShouldBe($"Authentication failed for principal '{principal}'.");
             error.InnerException.ShouldBeNull();
@@ -84,7 +85,7 @@ public sealed class DatabaseClientPasswordTests
     [Theory(DisplayName = "Cohesion Test [Database.Client] - Password: a client without one logs in only where the application has an authenticator")]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task RentAsync_NoPassword_ShouldNeedAnAuthenticator(bool hasAuthenticator)
+    public async Task ConnectAsync_NoPassword_ShouldNeedAnAuthenticator(bool hasAuthenticator)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -94,7 +95,7 @@ public sealed class DatabaseClientPasswordTests
         await using var client = CreateClient(listener, new() { Database = "app", Principal = "guest", EndPoint = listener.EndPoint });
 
         // Act
-        var error = await Record.ExceptionAsync(async () => await (await client.RentAsync(timeout.Token)).DisposeAsync());
+        var error = await Record.ExceptionAsync(async () => await (await client.ConnectAsync(timeout.Token)).DisposeAsync());
 
         // Assert
         if (hasAuthenticator)
@@ -104,13 +105,13 @@ public sealed class DatabaseClientPasswordTests
             return;
         }
 
-        var refusal = error.ShouldBeOfType<DatabaseClientException>();
+        var refusal = error.ShouldBeOfType<SqlClientException>();
         refusal.Code.ShouldBe(ProtocolErrorCode.AuthenticationFailed);
         refusal.Message.ShouldBe("The connection settings have no password, and the server accepts only these login methods: scram-sha-256.");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Password: the client sends the messages of RFC 5802, with a new nonce for each login")]
-    public async Task RentAsync_ServerOfTheStandard_ShouldLogIn()
+    public async Task ConnectAsync_ServerOfTheStandard_ShouldLogIn()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -131,7 +132,7 @@ public sealed class DatabaseClientPasswordTests
             await using var client = server.CreateClient(password);
 
             // Act
-            await using (await client.RentAsync(timeout.Token))
+            await using (await client.ConnectAsync(timeout.Token))
             {
             }
 
@@ -144,7 +145,7 @@ public sealed class DatabaseClientPasswordTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Password: a server that does not ask for it gets nothing and is refused")]
-    public async Task RentAsync_PasswordNotRequested_ShouldSendNothing()
+    public async Task ConnectAsync_PasswordNotRequested_ShouldSendNothing()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -163,7 +164,7 @@ public sealed class DatabaseClientPasswordTests
     [Theory(DisplayName = "Cohesion Test [Database.Client] - Password: a client says which login methods the server has when it can use none of them")]
     [InlineData(true, "The server does not accept a password. Its login methods: application, later-method.", "application", "later-method")]
     [InlineData(false, "The connection settings have no password, and the server accepts only these login methods: later-method, scram-sha-256.", "later-method", "scram-sha-256")]
-    public async Task RentAsync_OtherMethods_ShouldNameThem(bool hasPassword, string message, params string[] methods)
+    public async Task ConnectAsync_OtherMethods_ShouldNameThem(bool hasPassword, string message, params string[] methods)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -188,7 +189,7 @@ public sealed class DatabaseClientPasswordTests
     [InlineData("long name")]
     [InlineData("upper case")]
     [InlineData("extra byte")]
-    public async Task RentAsync_MalformedMethods_ShouldRefuse(string fault)
+    public async Task ConnectAsync_MalformedMethods_ShouldRefuse(string fault)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -241,7 +242,7 @@ public sealed class DatabaseClientPasswordTests
     [InlineData("comma at the end", "r={client}{server},s={salt},i=600000,")]
     [InlineData("other order", "s={salt},r={client}{server},i=600000")]
     [InlineData("long message", "r={client}{server},s={salt},i=600000,x={long}")]
-    public async Task RentAsync_MalformedServerFirst_ShouldSendNoProof(string fault, string message)
+    public async Task ConnectAsync_MalformedServerFirst_ShouldSendNoProof(string fault, string message)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -264,7 +265,7 @@ public sealed class DatabaseClientPasswordTests
     [InlineData("error of the standard", ProtocolErrorCode.ProtocolViolation, malformed)]
     [InlineData("nothing", ProtocolErrorCode.ProtocolViolation, malformed)]
     [InlineData("no proof", ProtocolErrorCode.ProtocolViolation, "Expected an authenticate challenge but received Ready.")]
-    public async Task RentAsync_ServerWithoutProof_ShouldRefuse(string fault, ProtocolErrorCode code, string message)
+    public async Task ConnectAsync_ServerWithoutProof_ShouldRefuse(string fault, ProtocolErrorCode code, string message)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -300,7 +301,7 @@ public sealed class DatabaseClientPasswordTests
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
-    public async Task RentAsync_RefusedByServer_ShouldReportItsReason(int messages)
+    public async Task ConnectAsync_RefusedByServer_ShouldReportItsReason(int messages)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -332,7 +333,8 @@ public sealed class DatabaseClientPasswordTests
     private static async Task AssertRefusedAsync(ScriptedClientPeer server, string? attempt, ProtocolErrorCode code, string message, CancellationToken token)
     {
         await using var client = server.CreateClient(attempt);
-        var error = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(token));
+        var error = await Should.ThrowAsync<TestClientException>(async () =>
+            await client.ConnectAsync(token));
         (error.Code, error.Message).ShouldBe((code, message));
         await server.Session;
     }
@@ -392,11 +394,10 @@ public sealed class DatabaseClientPasswordTests
         return engine;
     }
 
-    private static DatabaseClient CreateClient(InMemoryConnectionListener listener, DatabaseConnectionSettings settings) => DatabaseClient.Create(new()
+    private static SqlClient CreateClient(InMemoryConnectionListener listener, DatabaseConnectionSettings settings) => SqlClient.Create(new()
     {
         Settings = settings,
         ConnectionFactory = listener.CreateFactory(),
-        Family = SqlProtocol.Family,
     });
 
     // Knows every caller that shows no evidence.

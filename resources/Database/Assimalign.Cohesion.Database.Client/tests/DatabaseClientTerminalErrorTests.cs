@@ -34,7 +34,7 @@ public sealed class DatabaseClientTerminalErrorTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var listener = new InMemoryConnectionListener();
-        await using var client = DatabaseClient.Create(new()
+        await using var client = TestClient.Create(new()
         {
             Settings = new() { Database = "test", EndPoint = listener.EndPoint, MaxPoolSize = 1 },
             Family = StreamingClientTestHarness.Family,
@@ -66,13 +66,13 @@ public sealed class DatabaseClientTerminalErrorTests
             // The terminal response must be consumed before any model request is sent.
             (await channel.Reader.ReadFrameAsync(timeout.Token)).ShouldBeNull();
         });
-        await using var connection = await client.RentAsync(timeout.Token);
+        await using var connection = await client.ConnectAsync(timeout.Token);
         try
         {
             await ready.Task.WaitAsync(timeout.Token);
 
             // Act
-            var error = await Should.ThrowAsync<DatabaseClientException>(async () =>
+            var error = await Should.ThrowAsync<TestClientException>(async () =>
             {
                 if (streaming)
                 {

@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Tests;
 using Assimalign.Cohesion.Database.KeyValuePair.Client.Internal;
 using Assimalign.Cohesion.Database.Protocol;
 
@@ -38,15 +38,17 @@ public sealed class KeyValueDiagnosticTests
     {
         // Arrange
         await using var harness = await KeyValueClientTestHarness.StartAsync();
-        await using var client = DatabaseClient.Create(new DatabaseClientOptions
+        await using var client = TestClient.Create(new TestClientOptions
         {
             Settings = new() { Database = "kv", Principal = "tester", EndPoint = harness.Listener.EndPoint },
             Family = KeyValueProtocol.Family, ConnectionFactory = harness.Factory,
         });
-        await using var connection = await client.RentAsync(KeyValueClientTestHarness.Timeout());
+        await using var connection = await client.ConnectAsync(KeyValueClientTestHarness.Timeout());
         var parameters = new Dictionary<string,object?> { ["k"] = new byte[]{1}, ["v"] = new byte[]{2}, ["etag"] = 1L, ["empty"] = Array.Empty<byte>(), ["wrong"] = "wrong" };
         // Act
-        var error = await Should.ThrowAsync<DatabaseClientException>(async () => await connection.ExecuteAsync(new KeyValueExecuteExchange(statement, parameters), KeyValueClientTestHarness.Timeout()));
+        var error = await Should.ThrowAsync<KeyValueClientException>(async () =>
+            await connection.ExecuteAsync(new KeyValueExecuteExchange(statement, parameters),
+                KeyValueClientTestHarness.Timeout()));
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
         error.Diagnostics.ShouldContain(item => item.Code == code);

@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Internal;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Types;
 
@@ -44,7 +45,7 @@ internal sealed class GraphExecuteExchange
         while (true)
         {
             ProtocolFrame frame = await reader.ReadFrameAsync(cancellationToken).ConfigureAwait(false)
-                ?? throw new DatabaseClientException(ProtocolErrorCode.Internal, ErrorMessages.ExecuteCoreAsyncDatabaseClient);
+                ?? throw new GraphClientException(ProtocolErrorCode.Internal, ErrorMessages.ExecuteCoreAsyncDatabaseClient);
             if (hasDiagnostics && frame.Type != ProtocolMessageType.Error && frame.Type != (ProtocolMessageType)GraphProtocolMessageType.ResultComplete)
             {
                 throw new ProtocolException(ErrorMessages.DiagnosticsOrderInvalid);
@@ -86,7 +87,7 @@ internal sealed class GraphExecuteExchange
                     {
                         MarkResponseComplete();
                     }
-                    throw new DatabaseClientException(error.Code, error.Message, diagnostics, null);
+                    throw new GraphClientException(error.Code, error.Message, ClientDiagnostics.Decode(diagnostics), null);
                 default:
                     throw new ProtocolException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExchangeExecuteCoreAsyncProtocol4, frame.Type));
             }

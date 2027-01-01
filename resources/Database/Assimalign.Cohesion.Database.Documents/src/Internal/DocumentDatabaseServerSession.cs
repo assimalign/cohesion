@@ -50,7 +50,6 @@ internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession
 
     private ProtocolChannel? _channel;
     private ProtocolFrameReader? _reader;
-    private ProtocolFrameWriter? _writer;
     private DocumentDatabaseSession? _databaseSession;
     private bool _terminalResponseWritten;
     private CancellationTokenSource? _terminalDrainSource;
@@ -180,9 +179,8 @@ internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession
             await Task.Yield();
             abortRegistration = hardAbort.Register(static state => ((DocumentDatabaseServerSession)state!).Abort(), this);
             Stream stream = _connection.AsStream();
-            _channel = new ProtocolChannel(stream, DocumentProtocol.Family, leaveOpen: true);
+            _channel = new ProtocolChannel(stream, DocumentProtocol.Family, leaveOpen: true, batchWrites: true);
             _reader = _channel.Reader;
-            _writer = _channel.Writer;
 
             if (await HandshakeAsync(_channel, _lifetimeSource.Token, softStop).ConfigureAwait(false))
             {
@@ -263,33 +261,29 @@ internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession
 
     private async Task ReadyLoopAsync(CancellationToken softStop)
     {
+        using var reader = new ReadyReader(this, _lifetimeSource.Token, softStop, _options.IdleTimeout);
 
         while (true)
         {
             ProtocolFrame? frame;
 
-            using (var idleSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, softStop))
+            try
             {
-                idleSource.CancelAfter(_options.IdleTimeout);
-
-                try
-                {
-                    frame = await _reader!.ReadFrameAsync(idleSource.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (softStop.IsCancellationRequested && !_lifetimeSource.IsCancellationRequested)
-                {
-                    // Graceful drain: the session was idle at the frame boundary.
-                    _closeReason = DocumentDatabaseEventSource.CloseReason.Shutdown;
-                    await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, _shutdownMessage).ConfigureAwait(false);
-                    return;
-                }
-                catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested)
-                {
-                    // Idle timeout eviction.
-                    _closeReason = DocumentDatabaseEventSource.CloseReason.IdleTimeout;
-                    await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, ErrorMessages.IdleTimeoutExceeded).ConfigureAwait(false);
-                    return;
-                }
+                frame = await reader.ReadAsync().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (softStop.IsCancellationRequested && !_lifetimeSource.IsCancellationRequested)
+            {
+                // Graceful drain: the session was idle at the frame boundary.
+                _closeReason = DocumentDatabaseEventSource.CloseReason.Shutdown;
+                await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, _shutdownMessage).ConfigureAwait(false);
+                return;
+            }
+            catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested)
+            {
+                // Idle timeout eviction.
+                _closeReason = DocumentDatabaseEventSource.CloseReason.IdleTimeout;
+                await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, ErrorMessages.IdleTimeoutExceeded).ConfigureAwait(false);
+                return;
             }
 
             if (frame is null)
@@ -460,12 +454,17 @@ internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession
                 using var json = new DocumentRowWriter();
                 await WriteResultFrameAsync(DocumentProtocolMessageType.ResultHeader,
                     new DocumentProtocolResultHeaderMessage(set.Columns.Select(column => (column.Name, (byte)column.Type)).ToArray(), wholeDocuments).Encode(), cancellationToken).ConfigureAwait(false);
-                await foreach (DatabaseRow row in set.GetRowsAsync(cancellationToken).ConfigureAwait(false))
+                var rows = GetRows(set, cancellationToken);
+                await using (rows.ConfigureAwait(false))
                 {
-                    await WriteResultFrameAsync(DocumentProtocolMessageType.Document,
-                        json.Write(row, set.Columns, wholeDocuments, location),
-                        cancellationToken).ConfigureAwait(false);
-                    count++;
+                    while (await MoveNextAsync(rows, cancellationToken).ConfigureAwait(false))
+                    {
+                        var row = rows.Current;
+                        await WriteResultFrameAsync(DocumentProtocolMessageType.Document,
+                            json.Write(row, set.Columns, wholeDocuments, location),
+                            cancellationToken).ConfigureAwait(false);
+                        count++;
+                    }
                 }
             }
         }
@@ -536,10 +535,15 @@ internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession
                 affected = 0;
                 break;
             case DocumentProtocolOperation.ListCollections:
-                await foreach (var item in session.GetCollectionsAsync(cancellationToken).ConfigureAwait(false))
+                var rows = session.GetCollectionsAsync(cancellationToken).GetAsyncEnumerator();
+                await using (rows.ConfigureAwait(false))
                 {
-                    await WriteResultFrameAsync(DocumentProtocolMessageType.Collection, new DocumentProtocolCollectionMessage(item.Name).Encode(), cancellationToken).ConfigureAwait(false);
-                    count++;
+                    while (await MoveNextAsync(rows, cancellationToken).ConfigureAwait(false))
+                    {
+                        var item = rows.Current;
+                        await WriteResultFrameAsync(DocumentProtocolMessageType.Collection, new DocumentProtocolCollectionMessage(item.Name).Encode(), cancellationToken).ConfigureAwait(false);
+                        count++;
+                    }
                 }
                 break;
         }
@@ -556,11 +560,16 @@ internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession
                 new DocumentProtocolResultHeaderMessage([("document", (byte)DatabaseType.Json)], true).Encode(), cancellationToken).ConfigureAwait(false);
             long count = 0;
             using var writer = new DocumentRowWriter();
-            await foreach (var row in description.GetRowsAsync(cancellationToken).ConfigureAwait(false))
+            var rows = GetRows(description, cancellationToken);
+            await using (rows.ConfigureAwait(false))
             {
-                await WriteResultFrameAsync(DocumentProtocolMessageType.Document,
-                    new DocumentProtocolResultMessage(writer.Write(row, description.Columns, bareValue: false)).Encode(), cancellationToken).ConfigureAwait(false);
-                count++;
+                while (await MoveNextAsync(rows, cancellationToken).ConfigureAwait(false))
+                {
+                    var row = rows.Current;
+                    await WriteResultFrameAsync(DocumentProtocolMessageType.Document,
+                        new DocumentProtocolResultMessage(writer.Write(row, description.Columns, bareValue: false)).Encode(), cancellationToken).ConfigureAwait(false);
+                    count++;
+                }
             }
             await WriteResultFrameAsync(DocumentProtocolMessageType.Complete,
                 new DocumentProtocolCompleteMessage(count, description.AffectedCount).Encode(), cancellationToken).ConfigureAwait(false);
@@ -570,7 +579,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession
     private async ValueTask WriteResultFrameAsync(DocumentProtocolMessageType type, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
     {
         var frame = ResultFrame(type, payload);
-        await WriteFrameAsync(frame.Type, frame.Payload, cancellationToken).ConfigureAwait(false);
+        await WriteFrameAsync(frame.Type, frame.Payload, cancellationToken, flush: false).ConfigureAwait(false);
     }
 
     private static ProtocolFrame ResultFrame(DocumentProtocolMessageType type, ReadOnlyMemory<byte> payload)
@@ -585,13 +594,6 @@ internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession
 
     /// <inheritdoc />
     protected override ValueTask<ProtocolFrame?> ReadFrameAsync(CancellationToken cancellationToken) => _reader!.ReadFrameAsync(cancellationToken);
-
-    /// <inheritdoc />
-    protected override async ValueTask WriteFrameAsync(ProtocolMessageType type, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
-    {
-        await _writer!.WriteFrameAsync(new ProtocolFrame(type, payload), cancellationToken).ConfigureAwait(false);
-        await _writer.FlushAsync(cancellationToken).ConfigureAwait(false);
-    }
 
     private ValueTask WriteErrorAsync(ProtocolErrorCode code, string message, CancellationToken cancellationToken)
         => WriteFrameAsync(ProtocolMessageType.Error, DatabaseWire.EncodeError(code, message), cancellationToken);
@@ -614,7 +616,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession
             }
             if (diagnostics is not null)
             {
-                await WriteFrameAsync(ProtocolMessageType.Diagnostics, diagnostics, _terminalDrainSource.Token).ConfigureAwait(false);
+                await WriteFrameAsync(ProtocolMessageType.Diagnostics, diagnostics, _terminalDrainSource.Token, flush: false).ConfigureAwait(false);
             }
             await WriteErrorAsync(code, message, _terminalDrainSource.Token).ConfigureAwait(false);
             _terminalResponseWritten = true;

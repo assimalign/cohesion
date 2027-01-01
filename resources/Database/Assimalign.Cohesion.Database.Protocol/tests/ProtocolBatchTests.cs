@@ -28,7 +28,7 @@ public sealed class ProtocolBatchTests
         long inUse = ProtocolEventSource.Log.PooledBuffersInUse;
         await using var writer = ProtocolFrameWriter.Create(stream, leaveOpen: true);
 
-        // Act: SQL writes a payload frame per row; empty frames and explicit flushes also stay uncounted.
+        // Act: write one payload frame per row; empty frames and explicit flushes also stay uncounted.
         for (int i = 0; i < 20; i++)
         {
             await writer.WriteFrameAsync(new((ProtocolMessageType)7, new byte[] { 1, 2, 3 }), CancellationToken.None);
@@ -104,6 +104,47 @@ public sealed class ProtocolBatchTests
             (await reader.ReadBorrowedFrameAsync(frame => frame.Payload.Span[0].ShouldBe((byte)i),
                 CancellationToken.None)).ShouldBeTrue();
         }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Protocol] - A batched channel limits writes by bytes and releases storage on each flush")]
+    public async Task FlushAsync_BatchedChannel_ShouldBoundWritesAndReleaseStorageBetweenAnswers()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        using var stream = new RecordingWriteStream();
+        long balance = ProtocolEventSource.Log.PooledBuffersInUse;
+        await using var channel = new ProtocolChannel(stream, new ProtocolMessageFamily("test", 64), true, batchWrites: true);
+
+        // Act: a thousand small frames fit together. A single large frame spans several writes.
+        byte[] row = new byte[40];
+        for (int i = 0; i < 1_000; i++)
+        {
+            row[0] = (byte)i;
+            await channel.Writer.WriteFrameAsync(new((ProtocolMessageType)64, row), token);
+        }
+        stream.WriteLengths.ShouldBeEmpty();
+        await channel.Writer.FlushAsync(token);
+        stream.WriteLengths.ShouldBe([1_000 * (ProtocolFrameHeader.Size + row.Length)]);
+        ProtocolEventSource.Log.PooledBuffersInUse.ShouldBe(balance);
+        stream.WriteLengths.Clear();
+
+        byte[] large = new byte[150_000];
+        Array.Fill(large, (byte)42);
+        await channel.Writer.WriteFrameAsync(new((ProtocolMessageType)64, large), token);
+        await channel.Writer.FlushAsync(token);
+
+        // Assert: both answers still contain complete, ordered frames.
+        ProtocolEventSource.Log.PooledBuffersInUse.ShouldBe(balance);
+        stream.WriteLengths.ShouldAllBe(length => length > 0 && length <= 65_536);
+        stream.WriteLengths.Sum().ShouldBe(large.Length + ProtocolFrameHeader.Size);
+        stream.Position = 0;
+        for (int i = 0; i < 1_000; i++)
+        {
+            (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Payload.Span[0].ShouldBe((byte)i);
+        }
+        (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Payload.ToArray().ShouldBe(large);
+        (await channel.Reader.ReadFrameAsync(token)).ShouldBeNull();
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Protocol] - Owned payloads survive pooled reads and borrowed bytes are cleared immediately after decoding")]
@@ -371,6 +412,24 @@ public sealed class ProtocolBatchTests
         stream.WriteAttempts.ShouldBe(1);
         await writer.DisposeAsync();
         await writer.DisposeAsync();
+        ProtocolEventSource.Log.PooledBuffersInUse.ShouldBe(balance);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Protocol] - A partial large frame faults the channel and releases its buffer")]
+    public async Task WriteFrameAsync_SecondPartFails_ShouldFaultChannel()
+    {
+        using var stream = new InterruptedOnceWriteStream(null, failAt: 2);
+        long balance = ProtocolEventSource.Log.PooledBuffersInUse;
+        await using var channel = new ProtocolChannel(stream, new ProtocolMessageFamily("test", 64), true, batchWrites: true);
+
+        await Should.ThrowAsync<IOException>(async () =>
+            await channel.Writer.WriteFrameAsync(new((ProtocolMessageType)64, new byte[150_000])));
+
+        stream.Length.ShouldBe(65_536);
+        await Should.ThrowAsync<IOException>(async () => await channel.Writer.FlushAsync());
+        await Should.ThrowAsync<IOException>(async () =>
+            await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.Pong, ReadOnlyMemory<byte>.Empty)));
+        stream.WriteAttempts.ShouldBe(2);
         ProtocolEventSource.Log.PooledBuffersInUse.ShouldBe(balance);
     }
 

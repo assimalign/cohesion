@@ -16,6 +16,47 @@ namespace Assimalign.Cohesion.Database.Blob.Client.Tests;
 /// <summary>Peer failures after content has crossed the wire must remain visible to callers.</summary>
 public sealed class BlobClientFailureTests
 {
+    [Fact(DisplayName = "Cohesion Test [Blob.Client] - Upload preserves a client failure from its source")]
+    public async Task UploadAsync_SourceClientFailure_ShouldPreserveOriginalException()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var listener = new InMemoryConnectionListener();
+        await using var client = CreateClient(listener);
+        Task server = ServeAsync(listener, async channel =>
+        {
+            (await ReadAsync(channel, timeout.Token)).Type.ShouldBe(
+                (ProtocolMessageType)BlobProtocolMessageType.Write);
+            (await ReadAsync(channel, timeout.Token)).Type.ShouldBe(
+                (ProtocolMessageType)BlobProtocolMessageType.TransferStart);
+        }, timeout.Token);
+        await using var connection = await client.ConnectAsync(timeout.Token);
+        var error = new BlobClientException(ProtocolErrorCode.ConnectionFailure, "Source dial failed.");
+        using var source = new FailedSource(error);
+
+        // Act
+        var failure = await Should.ThrowAsync<BlobClientException>(async () =>
+            await connection.UploadAsync("files", "target", source, cancellationToken: timeout.Token));
+
+        // Assert
+        await server.WaitAsync(timeout.Token);
+        failure.ShouldBeSameAs(error);
+        connection.IsOpen.ShouldBeFalse();
+    }
+
+    private sealed class FailedSource : GeneratedContentStream
+    {
+        private readonly BlobClientException _failure;
+
+        internal FailedSource(BlobClientException failure) : base(1)
+        {
+            _failure = failure;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer,
+            CancellationToken cancellationToken = default) => ValueTask.FromException<int>(_failure);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Blob.Client] - Upload error: A server failure after an acknowledged chunk throws clearly")]
     public async Task UploadAsync_ServerErrorAfterAcceptedChunk_ShouldExposeFailureAndStopSource()
     {

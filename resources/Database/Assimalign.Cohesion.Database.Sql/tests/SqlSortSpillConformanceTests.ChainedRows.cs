@@ -74,7 +74,7 @@ public sealed partial class SqlSortSpillConformanceTests
             ("frame", "window-frame", $"SELECT id,STRING_AGG(CAST(id AS TEXT),',' ORDER BY v) OVER() FROM w"),
             ("recursive", "recursive-sealed", $"WITH RECURSIVE r(n,v) AS (SELECT 0,'abc' UNION SELECT n+1,{Payload("n")} FROM r WHERE n<31) SELECT LENGTH(v) FROM r"),
             ("membership", "hash-index-probe", $"SELECT 'abc' IN ({left})"),
-            ("ctas", "complete", $"CREATE TABLE copied AS SELECT id FROM t ORDER BY {value}")
+            ("ctas", "complete", $"CREATE TABLE copied AS SELECT id,{value} AS v FROM t ORDER BY id%3")
         ];
         foreach (var (name, phase, sql) in cases)
         {

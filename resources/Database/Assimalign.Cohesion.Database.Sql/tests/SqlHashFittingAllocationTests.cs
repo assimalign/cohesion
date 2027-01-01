@@ -34,6 +34,7 @@ public sealed class SqlHashFittingAllocationTests
         {
             await using var engine = await builder.BuildAsync(CancellationToken.None);
             var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+            database.Catalog.ForceValueSortForTest = true;
             await using var session = await database.CreateSessionAsync(CancellationToken.None);
             await session.ExecuteAsync("CREATE TABLE t(a INT,b INT)", cancellationToken: CancellationToken.None);
             await session.ExecuteAsync("INSERT INTO t VALUES(1,2),(1,3),(2,4)", cancellationToken: CancellationToken.None);

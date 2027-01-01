@@ -284,6 +284,41 @@ public sealed class BlobClientEventSourceTests
             .ShouldNotContain(value => value.Contains("secret", StringComparison.Ordinal));
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Blob.Client] - BlobClientEventSource: Should report a download that fails after its first chunk once, with the type its reader gets")]
+    public async Task DownloadAsync_ServerFailsAfterFirstChunk_ShouldReportOneFailure()
+    {
+        // Arrange: a peer that announces two chunks, sends one and then refuses.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        string database = "evt" + Guid.NewGuid().ToString("N");
+        await using var listener = new InMemoryConnectionListener();
+        await using var client = BlobClient.Create(new BlobClientOptions
+        {
+            Settings = new DatabaseConnectionSettings { Database = database, Principal = "tester", EndPoint = listener.EndPoint },
+            ConnectionFactory = listener.CreateFactory(),
+        });
+        Task peer = ServeFailingDownloadAsync(listener, timeout.Token);
+        using var recorder = new BlobClientEventRecorder();
+        BlobClientException failure;
+
+        // Act
+        await using (BlobConnection connection = await client.ConnectAsync(timeout.Token))
+        {
+            await using Stream download = await connection.DownloadAsync("files", secretName, timeout.Token);
+            failure = await Should.ThrowAsync<BlobClientException>(async () => await download.CopyToAsync(Stream.Null, timeout.Token));
+        }
+
+        await peer.WaitAsync(timeout.Token);
+
+        // Assert
+        failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        recorder.Events.ShouldNotContain(e => e.EventId == 0, "EventSource reported an instrumentation error.");
+        var events = recorder.Events.Where(e => Equals(e.Payload?[0], database)).ToArray();
+        events.Select(e => e.EventName).ShouldBe(["TransferStart", "TransferFailed", "TransferStop"]);
+        events[1].Payload!.Take(5).ShouldBe(
+            [database, "Download", "files", nameof(ProtocolErrorCode.ExecutionFailure), typeof(BlobClientException).FullName]);
+        events[2].Payload!.Take(5).ShouldBe([database, "Download", "files", "Error", 0L]);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Blob.Client] - BlobClientEventSource: Should report a listing failure its consumer never saw once, from the enumeration's cleanup")]
     public async Task GetBlobsAsync_ConsumerStopsBeforeWorkerFailureSurfaces_ShouldReportListCleanupFailedOnce()
     {
@@ -337,10 +372,7 @@ public sealed class BlobClientEventSourceTests
         {
             await using var transport = await listener.AcceptAsync(token);
             await using var channel = new ProtocolChannel(transport.AsStream(), BlobProtocol.Family);
-            (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.Startup);
-            await WriteAsync(channel, ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, token);
-            (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
-            await WriteAsync(channel, ProtocolMessageType.Ready, new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode(), token);
+            await AuthenticateAsync(channel, token);
             (await ReadAsync(channel, token)).Type.ShouldBe((ProtocolMessageType)BlobProtocolMessageType.List);
             var item = new BlobProperties("item", 1, null, 1, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 0);
             await WriteAsync(channel, (ProtocolMessageType)BlobProtocolMessageType.Properties, new BlobPropertiesMessage(item).Encode(), token);
@@ -361,6 +393,27 @@ public sealed class BlobClientEventSourceTests
         {
             closed.TrySetResult();
         }
+    }
+
+    private static async Task ServeFailingDownloadAsync(InMemoryConnectionListener listener, CancellationToken token)
+    {
+        await using var transport = await listener.AcceptAsync(token);
+        await using var channel = new ProtocolChannel(transport.AsStream(), BlobProtocol.Family);
+        await AuthenticateAsync(channel, token);
+        (await ReadAsync(channel, token)).Type.ShouldBe((ProtocolMessageType)BlobProtocolMessageType.Read);
+        await WriteAsync(channel, (ProtocolMessageType)BlobProtocolMessageType.TransferStart,
+            new BlobTransferStartMessage(2L * BlobProtocol.MaxChunkLength).Encode(), token);
+        await WriteAsync(channel, (ProtocolMessageType)BlobProtocolMessageType.Chunk, new byte[BlobProtocol.MaxChunkLength], token);
+        await WriteAsync(channel, ProtocolMessageType.Error,
+            new ProtocolErrorMessage(ProtocolErrorCode.ExecutionFailure, "The content could not be read.").Encode(), token);
+    }
+
+    private static async ValueTask AuthenticateAsync(ProtocolChannel channel, CancellationToken token)
+    {
+        (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.Startup);
+        await WriteAsync(channel, ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, token);
+        (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
+        await WriteAsync(channel, ProtocolMessageType.Ready, new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode(), token);
     }
 
     private static async ValueTask<ProtocolFrame> ReadAsync(ProtocolChannel channel, CancellationToken token)

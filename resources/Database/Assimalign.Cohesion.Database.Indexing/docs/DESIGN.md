@@ -132,10 +132,11 @@ the admitted chunk. Online builds and leaf merges are outside this work.
 
 ## Sorted B-tree build
 
-`BTreeIndex.BulkBuild` loads a new, empty tree from entries in ascending order of key, entry
-reference, writer and step. Inserting 64 entries in random order can change 64 leaves of a large
-tree, and the journal records each of those pages again for every 64 entries.
-A sorted build writes every page once.
+`BTreeIndex.BulkBuild` loads a new, empty tree in ascending order of key, entry reference,
+writer and step. A `BTreeBuildEntry` supplies these fields, a deleter and a payload. A zero
+deleter denotes a live version. A snapshot can still see an ended version until the safe
+prune bound passes its deleter. The manager visits registered trees even if no later delete
+queues the leaf. A sorted build writes every page once.
 
 `BTreeBulkWriter` fills one leaf in memory. A leaf that has reached 90% of its usable bytes, slots
 included, waits with its lower separator for its page. It keeps one unfinished node per level above.
@@ -146,11 +147,11 @@ the tree reads as empty and no page of the build can be reached from it. The nod
 can be underfilled. The dictionary of a [sorted posting build](#sorted-posting-build) uses the same
 writer.
 
-The caller owns what a build needs around it: it sorts the entries, detects duplicates, keeps other
-writers away and commits the creation of the index first. An entry that does not come after the one
-before it, or a key over the size limit, raises CK06108. A tree that holds entries raises CK06109,
-at the first advance and again before the installation. The source can reuse the memory of a key,
-because the writer copies it before it takes the next entry.
+The caller sorts the entries, detects duplicates, keeps other writers away and commits the
+creation of the index first. The writer copies both key and payload before advancing the
+source, so it can reuse their memory. The size checks match `InsertVersionAsync`. An entry
+that does not follow its predecessor raises CK06108. A tree that holds entries raises CK06109
+at the first advance and again before installation.
 
 Batches and installation commit without waiting for the disk, as the posting build does.
 `Storage.ConfirmPendingCommits` waits after a batch only while 16 MiB of the journal is not on the
@@ -1755,6 +1756,64 @@ per update in the first/last 256 updates before the fix (146.9759× growth), ver
 2× growth, plus the final value. This replaces the issue's timing guard with deterministic
 physical work. Disabling opportunistic removal fails at 127.4697× growth; restoration passes.
 
+### Applying a set of changes
+
+A caller collects changes for one tree in a `BTreeChangeSet`. The set copies the keys and
+payloads into a byte array. A 40-byte change holds a key prefix, reference, offsets, lengths,
+step and deleted writer. A delete uses the step for its result. A separate negative payload
+length distinguishes a marked physical mapping with writer zero from a miss. Neither result
+field affects the order of deletes. `Clear` keeps the buffers and `AllocatedBytes` includes
+their spare capacity.
+
+Change numbers follow input order. `NumberAt(position)` returns the change number at a
+zero-based sorted position. Ascending input needs no sort. Otherwise the first lookup or
+application sorts four-byte change numbers by the first eight key bytes as a big-endian
+unsigned integer, then by full key and entry position on ties. Short prefixes end in zeros.
+All inserts have the same writer.
+
+The caller holds the row locks. For a unique tree it takes key locks before entering the
+apply gate, since waiting there blocks every writer. `ApplyAsync` requests an exclusive lock
+once per distinct key of its range in key order before taking the latch. Locks already held
+by the transaction are granted again. Cancellation or deadlock during locking leaves every
+page untouched.
+
+Start at position zero and keep the set unchanged between calls. In each storage bracket,
+call `ApplyAsync` with the current position and a positive count. It applies at least that
+many changes if available and finishes the last group. A group contains one key in a unique
+tree, or one key and reference otherwise. A start within a group is invalid. The returned
+position starts the next range. At `Count` the loop is done and a further call does nothing.
+A key can thus change hands within a single unique range, and a delete cannot encounter a
+version inserted in an earlier range.
+
+The effect is all deletes followed by all inserts. Two positions in the same sorted order
+track the next delete and the next insert. Each visit descends from the root to the earlier
+position. The first separator to the right looking up the path bounds the visit, including
+its reference, writer and step when present. A root leaf and the rightmost path have no upper
+bound. The writer opens the leaf for modification only when it finds a change to make.
+It finishes the leaf's deletes and checks the prune queue once before inserting. If a fence
+separates a new entry from a pending delete of its reference, or of its key on a unique tree,
+the delete goes first. A delete can therefore never find an insert from the same set.
+
+A delete whose live version may lie on a preceding leaf uses the ordinary backward search.
+A unique run that may cross a leaf edge uses the ordinary check in both directions. A live
+entry takes precedence over a conflict with a fixed snapshot, and safe dead versions below
+the prune bound are removed. An insert without room uses the single insert's pruning,
+compaction and [split](#splits). The writer then resumes at the remaining change numbers.
+It releases all pins and the write latch between visits and checks cancellation. Each descent
+reads fresh separators and links even if another writer split or freed a page during the pause.
+
+After each successful call, record undo in the same bracket for positions from the start
+up to but excluding the returned position. Use `NumberAt` to look up `GetKey`,
+`GetEntryReference` and `GetDeletedVersion` by input number. Skip deletes that missed.
+For replacements, record deletions before creations. `BTreeEntryUndo` includes the writer and
+step in its ledger key so that repeated writes to a row stay distinct. Commit that bracket
+before advancing. Recording future ranges would describe effects the bracket never made.
+A key, reference and writer alone can also match a row from an earlier statement.
+
+A uniqueness error identifies the first refused key in key order. Roll back the current
+bracket on failure, including cancellation. Earlier committed brackets stand. The caller
+can retry the same range, or use single calls to diagnose a failure in row order.
+
 ### Splits
 
 **Acquire the entire write path before changing a live node.** A writer takes any
@@ -1981,7 +2040,7 @@ pages must share its latch to restore atomically. Inline payload bytes already l
 the latched page.
 An identical replacement opens the page write handle before comparing and skips MarkDirty
 when equal, so another bracket's page lock still fails with StorageTransactionException.
-Opening the handle costs a page pin, mutable scope, write lock and encoded pre-image on
+Opening the handle costs a page pin, mutable scope, write lock and pre-image on
 first touch. It can journal a full-page image and advance the page LSN after checkpoint,
 or spill the pre-image; skipping MarkDirty does not promise zero WAL. An unchanged body
 needs no commit delta. An equal-length replacement overwrites only the payload in place,
@@ -2045,7 +2104,7 @@ loads fill leaves. The first update of a full page often has to split it.
 In a separate instrumented run the best later rounds spent 19 to 20% of their time on the descent
 and live search, 44 to 50% opening the leaf for write and 26 to 28% committing the storage bracket.
 Opening the page accounted for 95 to 96% of the allocations. On first touch the bracket saves
-an encoded rollback image. The rest includes entry changes, pruning, splits and loop overhead.
+a rollback image. The rest includes entry changes, pruning, splits and loop overhead.
 
 ### In-memory cursor measurements
 
@@ -2075,8 +2134,8 @@ read five times, in Release with tiered compilation and ReadyToRun disabled.
 
 ### Concurrency and recovery
 
-- **The tree latch protects a whole batch or mutation.** Every
-  mutation, including payload replacement, undo, build and purge, holds the tree's
+- **The tree latch protects a cursor batch or one write visit.** Each change,
+  including payload replacement, undo, build and purge, holds the tree's
   write latch from its descent until its page change is done. A
   cursor holds the read latch only while it copies one bounded batch. The unique key lock
   is acquired before the latch, never while holding it, so the order key lock → tree

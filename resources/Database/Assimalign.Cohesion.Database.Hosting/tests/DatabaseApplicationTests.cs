@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Hosting;
@@ -104,13 +103,17 @@ public class DatabaseApplicationTests
         await harness.StartHostAsync(DatabaseHostTestHarness.Timeout());
 
         // Act: the host started the wire server; drive a served round-trip through the client
-        await using var connection = await harness.Client.RentAsync(DatabaseHostTestHarness.Timeout());
-        DatabaseClientResult result = await connection.ExecuteAsync("SELECT id, name FROM users ORDER BY id", cancellationToken: DatabaseHostTestHarness.Timeout());
+        await using var connection = await harness.Client.ConnectAsync(
+            DatabaseHostTestHarness.Timeout());
+        SqlResultSet result = await connection.QueryAsync("SELECT id, name FROM users ORDER BY id",
+            cancellationToken: DatabaseHostTestHarness.Timeout());
 
         // Assert
         harness.Application.Context.State.ShouldBe(HostState.Started);
-        result.Rows.Count.ShouldBe(2);
-        result.Rows[0].ShouldBe([1, "ada"]);
+        result.Count.ShouldBe(2);
+        result[0].FieldCount.ShouldBe(2);
+        result[0][0].ShouldBe(1);
+        result[0][1].ShouldBe("ada");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Composition: the application is composition-only — its reopen service, then one endpoint service per server, nothing else")]
@@ -168,9 +171,11 @@ public class DatabaseApplicationTests
         await using var harness = await DatabaseHostTestHarness.CreateAsync();
         await harness.StartHostAsync(DatabaseHostTestHarness.Timeout());
 
-        await using (var connection = await harness.Client.RentAsync(DatabaseHostTestHarness.Timeout()))
+        await using (var connection = await harness.Client.ConnectAsync(
+            DatabaseHostTestHarness.Timeout()))
         {
-            await connection.ExecuteAsync("SELECT id FROM users WHERE id = 1", cancellationToken: DatabaseHostTestHarness.Timeout());
+            await connection.QueryAsync("SELECT id FROM users WHERE id = 1",
+                cancellationToken: DatabaseHostTestHarness.Timeout());
         }
 
         // Act

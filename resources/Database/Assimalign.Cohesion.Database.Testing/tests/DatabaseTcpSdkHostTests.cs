@@ -17,6 +17,7 @@ using Assimalign.Cohesion.Connections.Security;
 using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Blob.Protocol;
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Tests;
 using Assimalign.Cohesion.Database.Documents.Protocol;
 using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.KeyValuePair.Protocol;
@@ -97,12 +98,11 @@ public sealed partial class DatabaseTcpSdkHostTests
             remainingOutput = process.StandardOutput.ReadToEndAsync();
             ProtocolMessageFamily[] families = [KeyValueProtocol.Family, GraphProtocol.Family, BlobProtocol.Family, DocumentProtocol.Family];
 
-            // Act / Assert: RentAsync proves Startup/authentication/Ready for the selected model;
-            // the generic exchange is the public Ping seam, independent of typed model commands.
+            // Act / Assert: ConnectAsync authenticates the selected model. Ping checks the negotiated channel.
             Uri endpoint = Uri.CreateEndpoint("cohesion-db", "127.0.0.1", ports[model]);
             {
                 var tcp = new TcpConnectionFactory();
-                await using DatabaseClient client = DatabaseClient.Create(new DatabaseClientOptions
+                await using var client = TestClient.Create(new TestClientOptions
                 {
                     Settings = DatabaseConnectionSettings.For(endpoint, "app", "tcp-sdk"),
                     ConnectionFactory = model == 3 ? tcp.UseTls(new TlsClientOptions
@@ -117,11 +117,14 @@ public sealed partial class DatabaseTcpSdkHostTests
                     }) : tcp,
                     Family = families[model],
                 });
-                await using DatabaseConnection connection = await client.RentAsync(timeout.Token);
+                await using var connection = await client.ConnectAsync(timeout.Token);
                 connection.Database.ShouldBe("app");
                 connection.Principal.ShouldBe("tcp-sdk");
                 connection.ServerVersion.ShouldBe(ProtocolVersion.Current);
-                connection.Family.ShouldBeSameAs(families[model]);
+                var other = new PingExchange(families[(model + 1) % families.Length]);
+                var mismatch = await Should.ThrowAsync<ArgumentException>(async () =>
+                    await connection.ExecuteAsync(other, timeout.Token));
+                mismatch.ParamName.ShouldBe("exchange");
                 (await connection.ExecuteAsync(new PingExchange(families[model]), timeout.Token))
                     .ShouldBe(ProtocolMessageType.Pong, $"{modelName} must serve the authenticated Ping.");
                 connection.IsOpen.ShouldBeTrue();

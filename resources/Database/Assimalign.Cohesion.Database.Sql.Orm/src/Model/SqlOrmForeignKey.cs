@@ -37,5 +37,5 @@ public sealed class SqlOrmForeignKey
     internal string DefaultName { get; }
 
     /// <inheritdoc />
-    public override string ToString() => $"{Column.Name} -> {TargetColumn.Table.Name}";
+    public override string ToString() => $"{Column.Name} -> {TargetColumn.Table.FullName}";
 }

@@ -19,9 +19,26 @@ public sealed class SqlTableBuilder<TEntity> : OrmEntityBuilder<TEntity, SqlRela
     private readonly SqlModelBuilder _model;
 
     internal SqlTableBuilder(SqlModelBuilder model, string? name)
-        : base(model, name, (navigation, setName) => new SqlRelationshipBuilder(navigation, setName))
+        : base(model, name, (navigation, setName) => new SqlRelationshipBuilder(model, navigation, setName))
     {
         _model = model;
+    }
+
+    /// <summary>
+    /// Selects the schema of the entity's table.
+    /// </summary>
+    /// <remarks>
+    /// It replaces the one from <see cref="SqlModelBuilder.HasDefaultSchema"/>, also for the entity's second tables.
+    /// </remarks>
+    /// <param name="schema">The name of the schema in the database.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="schema"/> is null.</exception>
+    /// <exception cref="ArgumentException">The name is empty or white space.</exception>
+    /// <exception cref="InvalidOperationException">The model is already built.</exception>
+    public void HasSchema(string schema)
+    {
+        _model.CheckMutable();
+        ArgumentException.ThrowIfNullOrWhiteSpace(schema);
+        _model.SetSchema(Entity, schema);
     }
 
     /// <summary>

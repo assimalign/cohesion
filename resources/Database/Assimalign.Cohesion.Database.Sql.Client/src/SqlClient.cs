@@ -1,11 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Protocol;
-
 using Assimalign.Cohesion.Database.Sql.Protocol;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Client;
 
@@ -19,17 +20,14 @@ namespace Assimalign.Cohesion.Database.Sql.Client;
 /// framing, and the wire handshake to the core. Disposing the client closes every pooled
 /// connection.
 /// </remarks>
-[global::System.Diagnostics.DebuggerDisplay("SqlClient")]
-[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Client.SqlClient.DebugView))]
-public sealed class SqlClient : IAsyncDisposable
+public sealed class SqlClient : DatabaseClient
 {
-    private readonly DatabaseClient _client;
     private readonly SqlClientObserver? _observer;
 
-    private SqlClient(DatabaseClient client, SqlClientObserver? observer)
+    private SqlClient(SqlClientOptions options)
+        : base(options, SqlProtocol.Family)
     {
-        _client = client;
-        _observer = observer;
+        _observer = options.Observer;
     }
 
     /// <summary>
@@ -40,35 +38,7 @@ public sealed class SqlClient : IAsyncDisposable
     /// <returns>The client.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="options"/> is null.</exception>
     /// <exception cref="ArgumentException">Thrown when the options carry no settings or no connection factory, or the settings are invalid.</exception>
-    public static SqlClient Create(SqlClientOptions options)
-    {
-        ArgumentNullException.ThrowIfNull(options);
-
-        if (options.Settings is null)
-        {
-            throw new ArgumentException(ErrorMessages.SqlClientCreateArgument, nameof(options));
-        }
-        if (options.ConnectionFactory is null)
-        {
-            throw new ArgumentException(ErrorMessages.SqlClientCreateArgument2, nameof(options));
-        }
-
-        // The shared core validates the settings and factory in full (database,
-        // endpoint, pool size); let its ArgumentException surface with its message.
-        DatabaseClient client = DatabaseClient.Create(new DatabaseClientOptions
-        {
-            Settings = options.Settings,
-            ConnectionFactory = options.ConnectionFactory,
-            Family = SqlProtocol.Family,
-        });
-
-        return new SqlClient(client, options.Observer);
-    }
-
-    /// <summary>
-    /// Gets the connection settings the client was composed with.
-    /// </summary>
-    public DatabaseConnectionSettings Settings => _client.Settings;
+    public static SqlClient Create(SqlClientOptions options) => new(options);
 
     /// <summary>
     /// Rents an open, authenticated typed connection from the pool, dialing and
@@ -79,31 +49,20 @@ public sealed class SqlClient : IAsyncDisposable
     /// <returns>An open typed connection; dispose it to return it to the pool.</returns>
     /// <exception cref="ObjectDisposedException">Thrown when the client, or an object its connection factory needs, is disposed.</exception>
     /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> cancels the wait for a slot, the dial or the handshake.</exception>
-    /// <exception cref="SqlClientException">Thrown when the dial fails (<see cref="SqlClientErrorKind.ConnectionFailure"/> with <see cref="ProtocolErrorCode.ConnectionFailure"/>; the inner <see cref="DatabaseClientException"/> keeps the transport's exception) or the handshake fails: the server's code, or <see cref="SqlClientErrorKind.Internal"/> with <see cref="ProtocolErrorCode.Internal"/> when the transport breaks during it (the inner <see cref="DatabaseClientException"/> keeps the transport's exception).</exception>
-    public async ValueTask<SqlConnection> ConnectAsync(CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            DatabaseConnection connection = await _client.RentAsync(cancellationToken).ConfigureAwait(false);
-            return new SqlConnection(connection, _observer);
-        }
-        catch (DatabaseClientException exception)
-        {
-            throw SqlClientException.FromClientException(exception);
-        }
-    }
+    /// <exception cref="SqlClientException">
+    /// The dial failed: <see cref="SqlClientErrorKind.ConnectionFailure"/> with
+    /// <see cref="ProtocolErrorCode.ConnectionFailure"/>. Or the handshake failed: the server's
+    /// code, or <see cref="ProtocolErrorCode.Internal"/> when the transport broke during it. The
+    /// inner exception is the transport's.
+    /// </exception>
+    public new async ValueTask<SqlConnection> ConnectAsync(CancellationToken cancellationToken = default)
+        => (SqlConnection)await base.ConnectAsync(cancellationToken).ConfigureAwait(false);
 
-    /// <summary>
-    /// Closes every idle pooled connection; outstanding connections close when they are returned.
-    /// </summary>
-    /// <returns>A task that completes when the idle connections are closed.</returns>
-    public ValueTask DisposeAsync() => _client.DisposeAsync();
+    /// <inheritdoc />
+    protected override DatabaseConnection CreateConnectionCore() => new SqlConnection(_observer);
 
-    private sealed class DebugView
-    {
-        public DebugView(global::Assimalign.Cohesion.Database.Sql.Client.SqlClient value)
-        {
-            _ = value;
-        }
-    }
+    /// <inheritdoc />
+    protected override DatabaseClientException CreateExceptionCore(ProtocolErrorCode code, string message,
+        IReadOnlyList<Diagnostic> diagnostics, Exception? innerException)
+        => new SqlClientException(code, message, diagnostics, innerException);
 }

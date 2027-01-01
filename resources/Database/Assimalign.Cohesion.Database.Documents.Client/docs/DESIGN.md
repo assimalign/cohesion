@@ -4,7 +4,8 @@ The JSON parameter encoder writes a `JsonElement` array as JSON. It checks
 every entry, including unused parameters, before sending the request.
 A `float` or `double` is written with the digits it prints, the number the
 engine reads for the same value in process
-([Request parameters](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#request-parameters-1102)).
+([Request parameters](
+../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#request-parameters-1102)).
 CLR arrays and `DatabaseVector` produce `CD02008`. Other unsupported CLR
 values such as `List<int>` raise `ArgumentException`. The connection stays
 available for the next statement.
@@ -14,14 +15,14 @@ connection open, and the exact authenticated server session accepts the next que
 
 ## Savepoint lifecycle conformance (#1726, XT-5)
 
-Explicit wire lifecycle probes require canceled-before-dispatch controls to take no kernel admission;
+Explicit wire lifecycle probes require canceled-before-dispatch
+controls to take no kernel admission;
 the shared client breaks the canceled exchange and aborts its transport (#1789), so root rollback
-and scope cleanup complete before the caller disposes the lease. The prior expectation that the
-transaction remains active until lease return is superseded by immediate transport teardown. They also require
+and scope cleanup complete before the caller disposes the lease. The probes also require
 offline storage to outrank CK04009 with a complete Ready E exchange, and session/database close to
 drain a physically admitted control on both transports.
 
-The shared failure schedule now checks index erase/clear, memory before/after restoration and
+The shared failure schedule checks index erase/clear, memory before/after restoration and
 three physical undo brackets on both transports. A failed undo returns CK04009 and Ready E;
 retry or whole rollback is followed by exact committed rows. A fenced pool return clears the
 same authenticated session's names and effects. Progress-counted, non-parallel stress returns
@@ -42,7 +43,9 @@ continued after undo and root commit, peer isolation and the model's failure rul
 CK04013 remain structured diagnostics. An active savepoint transaction returned to the pool
 is rolled back; tests rent the exact authenticated server session again and prove the old name
 and uncommitted rows are absent. Faulted partial undo uses existing Ready E and pool rollback.
-Recorded-adapter I/O failures and second-batch physical undo failures are statement errors. Both InMemory and TCP retain the connection, report CK04009 followed by Ready E, and support retry of the target or whole rollback with exact committed contents.
+Recorded-adapter I/O failures and second-batch physical undo failures are statement errors. Both
+InMemory and TCP retain the connection, report CK04009 followed by Ready E, and support retry of the
+target or whole rollback with exact committed contents.
 
 ## Array-posting NativeAOT guard (#1530)
 
@@ -56,7 +59,9 @@ the client API and wire contract do not change. OQL array-index DDL and planning
 ## Window wire conformance (#1805)
 
 Ranking, navigation, value functions and aggregate frames travel as ordinary OQL over InMemory
-and TCP. Results use the existing typed headers and JSON cells. Both transports exercise fractional RANGE offsets, GROUPS with EXCLUDE, null treatment and reuse of the same connection after a located ordering-arity refusal. The NativeAOT
+and TCP. Results use the existing typed headers and JSON cells. Both transports exercise fractional
+RANGE offsets, GROUPS with EXCLUDE, null treatment and reuse of the same connection after a located
+ordering-arity refusal. The NativeAOT
 consumer executes window queries and EXPLAIN on both transports.
 
 ## Aggregate wire conformance (#1729, OQ-G1)
@@ -67,7 +72,10 @@ Decimal headers; COUNT remains Int64. DocumentAggregateWireTests verifies groupe
 values, HAVING, ordering, EXPLAIN detail, NULL/MISSING, sample singleton zero and located
 syntax/context/overflow/budget diagnostics over InMemory and TCP. Budget failure aborts explicit
 work; rollback permits reuse of the connection. The NativeAOT sample exercises all six names
-and quantifiers on both transports. Groups and aggregates share the statement counter (#1753), and an aggregate that uses it up is refused at its own span. The 32 MiB response fixtures explicitly allow 256 MiB of statement retention while retaining their existing 8 MiB formatter allocation assertion. No client API, capability, codec, frame or version changes.
+and quantifiers on both transports. Groups and aggregates share the statement counter (#1753), and
+an aggregate that uses it up is refused at its own span. The 32 MiB response fixtures explicitly
+allow 256 MiB of statement retention while retaining their existing 8 MiB formatter allocation
+assertion. No client API, capability, codec, frame or version changes.
 
 ## Subquery wire conformance (#1731, OQ-Q1)
 
@@ -75,7 +83,8 @@ Expression SELECT arrays, EXISTS and IN (SELECT RAW ...) use ordinary JSON cells
 and TCP. DocumentSubqueryWireTests checks RAW/object arrays, membership, empty EXISTS, lazy
 failure suppression, EXPLAIN cache policy, lexical correlation and connection reuse.
 OQ-Q3 additionally exercises correlated expression/FROM sources, SET/VALUES and INSERT SELECT,
-self-referencing UPDATE/DELETE predicates, staged statement-start RETURNING reads and located CD05020
+self-referencing UPDATE/DELETE predicates, staged
+statement-start RETURNING reads and located CD05020
 work refusal on InMemory and TCP. The NativeAOT guard checks correlation and mutation snapshot
 semantics on both transports. There is no new client API, frame, capability or version.
 Overdeep subquery projections return located CD05015 before the formatter on both transports,
@@ -101,7 +110,8 @@ tests assert DatabaseNotFound and reuse a one-slot pool to expose leaked failed 
 
 ## Set-operation wire conformance (#1803, OQ-S1 and OQ-S2)
 
-UNION/INTERSECT/EXCEPT [ALL] use existing OQL text, ResultHeader, Document and Complete messages. T3-30 chooses
+UNION/INTERSECT/EXCEPT [ALL] use existing OQL text, ResultHeader,
+Document and Complete messages. T3-30 chooses
 one `value` column for all RAW/VALUE operands, typed columns for identical ordered named
 projections, and whole-document mode with one `document` Json column otherwise. Named MISSING
 members retain omission and typed rows retain the existing missing bitmap. No codec, frame,
@@ -113,8 +123,10 @@ arity/modes, operand and compound pages, LIMIT 0, EXPLAIN operands and located C
 refusals over InMemory and TCP. Memory/work refusals retain CD05018/CD05020; rollback and a
 subsequent query prove connection reuse. The NativeAOT consumer checks headers, value equality,
 pages, multiset counts, expression arrays, derived FROM and INSERT/UPSERT SELECT on both transports.
-The deterministic engine oracle also runs its first 16 trials for each RAW/whole-document/typed-column
-and ALL/distinct/operator combination over TCP (288 comparisons). Matching named projections exercise typed
+The deterministic engine oracle also runs its first 16
+trials for each RAW/whole-document/typed-column
+and ALL/distinct/operator combination over TCP (288
+comparisons). Matching named projections exercise typed
 headers; Json cells preserve first representatives' member order and numeric scale, while numeric
 cells compare by value. A fixed typed-column trial pins which left and right rows supply the cells
 through Json text and Decimal scale (3.00 and 4.50) over TCP.
@@ -139,25 +151,40 @@ and the transaction has to be rolled back (#1808, #2323).
 
 ## Contract-only dependencies
 
-Direct references are Database.Client, Documents.Protocol, Database.Types, Database.Protocol, Database.Execution and Connections. Wire contracts live in each model Protocol assembly, shared by client and engine. This client has no engine, area-root, storage, transaction, indexing, model parser or schema reference. Cache.Client remains an empty placeholder. Engine-free trimming and NativeAOT coverage lives in Database.Client/samples/Assimalign.Cohesion.Database.Client.AotSample.
+Direct references are Database.Client, Documents.Protocol, Database.Types, Database.Protocol,
+Database.Execution and Connections. Wire contracts live in each model Protocol assembly, shared by
+client and engine. This client has no engine, area-root, storage, transaction, indexing, model
+parser or schema reference. Cache.Client remains an empty placeholder. Engine-free trimming and
+NativeAOT coverage lives in Database.Client/samples/Assimalign.Cohesion.Database.Client.AotSample.
 
 ## Client exception ownership
 
-`DocumentClientException` derives directly from `System.Exception`. It preserves constructors, wire codes, inner exception and connection-usability behavior. Its locally declared Diagnostics is never null: explicit diagnostics are defensively copied into a read-only snapshot, stably ordered by offset with unlocated entries last. SQL and Graph wrappers copy from DatabaseClientException or their own nested client exception. Documents retains its explicit diagnostics parameter and returns an empty collection when none was supplied. Engine-side DatabaseException remains in the area root; catching it intentionally no longer catches remote client failures.
+`DocumentClient` derives from `DatabaseClient`. Its `Create` factory takes `DocumentClientOptions`,
+which inherits `Settings` and `ConnectionFactory` from `DatabaseClientOptions`.
+`DocumentClient.ConnectAsync` awaits the base method and casts once to `DocumentConnection`.
+`DocumentConnection` runs OQL queries and CRUD operations through `DatabaseConnection`
+on the same authenticated session.
+
+`DocumentClientException` derives from `DatabaseClientException`. The shared client calls
+`DocumentClient.CreateExceptionCore` for its own failures. The inherited `Code` gives the
+protocol category and `Diagnostics` holds a read-only snapshot, empty when the server supplies
+none. A transport failure is the direct `InnerException`.
 
 ## MERGE wire conformance (#1804)
 
 Lookup and key-equality ANSI MERGE use the existing OQL request and result frames. On InMemory
 and TCP, DocumentMergeWireTests checks EXPLAIN operators, affected counts, RETURNING images and
 versions, and connection reuse after CD01046/ExecutionFailure. The NativeAOT consumer checks
-canonical rendering, EXPLAIN, the DELETE pre-image and count, and the absence of the deleted document.
+canonical rendering, EXPLAIN, the DELETE pre-image and
+count, and the absence of the deleted document.
 
 ## Key join wire results (#1732)
 
 INNER/LEFT document-key JOIN and NEST use existing request text, JSON result cells and MISSING
 bits. DocumentKeyJoinWireTests checks per-source metadata, synthetic and qualified stars, correlated
 joins, unknown-key NEST arrays, EXPLAIN and located CD00010/CD01035/CD02028 refusals over InMemory
-and TCP. The generated implicit-alias corpus additionally compares 48 result-and-write digests per transport
+and TCP. The generated implicit-alias corpus additionally
+compares 48 result-and-write digests per transport
 over SELECT and every DML form, including RETURNING, with and without unrelated subqueries
 and with scan/indexed self-named-field fixtures (#1767). The NativeAOT consumer exercises both
 transports. No client API, capability, frame or version
@@ -184,7 +211,7 @@ cross-assembly friend grant is required.
 | --- | --- |
 | `Database.Documents.Client` | Sealed client, connection, result types and diagnostic exception |
 | `Database.Client` | Shared client and authenticated connection pool |
-| `Database.Documents.Protocol | Server, engine, document value types and model codecs |
+| `Database.Documents.Protocol` | Document value types and model codecs |
 | `Database.Protocol` | Family-bound frame reader/writer and handshake |
 | `Database.Types` | Column types and structured diagnostics |
 | `Connections` | Transport contracts; the consumer supplies a concrete driver |
@@ -218,10 +245,13 @@ located restricted-WHEN failures with connection reuse; no codec or protocol ver
 VALUE/RAW MISSING becomes NULL during engine projection, before DISTINCT and projected ordering,
 so embedded and wire rows agree on IsMissing=false and completion counts. Embedded MISSING
 object members remain omitted and MISSING array elements become NULL.
-GetBytes preserves exact bare-frame JSON bytes (a lone SELECT/RETURNING *, or VALUE/RAW). Named string
-columns return unquoted UTF-8 and named NULL/MISSING columns return empty bytes, matching the engine.
+GetBytes preserves exact bare-frame JSON bytes (a lone
+SELECT/RETURNING *, or VALUE/RAW). Named string
+columns return unquoted UTF-8 and named NULL/MISSING columns
+return empty bytes, matching the engine.
 Constructed and bare scalar rows use the engine's RFC 8259 encoder, retaining non-ASCII,
-HTML-sensitive characters and U+2028/U+2029 as UTF-8 while escaping quotes, backslashes and controls.
+HTML-sensitive characters and U+2028/U+2029 as UTF-8 while
+escaping quotes, backslashes and controls.
 
 ## Exchange and result ownership
 
@@ -234,7 +264,8 @@ frame limit; engine and client materialization still depend on query size. Addit
 response memory is bounded only when the transport applies backpressure, as default TCP does.
 InMemory disables output-pipe backpressure: queued bytes grow with the result if its reader
 stops reading. Bounded InMemory output is a Connections follow-up; the
-[server streaming design](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#exchange-boundaries-and-json)
+[server streaming design](
+../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#exchange-boundaries-and-json)
 records the formatter's bound and this transport constraint.
 
 The following exchange shows the common lifecycle and both OQL result shapes. Commands share
@@ -271,12 +302,16 @@ sequenceDiagram
 ```
 
 `DocumentResultSet` exposes ordinal/name-indexed rows, columns and `AffectedCount`. Queries use
-`-1` for read-only queries; collection and index DDL use zero. INSERT uses the inserted-document count and emits
-Document frames only with RETURNING. UPSERT uses the written-document count for inserts and complete replacements,
+`-1` for read-only queries; collection and index DDL use zero. INSERT
+uses the inserted-document count and emits
+Document frames only with RETURNING. UPSERT uses the written-document
+count for inserts and complete replacements,
 with fresh versions and the same MISSING validation as INSERT. Repeated keys fail the whole
 statement with CD03012; invalid keys use CD02008. Both preserve the connection. EXPLAIN UPSERT
-describes Upsert/UpsertSelect without writing. DELETE uses the deleted-document count, including zero, and likewise
-emits only Complete without RETURNING. UPDATE uses the matched-document count, including byte-identical rewrites
+describes Upsert/UpsertSelect without writing. DELETE uses the
+deleted-document count, including zero, and likewise
+emits only Complete without RETURNING. UPDATE uses the
+matched-document count, including byte-identical rewrites
 and no-op UNSET, with fresh versions for every match. SET and UNSET preserve the engine's
 nested-path, array-index, MISSING and atomicity rules. Invalid paths return ExecutionFailure
 with CD02016 and leave the connection reusable. EXPLAIN UPDATE describes its access path
@@ -293,24 +328,26 @@ and conditional no-op semantics. A schema-owned drop returns ExecutionFailure (6
 connection remains usable. `IsDocumentQuery` means one bare JSON value per frame
 (a lone SELECT/RETURNING *, or VALUE/RAW), even for an empty result.
 `Documents` holds owned `JsonElement` values in that case; positional queries leave it empty.
-Bare-value rows contain the same owned JsonElement as Documents, including scalar and constructed values;
+Bare-value rows contain the same owned JsonElement as
+Documents, including scalar and constructed values;
 the row also owns the original frame bytes for GetBytes.
-Projected rows expose JSON numbers as `long` when the header column type is Int64, otherwise `decimal` (#1137), strings, booleans, null, and nested object/array values as
+Projected rows expose JSON numbers as `long` when the header column type is Int64, otherwise
+`decimal` (#1137), strings, booleans, null, and nested object/array values as
 owned `JsonElement`. Mixed Int64/Decimal columns promote to Decimal in the engine; numeric cells
 in heterogeneous columns use decimal as well, preserving embedded/client value equality.
 Projected Document-frame objects omit MISSING members and retain explicit null members
-(for example, `"x":null`). The header supplies each column's ordinal even when its member is omitted.
+(for example, `"x":null`). The header supplies each column's
+ordinal even when its member is omitted.
 `DocumentRow` is a sealed DatabaseRow leaf with SupportsMissing true: IsMissing distinguishes
 omission from explicit NULL, IsNull is false for MISSING, and GetValue/indexers return null
 for either. An internal undefined JsonElement marks absence without crossing an assembly
 boundary as a sentinel type. Bare-value rows retain their original JSON and are never MISSING.
 The engine requires unique projection names; duplicate header names and unknown or duplicate
 object members are malformed responses. This follows the authorized concrete-first row capability.
-All ordinal methods now enter DatabaseRow's non-virtual bounds guard before protected typed
-cores (#1264), including raw GetBytes shortcuts. Value accessors and the ordinal indexer
-now throw ArgumentOutOfRangeException from the base instead of IndexOutOfRangeException.
-IsMissing retains its existing ArgumentOutOfRangeException for an invalid ordinal; an empty
-row's raw GetBytes shortcut now also reaches the bounds guard.
+All ordinal methods enter DatabaseRow's non-virtual bounds guard before protected typed
+cores (#1264), including GetBytes and IsMissing. Invalid ordinals throw
+ArgumentOutOfRangeException, including when a row has no columns.
+
 Valid ordinals retain existing invariant conversions, JSON NULL/MISSING distinctions, original
 bare bytes and InvalidOperationException for absent required values or non-JSON/string byte access.
 
@@ -335,13 +372,15 @@ and RAW/VALUE reuse the existing result header, Document frames, owned JSON and 
 accessors. Empty results retain column metadata and bare-value shape. DELETE uses pre-images;
 the other writes use stored post-images and fresh metadata. Complete keeps its two Int64 fields.
 
-DocumentExchange.ValidateCompletion now accepts an Execute result header with affected count -1
+DocumentExchange.ValidateCompletion accepts an Execute result header with affected count -1
 or a nonnegative value equal to the received row count. Mismatched result/affected counts and
-negative affected counts below -1 still discard the connection. If the client fails after completion, an autocommit write remains committed.
+negative affected counts below -1 still discard the connection. If the client fails after
+completion, an autocommit write remains committed.
 The same failure in an explicit transaction closes the session and rolls back pending work.
 
 The engine materializes RETURNING inside the statement transaction and charges retained rows to
-its StatementMemoryBudget (64 MiB by default). Projection, serialization preflight or budget failure rolls back all writes,
+its StatementMemoryBudget (64 MiB by default). Projection, serialization
+preflight or budget failure rolls back all writes,
 returns a terminal Failure before any header/row, and preserves the connection. Existing explicit
 transaction failures remain faulted until rollback. DocumentReturningWireTests checks all forms,
 metadata, ownership, raw completion bytes, failure ordering, CD05018 and transaction/session reuse
@@ -395,9 +434,9 @@ The NativeAOT sample exercises wire controls and reset on both transports.
 
 ### Terminal response ownership
 
-The typed connection captures its immutable database name when it receives the shared lease
-(#1313). Operation diagnostics can finish after disposal returns that lease, whose members then
-refuse access. The cached name keeps diagnostics independent of the returned rental.
+The connection inherits `Database`, `Principal`, `ServerVersion` and `Capabilities` from
+`DatabaseConnection`. These values stay readable after disposal, so diagnostics can finish
+after the session returns to the pool. Disposal and abort share one completion task.
 
 A statement or serialization failure ends the response with one terminal model `Failure` (71),
 including after partial rows or documents, with no `Complete` after it. The client discards all
@@ -405,8 +444,10 @@ accumulated results and throws the typed error; the authenticated session remain
 carries the shared classification
 and the server's structured `Diagnostic` values, including codes and nullable locations. Parser
 diagnostics, planning and evaluation diagnostics (`CD05001`–`CD02018`), and offline `CD06102`
-survive intact. The server sends plain message text and the complete diagnostic list. Located diagnostics retain their
-spans; direct collection APIs retain unlocated diagnostics. An engine failure without structured diagnostics
+survive intact. The server sends plain message text and the complete
+diagnostic list. Located diagnostics retain their
+spans; direct collection APIs retain unlocated diagnostics. An
+engine failure without structured diagnostics
 has an empty list; the client never extracts codes from message text. The server bounds failure
 text to 4096 UTF-16 characters and diagnostics to 256 (codes to 256 characters), with explicit
 truncation/omission markers. Codes and locations of retained diagnostics are unchanged. This
@@ -431,31 +472,25 @@ with CD02007 before normalization, including underflow and excess fractional pre
 VALUES and computed SELECT inputs preserve the collection on failure over both InMemory and
 TCP; the diagnostic span and the reusable session survive the wire unchanged.
 
-`DocumentClientException` is a sealed `System.Exception` leaf, like Graph's model exception.
-It uses the inherited diagnostic carrier, so callers catching the area root see the same diagnostics.
-Before #1103 it derived from `DatabaseClientException` and owned a separate diagnostic list; keeping
-that shape would hide the root carrier or require widening the shared client's constructors just for
-this model. The local ancestry change avoids both. Shared client failures are translated locally,
-retaining their protocol code and inner exception. The model source reports statement failures;
-the shared source continues to report dial, handshake and transport failures. Its ExchangeFailed
-event observes shared-client exceptions, not model failures. Pool reuse depends on terminal-response
-evidence for any exception type, so this change preserves session health.
+A terminal model `Failure` raises `DocumentClientException`. The Documents source reports the
+failed statement, and the shared source its exchange (`ExchangeFailed`). The shared client also
+reports dialing, handshake and transport failures.
+
 Only a fully decoded model `Failure` calls `MarkResponseComplete`. Shared `Error` is fatal;
 bad order, widths, counts, enum values, trailing bytes and malformed JSON discard the session.
 EOF, transport failure or cancellation during an unfinished exchange also discard it.
 
-The rental's disposal guard prevents a second Dispose or a stale wrapper from returning a later
-rental of the same underlying connection. Abort discards instead of returning it. Client disposal
-drains idle pooled connections. Operation registration and Dispose/Abort share a wrapper lock: after
-QueryStart, the wrapper rechecks disposal while registering the exchange with the shared core.
-Disposal either prevents registration or cancels and joins the registered exchange before returning
-the rental. Repeated disposal joins the same teardown task and never touches a subsequent rental.
+The inherited connection lock serializes registration and disposal. After `QueryStart`,
+exchange admission rechecks disposal under this lock. Disposal either prevents admission or
+cancels and joins the registered exchange before returning the session. `AbortAsync` closes
+the session. Disposing the client drains idle sessions.
 
 ## Diagnostics
 
 `Assimalign.Cohesion.Database.Documents.Client` is the single internal EventSource. Shared
 `Assimalign.Cohesion.Database.Client` reports dialing, pooling and connection events. Every enabled
-start has one stop; no statement text, JSON content, parameter values or failure messages are logged.
+start has one stop; no statement text, JSON content,
+parameter values or failure messages are logged.
 
 | Id | Event | Level | Payload |
 | --- | --- | --- | --- |
@@ -481,10 +516,13 @@ The sample executes every scalar category and verifies code-point LENGTH and Int
 both InMemory and TCP (#1137), alongside the existing advertised-clause checks.
 
 Documents.Client is inventoried and built in the Database workflow, but remains NuGet-only like
-Graph.Client. Model-specific Documents security remains deferred within the engine. Remote database administration,
-replication and model-specific security policies are outside this wire slice. OQL INSERT, UPSERT, UPDATE and DELETE
+Graph.Client. Model-specific Documents security remains deferred within
+the engine. Remote database administration,
+replication and model-specific security policies are outside this wire
+slice. OQL INSERT, UPSERT, UPDATE and DELETE
 return their affected counts through the existing completion field. Wire negotiation remains
-the shared protocol's responsibility, with no model-specific version exchange. Startup uses protocol 4.0.
+the shared protocol's responsibility, with no model-specific
+version exchange. Startup uses protocol 4.0.
 An incompatible version receives UnsupportedVersion before authentication.
 
 ## Graph precedent differences
@@ -495,15 +533,13 @@ An incompatible version receives UnsupportedVersion before authentication.
 - Commands add CRUD, expected versions and collection names alongside OQL INSERT.
 - A dedicated terminal Failure carries diagnostics and gives the pool explicit reuse evidence.
   Bounded failure text/cardinality keeps error responses below the frame limit.
-- The typed exception uses the root diagnostic carrier and owns its protocol code, like Graph;
-  terminal-response evidence remains independent of exception ancestry.
-- A rental disposal guard closes the stale-wrapper return hazard locally.
 - Server recovery event IDs 1–2 remain stable; lifecycle events occupy 3–11 and parse failure 12.
   Repeatable Warning/Error events are throttled with suppression counts under rule 13.
 - The server validates timer bounds at creation and tracks rejection cleanup through shutdown,
   preventing malformed options or an unobserved over-limit peer from escaping lifecycle ownership.
 
-The [protocol layout](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#document-wire-family)
+The [protocol layout](
+../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#document-wire-family)
 is authoritative for bytes and completion semantics. Tests drive both transports, all advertised
 OQL clauses and commands, malformed responses, lifecycle limits, failure recovery and telemetry.
 `DocumentClientDiagnosticTests` compares embedded and wire carriers over InMemory and TCP for
@@ -520,17 +556,24 @@ JSON uses fixed, one-level objects and cannot carry arbitrary nested content.
 
 The endpoint uses protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The agreed list is empty. An incompatible
-version receives UnsupportedVersion before authentication. Documents reports statement failures in its structured Failure payload.
+version receives UnsupportedVersion before authentication. Documents reports statement
+failures in its structured Failure payload.
 
 ## Dedicated test actors (#1285)
 
-Deadline-dependent peers and busy test drivers use the linked Storage test helper's LongRunning threads. Ordinary async driver continuations stay on their actor scheduler, without changing SynchronizationContext. Existing deadlines of 25 seconds or more are hang guards. Runner settings impose no parallel-thread cap. See the [scheduling audit](../../Assimalign.Cohesion.Database.Storage/docs/TEST-HYGIENE-AUDIT.md) for every original Task.Run site, the exact journal counters and the physical index-work guards.
+Deadline-dependent peers and busy test drivers use the linked Storage test helper's LongRunning
+threads. Ordinary async driver continuations stay on their actor scheduler, without changing
+SynchronizationContext. Existing deadlines of 25 seconds or more are hang guards. Runner settings
+impose no parallel-thread cap. See the
+[scheduling audit](../../Assimalign.Cohesion.Database.Storage/docs/TEST-HYGIENE-AUDIT.md) for every
+original Task.Run site, the exact journal counters and the physical index-work guards.
 
-Reference consulted: RavenDB test/StressTests/Voron/InvalidReleasesOfScratchPages.cs:39–68 and :71–103 use LongRunning stress drivers. No code was copied.
+Reference consulted: RavenDB test/StressTests/Voron/InvalidReleasesOfScratchPages.cs:39–68 and
+:71–103 use LongRunning stress drivers. No code was copied.
 
 ## Document access estimates (#1527)
 
-EXPLAIN remains a nonexecuting query returning one JSON document per plan row. IndexSeek now
+EXPLAIN remains a nonexecuting query returning one JSON document per plan row. IndexSeek
 includes an Int64 index-entry estimate and labels complete counts or lower bounds in Detail.
 IndexIntersection has IndexSeek children and a minimum-input upper bound, before JSON reads;
 actual_rows remains JSON null. The existing nullable count members and Document frames carry
@@ -541,7 +584,8 @@ consumer checks intersection results, both input descriptions and nonexecuting b
 
 Exception and diagnostic templates use the project's build-generated `ErrorMessages` resources.
 Parameterized templates format with the current culture; abort/cancellation templates used in
-normal cleanup are cached. The [Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
+normal cleanup are cached. The
+[Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
 assigns this family its two-letter prefix and categorized five-digit identities.
 Existing SQLSTATE meanings, numeric wire error kinds, frame layouts and disk formats are preserved.
 Structured diagnostics keep their code outside the message. Compiler diagnostic identifiers and
@@ -549,16 +593,20 @@ standard .NET argument guards retain their own contracts.
 
 ## Debugger inspection (#1470)
 
-Client debugger views expose the captured database name, stored result metadata and counts from arrays materialized by the result/row constructors. They omit live connection state, transport settings and row-value buffers, and never enumerate results.
+Client debugger views expose the captured database name, stored result metadata and counts from
+arrays materialized by the result/row constructors. They omit live connection state, transport
+settings and row-value buffers, and never enumerate results.
 
-Eligible types follow the [Database conventions](../../Assimalign.Cohesion.Database/docs/CONVENTIONS.md) debugger display/proxy rules. Views are private and read-only; inspection does not change the public API, execution paths, error contracts, storage formats or protocol bytes.
+The private, read-only debugger views follow the
+[Database conventions](../../Assimalign.Cohesion.Database/docs/CONVENTIONS.md).
 
 ## Engine-registered function execution
 
 Execute/Query send ordinary OQL text; no client-side registration or catalog argument is needed.
 The server binds application scalar and aggregate names against its engine-wide frozen catalog.
 Existing result headers preserve declared types, including empty results. CD05017 callback
-failures carry structured codes and source spans in Failure. The connection remains reusable. DocumentRegisteredFunctionWireTests
+failures carry structured codes and source spans in Failure. The connection remains reusable.
+DocumentRegisteredFunctionWireTests
 covers registered scalars, aggregates and NULL/MISSING-aware calls over InMemory and loopback TCP.
 No client production API, frame layout, format version or dependency changes.
 

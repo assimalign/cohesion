@@ -125,7 +125,22 @@ public sealed partial class SqlSortSpillConformanceTests
         using var stream = new NetworkStream(socket,ownsSocket:false);
         await using var reader = ProtocolFrameReader.Create(stream,leaveOpen:true);
         await using var writer = ProtocolFrameWriter.Create(stream,leaveOpen:true);
-        using var received = new ManualResetEventSlim(); int reads=0; bool injected=false;
+        var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads=0; bool injected=false;
+        if (!closeFailure)
+        {
+            // The source has to yield control before the first batch fills.
+            // Damage a later page only after the peer has observed real rows.
+            ((SqlDatabaseServerSession)server.Sessions.Single()).RowsOverride = WaitForPeerAsync;
+        }
+        async IAsyncEnumerable<DatabaseRow> WaitForPeerAsync(IAsyncEnumerable<DatabaseRow> source)
+        {
+            await foreach (var row in source)
+            {
+                yield return row;
+                await received.Task.WaitAsync(ceiling.Token);
+            }
+        }
         BeforeRead(engine.TempSpace!,() =>
         {
             int runs = StatementRuns(engine.TempSpace!).Count();
@@ -135,7 +150,7 @@ public sealed partial class SqlSortSpillConformanceTests
             }
             else if (!closeFailure && !injected && ++reads > runs)
             {
-                received.Wait(ceiling.Token); injected=true;
+                received.Task.IsCompletedSuccessfully.ShouldBeTrue(); injected=true;
                 foreach (var input in StatementRuns(engine.TempSpace!).Where(run => RandomAccess.GetLength(Handle(run)) > StorageTempSpace.PageSize))
                 { RandomAccess.Write(Handle(input),new byte[] { 255 },StorageTempSpace.PageSize); }
             }
@@ -150,7 +165,7 @@ public sealed partial class SqlSortSpillConformanceTests
             while (true)
             {
                 var frame = (await reader.ReadFrameAsync(ceiling.Token)).ShouldNotBeNull();
-                if (frame.Type == (ProtocolMessageType)SqlProtocolMessageType.ResultRow) { rows++; received.Set(); }
+                if (frame.Type == (ProtocolMessageType)SqlProtocolMessageType.ResultRow) { rows++; received.TrySetResult(); }
                 else if (frame.Type == (ProtocolMessageType)SqlProtocolMessageType.ResultComplete) { complete=true; break; }
                 else if (frame.Type == ProtocolMessageType.Diagnostics)
                 { diagnosticCode = ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries.ShouldHaveSingleItem().Code; }
@@ -166,7 +181,7 @@ public sealed partial class SqlSortSpillConformanceTests
             while (TempBytes(engine.TempSpace!)!=0) { await Task.Delay(10,ceiling.Token); }
             Files(engine).ShouldBe(0);
         }
-        finally { received.Set(); BeforeRead(engine.TempSpace!,null); }
+        finally { received.TrySetResult(); BeforeRead(engine.TempSpace!,null); }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Spill TCP: a reset during ordered or unordered delivery releases temp bytes and files (#1789)")]

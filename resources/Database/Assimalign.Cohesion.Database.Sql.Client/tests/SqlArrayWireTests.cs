@@ -18,7 +18,8 @@ public sealed class SqlArrayWireTests
     private enum SignedByteValue : sbyte { Negative = -1 }
 
     private static void Decode(byte[] bytes)
-        => SqlExecuteExchange.DecodeRow(bytes, [new DatabaseClientColumn("a", DatabaseType.Array, null, DatabaseType.Int32)]);
+        => SqlExecuteExchange.DecodeRow(bytes,
+            [new SqlProtocolColumn("a", DatabaseType.Array, null, DatabaseType.Int32)]);
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Malformed array cells are protocol failures")]
     [InlineData("150000000000")]

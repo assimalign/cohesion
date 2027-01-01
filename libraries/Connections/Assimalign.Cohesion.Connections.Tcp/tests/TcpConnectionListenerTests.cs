@@ -122,14 +122,15 @@ public class TcpConnectionListenerTests
         listener.EndPoint.ShouldBeOfType<IPEndPoint>().Port.ShouldBe(0);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - AcceptAsync: An accepted connection should use the assigned port")]
-    public async Task AcceptAsync_AfterEphemeralBind_ShouldUseBoundPort()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - AcceptAsync: An accepted connection should use the assigned port")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcceptAsync_AfterEphemeralBind_ShouldUseBoundPort(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
 
-        await using TcpConnectionListener listener = TcpConnectionListener.Create(
-            options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        await using TcpConnectionListener listener = TcpTestTransport.CreateListener(new IPEndPoint(IPAddress.Loopback, 0), useConnectionThreads);
 
         await listener.BindAsync(cancellation.Token);
         IPEndPoint boundEndPoint = (IPEndPoint)listener.EndPoint;
@@ -137,7 +138,7 @@ public class TcpConnectionListenerTests
         // Act
         ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 
-        TcpConnectionFactory factory = new();
+        TcpConnectionFactory factory = TcpTestTransport.CreateFactory(useConnectionThreads);
 
         await using IDuplexConnection client = await factory.ConnectAsync(boundEndPoint, cancellation.Token);
         await using IDuplexConnection server = await acceptTask;
@@ -206,19 +207,20 @@ public class TcpConnectionListenerTests
         exception.ShouldBeNull();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - DisposeAsync: Accepted connections remain usable until their owner closes them")]
-    public async Task DisposeAsync_WithLiveAcceptedConnection_ShouldPreserveTrackedConnection()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - DisposeAsync: Accepted connections remain usable until their owner closes them")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisposeAsync_WithLiveAcceptedConnection_ShouldPreserveTrackedConnection(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
 
-        TcpConnectionListener listener = TcpConnectionListener.Create(
-            options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        TcpConnectionListener listener = TcpTestTransport.CreateListener(new IPEndPoint(IPAddress.Loopback, 0), useConnectionThreads);
         await listener.BindAsync(cancellation.Token);
 
         ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 
-        TcpConnectionFactory factory = new();
+        TcpConnectionFactory factory = TcpTestTransport.CreateFactory(useConnectionThreads);
 
         await using IDuplexConnection client = await factory.ConnectAsync(listener.EndPoint, cancellation.Token);
         await using IDuplexConnection server = await acceptTask;
@@ -239,8 +241,10 @@ public class TcpConnectionListenerTests
         listener.Connections.Count.ShouldBe(0);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - Dispose: A client connecting while an accept is cancelled is never left connected to nothing")]
-    public async Task DisposeAsync_WhileClientConnectsDuringCancelledAccept_ShouldCloseTheClient()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - Dispose: A client connecting while an accept is cancelled is never left connected to nothing")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisposeAsync_WhileClientConnectsDuringCancelledAccept_ShouldCloseTheClient(bool useConnectionThreads)
     {
         // Arrange — the shutdown race (#1093): the accept is cancelled and the listener disposed while a
         // client connects. On Windows the OS can already have attached that client to the accept's
@@ -250,8 +254,7 @@ public class TcpConnectionListenerTests
 
         for (int i = 0; i < iterations; i++)
         {
-            TcpConnectionListener listener = TcpConnectionListener.Create(
-                options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+            TcpConnectionListener listener = TcpTestTransport.CreateListener(new IPEndPoint(IPAddress.Loopback, 0), useConnectionThreads);
             await listener.BindAsync();
 
             using CancellationTokenSource acceptCancellation = new();
@@ -299,8 +302,10 @@ public class TcpConnectionListenerTests
         leftOpen.ShouldBe(0, "a client stayed connected to a socket the listener no longer owned");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - AcceptAsync: Clients that reset while queued should not fault the listener")]
-    public async Task AcceptAsync_ClientsResetWhileQueued_ShouldKeepAccepting()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - AcceptAsync: Clients that reset while queued should not fault the listener")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcceptAsync_ClientsResetWhileQueued_ShouldKeepAccepting(bool useConnectionThreads)
     {
         // Arrange — clients that connect and reset (SO_LINGER 0) before the listener accepts them (#1308).
         // Windows fails the accept of each with ConnectionReset, and BSD-derived stacks with
@@ -308,8 +313,7 @@ public class TcpConnectionListenerTests
         // the listener has to go on to the healthy client queued behind them.
         using CancellationTokenSource cancellation = new(_testTimeout);
 
-        await using TcpConnectionListener listener = TcpConnectionListener.Create(
-            options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        await using TcpConnectionListener listener = TcpTestTransport.CreateListener(new IPEndPoint(IPAddress.Loopback, 0), useConnectionThreads);
         await listener.BindAsync(cancellation.Token);
 
         const int resetClients = 8;
@@ -348,9 +352,11 @@ public class TcpConnectionListenerTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - AcceptAsync: An accept that fails for want of descriptors or buffers should back off, retry and start over after a success")]
-    [InlineData(SocketError.TooManyOpenSockets)]
-    [InlineData(SocketError.NoBufferSpaceAvailable)]
-    public async Task AcceptAsync_AcceptFailsForWantOfResources_ShouldBackOffRetryAndStartOverAfterSuccess(SocketError error)
+    [InlineData(SocketError.TooManyOpenSockets, false)]
+    [InlineData(SocketError.TooManyOpenSockets, true)]
+    [InlineData(SocketError.NoBufferSpaceAvailable, false)]
+    [InlineData(SocketError.NoBufferSpaceAvailable, true)]
+    public async Task AcceptAsync_AcceptFailsForWantOfResources_ShouldBackOffRetryAndStartOverAfterSuccess(SocketError error, bool useConnectionThreads)
     {
         // Arrange — running out of descriptors (EMFILE/ENFILE) or buffers (ENOBUFS) is transient, so the
         // listener has to wait and retry instead of failing (#1312). Eight failures take the wait through
@@ -358,7 +364,7 @@ public class TcpConnectionListenerTests
         using CancellationTokenSource cancellation = new(_backoffTestTimeout);
         ScriptedAccept accept = new(error, error, error, error, error, error, error, error);
 
-        await using TcpConnectionListener listener = CreateListener(accept);
+        await using TcpConnectionListener listener = CreateListener(accept, useConnectionThreads);
         await listener.BindAsync(cancellation.Token);
 
         using Socket first = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
@@ -442,15 +448,17 @@ public class TcpConnectionListenerTests
         elapsed.Elapsed.ShouldBeLessThan(TimeSpan.FromMilliseconds(500), "disposal ends the 1 s wait");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - AcceptAsync: A network error pending on a queued connection should be skipped on Linux and escape elsewhere")]
-    public async Task AcceptAsync_PendingNetworkError_ShouldBeSkippedOnLinuxOnly()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - AcceptAsync: A network error pending on a queued connection should be skipped on Linux and escape elsewhere")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcceptAsync_PendingNetworkError_ShouldBeSkippedOnLinuxOnly(bool useConnectionThreads)
     {
         // Arrange — Linux accept(2) reports a network error pending on the new socket as the accept's error,
         // and the same SocketError means the listening socket failed on Windows.
         using CancellationTokenSource cancellation = new(_testTimeout);
         ScriptedAccept accept = new(SocketError.NetworkUnreachable);
 
-        await using TcpConnectionListener listener = CreateListener(accept);
+        await using TcpConnectionListener listener = CreateListener(accept, useConnectionThreads);
         await listener.BindAsync(cancellation.Token);
 
         using Socket client = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
@@ -493,8 +501,10 @@ public class TcpConnectionListenerTests
         accept.Attempts.ShouldBe(1);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - AcceptAsync: An accepted socket that cannot be set up should be closed and the next connection accepted")]
-    public async Task AcceptAsync_AcceptedSocketSetupFails_ShouldCloseSocketAndAcceptNext()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - AcceptAsync: An accepted socket that cannot be set up should be closed and the next connection accepted")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcceptAsync_AcceptedSocketSetupFails_ShouldCloseSocketAndAcceptNext(bool useConnectionThreads)
     {
         // Arrange — setting up an accepted socket can fail after the accept succeeded: on macOS, setting
         // TCP_NODELAY fails with EINVAL once the client has reset the connection. A bound UDP socket stands in
@@ -508,7 +518,7 @@ public class TcpConnectionListenerTests
         ScriptedAccept accept = new();
         accept.Return(unusable);
 
-        await using TcpConnectionListener listener = CreateListener(accept);
+        await using TcpConnectionListener listener = CreateListener(accept, useConnectionThreads);
         await listener.BindAsync(cancellation.Token);
 
         using Socket healthy = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
@@ -523,8 +533,12 @@ public class TcpConnectionListenerTests
         Should.Throw<ObjectDisposedException>(() => unusable.Available, "the listener closes a socket it could not set up");
     }
 
-    private static TcpConnectionListener CreateListener(ScriptedAccept accept)
-        => new(new TcpConnectionListenerOptions { EndPoint = new IPEndPoint(IPAddress.Loopback, 0) }, accept.AcceptAsync);
+    private static TcpConnectionListener CreateListener(ScriptedAccept accept, bool useConnectionThreads = false)
+        => new(new TcpConnectionListenerOptions
+        {
+            EndPoint = new IPEndPoint(IPAddress.Loopback, 0),
+            UseConnectionThreads = useConnectionThreads
+        }, accept.AcceptAsync);
 
     private static async Task<bool> ClosesWithinAsync(Socket client, TimeSpan budget)
     {

@@ -384,15 +384,8 @@ public sealed partial class BTreeIndex
         _latch.EnterWrite();
         try
         {
-            if (!TryFindVersion(key.Encoded.Span, entryReference, deleter: 0, out long leafId, out int index))
-            { return null; }
-            using var writable = _storage.OpenPageForWrite(storageTransaction, (PageId)leafId, _latch);
-            var node = OpenNode(writable.Page.AsBodySpan(), leafId);
-            var version = node.GetVersion(index);
-            node.SetDeleter(index, transaction.Sequence.Value);
-            writable.MarkDirty();
-            ReportDelete(node, leafId, index);
-            return version;
+            return DeleteCore(storageTransaction, key.Encoded.Span, entryReference,
+                transaction.Sequence.Value);
         }
         finally
         {
@@ -400,9 +393,23 @@ public sealed partial class BTreeIndex
         }
     }
 
-    private void ReportDelete(in BTreeNode node, long leafId, int index)
+    private BTreeEntryVersion? DeleteCore(StorageTransaction transaction, ReadOnlySpan<byte> key,
+        ulong reference, ulong writer, bool batch = false)
     {
-        if (_pruneQueue is not null && IsWorthMeasuring(node, index)
+        if (!TryFindVersion(key, reference, deleter: 0, out long leafId, out int index))
+        { return null; }
+        using var writable = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch);
+        var node = OpenNode(writable.Page.AsBodySpan(), leafId);
+        var version = node.GetVersion(index);
+        node.SetDeleter(index, writer);
+        writable.MarkDirty();
+        ReportDelete(node, leafId, index, batch);
+        return version;
+    }
+
+    private void ReportDelete(in BTreeNode node, long leafId, int index, bool batch = false)
+    {
+        if (_pruneQueue is not null && (batch || IsWorthMeasuring(node, index))
             && !_pruneQueue.Contains(leafId) && node.IsMostlyDead(out ulong newest))
         {
             _pruneQueue.Add(_objectId, Name, leafId, CopyPosition(node, index), newest);
@@ -715,7 +722,7 @@ public sealed partial class BTreeIndex
         leaf.InsertLeafEntry(at, key, entryReference, 0, 0, 0, payload);
     }
 
-    private static void ValidateEntry(int keyLength, int payloadLength)
+    internal static void ValidateEntry(int keyLength, int payloadLength)
     {
         if (keyLength > MaxKeyLength)
         {
@@ -1171,6 +1178,34 @@ public sealed partial class BTreeIndex
         bool left = node.EntryCount == 0 || node.GetKey(0).SequenceCompareTo(position.Key) >= 0;
         bool right = node.EntryCount == 0 || node.GetKey(node.EntryCount - 1).SequenceCompareTo(position.Key) <= 0;
         int at = insertionLeaf ? node.FindLowerBound(position) : node.FindLowerBound(BTreeSearchKey.AtKey(position.Key));
+        StoragePageHandle? writable = null;
+        try
+        {
+            at = CheckUniqueEntries(transaction, position, leafId, ref node, at, insertionLeaf,
+                bound, heldSnapshot, ref hiddenDeleter, cancellationToken, ref writable);
+        }
+        finally
+        {
+            writable?.MarkDirty();
+            writable?.Dispose();
+        }
+        return (at, previous, next, left, right);
+    }
+
+    private void EnsureWritableLeaf(StorageTransaction transaction, long leafId,
+        ref StoragePageHandle? writable, ref BTreeNode node)
+    {
+        if (writable is not null) { return; }
+        writable = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch);
+        node = OpenNode(writable.Page.AsBodySpan(), leafId);
+    }
+
+    // The caller holds the leaf pin and keeps any write handle for further changes.
+    private int CheckUniqueEntries(StorageTransaction transaction, in BTreeSearchKey position,
+        long leafId, ref BTreeNode node, int at, bool insertionLeaf, TransactionSequence bound,
+        TransactionSnapshot? heldSnapshot, ref TransactionSequence hiddenDeleter,
+        CancellationToken cancellationToken, ref StoragePageHandle? writable)
+    {
         int first = at;
         if (insertionLeaf)
         {
@@ -1180,32 +1215,27 @@ public sealed partial class BTreeIndex
                 first--;
             }
         }
-        StoragePageHandle? writable = null;
-        try
+        for (int index = first;
+            index < node.EntryCount && node.GetKey(index).SequenceEqual(position.Key);)
         {
-            for (int index = first; index < node.EntryCount && node.GetKey(index).SequenceEqual(position.Key);)
+            cancellationToken.ThrowIfCancellationRequested();
+            ulong deleter = node.GetDeleter(index);
+            if (deleter == 0)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                ulong deleter = node.GetDeleter(index);
-                if (deleter == 0) { throw new IndexUniqueViolationException(Name, new IndexKey(position.Key.ToArray())); }
-                // The snapshot shows its owner's own deletes, so an entry that it still shows was deleted by another.
-                if (heldSnapshot is not null && IsEntryVisible(node, index, heldSnapshot)) { hiddenDeleter = new TransactionSequence(deleter); }
-                if (deleter >= bound.Value) { index++; continue; }
-                if (writable is null)
-                {
-                    writable = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch);
-                    node = OpenNode(writable.Page.AsBodySpan(), leafId);
-                }
-                node.RemoveLeafEntry(index);
-                if (index < at) { at--; }
+                throw new IndexUniqueViolationException(Name, new IndexKey(position.Key.ToArray()));
             }
+            // The snapshot hides its owner's deletes. A visible entry with a deleter
+            // was deleted by another transaction.
+            if (heldSnapshot is not null && IsEntryVisible(node, index, heldSnapshot))
+            {
+                hiddenDeleter = new TransactionSequence(deleter);
+            }
+            if (deleter >= bound.Value) { index++; continue; }
+            EnsureWritableLeaf(transaction, leafId, ref writable, ref node);
+            node.RemoveLeafEntry(index);
+            if (index < at) { at--; }
         }
-        finally
-        {
-            writable?.MarkDirty();
-            writable?.Dispose();
-        }
-        return (at, previous, next, left, right);
+        return at;
     }
 
     // Writer sequence orders entries, not commits. A reference has at most one live
@@ -1263,13 +1293,24 @@ public sealed partial class BTreeIndex
         return deleter == 0 || !snapshot.IsVisible(new TransactionSequence(deleter));
     }
 
+    // Writers never share the path. The non-recursive write latch protects it
+    // from the first descent through publication, even when the root splits.
+    private List<PathEntry>? _writePath;
+
+    private List<PathEntry> BeginWritePath()
+    {
+        var path = _writePath ??= new List<PathEntry>();
+        path.Clear();
+        return path;
+    }
+
     private void InsertCore(StorageTransaction transaction, ReadOnlySpan<byte> key, ulong entryReference, ulong writer, uint step, ulong deleter,
         ReadOnlySpan<byte> payload,
         bool unique = false, TransactionSequence pruneBound = default, CancellationToken cancellationToken = default, bool prune = false,
         TransactionSnapshot? heldSnapshot = null)
     {
         var position = BTreeSearchKey.AtEntry(key, entryReference, writer, step);
-        var path = new List<PathEntry>();
+        var path = BeginWritePath();
         long leafId = Descend(position, path);
         int? cachedAt = unique ? CheckUniqueAndPrune(transaction, position, leafId, pruneBound, heldSnapshot, cancellationToken) : null;
 

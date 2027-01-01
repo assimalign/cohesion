@@ -73,7 +73,9 @@ and `IEquatable<T>` on value objects stay.
    - **variant set:** two or more implementations ship (the root session, transaction and server
      session; `DatabaseExecutionSession<TRequest>` for Sql, Documents, Graph and KeyValuePair,
      with `DatabaseLanguageSession<TRequest>` for the three language models;
-     `TransactionRecordSpace`; the protocol frame reader and writer);
+     `TransactionRecordSpace`; the protocol frame reader and writer; `DatabaseClient`,
+     `DatabaseClientOptions`, `DatabaseConnection` and `DatabaseClientException` for Sql,
+     KeyValuePair, Graph, Documents and Blob);
    - **Hosting:** `Database.Hosting` must treat every model alike under COHRES002 (the root
      engine, database, server and engine worker);
    - **inverted seam:** a lower assembly drives the type and a higher assembly or the
@@ -118,7 +120,8 @@ and `IEquatable<T>` on value objects stay.
    A virtual member whose default body falls back to another member is banned. That is the
    `DbConnection.OpenAsync` trap: the default async open calls the synchronous `Open`.
 5. **No generic virtual methods.** NativeAOT never devirtualizes them. A generic method lives
-   on a sealed type (`DatabaseConnection.ExecuteAsync<TResult>`) or in a static extension member
+   on a sealed type, on a base as a non-virtual method (the protected
+   `DatabaseConnection.ExecuteAsync<TResult>`), or in a static extension member
    (`GetEngine<TEngine>`). A generic *type* with virtual members
    (`DatabaseProtocolExchange<TResult>`) is fine.
 6. **The base owns state as fields.** Values fixed at construction (name, model, id, isolation

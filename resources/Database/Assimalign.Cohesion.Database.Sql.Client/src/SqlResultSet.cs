@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Sql.Client.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Client;
 
@@ -61,14 +62,14 @@ public sealed class SqlResultSet : IReadOnlyList<SqlRow>
     /// </summary>
     /// <param name="result">The materialized SQL protocol result.</param>
     /// <returns>The typed result set.</returns>
-    internal static SqlResultSet FromClientResult(DatabaseClientResult result)
+    internal static SqlResultSet FromProtocolResult(SqlProtocolResult result)
     {
         var columns = new SqlColumn[result.Columns.Count];
         var ordinals = new Dictionary<string, int>(result.Columns.Count, StringComparer.Ordinal);
 
         for (int index = 0; index < result.Columns.Count; index++)
         {
-            DatabaseClientColumn column = result.Columns[index];
+            SqlProtocolColumn column = result.Columns[index];
             columns[index] = new SqlColumn(column.Name, index, column.Type, column.MaxLength, column.ElementType);
 
             // First column wins on a duplicate name so name-based access is stable;

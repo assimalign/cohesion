@@ -148,6 +148,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // unchanged build. Each additional distinct BIGINT cost exactly 128 bytes.
         await using var engine = await Create("distinct-capacity", grant, quota: 268435456);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceValueSortForTest = true;
         long prefix = -1;
         SqlRowCollector.ObserveBuffer = (phase, buffer) =>
         {
@@ -199,6 +200,7 @@ public sealed partial class SqlSortSpillConformanceTests
         long quota = pages * StorageTempSpace.PageSize;
         await using var engine = await Create("distinct-quota", 262144, quota: quota);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceValueSortForTest = true;
         bool sorting = false;
         SqlRowCollector.ObserveSpill = phase => sorting |= phase == "distinct-keys";
         try
@@ -300,6 +302,7 @@ public sealed partial class SqlSortSpillConformanceTests
         const long grant = 262144;
         await using var engine = await Create("distinct-first", grant);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceValueSortForTest = true;
         var result = (SqlSpilledResultSet)await session.ExecuteAsync(
             "SELECT i FROM generate_series(1,46000) t(i) ORDER BY i DESC");
         var metrics = session.LastStatementMetrics!;
@@ -345,7 +348,7 @@ public sealed partial class SqlSortSpillConformanceTests
         try
         {
             // Act / Assert
-            var rows = await OrderedDistinctRowsAsync(sql);
+            var rows = await OrderedDistinctRowsAsync(sql, forceValueSort: true);
             prefix.ShouldBe(1855);
             rows.Select(row => (long)row.Cells[0]!).ShouldBe(Enumerable.Range(0, 1856).Select(i => (long)i));
         }
@@ -389,7 +392,8 @@ public sealed partial class SqlSortSpillConformanceTests
         AssertDistinctReleased(engine, session);
     }
 
-    private async Task<RowValues[]> OrderedDistinctRowsAsync(string sql, int calls = 0, bool handoff = true)
+    private async Task<RowValues[]> OrderedDistinctRowsAsync(string sql, int calls = 0, bool handoff = true,
+        bool forceValueSort = false)
     {
         var expectedLog = new List<long>();
         var actualLog = new List<long>();
@@ -397,6 +401,8 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var engine = await Create("distinct-small", 262144, actualLog);
         await using var a = await (await reference.CreateDatabaseAsync("db")).CreateSessionAsync();
         await using var b = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        a.Database.Catalog.ForceValueSortForTest = true;
+        b.Database.Catalog.ForceValueSortForTest = forceValueSort;
         await using var fitting = (DatabaseResultSet)await a.ExecuteAsync(sql);
         fitting.ShouldBeOfType<SqlMaterializedResultSet>();
         var expected = await Rows(fitting);

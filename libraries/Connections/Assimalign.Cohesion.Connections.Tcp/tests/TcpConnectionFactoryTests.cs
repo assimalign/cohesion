@@ -16,28 +16,36 @@ public class TcpConnectionFactoryTests
 {
     private static readonly TimeSpan _testTimeout = TimeSpan.FromSeconds(5);
 
-    [Fact]
-    public async Task ConnectAsync_ToNonListeningEndPoint_ShouldThrowSocketException()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConnectAsync_ToNonListeningEndPoint_ShouldThrowSocketException(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
 
         IPEndPoint deadEndPoint = GetClosedLoopbackEndPoint();
 
-        TcpConnectionFactory factory = new();
+        TcpConnectionFactory factory = TcpTestTransport.CreateFactory(useConnectionThreads);
 
-        // Act / Assert
-        await Should.ThrowAsync<SocketException>(async () => await factory.ConnectAsync(deadEndPoint, cancellation.Token));
+        // Act
+        SocketException exception = await Should.ThrowAsync<SocketException>(
+            async () => await factory.ConnectAsync(deadEndPoint, cancellation.Token));
+
+        // Assert
+        exception.SocketErrorCode.ShouldBe(SocketError.ConnectionRefused);
     }
 
-    [Fact]
-    public async Task ConnectAsync_TypedAndInterface_ShouldReturnTcpConnection()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConnectAsync_TypedAndInterface_ShouldReturnTcpConnection(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
         using Socket listenerSocket = CreateLoopbackListenerSocket(out IPEndPoint endPoint);
 
-        TcpConnectionFactory factory = new();
+        TcpConnectionFactory factory = TcpTestTransport.CreateFactory(useConnectionThreads);
 
         // Act
         await using IDuplexConnection typed = await factory.ConnectAsync(endPoint, cancellation.Token);
@@ -46,24 +54,26 @@ public class TcpConnectionFactoryTests
         // Assert
         // The guided base forwards the explicit interface implementation to the typed overload,
         // so both calls produce the same concrete driver connection type.
-        typed.ShouldBeOfType<TcpConnection>();
-        viaInterface.ShouldBeOfType<TcpConnection>();
+        typed.ShouldBeOfType(useConnectionThreads ? typeof(ThreadedTcpConnection) : typeof(TcpConnection));
+        viaInterface.ShouldBeOfType(useConnectionThreads ? typeof(ThreadedTcpConnection) : typeof(TcpConnection));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - ConnectAsync: DnsEndPoint selects a connectable socket family")]
-    public async Task ConnectAsync_DnsEndPoint_ShouldReturnTcpConnection()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - ConnectAsync: DnsEndPoint selects a connectable socket family")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConnectAsync_DnsEndPoint_ShouldReturnTcpConnection(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
         using Socket listenerSocket = CreateLoopbackListenerSocket(out IPEndPoint endPoint);
         var dnsEndPoint = new DnsEndPoint(IPAddress.Loopback.ToString(), endPoint.Port);
-        TcpConnectionFactory factory = new();
+        TcpConnectionFactory factory = TcpTestTransport.CreateFactory(useConnectionThreads);
 
         // Act
         await using IDuplexConnection connection = await factory.ConnectAsync(dnsEndPoint, cancellation.Token);
 
         // Assert
-        connection.ShouldBeOfType<TcpConnection>();
+        connection.ShouldBeOfType(useConnectionThreads ? typeof(ThreadedTcpConnection) : typeof(TcpConnection));
     }
 
     [Fact]

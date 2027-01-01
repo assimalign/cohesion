@@ -46,7 +46,7 @@ public sealed partial class SqlSequenceProjectionTests
         var ordinary = await Rows(session, "SELECT t.k" + clauses);
         ordinary.Length.ShouldBe(count);
         long ordinaryPeak = session.LastStatementMetrics!.PeakHashMemoryBytes;
-        ordinaryPeak.ShouldBe(new long[,] { { 40960, 49152 }, { 12384, 20480 }, { 40960, 66560 } }[shape, ordered ? 1 : 0]);
+        ordinaryPeak.ShouldBe(new long[,] { { 40960, 41288 }, { 12384, 12648 }, { 40960, 58768 } }[shape, ordered ? 1 : 0]);
         session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
         session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
         int retained = 0;
@@ -59,7 +59,7 @@ public sealed partial class SqlSequenceProjectionTests
             {
                 await Exec(session, "INSERT INTO dim(id,k) SELECT nextval('s'), t.k" + clauses);
                 var insertMetrics = session.LastStatementMetrics!;
-                insertMetrics.PeakHashMemoryBytes.ShouldBe(ordered ? 72_704L : 46_080L);
+                insertMetrics.PeakHashMemoryBytes.ShouldBe(ordered ? 72_776L : 46_080L);
                 insertMetrics.PlainSelectMemoryBytes.ShouldBe(0);
                 insertMetrics.HashMemoryBytes.ShouldBe(0);
                 _output.WriteLine($"INSERT SELECT peak={insertMetrics.PeakHashMemoryBytes}");
@@ -71,7 +71,7 @@ public sealed partial class SqlSequenceProjectionTests
             rows.Length.ShouldBe(count);
             rows.Select(row => row[0]).ShouldBe(Enumerable.Range(1, count).Select(i => (object?)(long)i));
             rows.Select(row => row[1]).ShouldBe(ordinary.Select(row => row[0]));
-            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(new long[,] { { 25600, 25600 }, { 17504, 31744 }, { 46080, 72704 } }[shape, ordered ? 1 : 0]);
+            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(new long[,] { { 17736, 17736 }, { 17504, 31744 }, { 46080, 72776 } }[shape, ordered ? 1 : 0]);
             session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
             session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
             retained.ShouldBe(ordered ? count : 0);
@@ -153,6 +153,7 @@ public sealed partial class SqlSequenceProjectionTests
         await using var engine = SqlDatabaseEngine.Create("third-pass", new() { StatementMemoryBudget = exit == 4 ? 600 : 8192 });
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        db.Catalog.ForceValueSortForTest = true;
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         await Exec(session, "CREATE SEQUENCE s");
         await Exec(session, "CREATE TABLE t(k INT)");

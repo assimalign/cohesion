@@ -27,12 +27,7 @@ public sealed class GraphClientFailureTests
         // Arrange: the peer sends both frames while the consumer has not read the queued path.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var listener = new InMemoryConnectionListener();
-        await using var client = DatabaseClient.Create(new()
-        {
-            Family = GraphProtocol.Family,
-            Settings = new DatabaseConnectionSettings { Database = "graph", EndPoint = listener.EndPoint, MaxPoolSize = 1 },
-            ConnectionFactory = listener.CreateFactory(),
-        });
+        await using var client = CreateClient(listener);
         var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task server = ServeAsync(listener, async channel =>
@@ -46,7 +41,7 @@ public sealed class GraphClientFailureTests
             sent.TrySetResult();
             await finished.Task.WaitAsync(timeout.Token);
         }, timeout.Token);
-        await using var connection = await client.RentAsync(timeout.Token);
+        await using var connection = await client.ConnectAsync(timeout.Token);
         long waits = GraphClientEventSource.Log.PathBackpressureWaits;
         var exchange = new GraphPathsExchange("MATCH (n) RETURN n", null);
         Task completion = exchange.RunAsync(connection, timeout.Token);
@@ -81,12 +76,7 @@ public sealed class GraphClientFailureTests
         // Arrange: finish the producer first, then cancel the handoff read deterministically.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var listener = new InMemoryConnectionListener();
-        await using var client = DatabaseClient.Create(new()
-        {
-            Family = GraphProtocol.Family,
-            Settings = new DatabaseConnectionSettings { Database = "graph", EndPoint = listener.EndPoint, MaxPoolSize = 1 },
-            ConnectionFactory = listener.CreateFactory(),
-        });
+        await using var client = CreateClient(listener);
         Task server = ServeAsync(listener, async channel =>
         {
             (await ReadAsync(channel, timeout.Token)).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ExecutePaths);
@@ -95,7 +85,7 @@ public sealed class GraphClientFailureTests
             await WriteAsync(channel, ProtocolMessageType.Error,
                 new ProtocolErrorMessage(ProtocolErrorCode.ExecutionFailure, "Terminal failure.").Encode(), timeout.Token);
         }, timeout.Token);
-        await using var connection = await client.RentAsync(timeout.Token);
+        await using var connection = await client.ConnectAsync(timeout.Token);
         var exchange = new GraphPathsExchange("MATCH (n) RETURN n", null);
         Task completion = exchange.RunAsync(connection, timeout.Token);
         await completion.WaitAsync(timeout.Token);

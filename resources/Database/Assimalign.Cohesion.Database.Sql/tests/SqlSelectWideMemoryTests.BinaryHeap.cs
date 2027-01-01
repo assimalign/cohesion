@@ -38,6 +38,7 @@ public sealed partial class SqlSelectWideMemoryTests
         await session.ExecuteAsync("CREATE TABLE t(k INT)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO t VALUES" + string.Join(',', Enumerable.Range(1, 8192).Select(k => $"({k})")), cancellationToken: CancellationToken.None);
         database.Definitions.ForceSelectRetentionBasePath = forceBase;
+        database.Catalog.ForceValueSortForTest = true;
         await Execute(new Dictionary<string, object?> { ["p"] = new byte[1024] });
         using var pool = new HashPoolEvents();
         using var images = new WindowPoolLease();

@@ -20,7 +20,6 @@
   <data name="DatabaseClientCreateArgument2" xml:space="preserve"><value>A connection factory is required.</value></data>
   <data name="DatabaseClientCreateArgument4" xml:space="preserve"><value>The settings must carry an endpoint (an Endpoint=host[:port] connection string key, or a typed EndPoint).</value></data>
   <data name="DatabaseClientCreateArgument5" xml:space="preserve"><value>The pool size must be positive.</value></data>
-  <data name="DatabaseClientCreateArgument6" xml:space="preserve"><value>A model message family is required.</value></data>
   <data name="ClientExecuteStreamingAsyncArgument" xml:space="preserve"><value>The exchange belongs to a different message family.</value></data>
   <data name="DatabaseConnectionExecuteAsyncFailure" xml:space="preserve"><value>An exchange is already active on this connection.</value></data>
   <data name="ConnectionSettingsParseDatabaseClient" xml:space="preserve"><value>Part {0} of the connection string is malformed. Expected key=value, with a value in quotes when it has a semicolon.</value></data>
@@ -42,4 +41,7 @@
   <data name="ExpectFrameAsyncDatabaseClient" xml:space="preserve"><value>The connection failed while awaiting a frame.</value></data>
   <data name="DownloadStreamReadAsyncFailure" xml:space="preserve"><value>Concurrent reads are not supported on a database download stream.</value></data>
   <data name="DownloadDestinationWriteAsyncFailure" xml:space="preserve"><value>The download content destination is complete.</value></data>
+  <data name="ConnectionFactoryReturnedNull" xml:space="preserve"><value>The client did not create a connection.</value></data>
+  <data name="ConnectionAlreadyAttached" xml:space="preserve"><value>The connection already has a session.</value></data>
+  <data name="ConnectionNotAttached" xml:space="preserve"><value>The connection has no session.</value></data>
 </root>

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 
+using Assimalign.Cohesion.Database.Sql.Orm.Internal;
 using Assimalign.Cohesion.Orm;
 
 namespace Assimalign.Cohesion.Database.Sql.Orm;
@@ -21,9 +22,9 @@ public sealed class SqlOrmTable : IOrmStoreObject
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
     private readonly List<SqlOrmForeignKey> _foreignKeys = [];
 
-    internal SqlOrmTable(string name)
+    internal SqlOrmTable(SqlTableName fullName)
     {
-        Name = name;
+        FullName = fullName;
         Entities = _entities.AsReadOnly();
         Columns = _columns.AsReadOnly();
         ForeignKeys = _foreignKeys.AsReadOnly();
@@ -32,7 +33,12 @@ public sealed class SqlOrmTable : IOrmStoreObject
     /// <summary>
     /// Gets the name of the table in the database.
     /// </summary>
-    public string Name { get; }
+    public string Name => FullName.Name;
+
+    /// <summary>
+    /// Gets the schema of the table, or <see langword="null"/> when the model names none and the database uses its default one.
+    /// </summary>
+    public string? Schema => FullName.Schema;
 
     /// <summary>
     /// Gets the entities with values in this table: usually one, several when they share each row, and none for a join table.
@@ -56,6 +62,9 @@ public sealed class SqlOrmTable : IOrmStoreObject
 
     IReadOnlyList<IOrmStoreMember> IOrmStoreObject.Members => Columns;
 
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    internal SqlTableName FullName { get; }
+
     /// <summary>
     /// Gets or sets the place among the tables, where a table comes after those it refers to.
     /// </summary>
@@ -67,7 +76,7 @@ public sealed class SqlOrmTable : IOrmStoreObject
     {
         // The column of a foreign key without a property is only listed as a foreign key.
         var columns = Columns.Where(column => column.Member is not (null or IOrmEntityNavigation)).Select(column => column.ToString());
-        return $"{Name} ({string.Join(", ", columns.Concat(ForeignKeys.Select(key => key.ToString())))}) key ({string.Join(", ", Key.Select(column => column.Name))})";
+        return $"{FullName} ({string.Join(", ", columns.Concat(ForeignKeys.Select(key => key.ToString())))}) key ({string.Join(", ", Key.Select(column => column.Name))})";
     }
 
     internal void Add(SqlOrmEntity entity) => _entities.Add(entity);

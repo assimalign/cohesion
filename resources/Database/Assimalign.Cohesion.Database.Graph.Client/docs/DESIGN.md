@@ -23,14 +23,14 @@ is a protocol violation.
 
 ## Savepoint lifecycle conformance (#1726, XT-5)
 
-Explicit wire lifecycle probes require canceled-before-dispatch controls to take no kernel admission;
+Explicit wire lifecycle probes require canceled-before-dispatch
+controls to take no kernel admission;
 the shared client breaks the canceled exchange and aborts its transport (#1789), so root rollback
-and scope cleanup complete before the caller disposes the lease. The prior expectation that the
-transaction remains active until lease return is superseded by immediate transport teardown. They also require
+and scope cleanup complete before the caller disposes the lease. The probes also require
 offline storage to outrank CK04009 with a complete Ready E exchange, and session/database close to
 drain a physically admitted control on both transports.
 
-The shared failure schedule now checks index erase/clear, memory before/after restoration and
+The shared failure schedule checks index erase/clear, memory before/after restoration and
 three physical undo brackets on both transports. A failed undo returns CK04009 and Ready E;
 retry or whole rollback is followed by exact committed rows. A fenced pool return clears the
 same authenticated session's names and effects. Progress-counted, non-parallel stress returns
@@ -44,7 +44,9 @@ Pool reset fails before memory restoration and must invoke restoration again bef
 
 ## Named savepoint failure recovery (#1726)
 
-Recorded-adapter I/O failures and second-batch physical undo failures are statement errors. Both InMemory and TCP retain the connection, report CK04009 followed by Ready E, and support retry of the target or whole rollback with exact committed contents.
+Recorded-adapter I/O failures and second-batch physical undo failures are statement errors. Both
+InMemory and TCP retain the connection, report CK04009 followed by Ready E, and support retry of the
+target or whole rollback with exact committed contents.
 
 ## Named savepoint wire conformance (#1726, XT-4)
 
@@ -75,7 +77,8 @@ nullability field. Static column nullability remains an in-process engine metada
 
 ## Index definitions and ranked search results
 
-The client sends CREATE POINT INDEX, CREATE FULLTEXT INDEX, CREATE VECTOR INDEX, SEARCH and DROP INDEX as ordinary GQL.
+The client sends CREATE POINT INDEX, CREATE FULLTEXT INDEX, CREATE VECTOR
+INDEX, SEARCH and DROP INDEX as ordinary GQL.
 Full-text queries take strings. Vector queries accept a DatabaseVector or numeric
 array parameter, including a CLR float array. SCORE AS returns a Float64 column
 through the existing result encoding on InMemory and TCP. SHOW INDEXES appends
@@ -116,24 +119,33 @@ tests assert DatabaseNotFound and reuse a one-slot pool to expose leaked failed 
 
 ## Contract-only dependencies
 
-Direct references are Database.Client, Graph.Protocol, Database.Types, Database.Protocol and Connections. Wire contracts live in each model Protocol assembly, shared by client and engine. This client has no engine, area-root, storage, transaction, indexing, model parser or schema reference. Cache.Client remains an empty placeholder. Engine-free trimming and NativeAOT coverage lives in Database.Client/samples/Assimalign.Cohesion.Database.Client.AotSample.
+Direct references are Database.Client, Graph.Protocol, Database.Types, Database.Protocol and
+Connections. Wire contracts live in each model Protocol assembly, shared by client and engine. This
+client has no engine, area-root, storage, transaction, indexing, model parser or schema reference.
+Cache.Client remains an empty placeholder. Engine-free trimming and NativeAOT coverage lives in
+Database.Client/samples/Assimalign.Cohesion.Database.Client.AotSample.
 
 ## Client exception ownership
 
-`GraphClientException` derives directly from `System.Exception`. It preserves constructors, wire codes, inner exception and connection-usability behavior. Its locally declared Diagnostics is never null: explicit diagnostics are defensively copied into a read-only snapshot, stably ordered by offset with unlocated entries last. SQL and Graph wrappers copy from DatabaseClientException or their own nested client exception. Documents retains its explicit diagnostics parameter and returns an empty collection when none was supplied. Engine-side DatabaseException remains in the area root; catching it intentionally no longer catches remote client failures.
+`GraphClient` derives from `DatabaseClient`. Its `Create` factory takes `GraphClientOptions`,
+which inherits `Settings` and `ConnectionFactory` from `DatabaseClientOptions`.
+`GraphClient.ConnectAsync` awaits the base method and casts once to `GraphConnection`.
+`GraphConnection` uses `DatabaseConnection` to admit one scalar or path exchange at a time.
+Both use the same authenticated session.
 
-The client follows Sql.Client's shape: a sealed client with a `Create` factory over options, a
-sealed connection, internal exchanges, and an exception that keeps the wire code. It references
-Graph.Protocol for the model wire contracts and graph values, and Database.Client for the pool,
-handshake, frame transport, and connection lifetime. Its other direct references are Database.Types,
-Database.Protocol and Connections. It has no
-Hosting dependency, reflection, dynamic serialization, or dependency on Microsoft.Extensions.
+`GraphClientException` derives from `DatabaseClientException`. The shared client calls
+`GraphClient.CreateExceptionCore` for its own failures. The inherited `Code` gives the
+protocol category and `Diagnostics` holds a read-only snapshot, empty when the server supplies
+none. A transport failure is the direct `InnerException`.
+
+The sequence shows how a scalar exchange returns a result set and a path exchange sends
+decoded values through a bounded channel to the consumer.
 
 ```mermaid
 sequenceDiagram
     participant App
     participant GraphConnection
-    participant Pool as Database.Client
+    participant Pool as DatabaseConnection
     participant Server as GraphDatabaseServer
     App->>GraphConnection: QueryAsync(statement)
     GraphConnection->>Pool: ExecuteAsync(GraphExecuteExchange)
@@ -141,16 +153,17 @@ sequenceDiagram
     Server-->>Pool: ResultHeader / ResultRow / ResultComplete
     Pool-->>GraphConnection: GraphResultSet
     App->>GraphConnection: QueryPathsAsync(statement)
-    GraphConnection->>Pool: ExecuteStreamingAsync(GraphPathsExchange)
+    GraphConnection->>Pool: ExecuteAsync(GraphPathsExchange)
     Pool->>Server: ExecutePaths
     Server-->>Pool: Path frames / PathsComplete
-    Pool-->>GraphConnection: bounded Stream
+    Pool-->>GraphConnection: Path values via bounded channel
     GraphConnection-->>App: GraphPath enumeration
 ```
 
 ## Composite queries (#1737, GQ-Q1/Q2)
 
-UNION, EXCEPT, INTERSECT (DISTINCT/ALL) and OTHERWISE use existing Execute and ExecutePaths framing. Result metadata follows
+UNION, EXCEPT, INTERSECT (DISTINCT/ALL) and OTHERWISE use existing Execute and
+ExecutePaths framing. Result metadata follows
 the first operand's column names; type metadata widens across operands with NULL neutral and
 DatabaseType.Null representing dynamic values. Values retain their runtime types. Value
 capability admission visits every operand before execution. UNION DISTINCT normalizes to UNION;
@@ -193,7 +206,8 @@ refuses either update stage with CG05001. No protocol, codec or capability chang
 GraphExecuteExchange derives from DatabaseProtocolExchange, whose run entry clears the completion
 evidence before each run. A successful ResultComplete certifies completion. A ParseFailure or
 ExecutionFailure received before any result header is the server's complete rejected-statement
-response, so the exchange calls MarkResponseComplete and the pool may reuse that session. A malformed response, truncated transport,
+response, so the exchange calls MarkResponseComplete and the pool may reuse that session. A
+malformed response, truncated transport,
 cancellation, or error after result output cannot certify completion.
 
 Rows require exactly the advertised number of value components. Columns preserve wire names
@@ -201,7 +215,9 @@ and shared DatabaseType identities. The engine rejects duplicate final result co
 ordinally with CG01015 before any result output or mutation, including implicit/explicit
 collisions. The result container retains first-column lookup for manually constructed duplicate
 metadata. Scalar statements fully materialize before returning.
-Direct COUNT aggregate metadata is Int64, including empty input and values carried through WITH/NEXT. Other MATCH projection metadata remains the engine's DatabaseType.Null (unknown), because graph
+Direct COUNT aggregate metadata is Int64, including empty input and values carried
+through WITH/NEXT. Other MATCH projection metadata remains the engine's
+DatabaseType.Null (unknown), because graph
 properties may have heterogeneous types. The tuple codec preserves each actual value's runtime
 type. SHOW metadata retains its precisely declared catalog types.
 
@@ -209,11 +225,9 @@ GraphClientException preserves the stable ProtocolErrorCode and inner failure. T
 connection does not translate error codes into connection health decisions: completion belongs
 to its exchange and pooling belongs to Database.Client.
 
-A failed dial reaches ConnectAsync as the core's DatabaseClientException with
-ProtocolErrorCode.ConnectionFailure (owner decision 39; the core's DESIGN.md, "Lifecycle and
-errors"). GraphClientException keeps that code, and the core exception, which keeps the
-transport's exception, is its inner exception. A canceled dial throws OperationCanceledException
-unchanged (GraphClientDialFailureTests).
+A failed dial causes `ConnectAsync` to throw `GraphClientException` with
+`ProtocolErrorCode.ConnectionFailure` and the transport exception as its direct cause.
+Caller cancellation propagates as `OperationCanceledException` (`GraphClientDialFailureTests`).
 
 WHERE scalar value errors (#1140) arrive as ExecutionFailure text `CG02013: message`
 before ResultHeader. GraphClientWireTests pins division by zero, overflow and invalid conditions,
@@ -225,7 +239,8 @@ OR/IN/string/arithmetic case compares wire rows with in-process rows. No wire fi
 Scalar element/string/math/conversion functions, CAST and niladic CURRENT_DATE/CURRENT_TIMESTAMP
 execute through the same QueryAsync exchange. Known function and CAST result types are retained
 in column metadata; dynamic math types remain unknown until values arrive. DateOnly and
-DateTimeOffset use existing scalar components. labels/keys/properties use GraphValueCodec and preserve list and map types.
+DateTimeOffset use existing scalar components. labels/keys/properties use
+GraphValueCodec and preserve list and map types.
 
 nodes, edges and relationships return lists of entities. The static Execute gate rejects startNode,
 endNode and any other column that is itself an entity before mutations, also when CASE or a list
@@ -247,7 +262,8 @@ and Decimal sums/averages as Decimal. Exact SUM preserves the largest input Deci
 including scale zero for UInt64, through Graph value tag 7 (decimal.GetBits).
 Scalar Decimal columns receive the existing marked-column framing after materialization.
 Scalar tuples keep the shared numeric encoding. Mixed integer/floating
-sums preserve the integral total before promotion. COLLECT_LIST (Cypher collect) uses the GraphValueCodec list encoding. GROUP BY and implicit grouping run before ordering,
+sums preserve the integral total before promotion. COLLECT_LIST (Cypher collect) uses the
+GraphValueCodec list encoding. GROUP BY and implicit grouping run before ordering,
 including aggregate aliases. Aggregate overflow is CG02013 before ResultHeader; terminal
 failure permits reuse of the exact authenticated pooled session. ExecutePaths retains the
 existing CG05001 projection diagnostic. GraphAggregateWireTests verifies both transports,
@@ -256,11 +272,13 @@ recorded types and names, empty input, capability refusal and session reuse.
 ## Quantified paths (#1144)
 
 QueryAsync accepts ISO quantified edges/subpaths and Cypher bracketed lengths; QueryPathsAsync
-returns the complete source-ordered path under WALK/TRAIL/SIMPLE/ACYCLIC (implicit TRAIL) in the existing Path frame, including intermediate
+returns the complete source-ordered path under WALK/TRAIL/SIMPLE/ACYCLIC (implicit TRAIL) in the
+existing Path frame, including intermediate
 nodes, stored relationship directions and zero-length paths. Right index anchors preserve that
 order. Group lists flow through FOR/UNWIND with their entity kinds. A projected group arrives as a
 list of nodes or relationships, as collect(entity) does. A provably empty Max=0 group is `[]`.
-Malformed bounds and adjacent comments hiding Cypher ranges return ParseFailure and keep the authenticated session; the protocol suite
+Malformed bounds and adjacent comments hiding Cypher ranges return ParseFailure and keep the
+authenticated session; the protocol suite
 also pins the following Ping/Pong. GraphQuantifiedPathWireTests exercises rows, paths, aliases,
 linear group flow, empty group results, entity lists and exact-session reuse
 over InMemory and TCP.
@@ -293,9 +311,11 @@ the in-process values. GraphEntityListWireTests compares both for group variable
 lists and maps, paths, set operators and every property type over InMemory and TCP. A received
 entity is not a parameter: the client refuses it with DatabaseTypeException before it sends the
 request. See
-[Graph.Protocol](../../Assimalign.Cohesion.Database.Graph.Protocol/docs/DESIGN.md#nodes-relationships-and-paths-in-results).
+“Nodes, relationships and paths in results” in
+[Graph.Protocol](../../Assimalign.Cohesion.Database.Graph.Protocol/docs/DESIGN.md).
 
-The [Graph codec contract](../../Assimalign.Cohesion.Database.Graph/docs/DESIGN.md#composite-values-and-wire-framing-1146)
+The [Graph codec contract](
+../../Assimalign.Cohesion.Database.Graph/docs/DESIGN.md#composite-values-and-wire-framing-1146)
 defines depth 64, 65536 values and 16777216 bytes, checked before allocations while decoding.
 Malformed result components or row lengths are ProtocolViolation and discard the connection.
 Constructors and materialized row sizes enforce bounds inside the transaction,
@@ -305,7 +325,8 @@ preflight or additional value framing. Pattern property maps remain scalar-only.
 ## Named scalar parameters (#1138)
 
 QueryAsync, ExecuteAsync and QueryPathsAsync send the existing named scalar map unchanged.
-The server now binds `$name` and `@name` in node/relationship property maps, WHERE operands and RETURN expressions
+The server binds `$name` and `@name` in node/relationship property
+maps, WHERE operands and RETURN expressions
 using exact bare names after removing one sigil. Values keep their runtime scalar types.
 An unbound parameter returns ExecutionFailure carrying CG05001; materialized statement
 rejections and terminal path rejections before any path output complete the exchange and allow
@@ -324,12 +345,12 @@ No client production API, capability, frame or encoding changes are required.
 
 ## Path lifetime
 
-The typed connection captures its immutable database name when it receives the shared lease
-(#1313). Diagnostics can finish after streaming cleanup returns that lease, whose members then
-refuse access. The cached values preserve diagnostics and let subsequent queries reach the
-telemetry path before the disposed lease rejects execution. `AbortAsync` after a failed or
-abandoned path stream joins the lease's original return, as repeated disposal does; it cannot
-abort another caller's rental.
+The connection retains `Database`, `Principal`, `ServerVersion` and `Capabilities` after
+stream cleanup, so diagnostics can finish even after the pool receives the session. Repeated
+`DisposeAsync` and `AbortAsync` calls join the first teardown. An abort cancels an active
+path exchange and discards the session. If an abandoned enumeration has released the
+session, later queries emit QueryStart, QueryFailed and QueryStop until the caller closes the
+connection. None can send a frame.
 
 GraphPathsExchange derives from DatabaseProtocolExchange<bool> and runs one worker under the
 shared rental's exchange admission. The worker reads borrowed pooled payloads when supported,
@@ -337,8 +358,7 @@ decodes each Path exactly once inside the borrowed read's synchronous callback, 
 independently owned GraphPath values to a single-slot bounded channel. The reader returns the
 payload rental immediately after decoding every frame, including terminal and diagnostic frames,
 before queue waits or a healthy connection can become idle. Capacity one plus waiting for room
-before each read keeps a terminal error from overtaking a queued path. The byte stream, private length
-prefix, per-chunk copies and second decode are removed (#1539); no wire bytes change.
+before each read keeps a terminal error from overtaking a queued path.
 
 EOF joins the worker after it verifies PathsComplete's count and releases exchange admission.
 A terminal ParseFailure or ExecutionFailure before path output certifies a complete response
@@ -378,7 +398,8 @@ scalar expressions, parameters, aliases and standalone RETURN pass. A column tha
 entity or a path directs callers to ExecutePaths even for an empty MATCH, so `MATCH (a) RETURN *`
 and `INSERT (a:X) RETURN a` are ExecutionFailure, the INSERT before mutation.
 EXPLAIN remains scalar, including `EXPLAIN MATCH (a:Person) RETURN a`. Names and DISTINCT values
-match in-process results; the [GQL dialect](../../Assimalign.Cohesion.Database.Graph.Language/docs/DIALECT.md#return)
+match in-process results; the
+[GQL dialect](../../Assimalign.Cohesion.Database.Graph.Language/docs/DIALECT.md#return)
 defines normalization and equality. This implements the owner's static conservative gate default;
 no protocol frame or GraphPathResult shape changes.
 
@@ -390,9 +411,15 @@ alongside an optional remains valid; unknown optional labels/types still deliver
 on scalar results or GraphPathResult completion. GraphOptionalMatchWireTests covers these cases
 through GraphDatabaseServer over Connections.InMemory without a codec change.
 
-GraphResultSet.Diagnostics exposes success warnings, including CG01010 and CG01011 for unknown names. QueryPathsAsync returns a sealed GraphPathResult implementing IAsyncEnumerable<GraphPath>. Its Diagnostics property exposes the same ProtocolDiagnostic values as scalar results, finalized after EOF. Each result permits one enumeration. Terminal statement rejections before path output preserve diagnostics on GraphClientException and retain the rental after EOF; later stream failures discard it.
+GraphResultSet.Diagnostics exposes success warnings, including CG01010 and CG01011 for unknown
+names. QueryPathsAsync returns a sealed GraphPathResult implementing
+IAsyncEnumerable<GraphPath>. Its Diagnostics property exposes the same ProtocolDiagnostic values
+as scalar results, finalized after EOF. Each result permits one enumeration. A terminal parse
+or execution rejection before path output preserves diagnostics on GraphClientException.
+A valid Ready keeps the session reusable after that rejection. Later stream failures discard it.
 
-Graph transaction control uses Execute text BEGIN [TRANSACTION] / START TRANSACTION, COMMIT and ROLLBACK;
+Graph transaction control uses Execute text BEGIN
+[TRANSACTION] / START TRANSACTION, COMMIT and ROLLBACK;
 the reserved Transaction message remains unsupported. Mutations retain
 the engine's existing execution and validation semantics. Database binding remains fixed at
 handshake and catalog SHOW keeps its existing read-only and scoping diagnostics.
@@ -401,7 +428,7 @@ handshake and catalog SHOW keeps its existing read-only and scoping diagnostics.
 
 The client reports through one internal event source named for its assembly,
 `Assimalign.Cohesion.Database.Graph.Client` (`src/Internal/EventSource/GraphClientEventSource.cs`),
-written by GraphConnection's three public members. Start and stop carry the `Queries` keyword
+written by GraphConnection's three query operations. Start and stop carry the `Queries` keyword
 (`0x1`).
 
 | Id | Event | Level | Keyword | Payload |
@@ -436,25 +463,20 @@ the source. Path decode and backpressure counters are described above.
 
 `GraphClientEventSourceTests` checks the name, the strict manifest, one event per query of each
 member, a refused statement included (its failure, then its `Error` stop, with no statement text and
-no server message), a path query its caller stopped reading (a `Cancelled` stop with the paths read),
+no server message), a path query its caller stopped reading
+(a `Cancelled` stop with the paths read),
 a cancelled query (a `Cancelled` stop and no failure), a path query the server refused
 (`ParseFailure`, then an `Error` stop with no paths), a query refused by the client itself because a
 path query holds the exchange (an empty code and `InvalidOperationException`), a failure whose start
 was not written (no stop), and, under `TplEventSource` activity tracking, a path query's stop
 carrying its start's activity id whether its caller read every path or stopped early.
 
-## Concrete types (concrete-types plan, phase 5, #1261)
+## Graph exchanges
 
-The package exposes the following concrete types.
-
-| Type | Shape | Was |
-|---|---|---|
-| `GraphClient` | sealed; `Create(GraphClientOptions)` over a private constructor | the static `GraphClient` factory, `IGraphClient` and the internal `DefaultGraphClient` |
-| `GraphConnection` | sealed; internal constructor; moved out of `Internal/` | `IGraphConnection` and the internal `GraphConnection` |
-
-The two exchanges stay internal sealed leaves of the shared bases: `GraphExecuteExchange` of
-`DatabaseProtocolExchange<GraphResultSet>` and `GraphPathsExchange` of
-`DatabaseProtocolExchange<bool>`. `GraphResultSet.Columns` and its rows are never null (`database-area.md`,
+The two internal sealed exchanges are `GraphExecuteExchange`, derived from
+`DatabaseProtocolExchange<GraphResultSet>`, and `GraphPathsExchange`, derived from
+`DatabaseProtocolExchange<bool>`. `GraphResultSet.Columns` and
+its rows are never null (`database-area.md`,
 rule 9): a statement without a result header yields empty ones.
 
 ## Duplex transport composition
@@ -472,20 +494,24 @@ immediately before Error, ResultComplete or PathsComplete. Error carries the pro
 category and plain detail. The client preserves codes, severity, messages and source
 locations in the diagnostic collection. Ready carries the resulting transaction status.
 
-GraphClientException copies the underlying database diagnostics carrier; GraphResultSet.Diagnostics exposes ProtocolDiagnostic values. GraphPathResult.Diagnostics exposes path completion warnings. Terminal path statement rejections before path output retain the connection after EOF; later failures discard it.
+GraphClientException receives the server diagnostics directly. GraphResultSet.Diagnostics
+exposes ProtocolDiagnostic values. GraphPathResult.Diagnostics exposes path completion
+warnings. Terminal path statement rejections before path output retain the connection after
+EOF; later failures discard it.
 The #1230 wire regression sends 60,000 nested label negations through QueryPathsAsync over
 InMemory and TCP, checks ExecutionFailure/CG05008, then queries on the same rental and rents
 again, verifying the exact server session survives both. That depth is past the stack of a
 server thread and within the server's parse memory limit, past which the answer is CG05034.
 
 Path completion diagnostics follow Neo4j's completion metadata model
-(community/bolt/src/main/java/org/neo4j/bolt/protocol/common/fsm/response/metadata/DefaultMetadataHandler.java:206).
+(`DefaultMetadataHandler.java`, line 206, in Neo4j's Bolt response metadata package).
 The concrete result stream preserves bounded streaming and adds no public interface.
 CK07001 reports diagnostic overflow without turning successful reads into failures.
 
 ## MERGE (#1735)
 
-MERGE uses the existing Execute request, scalar result and structured diagnostic carriers. Whole-path
+MERGE uses the existing Execute request, scalar result and
+structured diagnostic carriers. Whole-path
 match/create, ON CREATE/ON MATCH SET, repeated-row overlays, undirected relationships and bound
 reuse execute unchanged over InMemory and TCP. GraphMergeWireTests pins counts, values, EXPLAIN,
 coded refusals and reuse of the exact authenticated session after failure. ExecutePaths keeps the
@@ -493,7 +519,19 @@ existing pre-mutation refusal of writing stages. No protocol capability or wire 
 
 ## Linear composition (#1145)
 
-QueryAsync executes LET, FILTER, FOR/UNWIND, WITH and RETURN ... NEXT using the existing request encoding. Lists use the composite-value parameter codec. Final planned column kinds govern Execute admission: scalar LET/FOR values pass, possible composites require negotiation, and carried entities keep the ExecutePaths hint. Read-only composed path requests preserve optionality; a write stage anywhere rejects the request before execution. GraphLinearCompositionWireTests verifies both InMemory and TCP, own-write reads, row-valued insertion maps, bound MATCH maps, map/entity member access, decoded star bindings and Int64 COUNT metadata through WITH. Scope, duplicate carried-name, INSERT-map and runtime container rejections retain coded diagnostics and permit the next statement on the exact same server session. Comma-separated MATCH maps can reference later pattern parts; their clause-wide predicates, including anonymous elements, execute over both transports and validate under EXPLAIN. FOR/UNWIND retains proven node and relationship list element kinds through WITH/NEXT for later MATCH, DELETE and ExecutePaths; scalar/mixed lists retain coded rejection and exact-session reuse. No protocol format changes.
+QueryAsync executes LET, FILTER, FOR/UNWIND, WITH and RETURN ... NEXT using the existing request
+encoding. Lists use the composite-value parameter codec. Final planned column kinds govern Execute
+admission: scalar LET/FOR values pass, possible composites require negotiation, and carried entities
+keep the ExecutePaths hint. Read-only composed path requests preserve optionality; a write stage
+anywhere rejects the request before execution. GraphLinearCompositionWireTests verifies both
+InMemory and TCP, own-write reads, row-valued insertion maps, bound MATCH maps, map/entity member
+access, decoded star bindings and Int64 COUNT metadata through WITH. Scope, duplicate carried-name,
+INSERT-map and runtime container rejections retain coded diagnostics and permit the next statement
+on the exact same server session. Comma-separated MATCH maps can reference later pattern parts;
+their clause-wide predicates, including anonymous elements, execute over both transports and
+validate under EXPLAIN. FOR/UNWIND retains proven node and relationship list element kinds through
+WITH/NEXT for later MATCH, DELETE and ExecutePaths; scalar/mixed lists retain coded rejection and
+exact-session reuse. No protocol format changes.
 
 ## Pattern comprehensions (#1736, GQ-C3)
 
@@ -513,7 +551,8 @@ and CK00001 ALL admission errors. No client API, capability or wire bytes change
 ## Explicit transaction text (#1540, D5)
 
 START TRANSACTION, COMMIT and ROLLBACK are standalone ISO statements on Execute, using the
-existing session transaction objects. BEGIN [TRANSACTION] aliases START TRANSACTION (#1725); both use
+existing session transaction objects. BEGIN [TRANSACTION]
+aliases START TRANSACTION (#1725); both use
 Snapshot. Savepoints, transaction options,
 statement composition and EXPLAIN of transaction controls remain outside this profile.
 WORK, TRAN, access modes, isolation levels and deferrability retain CG00002 / ParseFailure
@@ -531,10 +570,11 @@ An idle open wire transaction holds the database writer lock once it has acquire
 COMMIT, ROLLBACK, disconnect, pool return or IdleTimeout (30 minutes by default). Keep transactions
 short: an idle writer blocks other writers.
 
-The parser exposes GqlQueryExpression.TransactionCommand (GqlTransactionCommand None/Start/Commit/Rollback).
-The server owns the connection's existing transaction, following Neo4j's
-community/bolt/src/main/java/org/neo4j/bolt/protocol/common/fsm/transition/ready/CreateTransactionStateTransition.java:63-81
-(local Neo4j clone). No code is copied, and no transaction wire message is added.
+The parser exposes GqlQueryExpression.TransactionCommand
+(GqlTransactionCommand None/Start/Commit/Rollback).
+The server owns the connection's transaction, as in Neo4j's
+`CreateTransactionStateTransition.java`, lines 63–81, in the Bolt ready transition package. No code
+is copied, and no transaction wire message is added.
 
 The twenty-path TCP allocation ceiling remains 386,699 bytes per operation and is enforced only
 in Release, per the allocation-budget convention. Debug still executes the fixture and verifies
@@ -544,7 +584,8 @@ all twenty path results and their digest; its allocation samples are recorded on
 
 Exception and diagnostic templates use the project's build-generated `ErrorMessages` resources.
 Parameterized templates format with the current culture; abort/cancellation templates used in
-normal cleanup are cached. The [Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
+normal cleanup are cached. The
+[Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
 assigns this family its two-letter prefix and categorized five-digit identities.
 Existing SQLSTATE meanings, numeric wire error kinds, frame layouts and disk formats are preserved.
 Structured diagnostics keep their code outside the message. Compiler diagnostic identifiers and
@@ -552,9 +593,12 @@ standard .NET argument guards retain their own contracts.
 
 ## Debugger inspection (#1470)
 
-Client debugger views expose the captured database name, owned-row counts and stored result/diagnostic references. They omit live connection state, transport settings and row-value buffers. Inspecting a path result never enumerates its single-use stream or completes the exchange.
+Client debugger views expose the captured database name, owned-row counts and stored
+result/diagnostic references. They omit live connection state, transport settings and row-value
+buffers. Inspecting a path result never enumerates its single-use stream or completes the exchange.
 
-Eligible types follow the [Database conventions](../../Assimalign.Cohesion.Database/docs/CONVENTIONS.md) debugger display/proxy rules. Views are private and read-only; inspection does not change the public API, execution paths, error contracts, storage formats or protocol bytes.
+The private, read-only debugger views follow the
+[Database conventions](../../Assimalign.Cohesion.Database/docs/CONVENTIONS.md).
 
 ## Engine-registered function calls
 

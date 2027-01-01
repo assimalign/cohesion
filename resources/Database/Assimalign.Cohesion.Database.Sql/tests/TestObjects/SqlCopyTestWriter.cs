@@ -1,5 +1,4 @@
 using System;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -20,8 +19,8 @@ internal sealed class SqlCopyTestWriter : ProtocolFrameWriter
     internal SqlCopyTestWriter(SqlDatabaseServerSession session, int? stopAfter = null)
     {
         _stopAfter = stopAfter;
-        _writer = Writer(session)!;
-        Writer(session) = this;
+        _writer = session.Writer;
+        session.Writer = this;
     }
 
     internal int FramesWritten { get; private set; } = -1;
@@ -52,7 +51,4 @@ internal sealed class SqlCopyTestWriter : ProtocolFrameWriter
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
         }
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_writer")]
-    private static extern ref ProtocolFrameWriter? Writer(SqlDatabaseServerSession session);
 }

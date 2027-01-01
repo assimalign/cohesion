@@ -24,6 +24,7 @@ public sealed partial class SqlSelectMemoryTests
         builder.Functions.Add(new MemoryRandomFunction());
         await using var engine = await builder.BuildAsync(CancellationToken.None);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE t(k INT)", cancellationToken: CancellationToken.None);
         for (int start = 1; start <= fits + 1; start += 4096)

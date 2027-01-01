@@ -24,8 +24,8 @@ namespace Assimalign.Cohesion.Ide.Database.Internal;
 internal sealed class WireSession : IAsyncDisposable
 {
     private readonly DatabaseConnectionSettings _settings;
-    private IAsyncDisposable? _client;
-    private IAsyncDisposable? _connection;
+    private DatabaseClient? _client;
+    private DatabaseConnection? _connection;
 
     public WireSession(CommandArguments fields)
         : this(ParseEndPoint(fields), ParseModel(fields), fields.Required("database").Trim(), fields.Text("principal"))
@@ -94,10 +94,9 @@ internal sealed class WireSession : IAsyncDisposable
         _ => throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.ModelInvalid),
     };
 
-    public async ValueTask<T> ConnectAsync<T>(CancellationToken cancellationToken = default) where T : class, IAsyncDisposable
+    public async ValueTask<T> ConnectAsync<T>(CancellationToken cancellationToken = default) where T : DatabaseConnection
     {
-        if (_connection is SqlConnection { IsOpen: true } or DocumentConnection { IsOpen: true }
-            or GraphConnection { IsOpen: true } or KeyValueConnection { IsOpen: true } or BlobConnection { IsOpen: true })
+        if (_connection is { IsOpen: true })
         {
             return (T)_connection;
         }
@@ -111,18 +110,10 @@ internal sealed class WireSession : IAsyncDisposable
         // Saved connections and discovered targets can predate validation at the add command.
         if (_client is null && NameRefusal is { } refusal)
         {
-            throw new DatabaseClientException(ProtocolErrorCode.DatabaseNotFound, refusal);
+            throw new ProtocolException(Describe(ProtocolErrorCode.DatabaseNotFound, refusal, []));
         }
         _client ??= CreateClient();
-        _connection = _client switch
-        {
-            SqlClient sql => await sql.ConnectAsync(cancellationToken).ConfigureAwait(false),
-            DocumentClient documents => await documents.ConnectAsync(cancellationToken).ConfigureAwait(false),
-            GraphClient graph => await graph.ConnectAsync(cancellationToken).ConfigureAwait(false),
-            KeyValueClient keys => await keys.ConnectAsync(cancellationToken).ConfigureAwait(false),
-            BlobClient blobs => await blobs.ConnectAsync(cancellationToken).ConfigureAwait(false),
-            _ => throw new InvalidOperationException(ErrorMessages.ModelInvalid),
-        };
+        _connection = await _client.ConnectAsync(cancellationToken).ConfigureAwait(false);
         return (T)_connection;
     }
 
@@ -147,20 +138,21 @@ internal sealed class WireSession : IAsyncDisposable
     // The transport can close after ConnectAsync checks IsOpen but before the Blob client
     // starts the exchange (on the first MoveNextAsync for a listing). Its guard then throws
     // ObjectDisposedException. Only treat that as a wire failure for a closed Blob rental.
-    public bool IsFailure(Exception exception) => exception is SqlClientException or DocumentClientException
-        or GraphClientException or KeyValueClientException or BlobClientException or DatabaseClientException or ProtocolException
+    public bool IsFailure(Exception exception) => exception is DatabaseClientException or ProtocolException
         || exception is ObjectDisposedException && _connection is BlobConnection { IsOpen: false };
 
-    public static string Describe(Exception exception) => exception switch
+    public static string Describe(Exception exception)
     {
-        SqlClientException sql => Describe(sql.Code, sql.Message, sql.Diagnostics, sql.Kind.ToString()),
-        DocumentClientException document => Describe(document.Code, document.Message, document.Diagnostics),
-        GraphClientException graph => Describe(graph.Code, graph.Message, graph.Diagnostics),
-        KeyValueClientException key => Describe(key.Code, key.Message, key.Diagnostics, key.Kind.ToString()),
-        BlobClientException blob => Describe(blob.Code, blob.Message, blob.Diagnostics),
-        DatabaseClientException client => Describe(client.Code, client.Message, client.Diagnostics),
-        _ => exception.Message,
-    };
+        if (exception is not DatabaseClientException client) { return exception.Message; }
+
+        string? kind = client switch
+        {
+            SqlClientException sql => sql.Kind.ToString(),
+            KeyValueClientException key => key.Kind.ToString(),
+            _ => null,
+        };
+        return Describe(client.Code, client.Message, client.Diagnostics, kind);
+    }
 
     private static string Describe(ProtocolErrorCode code, string message, IReadOnlyList<Diagnostic> diagnostics,
         string? kind = null)
@@ -179,7 +171,7 @@ internal sealed class WireSession : IAsyncDisposable
             : string.Format(CultureInfo.CurrentCulture, Resources.ClientErrorWithMore, first.Code, detail, diagnostics.Count - 1);
     }
 
-    private IAsyncDisposable CreateClient()
+    private DatabaseClient CreateClient()
     {
         var factory = new TcpConnectionFactory();
         return Model switch

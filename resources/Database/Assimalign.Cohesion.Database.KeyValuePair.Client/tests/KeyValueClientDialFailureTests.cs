@@ -15,11 +15,9 @@ using Assimalign.Cohesion.Database.Protocol;
 namespace Assimalign.Cohesion.Database.KeyValuePair.Client.Tests;
 
 /// <summary>
-/// Owner decision 39 of 2026-10-07: a failed transport dial reaches <see cref="KeyValueClient.ConnectAsync"/>
-/// callers as a <see cref="KeyValueClientException"/> of the
-/// <see cref="KeyValueClientErrorKind.ConnectionFailure"/> kind, translated from the core's
-/// <see cref="DatabaseClientException"/>, which keeps the transport's exception. A canceled dial still
-/// throws <see cref="OperationCanceledException"/>.
+/// A failed dial reaches the caller as a <see cref="KeyValueClientException"/> with
+/// <see cref="ProtocolErrorCode.ConnectionFailure"/> and the transport error as its direct cause.
+/// A canceled dial still throws <see cref="OperationCanceledException"/>.
 /// </summary>
 public sealed class KeyValueClientDialFailureTests
 {
@@ -36,12 +34,13 @@ public sealed class KeyValueClientDialFailureTests
 
         // Assert
         exception.Kind.ShouldBe(KeyValueClientErrorKind.ConnectionFailure);
-        exception.Code.ShouldBe(ProtocolErrorCode.ConnectionFailure);
         exception.ConnectionUsable.ShouldBeFalse();
         exception.Message.ShouldContain(unreachable.EndPoint.ToString(), Case.Sensitive);
-        var core = exception.InnerException.ShouldBeOfType<DatabaseClientException>();
-        core.Code.ShouldBe(ProtocolErrorCode.ConnectionFailure);
-        core.InnerException.ShouldBeOfType<SocketException>().SocketErrorCode.ShouldBe(SocketError.ConnectionRefused);
+        DatabaseClientException failure = exception;
+        failure.Code.ShouldBe(ProtocolErrorCode.ConnectionFailure);
+        failure.Diagnostics.ShouldBeEmpty();
+        failure.InnerException.ShouldBeOfType<SocketException>().SocketErrorCode
+            .ShouldBe(SocketError.ConnectionRefused);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair.Client] - Connect: a canceled dial throws OperationCanceledException")]

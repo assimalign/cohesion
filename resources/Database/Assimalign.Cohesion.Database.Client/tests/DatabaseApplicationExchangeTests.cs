@@ -11,10 +11,47 @@ using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Protocol;
 
+using static Assimalign.Cohesion.Database.Client.Tests.ScriptedClientPeer;
+
 namespace Assimalign.Cohesion.Database.Client.Tests;
 
 public sealed class DatabaseApplicationExchangeTests
 {
+    [Fact(DisplayName = "Cohesion Test [Database.Client] - The negotiated subset survives close")]
+    public async Task ConnectAsync_ApplicationCapabilities_ShouldRetainOnlyNegotiatedNames()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var peer = new ScriptedClientPeer(async channel =>
+        {
+            var frame = (await channel.Reader.ReadFrameAsync(timeout.Token)).ShouldNotBeNull();
+            frame.Type.ShouldBe(ProtocolMessageType.Startup);
+            var startup = ProtocolStartupMessage.Decode(frame.Payload.Span);
+            startup.Capabilities.ShouldBe(["app.a", "app.b"]);
+            await SendAsync(channel, ProtocolMessageType.Authenticate, timeout.Token);
+            await ExpectAsync(channel, ProtocolMessageType.AuthenticateResponse, timeout.Token);
+            var ready = new ProtocolReadyMessage(ProtocolVersion.Current, ["app.b"]);
+            await SendAsync(channel, ProtocolMessageType.Ready, timeout.Token, ready.Encode());
+            await ExpectAsync(channel, ProtocolMessageType.Terminate, timeout.Token);
+        });
+        await using var client = TestClient.Create(new()
+        {
+            Settings = new() { Database = "app", EndPoint = InMemoryEndPoint.CreateEphemeral() },
+            Family = new ProtocolMessageFamily("app", [new("app.a"), new("app.b")], null, 64),
+            ConnectionFactory = peer,
+        });
+
+        // Act
+        await using var connection = await client.ConnectAsync(timeout.Token);
+        connection.Capabilities.ShouldBe(["app.b"]);
+        await connection.DisposeAsync();
+        await client.DisposeAsync();
+        await peer.Session;
+
+        // Assert
+        connection.Capabilities.ShouldBe(["app.b"]);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Client] - Application Execute exchanges drain transaction status before the next exchange")]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]
@@ -27,7 +64,7 @@ public sealed class DatabaseApplicationExchangeTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var caller = new CancellationTokenSource();
         await using var listener = new InMemoryConnectionListener();
-        await using var client = DatabaseClient.Create(new()
+        await using var client = TestClient.Create(new()
         {
             Family = paths ? GraphProtocol.Family : SqlProtocol.Family,
             Settings = new() { Database = "sql", EndPoint = listener.EndPoint, MaxPoolSize = 1 },
@@ -36,7 +73,7 @@ public sealed class DatabaseApplicationExchangeTests
         Task peer = ServeAsync();
         try
         {
-            await using var connection = await client.RentAsync(timeout.Token);
+            await using var connection = await client.ConnectAsync(timeout.Token);
             var exchange = cancelAfterResult ? new ApplicationExchange(caller) : new ApplicationExchange(failAfterResult, paths);
 
             // Act

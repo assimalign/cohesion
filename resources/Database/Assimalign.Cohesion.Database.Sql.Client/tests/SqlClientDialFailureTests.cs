@@ -19,12 +19,9 @@ using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 namespace Assimalign.Cohesion.Database.Sql.Client.Tests;
 
 /// <summary>
-/// Owner decision 39 of 2026-10-07: a failed transport dial reaches <see cref="SqlClient.ConnectAsync"/>
-/// callers as a <see cref="SqlClientException"/> of the <see cref="SqlClientErrorKind.ConnectionFailure"/>
-/// kind, translated from the core's <see cref="DatabaseClientException"/>, which keeps the transport's
-/// exception. A canceled dial still throws <see cref="OperationCanceledException"/>, and a peer that
-/// resets the connection during the handshake gives the <see cref="SqlClientErrorKind.Internal"/>
-/// kind over the core exception and the socket error, never a raw <see cref="SocketException"/>.
+/// A failed dial reaches the caller as a <see cref="SqlClientException"/> with
+/// <see cref="ProtocolErrorCode.ConnectionFailure"/> and the transport error as its direct cause.
+/// A canceled dial still throws <see cref="OperationCanceledException"/>.
 /// </summary>
 public sealed class SqlClientDialFailureTests
 {
@@ -41,12 +38,13 @@ public sealed class SqlClientDialFailureTests
 
         // Assert
         exception.Kind.ShouldBe(SqlClientErrorKind.ConnectionFailure);
-        exception.Code.ShouldBe(ProtocolErrorCode.ConnectionFailure);
         exception.ConnectionUsable.ShouldBeFalse();
         exception.Message.ShouldContain(unreachable.EndPoint.ToString(), Case.Sensitive);
-        var core = exception.InnerException.ShouldBeOfType<DatabaseClientException>();
-        core.Code.ShouldBe(ProtocolErrorCode.ConnectionFailure);
-        core.InnerException.ShouldBeOfType<SocketException>().SocketErrorCode.ShouldBe(SocketError.ConnectionRefused);
+        DatabaseClientException failure = exception;
+        failure.Code.ShouldBe(ProtocolErrorCode.ConnectionFailure);
+        failure.Diagnostics.ShouldBeEmpty();
+        failure.InnerException.ShouldBeOfType<SocketException>().SocketErrorCode
+            .ShouldBe(SocketError.ConnectionRefused);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Sql.Client] - Connect: a canceled dial throws OperationCanceledException")]
@@ -67,7 +65,8 @@ public sealed class SqlClientDialFailureTests
         exception.CancellationToken.ShouldBe(cancellation.Token);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Sql.Client] - Connect: a peer reset during the handshake is the Internal kind over the core exception and the socket error")]
+    [Fact(DisplayName = "Cohesion Test [Database.Sql.Client] - Connect: a peer reset during " +
+        "the handshake reports Internal with the socket error")]
     public async Task ConnectAsync_PeerResetsDuringHandshake_ShouldChainToSocketException()
     {
         // Arrange: the peer accepts the connection, reads the startup frame and resets it. The TCP
@@ -90,11 +89,12 @@ public sealed class SqlClientDialFailureTests
 
         // Assert
         exception.Kind.ShouldBe(SqlClientErrorKind.Internal);
-        exception.Code.ShouldBe(ProtocolErrorCode.Internal);
         exception.ConnectionUsable.ShouldBeFalse();
-        var core = exception.InnerException.ShouldBeOfType<DatabaseClientException>();
-        core.Code.ShouldBe(ProtocolErrorCode.Internal);
-        core.InnerException.ShouldBeOfType<SocketException>().SocketErrorCode.ShouldBe(SocketError.ConnectionReset);
+        DatabaseClientException failure = exception;
+        failure.Code.ShouldBe(ProtocolErrorCode.Internal);
+        failure.Diagnostics.ShouldBeEmpty();
+        failure.InnerException.ShouldBeOfType<SocketException>().SocketErrorCode
+            .ShouldBe(SocketError.ConnectionReset);
     }
 
     private static SqlClient CreateClient(IDuplexConnectionFactory factory, EndPoint endPoint)

@@ -22,7 +22,7 @@ public sealed class ClientExceptionDiagnosticsTests
         var failure = new KeyValueClientException(KeyValueClientErrorKind.ExecutionFailure, ProtocolErrorCode.ExecutionFailure, "outer", inner);
 
         // Assert
-        typeof(KeyValueClientException).BaseType.ShouldBe(typeof(Exception));
+        typeof(KeyValueClientException).BaseType.ShouldBe(typeof(DatabaseClientException));
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.Message.ShouldBe("outer");
         failure.InnerException.ShouldBeSameAs(inner);

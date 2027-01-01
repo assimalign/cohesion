@@ -19,6 +19,7 @@ public class TcpOptionsTests
         // Assert
         options.Backlog.ShouldBe(512);
         options.NoDelay.ShouldBeTrue();
+        options.UseConnectionThreads.ShouldBeFalse();
         options.MaxReadBufferSize.ShouldBe(1024 * 1024);
         options.MaxWriteBufferSize.ShouldBe(64 * 1024);
         options.WaitForDataBeforeAllocatingBuffer.ShouldBeTrue();
@@ -34,6 +35,7 @@ public class TcpOptionsTests
 
         // Assert
         options.NoDelay.ShouldBeTrue();
+        options.UseConnectionThreads.ShouldBeFalse();
         options.MaxReadBufferSize.ShouldBe(1024 * 1024);
         options.MaxWriteBufferSize.ShouldBe(64 * 1024);
         options.WaitForDataBeforeAllocatingBuffer.ShouldBeTrue();

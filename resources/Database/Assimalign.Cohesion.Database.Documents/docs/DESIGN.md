@@ -3423,9 +3423,10 @@ Document payload carries a JSON object for each projected row. Shared Error term
 session. The client rejects wrong ordering, unknown projection members, identity,
 collection ordering, count or affected-count semantics before accepting completion.
 
-The server streams the header and each row/document frame directly, then Complete. It retains
-one encoded frame at a time and reuses one JSON writer/buffer for the result, resetting it only
-after the preceding frame write and flush complete. Its buffer accepts at most 16 MiB of committed JSON
+The server groups the header, documents or collection names, Complete and statement Ready
+in batches of up to 64 KiB. It flushes before waiting for a slow source and on Failure.
+It reuses one JSON writer and buffer for the result and resets them after the protocol writer
+has copied or sent the frame. The buffer accepts at most 16 MiB of committed JSON
 and bounds scratch capacity to six frame lengths plus 4096 bytes (the JSON writer may request
 six bytes per UTF-16 character before escaping). The formatter's storage is independent of row
 count; an end-to-end response-memory bound also requires transport backpressure. Default TCP
@@ -3720,8 +3721,8 @@ for connection closure. Expiry aborts the connection to release blocked transpor
 joins that I/O before releasing the session and its counter. The hard-abort registration stays
 attached through the drain; hard abort can interrupt output completion and the closure wait.
 Soft stop alone leaves the terminal notice its bounded delivery opportunity.
-A flush only queues pipe bytes; immediate TCP disposal can discard a queued fatal frame. This
-local drain uses the existing connection contract and adds no public transport member. A deferred
+Some transports can finish a flush while bytes still wait in an output pipe.
+The drain uses the existing connection contract. A deferred
 send fixture deterministically verifies error delivery before disposal; TCP unknown-database
 coverage verifies the real transport path.
 Controlled-output regressions block the terminal frame write (ignoring or observing cancellation),

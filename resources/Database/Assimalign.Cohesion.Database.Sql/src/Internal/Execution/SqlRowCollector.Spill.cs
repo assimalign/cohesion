@@ -28,7 +28,7 @@ internal sealed partial class SqlRowCollector
     private bool TrySpill(Entry pending, SqlDatabaseSession? owner, StorageTempStatement? sharedStatement, SqlExecutionException refusal)
     {
         if (owner?.Database.Engine.TempSpace is not { } space || _orderBy.Count == 0) { return false; }
-        foreach (var order in _orderBy) { if (!order.Collation.IsFixed) { return false; } }
+        foreach (var column in _orderBy) { if (!column.Collation.IsFixed) { return false; } }
         bool deferred = SqlHashSpillMetrics.For(Metrics!)?.FullJoin == true;
         var joinStatement = Metrics!.IsStageResult ? SqlHashSpillMetrics.JoinTemp(Metrics, owner) : SqlHashSpillMetrics.For(Metrics)?.JoinStatement;
         var statement = sharedStatement ?? joinStatement;
@@ -46,7 +46,8 @@ internal sealed partial class SqlRowCollector
             { throw SqlExecutionException.SpillRowBudget(length, _budget); }
             return false;
         }
-        var columns = new SqlTempSortKeyCodec.Column[_orderBy.Count];
+        var order = ByteOrder;
+        var columns = order is null ? new SqlTempSortKeyCodec.Column[_orderBy.Count] : [];
         for (int i = 0; i < columns.Length; i++)
         { columns[i] = new(_orderBy[i].IsDescending, _orderBy[i].NullsFirst, _collations[i]); }
         if (Metrics?.IsInternalResult != true) { SqlSpillLifetime.CheckCapacity(owner); }
@@ -55,11 +56,27 @@ internal sealed partial class SqlRowCollector
         try
         {
             // Validate buffered rows as well as the refused row, before comparison or handoff.
-            foreach (var entry in _ordered) { state.Validate(entry.Output, entry.Keys, Metrics!, _budget); }
-            state.Validate(pending.Output, pending.Keys, Metrics!, _budget);
-            try { _ordered.Sort(Compare); }
-            catch (InvalidOperationException exception) when (exception.InnerException is DatabaseException or OperationCanceledException)
-            { ExceptionDispatchInfo.Throw(exception.InnerException); throw; }
+            if (order is not null)
+            {
+                for (int i = 0; i < order.Count; i++)
+                {
+                    _cancellationToken.ThrowIfCancellationRequested();
+                    state.Validate(_rows[order.Row(i)], order.KeyLength(i), Metrics!, _budget);
+                }
+                order.PrepareSpill();
+                if (!order.PendingComplete && !order.Encode(pending.Keys)) { throw refusal; }
+                state.Validate(pending.Output, order.PendingLength, Metrics!, _budget);
+                order.Sort();
+                state.PrepareBuffers(deferred);
+            }
+            else
+            {
+                foreach (var entry in Ordered) { state.Validate(entry.Output, entry.Keys, Metrics!, _budget); }
+                state.Validate(pending.Output, pending.Keys, Metrics!, _budget);
+                try { Ordered.Sort(Compare); }
+                catch (InvalidOperationException exception) when (exception.InnerException is DatabaseException or OperationCanceledException)
+                { ExceptionDispatchInfo.Throw(exception.InnerException); throw; }
+            }
             if (deferred)
             {
                 // FULL still needs an ordinal merge for unmatched build rows. Keep already
@@ -89,20 +106,43 @@ internal sealed partial class SqlRowCollector
 
         IEnumerable<(ReadOnlyMemory<byte> Key, ReadOnlyMemory<byte> Value)> Drain()
         {
-            for (int i = 0; i < _ordered.Count; i++)
+            if (order is not null)
             {
-                _cancellationToken.ThrowIfCancellationRequested();
-                var entry = _ordered[i];
-                var encoded = state.Encode(entry.Output, entry.Keys, Metrics!, _budget);
-                _ordered[i] = default;
-                long bytes = _memory.RemoveRow(entry.Output) + _memory.RemoveRow(entry.Keys, 0);
-                Release(bytes);
-                entry = default; // the prefix iterator must not root a drained row across its yield
-                yield return encoded;
+                for (int i = 0; i < order.Count; i++)
+                {
+                    _cancellationToken.ThrowIfCancellationRequested();
+                    int slot = order.Row(i);
+                    var row = _rows[slot];
+                    var key = order.Key(i, state.Prefix);
+                    var value = state.Write(row, Metrics!, _budget, measured: true);
+                    _rows[slot] = [];
+                    Release(_memory.RemoveRow(row, 0));
+                    row = [];
+                    yield return (key, value);
+                }
+                _rows.Clear();
+                _rows.Capacity = 0;
+                state.Prefix = [];
+                order.ReleaseRecords();
+                Release(_memory.Bytes);
             }
-            _ordered.Clear(); _ordered.Capacity = 0;
+            else
+            {
+                for (int i = 0; i < Ordered.Count; i++)
+                {
+                    _cancellationToken.ThrowIfCancellationRequested();
+                    var entry = Ordered[i];
+                    var encoded = state.Encode(entry.Output, entry.Keys, Metrics!, _budget);
+                    Ordered[i] = default;
+                    long bytes = _memory.RemoveRow(entry.Output) + _memory.RemoveRow(entry.Keys, 0);
+                    Release(bytes);
+                    entry = default; // the prefix iterator must not root a drained row across its yield
+                    yield return encoded;
+                }
+                Ordered.Clear(); Ordered.Capacity = 0;
+            }
             _memory.Clear();
-            if (chargeResidue) { Reserve(SpillObjectCharge(state.Columns.Length)); }
+            if (chargeResidue) { Reserve(SpillObjectCharge(_orderBy.Count)); }
             ObserveSpill?.Invoke("drained");
         }
     }
@@ -112,7 +152,14 @@ internal sealed partial class SqlRowCollector
         if (state.Deferred is not null && SqlHashSpillMetrics.For(Metrics!)?.FullJoin != true) { SortDeferred(state); }
         try
         {
-            var encoded = state.Encode(output, keys, Metrics!, _budget);
+            (ReadOnlyMemory<byte> Key, ReadOnlyMemory<byte> Value) encoded;
+            if (ByteOrder is { } order)
+            {
+                if (!order.PendingComplete && !order.Encode(keys)) { throw SqlExecutionException.StatementMemoryBudget(_budget); }
+                encoded = (order.Pending, state.Write(output, Metrics!, _budget));
+                order.Consumed();
+            }
+            else { encoded = state.Encode(output, keys, Metrics!, _budget); }
             ObserveSpill?.Invoke("append");
             if (state.Deferred is not null) { AppendDeferred(state, encoded.Key.Span, encoded.Value.Span); }
             else { SqlTempSort.Append(state.Statement, ref state.Sorter!, ref state.Bound, encoded.Key.Span, encoded.Value.Span, _budget, _cancellationToken); }
@@ -127,7 +174,13 @@ internal sealed partial class SqlRowCollector
         _memory.Spool = null;
         try { state.Dispose(); }
         catch (SqlExecutionException cleanup) { failure.Data[nameof(SqlRowCollector)] = cleanup; }
-        finally { Metrics?.ReleasePlainSelectMemory(_memory.Bytes); _memory.Clear(); _ordered.Clear(); _ordered.Capacity = 0; }
+        finally
+        {
+            Metrics?.ReleasePlainSelectMemory(_memory.Bytes);
+            _memory.Clear();
+            if (ByteOrder is { } order) { order.Clear(); _rows.Clear(); _rows.Capacity = 0; }
+            else { Ordered.Clear(); Ordered.Capacity = 0; }
+        }
     }
 
     private void AppendDeferred(Spill state, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value)
@@ -149,12 +202,12 @@ internal sealed partial class SqlRowCollector
         var source = state.Deferred!; source.Seal(_cancellationToken);
         long scratch = hashDeferredReaderBytes + source.MaximumRecordLength;
         System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(Metrics!)?.HasOptionalArenas != true);
-        long grant = Math.Min(int.MaxValue, _budget - (Metrics!.HashMemoryBytes - _memory.Bytes) - scratch - SpillObjectCharge(state.Columns.Length));
+        long grant = Math.Min(int.MaxValue, _budget - (Metrics!.HashMemoryBytes - _memory.Bytes) - scratch - SpillObjectCharge(_orderBy.Count));
         int bound = SqlTempSort.Admit(grant, SqlTempSort.Bound(grant), source.MaximumRecordLength + 12L, _budget);
         if (grant < 65536 || bound < 16)
         { throw SqlExecutionException.StatementMemoryBudget(_budget); }
         state.DeferredBuffer = null;
-        Release(_memory.Bytes); Reserve(SpillObjectCharge(state.Columns.Length));
+        Release(_memory.Bytes); Reserve(SpillObjectCharge(_orderBy.Count));
         Metrics.ReservePlainSelectMemory(scratch, _budget);
         try
         {
@@ -217,10 +270,52 @@ internal sealed partial class SqlRowCollector
         internal byte[]? DeferredBuffer;
         internal Spill(SqlDatabaseSession owner, StorageTempSpace space, SqlTempSortKeyCodec.Column[] columns, int bound, long grant, StorageTempStatement? shared)
         {
-            Owner = owner; Grant = grant; Columns = columns; Families = new byte[columns.Length]; Bound = bound;
+            Owner = owner; Grant = grant; Columns = columns; Families = columns.Length == 0 ? [] : new byte[columns.Length]; Bound = bound;
             _shared = shared is not null;
             Statement = shared ?? space.CreateStatement(owner.Database.Engine.StatementTempSpaceQuota);
         }
+        internal byte[] Prefix = [];
+        private byte[] _row = [];
+        private int _prefixWidth;
+        private int _rowWidth;
+
+        internal void PrepareBuffers(bool deferred)
+        {
+            // The first reader needs its merge heads and two decoded rows at
+            // once, and DISTINCT ON above it keeps the keys of a third. A
+            // compact key can keep an extra run open. Trade fan-in for output
+            // space before the sorter chooses its merge groups.
+            if (!deferred)
+            {
+                long head = StorageTempSpace.PageSize + 16L + _prefixWidth + _rowWidth;
+                int ways = (int)Math.Clamp((Grant - 3 * MaximumDecodedRowBytes) / head, 2L, 16L);
+                Bound = Math.Max(Bound, SqlTempSort.Bound(Grant, ways));
+            }
+            Prefix = new byte[Math.Max(16, _prefixWidth)];
+            _row = new byte[_rowWidth];
+        }
+
+        internal void Validate(object?[] output, int keyLength, SqlStatementMetrics metrics, long budget)
+        {
+            if (!SqlTempRowCodec.TryGetSpillLength(output, metrics, budget, out int length))
+            { throw SqlExecutionException.StatementMemoryBudget(budget); }
+            Bound = SqlTempSort.Admit(Grant, Bound, 16L + keyLength + length, budget);
+            MaximumDecodedRowBytes = Math.Max(MaximumDecodedRowBytes, SqlTempRowCodec.DecodedBytes(output));
+            _prefixWidth = Math.Max(_prefixWidth, keyLength);
+            _rowWidth = Math.Max(_rowWidth, length);
+        }
+
+        internal ReadOnlyMemory<byte> Write(object?[] output, SqlStatementMetrics metrics, long budget, bool measured = false)
+        {
+            if (!SqlTempRowCodec.TryGetSpillLength(output, metrics, budget, out int length))
+            { throw SqlExecutionException.StatementMemoryBudget(budget); }
+            if (_row.Length < length) { _row = new byte[length]; }
+            if (!SqlTempRowCodec.WriteMeasured(output, metrics, _row.AsSpan(0, length), out int written))
+            { throw SqlExecutionException.StatementMemoryBudget(budget); }
+            if (!measured) { MaximumDecodedRowBytes = Math.Max(MaximumDecodedRowBytes, SqlTempRowCodec.DecodedBytes(output)); }
+            return _row.AsMemory(0, written);
+        }
+
         internal void Validate(object?[] output, object?[] keys, SqlStatementMetrics metrics, long budget)
         {
             if (!SqlTempSortKeyCodec.TryEncode(keys, Columns, Families, out var key)

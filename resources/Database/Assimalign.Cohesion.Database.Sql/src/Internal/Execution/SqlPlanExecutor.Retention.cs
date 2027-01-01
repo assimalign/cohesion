@@ -507,7 +507,7 @@ internal sealed partial class SqlPlanExecutor
             // row at once when a refused one can go to a file. Otherwise it takes them after the join.
             collection = plan.OrderBy.Count != 0
                 ? new SqlRowCollector(plan.OrderBy, _subqueryValues, plan.Limit, plan.Offset,
-                    cancellationToken, statement.Metrics, SelectBufferBudget, publishPeak: false)
+                    cancellationToken, statement.Metrics, SelectBufferBudget, publishPeak: false, catalog: _catalog)
                 : spillOwner is null ? null : SqlWindowMemory.TakeOutput(_metrics, plan.Projections);
             long skip = plan.Offset?.Count ?? 0;
             long remaining = plan.Limit?.Count ?? long.MaxValue;
@@ -540,7 +540,7 @@ internal sealed partial class SqlPlanExecutor
                         source.CopyTo(ordered, 0);
                         output.CopyTo(ordered, source.Length);
                     }
-                    var keys = new object?[plan.OrderBy.Count];
+                    var keys = collector.Keys();
                     for (int i = 0; i < keys.Length; i++) { keys[i] = evaluator.Evaluate(plan.OrderBy[i].Key, ordered); }
                     collector.Add(output, keys, spillOwner);
                 }

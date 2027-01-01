@@ -1,6 +1,5 @@
 using System;
 using System.Buffers.Binary;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -12,9 +11,6 @@ namespace Assimalign.Cohesion.Database.Indexing;
 
 public sealed partial class BTreeIndex
 {
-    // Only used under the write latch. Keep the ancestor slots in case the new entry splits.
-    private List<PathEntry>? _replacePath;
-
     /// <summary>
     /// Tombstones a live row and inserts its next version under the same key.
     /// </summary>
@@ -54,8 +50,7 @@ public sealed partial class BTreeIndex
     private BTreeEntryVersion ReplaceCore(StorageTransaction bracket, in BTreeSearchKey position,
         ReadOnlySpan<byte> payload, CancellationToken cancellationToken)
     {
-        var path = _replacePath ??= new List<PathEntry>();
-        path.Clear();
+        var path = BeginWritePath();
         int at, old;
         long id, oldId;
         using (var handle = DescendToLeaf(position, path))

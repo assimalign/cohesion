@@ -6,6 +6,8 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Internal;
+using Assimalign.Cohesion.Database.Client.Tests;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Types;
 
@@ -24,24 +26,27 @@ public sealed class ClientExceptionDiagnosticsTests
             new(ProtocolDiagnosticSeverity.Warning, "first", "first text", 2, 4, 1),
             new(ProtocolDiagnosticSeverity.Error, "same", "same offset", 2, 6, 1),
         };
-        Exception inner = new DatabaseClientException(ProtocolErrorCode.ExecutionFailure, "inner", wire, null);
+        var cause = new InvalidOperationException("inner");
+        var inner = new TestClientException(ProtocolErrorCode.ExecutionFailure,
+            "failure", ClientDiagnostics.Decode(wire), cause);
         // Act
         var failure = new GraphClientException(ProtocolErrorCode.ExecutionFailure, "outer", inner);
         wire.Clear();
         // Assert
-        typeof(GraphClientException).BaseType.ShouldBe(typeof(Exception));
+        typeof(GraphClientException).BaseType.ShouldBe(typeof(DatabaseClientException));
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.Message.ShouldBe("outer");
-        failure.InnerException.ShouldBeSameAs(inner);
+        failure.InnerException.ShouldBeSameAs(cause);
+        failure.Diagnostics.ShouldNotBeSameAs(inner.Diagnostics);
         failure.Diagnostics.Select(entry => entry.Code).ShouldBe(new[] { "first", "same", "late", "unlocated" });
         failure.Diagnostics[0].Severity.ShouldBe(DiagnosticSeverity.Warning);
         failure.Diagnostics[0].Start.ShouldBe(2);
         failure.Diagnostics[0].End.ShouldBe(4);
         failure.Diagnostics[0].Message.ShouldBe("first text");
         Should.Throw<NotSupportedException>(() => ((IList<Diagnostic>)failure.Diagnostics).Clear());
-        // A second model wrapper also copies the actual client carrier.
-        inner = failure;
-        var nested = new GraphClientException(ProtocolErrorCode.ExecutionFailure, "outer", inner);
+        // A caller passing a model failure also gets a fresh snapshot and the original cause.
+        var nested = new GraphClientException(ProtocolErrorCode.ExecutionFailure, "outer", failure);
+        nested.InnerException.ShouldBeSameAs(cause);
         nested.Diagnostics.Select(entry => entry.Code).ShouldBe(failure.Diagnostics.Select(entry => entry.Code));
         nested.Diagnostics.ShouldNotBeSameAs(failure.Diagnostics);
     }

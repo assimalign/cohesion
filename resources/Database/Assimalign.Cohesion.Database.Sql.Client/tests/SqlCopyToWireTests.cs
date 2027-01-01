@@ -15,6 +15,8 @@ using Xunit.Abstractions;
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Internal;
+using Assimalign.Cohesion.Database.Client.Tests;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Protocol;
 using Assimalign.Cohesion.Database.Transactions;
@@ -342,12 +344,18 @@ public sealed class SqlCopyToWireTests
         await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
         IDuplexConnectionFactory factory = tcp ? new Assimalign.Cohesion.Connections.Tcp.TcpConnectionFactory()
             : ((InMemoryConnectionListener)harness.Listener).CreateFactory();
-        await using var client = DatabaseClient.Create(new DatabaseClientOptions { Family = SqlProtocol.Family,
-            ConnectionFactory = factory, Settings = new DatabaseConnectionSettings { Database = "app",
-                EndPoint = harness.Listener.EndPoint, Principal = "bad-ack" } });
-        await using var core = await client.RentAsync(timeout.Token);
+        await using var client = TestClient.Create(new TestClientOptions
+        {
+            Family = SqlProtocol.Family,
+            ConnectionFactory = factory,
+            Settings = new DatabaseConnectionSettings
+            {
+                Database = "app", EndPoint = harness.Listener.EndPoint, Principal = "bad-ack",
+            },
+        });
+        await using var core = await client.ConnectAsync(timeout.Token);
         // Act
-        var error = await Should.ThrowAsync<DatabaseClientException>(async () =>
+        var error = await Should.ThrowAsync<TestClientException>(async () =>
             await core.ExecuteAsync(new BadAcknowledgment(wrongType), timeout.Token));
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
@@ -381,7 +389,7 @@ public sealed class SqlCopyToWireTests
             frame = (await reader.ReadFrameAsync(cancellationToken)).ShouldNotBeNull();
             frame.Type.ShouldBe(ProtocolMessageType.Error);
             var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
-            throw new DatabaseClientException(error.Code, error.Message, entries, null);
+            throw new TestClientException(error.Code, error.Message, ClientDiagnostics.Decode(entries));
         }
     }
 }

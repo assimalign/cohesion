@@ -35,10 +35,8 @@ public sealed class SqlIdentityInsertAllocationTests
         // Assert: the identity suite covers correctness; Release guards the optimized request cap.
         minimum.ShouldBeGreaterThan(0);
 #if !DEBUG
-        // Windows ARM64 measures exactly 651,776 B; Ubuntu x64 measured 651,800 B on the same
-        // source. The cap allows 2 B/row of cross-platform variance, so a real per-row
-        // regression of 2 B or more still fails.
-        minimum.ShouldBeLessThanOrEqualTo(651_776L + 2 * 64);
+        // .NET 11.0.0 x64 Release minimum plus 2 bytes per row for platform variance.
+        minimum.ShouldBeLessThanOrEqualTo(320_912L + 2 * 64);
 #endif
         _output.WriteLine($"Warmed identity INSERT: minimum {minimum} B / 64 rows = {minimum / 64.0:F2} B/row (5 rounds).");
     }

@@ -62,7 +62,7 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// </para>
 /// </remarks>
 // Deviates from the repo interface-first rule per design decision: Database engines are concrete-first — abstract bases with protected cores and sealed model leaves (owner, 2026-10-04; database-area.md).
-public abstract class Storage : IAsyncDisposable, IDisposable
+public abstract partial class Storage : IAsyncDisposable, IDisposable
 {
     // A rollback repeats a failed page restore: five attempts, with 100 ms of pauses between them.
     private const int restoreAttempts = 5;
@@ -180,6 +180,12 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     private long _peakPreImageBytes;
     private long _spilledPreImages;
     private long _preImageBudget;
+
+    // Reserve the entire return stack on the first loan. Even a failed commit can
+    // give back its buffers without allocating. The cap applies only to idle copies.
+    internal const int PreImageBufferLimit = 1024;
+    private readonly Stack<byte[]> _preImageBuffers = new();
+    private const int compactImageLimit = Page.Size / 2;
 
     // The debug consistency check (#1253): null unless requested by the environment or a test.
     private bool _consistencyRequested = StorageConsistencyCheck.RequestedByEnvironment;
@@ -663,17 +669,17 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// The default minimum of 16 MiB admits roughly 2,350 pre-images of
-    /// three-quarters-full pages.
+    /// At the minimum, 24 MiB allows more than 2,600 page copies including the table
+    /// reserve. Another 16 MiB admits compact images after that.
     /// </summary>
-    internal const long MinimumPreImageBudget = 16L * 1024 * 1024;
+    internal const long MinimumPreImageBudget = 40L * 1024 * 1024;
 
     /// <summary>
-    /// Gets or sets the budget for admitting encoded pre-images, including their table.
+    /// Gets or sets the budget for admitting pre-images, including their table.
     /// The table can grow past it when even spilled locations need more space.
-    /// Zero, the default, means half the buffer pool's capacity in bytes, at least
-    /// <see cref="MinimumPreImageBudget"/>: 16 MiB for the default 32 MiB pool. Set it only while no
-    /// storage transaction is active (tests).
+    /// Zero selects five quarters of the pool size, at least <see cref="MinimumPreImageBudget"/>.
+    /// A test override sets a single limit for copies and runs. Set it only while no
+    /// storage transaction is active.
     /// </summary>
     internal long PreImageBudget
     {
@@ -682,13 +688,18 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             long configured = Volatile.Read(ref _preImageBudget);
             return configured > 0
                 ? configured
-                : Math.Max(MinimumPreImageBudget, (long)_bufferPool.Capacity * Page.Size / 2);
+                : Math.Max(MinimumPreImageBudget, (long)_bufferPool.Capacity * Page.Size * 5 / 4);
         }
         set
         {
             ArgumentOutOfRangeException.ThrowIfNegative(value);
             Volatile.Write(ref _preImageBudget, value);
         }
+    }
+
+    internal int RetainedPreImageBuffers
+    {
+        get { lock (_transactionLock) { return _preImageBuffers.Count; } }
     }
 
     /// <summary>
@@ -2715,6 +2726,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             }
 
             pages.Add((long)pageId);
+            _unitScanPages?.Remove(ownerId);
             _currentWritePages[ownerId] = pageId;
             _recordFreeBytes.Register(ownerId, (long)pageId, empty ? SlottedPage.MaxRecordSize : null);
         }
@@ -2788,6 +2800,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         if (_ownerPages.TryGetValue(ownerId, out var pages))
         {
             pages.Remove(pageId);
+            _unitScanPages?.Remove(ownerId);
             if (pages.Count == 0) { _ownerPages.Remove(ownerId); }
         }
         if (_currentWritePages.TryGetValue(ownerId, out var current) && (long)current == pageId)
@@ -2842,7 +2855,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         var pageIds = new List<long>(transaction.PreImages.Keys);
         pageIds.Sort();
 
-        byte[] before = ArrayPool<byte>.Shared.Rent(Page.Size);
+        byte[]? before = null;
         byte[] delta = ArrayPool<byte>.Shared.Rent(PageImageCodec.MaximumPayloadLength);
         byte[]? image = null;
         try
@@ -2853,10 +2866,18 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                 var page = handle.Page;
                 var current = new ReadOnlySpan<byte>(page.Pointer, Page.Size);
                 var preImage = transaction.PreImages[pageId];
-                LoadPreImage(preImage, before.AsSpan(0, Page.Size));
+                ReadOnlySpan<byte> reference = preImage.Copy;
+                if (reference.IsEmpty)
+                {
+                    before ??= ArrayPool<byte>.Shared.Rent(Page.Size);
+                    var decoded = before.AsSpan(0, Page.Size);
+                    LoadPreImage(preImage, decoded);
+                    reference = decoded;
+                }
                 ThrowIfLsnMoved(pageId, page.Lsn, preImage.BaseLsn);
 
-                int runsLength = PageImageCodec.EncodeRuns(before.AsSpan(0, Page.Size), current, delta.AsSpan(PageImageCodec.BaseLsnSize));
+                int runsLength = PageImageCodec.EncodeRuns(
+                    reference, current, delta.AsSpan(PageImageCodec.BaseLsnSize));
                 if (runsLength == 0)
                 {
                     _consistency?.CommittedUnchanged(pageId, current);
@@ -2892,7 +2913,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(before);
+            if (before is not null) { ArrayPool<byte>.Shared.Return(before); }
             ArrayPool<byte>.Shared.Return(delta);
             if (image is not null)
             {
@@ -2992,7 +3013,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Restores a page's pre-image into <paramref name="destination"/>: the content outside the LSN
+    /// Decodes a page's runs into <paramref name="destination"/> with the content outside the LSN
     /// and checksum fields, and the LSN of the page's last record. A spilled pre-image is read back
     /// from its full page image record in the journal.
     /// </summary>
@@ -3034,9 +3055,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// so that a reader holding only a pin never sees it half restored (#1371).
     /// </summary>
     /// <remarks>
-    /// The restored page is built in <paramref name="image"/> first: the live page's bytes (for
-    /// the checksum field, which <see cref="LoadPreImage"/> keeps), then the pre-image over them,
-    /// which also reads a spilled pre-image back from the journal. Only then is the live page
+    /// A copy is already a complete private page. Otherwise the restored page is built in
+    /// <paramref name="image"/> first, including any journal read. Only then is the live page
     /// changed, by one copy of the whole image inside the page's restore sequence
     /// (<see cref="StorageBufferPool.BufferEntry.BeginRestore"/>). A byte the pre-image shares with
     /// the page, such as every committed record beside the failed bracket's inserts, keeps its
@@ -3053,12 +3073,16 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     {
         using var handle = _pageManager!.GetPage((PageId)pageId);
         var page = new Span<byte>(handle.Page.Pointer, Page.Size);
-        var restored = image.AsSpan(0, Page.Size);
-
         // The content and the LSN of the page's last record together: the page as recovery
         // rebuilds it, so the next transaction's delta names the right base.
-        page.CopyTo(restored);
-        LoadPreImage(preImage, restored);
+        ReadOnlySpan<byte> restored = preImage.Copy;
+        if (restored.IsEmpty)
+        {
+            var decoded = image.AsSpan(0, Page.Size);
+            page.CopyTo(decoded);
+            LoadPreImage(preImage, decoded);
+            restored = decoded;
+        }
 
         var entry = handle.Entry;
         entry.BeginRestore(transaction);
@@ -3192,7 +3216,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// </para>
     /// <para>
     /// The pages are restored in place, and no reader sees one half restored (#1371). Each page
-    /// is rebuilt from its pre-image in a scratch buffer and copied over the live page in one
+    /// has a complete private image before it is copied over the live page in one
     /// pass (<see cref="RestorePage"/>), so the bytes the pre-image shares with the page never
     /// change, and the copy is bracketed by the page's restore sequence, which a record read
     /// confirms against. The pages of latched structures (<see cref="StoragePageLatch"/>), whose
@@ -3780,9 +3804,25 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         byte[]? scratch = null;
         try
         {
+            bool imageNeeded = page.Lsn <= Volatile.Read(ref _redoLsn);
+            long budget = transaction.ReserveBudget(PreImageBudget);
+            // Leave a full half-pool (at least 16 MiB) for compact images. Even a
+            // bracket touching thousands of sparse warm pages can still fit its runs.
+            long copyBudget = Volatile.Read(ref _preImageBudget) == 0 ? budget * 3 / 5 : budget;
+            bool canCopy = !transaction.ShouldSpill(Page.Size, copyBudget);
+            if (!imageNeeded)
+            {
+                // Even a spill must compare against the existing shadow before an
+                // image makes these bytes committed.
+                _consistency?.CheckUnimagedTouch(pageId, current);
+                if (canCopy)
+                {
+                    CopyPreImage(transaction, pageId, current, page.Lsn, allocationOwnerId);
+                    return true;
+                }
+            }
+
             scratch = ArrayPool<byte>.Shared.Rent(PageImageCodec.MaximumRunsLength);
-            // The pre-image, encoded as the page's non-zero byte runs: a freshly allocated page or
-            // one with a large free gap costs a few hundred bytes, not 8 KiB.
             int length = PageImageCodec.EncodeImage(current, scratch);
             var runs = scratch.AsSpan(0, length);
 
@@ -3790,16 +3830,12 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             // change journals its full image, the base every later record of the page chains onto
             // (invariant P). Past the transaction's pre-image budget the image is journaled anyway,
             // so the transaction keeps only where it lies (the spill).
-            bool imageNeeded = page.Lsn <= Volatile.Read(ref _redoLsn);
-            bool spill = transaction.ShouldSpill(length, PreImageBudget);
+            bool spill = !canCopy && transaction.ShouldSpill(length, budget);
             if (imageNeeded || spill)
             {
-                if (_consistency is { } check)
+                if (imageNeeded && _consistency is { } check)
                 {
-                    // A spill can image a warm page. Compare it with its existing
-                    // shadow before the new image makes those bytes committed.
-                    if (imageNeeded) { check.CheckImagingTouch(pageId, current, ReadStoredPage); }
-                    else { check.CheckUnimagedTouch(pageId, current); }
+                    check.CheckImagingTouch(pageId, current, ReadStoredPage);
                 }
 
                 long lsn = _journal!.AppendPageRecord(transaction.Sequence, handle.Id, JournalRecordType.FullPageImage, runs, out var location);
@@ -3820,15 +3856,17 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                     return true;
                 }
 
-                transaction.RecordPreImage(pageId, runs.ToArray(), lsn, allocationOwnerId);
-                return true;
+                if (canCopy && length > compactImageLimit)
+                {
+                    // Take the copy after stamping the base LSN and before any caller
+                    // changes the page. Rollback can copy it back in one pass.
+                    CopyPreImage(transaction, pageId, current, lsn, allocationOwnerId);
+                    return true;
+                }
             }
 
-            // The page already has its image in the journal: nothing is journaled now, and its
-            // next delta chains onto the LSN it carries. The audit: the pre-image must be exactly
-            // what recovery rebuilds at that LSN.
-            _consistency?.CheckUnimagedTouch(pageId, current);
-            transaction.RecordPreImage(pageId, runs.ToArray(), page.Lsn);
+            transaction.RecordPreImage(pageId, runs.ToArray(), page.Lsn, allocationOwnerId,
+                isCopy: false);
             return true;
         }
         catch
@@ -3863,6 +3901,25 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                 ArrayPool<byte>.Shared.Return(scratch);
             }
         }
+    }
+
+    private void CopyPreImage(
+        StorageTransaction transaction, long pageId, ReadOnlySpan<byte> page,
+        long baseLsn, ulong? allocationOwnerId)
+    {
+        byte[] copy;
+        lock (_transactionLock)
+        {
+            if (!_preImageBuffers.TryPop(out copy!))
+            {
+                _preImageBuffers.EnsureCapacity(PreImageBufferLimit);
+                copy = GC.AllocateUninitializedArray<byte>(Page.Size);
+            }
+        }
+        // ShouldSpill already reserved the table slot. Overwrite every byte,
+        // including the page LSN, before publishing the copy.
+        page.CopyTo(copy);
+        transaction.RecordPreImage(pageId, copy, baseLsn, allocationOwnerId, isCopy: true);
     }
 
     /// <summary>
@@ -3903,14 +3960,17 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                 _pageWriteLocks.Remove(pageId);
             }
         }
-        Interlocked.Add(ref _preImageBytes, -transaction.PreImageBytes);
         transaction.MarkCompleted();
     }
 
     // Paired with BeginTransaction under _transactionLock, after the last journal operation.
     private void EndBracket(StorageTransaction transaction)
     {
-        _activeBrackets.Remove(transaction);
+        if (!_activeBrackets.Remove(transaction)) { return; }
+        // No commit, restore retry or allocation release can still need a pre-image.
+        // A failed pre-commit append leaves the bracket active and never comes here.
+        Interlocked.Add(ref _preImageBytes, -transaction.PreImageBytes);
+        transaction.ReleasePreImages(_preImageBuffers);
         _activeTransactionCount--;
         if (_activeTransactionCount == 0)
         {

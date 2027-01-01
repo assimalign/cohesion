@@ -48,9 +48,10 @@ internal sealed class BTreeBulkWriter
     internal int FullLeaves => _full.Count;
 
     /// <summary>
-    /// Appends a live entry. False when it does not come after the entry before it.
+    /// Appends a live or ended version. Returns false if the input is out of order.
     /// </summary>
-    internal bool TryAppend(ReadOnlySpan<byte> key, ulong entryReference, ulong writer, uint step, ReadOnlySpan<byte> payload = default)
+    internal bool TryAppend(ReadOnlySpan<byte> key, ulong entryReference, ulong writer, uint step,
+        ReadOnlySpan<byte> payload = default, ulong deleter = 0)
     {
         var leaf = new BTreeNode(_leaf);
         int count = leaf.EntryCount;
@@ -68,7 +69,7 @@ internal sealed class BTreeBulkWriter
                 count = 0;
             }
         }
-        leaf.InsertLeafEntry(count, key, entryReference, writer, step, 0, payload);
+        leaf.InsertLeafEntry(count, key, entryReference, writer, step, deleter, payload);
         return true;
     }
 

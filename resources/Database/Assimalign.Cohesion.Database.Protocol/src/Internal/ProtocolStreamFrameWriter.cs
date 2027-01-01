@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Diagnostics.Tracing;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -7,7 +8,7 @@ using System.Threading.Tasks;
 namespace Assimalign.Cohesion.Database.Protocol.Internal;
 
 /// <summary>
-/// Writes each complete frame in one stream write. The underlying stream can flush
+/// Writes frames individually or in bounded batches. The underlying stream can flush
 /// on write; callers can also explicitly flush through this writer.
 /// </summary>
 /// <remarks>
@@ -26,18 +27,21 @@ internal sealed class ProtocolStreamFrameWriter : ProtocolFrameWriter
     private readonly byte[] _header = new byte[ProtocolFrameHeader.Size];
     private readonly int _maxBatchBytes;
     private readonly int _maxBatchFrames;
+    private readonly bool _splitLargeFrames;
     private byte[]? _batch;
     private int _batchLength;
     private int _batchFrames;
     private bool _disposed;
     private bool _faulted;
 
-    internal ProtocolStreamFrameWriter(Stream stream, bool leaveOpen, int maxBatchBytes = 0, int maxBatchFrames = 1)
+    internal ProtocolStreamFrameWriter(Stream stream, bool leaveOpen, int maxBatchBytes = 0,
+        int maxBatchFrames = 1, bool splitLargeFrames = false)
     {
         _stream = stream;
         _leaveOpen = leaveOpen;
         _maxBatchBytes = maxBatchBytes;
         _maxBatchFrames = maxBatchFrames;
+        _splitLargeFrames = splitLargeFrames;
     }
 
     /// <inheritdoc />
@@ -55,7 +59,7 @@ internal sealed class ProtocolStreamFrameWriter : ProtocolFrameWriter
             }
             if (length <= _maxBatchBytes)
             {
-                _batch ??= ProtocolBufferPool.Rent(_maxBatchBytes);
+                EnsureCapacity(_batchLength + length);
                 frame.Header.WriteTo(_batch.AsSpan(_batchLength));
                 frame.Payload.CopyTo(_batch.AsMemory(_batchLength + ProtocolFrameHeader.Size));
                 _batchLength += length;
@@ -63,6 +67,11 @@ internal sealed class ProtocolStreamFrameWriter : ProtocolFrameWriter
                 {
                     await SendBatchAsync(cancellationToken).ConfigureAwait(false);
                 }
+                return;
+            }
+            if (_splitLargeFrames)
+            {
+                await SendLargeFrameAsync(frame, cancellationToken).ConfigureAwait(false);
                 return;
             }
         }
@@ -89,7 +98,7 @@ internal sealed class ProtocolStreamFrameWriter : ProtocolFrameWriter
             catch when (_maxBatchBytes != 0) { _faulted = true; throw; }
             finally
             {
-                if (_maxBatchBytes != 0) { ProtocolBufferPool.Return(buffer); }
+                if (_maxBatchBytes != 0) { ProtocolBufferPool.Return(buffer, length); }
                 else { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
             }
         }
@@ -103,10 +112,69 @@ internal sealed class ProtocolStreamFrameWriter : ProtocolFrameWriter
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_maxBatchBytes != 0) { ThrowIfFaulted(); }
         await SendBatchAsync(cancellationToken).ConfigureAwait(false);
+        ReleaseBatch();
         if (_maxBatchBytes != 0) { ProtocolEventSource.Log.TransportFlush(); }
         // A completed batch write established complete frame boundaries. Cancellation of
         // this separate flush still permits the session's best-effort terminal notice.
         await _stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private void EnsureCapacity(int length)
+    {
+        if (_batch is { } current && current.Length >= length) { return; }
+
+        // Grow with the answer. ArrayPool rounds up to its next size class.
+        byte[] larger = ProtocolBufferPool.Rent(Math.Min(_maxBatchBytes, Math.Max(256, length)));
+        if (_batch is { } previous)
+        {
+            previous.AsSpan(0, _batchLength).CopyTo(larger);
+            ProtocolBufferPool.Return(previous, _batchLength);
+        }
+        _batch = larger;
+    }
+
+    private void ReleaseBatch()
+    {
+        if (_batch is not { } batch) { return; }
+        _batch = null;
+        ProtocolBufferPool.Return(batch, _batchLength);
+        _batchLength = 0;
+        _batchFrames = 0;
+    }
+
+    // A channel limits every transport write, including a single large frame.
+    // Copy its header and the first part together, then write from the caller's
+    // memory while it still owns the frame. Trace only the completed frame.
+    private async ValueTask SendLargeFrameAsync(ProtocolFrame frame, CancellationToken cancellationToken)
+    {
+        EnsureCapacity(_maxBatchBytes);
+        _batchLength = _maxBatchBytes;
+        try
+        {
+            frame.Header.WriteTo(_batch);
+            int first = _maxBatchBytes - ProtocolFrameHeader.Size;
+            frame.Payload[..first].CopyTo(_batch.AsMemory(ProtocolFrameHeader.Size));
+            ProtocolEventSource.Log.TransportWrite();
+            await _stream.WriteAsync(_batch.AsMemory(0, _maxBatchBytes), cancellationToken).ConfigureAwait(false);
+            ReadOnlyMemory<byte> remaining = frame.Payload[first..];
+            while (!remaining.IsEmpty)
+            {
+                int take = Math.Min(remaining.Length, _maxBatchBytes);
+                ProtocolEventSource.Log.TransportWrite();
+                await _stream.WriteAsync(remaining[..take], cancellationToken).ConfigureAwait(false);
+                remaining = remaining[take..];
+            }
+            ProtocolEventSource.Log.FrameWritten(frame.Type, frame.Payload.Length);
+        }
+        catch
+        {
+            _faulted = true;
+            throw;
+        }
+        finally
+        {
+            ReleaseBatch();
+        }
     }
 
     private async ValueTask SendBatchAsync(CancellationToken cancellationToken)
@@ -121,6 +189,7 @@ internal sealed class ProtocolStreamFrameWriter : ProtocolFrameWriter
         {
             ProtocolEventSource.Log.TransportWrite();
             await _stream.WriteAsync(_batch!.AsMemory(0, length), cancellationToken).ConfigureAwait(false);
+            if (!ProtocolEventSource.Log.IsEnabled(EventLevel.Verbose, ProtocolEventSource.Keywords.Frames)) { return; }
             int position = 0;
             while (position < length)
             {
@@ -139,6 +208,7 @@ internal sealed class ProtocolStreamFrameWriter : ProtocolFrameWriter
         finally
         {
             _batch!.AsSpan(0, length).Clear();
+            if (_faulted) { ReleaseBatch(); }
         }
     }
 
@@ -152,11 +222,7 @@ internal sealed class ProtocolStreamFrameWriter : ProtocolFrameWriter
     {
         if (_disposed) { return default; }
         _disposed = true;
-        if (_batch is { } batch)
-        {
-            _batch = null;
-            ProtocolBufferPool.Return(batch);
-        }
+        ReleaseBatch();
         if (!_leaveOpen)
         {
             _stream.Dispose();

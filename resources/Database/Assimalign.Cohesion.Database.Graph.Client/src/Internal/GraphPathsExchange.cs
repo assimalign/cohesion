@@ -8,6 +8,7 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Internal;
 using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Protocol;
 
@@ -44,11 +45,11 @@ internal sealed class GraphPathsExchange : DatabaseProtocolExchange<bool>
         _consumeFrame = ConsumeFrame;
     }
 
-    internal async Task RunAsync(DatabaseConnection connection, CancellationToken cancellationToken)
+    internal async Task RunAsync(GraphConnection connection, CancellationToken cancellationToken)
     {
         try
         {
-            await connection.ExecuteAsync(this, cancellationToken).ConfigureAwait(false);
+            await connection.ExecutePathsAsync(this, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -56,14 +57,13 @@ internal sealed class GraphPathsExchange : DatabaseProtocolExchange<bool>
             // diagnostic while still returning an admitted, broken rental exactly once.
             if (_entered && !_responseComplete)
             {
-                try { await connection.DisposeAsync().ConfigureAwait(false); }
+                try { await connection.ReleaseFailedPathsAsync().ConfigureAwait(false); }
                 catch (Exception releaseFailure)
                 {
                     GraphClientEventSource.Log.PathReleaseFailed(releaseFailure);
                 }
             }
-            _failure = ExceptionDispatchInfo.Capture(exception is DatabaseClientException client
-                ? new GraphClientException(client.Code, client.Message, client) : exception);
+            _failure = ExceptionDispatchInfo.Capture(exception);
         }
         finally
         {
@@ -150,7 +150,7 @@ internal sealed class GraphPathsExchange : DatabaseProtocolExchange<bool>
                 _responseComplete = true;
                 MarkResponseComplete();
             }
-            throw new DatabaseClientException(error.Code, error.Message, _diagnostics, null);
+            throw new GraphClientException(error.Code, error.Message, ClientDiagnostics.Decode(_diagnostics), null);
         }
         if (frame.Type == (ProtocolMessageType)GraphProtocolMessageType.PathsComplete)
         {

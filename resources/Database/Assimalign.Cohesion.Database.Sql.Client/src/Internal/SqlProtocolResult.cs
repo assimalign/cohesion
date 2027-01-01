@@ -2,12 +2,12 @@ using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Protocol;
 
-namespace Assimalign.Cohesion.Database.Sql.Client;
+namespace Assimalign.Cohesion.Database.Sql.Client.Internal;
 
 /// <summary>The materialized result of one Sql protocol exchange.</summary>
-public sealed class DatabaseClientResult
+internal sealed class SqlProtocolResult
 {
-    internal DatabaseClientResult(IReadOnlyList<DatabaseClientColumn> columns, IReadOnlyList<object?[]> rows, long affectedCount, IReadOnlyList<ProtocolDiagnostic>? diagnostics = null)
+    internal SqlProtocolResult(IReadOnlyList<SqlProtocolColumn> columns, IReadOnlyList<object?[]> rows, long affectedCount, IReadOnlyList<ProtocolDiagnostic>? diagnostics = null)
     {
         Columns = columns;
         Rows = rows;
@@ -19,7 +19,7 @@ public sealed class DatabaseClientResult
     public IReadOnlyList<ProtocolDiagnostic> Diagnostics { get; }
 
     /// <summary>Gets the columns in the result.</summary>
-    public IReadOnlyList<DatabaseClientColumn> Columns { get; }
+    public IReadOnlyList<SqlProtocolColumn> Columns { get; }
 
     /// <summary>Gets the values of each materialized result record.</summary>
     public IReadOnlyList<object?[]> Rows { get; }
@@ -27,4 +27,3 @@ public sealed class DatabaseClientResult
     /// <summary>Gets the affected count, or -1 for queries.</summary>
     public long AffectedCount { get; }
 }
-

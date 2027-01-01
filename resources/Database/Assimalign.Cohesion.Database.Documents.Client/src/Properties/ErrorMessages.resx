@@ -5,7 +5,6 @@
 <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
 <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="JsonScalarInvalid" xml:space="preserve"><value>OQL values must be JSON scalars or JsonElement values; numbers must fit System.Decimal.</value></data>
-  <data name="ClientOptionsMissing" xml:space="preserve"><value>Connection settings and a connection factory are required.</value></data>
   <data name="ExchangeIncomplete" xml:space="preserve"><value>The document exchange ended before completion.</value></data>
   <data name="ResultHeaderUnexpected" xml:space="preserve"><value>Unexpected document result header.</value></data>
   <data name="ResultKindUnexpected" xml:space="preserve"><value>Unexpected document result kind.</value></data>

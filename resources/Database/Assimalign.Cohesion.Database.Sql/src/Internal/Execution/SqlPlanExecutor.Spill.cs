@@ -236,27 +236,23 @@ internal sealed partial class SqlPlanExecutor
 
     private DatabaseResult FinishCollected(SqlRowCollector collector, IReadOnlyList<SqlProjection> projections,
         SqlRowCount? limit, SqlRowCount? offset, bool isDistinct, SqlExpressionEvaluator evaluator,
-        CancellationToken cancellationToken, Collation[]? projectionCollations = null, bool resolveEmptyCollations = true)
+        CancellationToken cancellationToken, Collation[]? projectionCollations = null, bool resolveEmptyCollations = true,
+        SqlDatabaseSession? spillOwner = null)
     {
         if (collector.HasWindowInput)
         { return collector.TakeWindowInput(((DatabaseResultSet)MaterializeProjected(projections, [])).Columns)!; }
         if (!collector.HasSpilled)
-        { return FinishSelect(collector.Finish(resolveEmptyCollations), projections, limit, offset, isDistinct, evaluator, cancellationToken, projectionCollations); }
+        {
+            return FinishSelect(collector.Finish(resolveEmptyCollations), projections, limit, offset, isDistinct, evaluator,
+                cancellationToken, projectionCollations, spillOwner: spillOwner);
+        }
         var columns = ((DatabaseResultSet)MaterializeProjected(projections, [])).Columns;
         var result = collector.TakeSpilled(columns, offset?.Count ?? 0, limit?.Count ?? -1);
         try
         {
             if (isDistinct)
             {
-                // Keep the fitting return above free of a compiler-generated evaluator closure.
-                // A captured lambda here allocates even when the spill branch is not taken.
-                if (projectionCollations is null)
-                {
-                    projectionCollations = new Collation[projections.Count];
-                    for (int i = 0; i < projectionCollations.Length; i++)
-                    { projectionCollations[i] = projections[i].Collation.Resolve(evaluator.SubqueryValues); }
-                }
-                result.Deduplicate(new GroupKeyComparer(projectionCollations),
+                result.Deduplicate(new GroupKeyComparer(projectionCollations ?? ProjectionCollations(projections, evaluator)),
                     _metrics!, _definitions.StatementMemoryBudget, cancellationToken, ordered: collector.HasOrderBy);
             }
             result.CaptureMetrics(_metrics!);
@@ -265,8 +261,36 @@ internal sealed partial class SqlPlanExecutor
         catch (System.Exception exception) { result.DisposeAfterFailure(exception); throw; }
     }
 
+    // The rows fit, but not beside the set that finds the equal ones. They move to a file in
+    // their order. The pass over that file can sort its keys in files as well.
+    private DatabaseResult DeduplicateInFile(List<object?[]> rows, IReadOnlyList<SqlProjection> projections,
+        SqlRowCount? limit, SqlRowCount? offset, SqlExpressionEvaluator evaluator, Collation[]? collations,
+        ref long retainedBytes, SqlDatabaseSession owner, CancellationToken token)
+    {
+        var result = SqlOutputSpool.SpillMaterialized((SqlMaterializedResultSet)MaterializeProjected(projections, rows), _metrics!,
+            _definitions.StatementMemoryBudget, owner, ref retainedBytes, token, offset?.Count ?? 0, limit?.Count ?? -1);
+        try
+        {
+            result.Deduplicate(new GroupKeyComparer(collations ?? ProjectionCollations(projections, evaluator)),
+                _metrics!, _definitions.StatementMemoryBudget, token);
+            result.CaptureMetrics(_metrics!);
+            return result;
+        }
+        catch (System.Exception failure) { result.DisposeAfterFailure(failure); throw; }
+    }
+
+    // Callers keep their fitting return free of a compiler-generated evaluator closure:
+    // a captured lambda there allocates even when the spill branch is not taken.
+    private static Collation[] ProjectionCollations(IReadOnlyList<SqlProjection> projections, SqlExpressionEvaluator evaluator)
+    {
+        var collations = new Collation[projections.Count];
+        for (int i = 0; i < collations.Length; i++) { collations[i] = projections[i].Collation.Resolve(evaluator.SubqueryValues); }
+        return collations;
+    }
+
     private bool RetainStagedSortSource(List<object?[]> rows, object?[] row, ref SqlSelectMemory memory,
         IReadOnlyList<SqlBoundOrdering> orderBy, SqlDatabaseSession? owner, CancellationToken token, SqlGroupPlan? hashInput = null,
+        bool sequential = false, long waiting = 0,
         [CallerMemberName] string retentionOwner = "", [CallerArgumentExpression(nameof(memory))] string buffer = "")
     {
         if (owner is not null && hashInput is null && memory.Spool is SqlOutputSpool output) { output.Append(row, token); return false; }
@@ -282,9 +306,23 @@ internal sealed partial class SqlPlanExecutor
             if (hashInput is not null ? !CanSpillHashGroup(hashInput, owner)
                 : owner is null || orderBy.Count == 0 || orderBy.Exists(order => !order.Collation.IsFixed)) { throw; }
             SqlOperatorSpillRefusal.RecordOutputHandoff(_metrics!, exception);
-            SqlStagedSortSource.Add(rows, row, ref memory, _metrics!, _definitions.StatementMemoryBudget, owner!, token);
+            SqlStagedSortSource.Add(rows, row, ref memory, _metrics!, _definitions.StatementMemoryBudget, owner!, token, sequential, waiting);
             return false;
         }
+    }
+
+    private static bool TryFileKey(SqlByteOrder? order, object?[] keys, SqlTempSortKeyCodec.Column[] columns,
+        byte[] families, out System.ReadOnlyMemory<byte> key)
+    {
+        if (order is null)
+        {
+            bool success = SqlTempSortKeyCodec.TryEncode(keys, columns, families, out var encoded);
+            key = encoded;
+            return success;
+        }
+        bool ok = order.Encode(keys);
+        key = order.Pending;
+        return ok;
     }
 
     private DatabaseResult MaterializeStagedSort(SqlStagedSortSource source, IReadOnlyList<SqlProjection> projections,
@@ -298,7 +336,10 @@ internal sealed partial class SqlPlanExecutor
         long grant = System.Math.Min(int.MaxValue, budget - _metrics!.HashMemoryBytes - source.ReadReservation);
         int bound = SqlTempSort.Bound(grant);
         if (grant < 65536 || bound < 16) { throw SqlExecutionException.StatementMemoryBudget(budget); }
-        var columns = orderBy.MapToArray(order => new SqlTempSortKeyCodec.Column(order.IsDescending, order.NullsFirst,
+        var bytes = !_catalog.ForceValueSortForTest && RecursiveState is null && SqlByteOrder.CanEncode(orderBy)
+            ? new SqlByteOrder(orderBy, static _ => { }, static _ => { }, token) : null;
+        bytes?.PrepareSpill();
+        var columns = bytes is not null ? [] : orderBy.MapToArray(order => new SqlTempSortKeyCodec.Column(order.IsDescending, order.NullsFirst,
             order.Collation.Resolve(evaluator.SubqueryValues)));
         var families = new byte[columns.Length];
         long maximumDecodedRowBytes = 0;
@@ -310,6 +351,7 @@ internal sealed partial class SqlPlanExecutor
         {
             sorter = StorageTempSorter.Create(source.Statement, grant, bound, 64);
             SqlRowCollector.ObserveSpill?.Invoke("staged-sort");
+            var keys = bytes?.Keys ?? new object?[orderBy.Count];
             foreach (var row in source.Read(token))
             {
                 var output = deferProjection ? row : ProjectRow(row, projections, evaluator, token);
@@ -318,15 +360,14 @@ internal sealed partial class SqlPlanExecutor
                 {
                     ordered = new object?[row.Length + output.Length]; row.CopyTo(ordered, 0); output.CopyTo(ordered, row.Length);
                 }
-                var keys = new object?[orderBy.Count];
                 for (int i = 0; i < keys.Length; i++) { token.ThrowIfCancellationRequested(); keys[i] = evaluator.Evaluate(orderBy[i].Key, ordered); }
                 if (orderBy is SqlDistinctOnOrdering distinctOn) { distinctOn.CaptureKeys(output, keys); }
-                if (!SqlTempSortKeyCodec.TryEncode(keys, columns, families, out var key)
+                if (!TryFileKey(bytes, keys, columns, families, out var key)
                     || !SqlTempRowCodec.TryGetSpillLength(output, _metrics, budget, out _)
                     || !SqlTempRowCodec.TryEncode(output, _metrics, out var value))
                 { throw SqlExecutionException.StatementMemoryBudget(budget); }
                 maximumDecodedRowBytes = System.Math.Max(maximumDecodedRowBytes, SqlTempRowCodec.DecodedBytes(output));
-                SqlTempSort.Append(source.Statement, ref sorter, ref bound, key, value, budget, token);
+                SqlTempSort.Append(source.Statement, ref sorter, ref bound, key.Span, value, budget, token);
             }
             reader = sorter.Complete(token);
             SqlSortSpillMetrics.Record(_metrics, source.Statement, sorter);

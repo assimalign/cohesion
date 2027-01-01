@@ -47,7 +47,6 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseModelServerSession
 
     private ProtocolChannel? _channel;
     private ProtocolFrameReader? _reader;
-    private ProtocolFrameWriter? _writer;
     private KeyValueDatabaseSession? _databaseSession;
     private bool _terminalResponseWritten;
     private CancellationTokenSource? _terminalDrainSource;
@@ -176,9 +175,8 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseModelServerSession
             await Task.Yield();
             abortRegistration = hardAbort.Register(static state => ((KeyValueDatabaseServerSession)state!).Abort(), this);
             Stream stream = _connection.AsStream();
-            _channel = new ProtocolChannel(stream, KeyValueProtocol.Family, leaveOpen: true);
+            _channel = new ProtocolChannel(stream, KeyValueProtocol.Family, leaveOpen: true, batchWrites: true);
             _reader = _channel.Reader;
-            _writer = _channel.Writer;
 
             if (await HandshakeAsync(_channel, _lifetimeSource.Token, softStop).ConfigureAwait(false))
             {
@@ -258,34 +256,30 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseModelServerSession
 
     private async Task ReadyLoopAsync(CancellationToken softStop)
     {
+        using var reader = new ReadyReader(this, _lifetimeSource.Token, softStop, _options.IdleTimeout);
         var rowWriter = new DatabaseKeyWriter();
 
         while (true)
         {
             ProtocolFrame? frame;
 
-            using (var idleSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, softStop))
+            try
             {
-                idleSource.CancelAfter(_options.IdleTimeout);
-
-                try
-                {
-                    frame = await _reader!.ReadFrameAsync(idleSource.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (softStop.IsCancellationRequested && !_lifetimeSource.IsCancellationRequested)
-                {
-                    // Graceful drain: the session was idle at the frame boundary.
-                    _closeReason = KeyValueDatabaseEventSource.CloseReason.Shutdown;
-                    await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, ErrorMessages.DatabaseServerSessionAbortFailure).ConfigureAwait(false);
-                    return;
-                }
-                catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested)
-                {
-                    // Idle timeout eviction.
-                    _closeReason = KeyValueDatabaseEventSource.CloseReason.IdleTimeout;
-                    await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, ErrorMessages.ServerSessionReadyLoopAsyncValueTask).ConfigureAwait(false);
-                    return;
-                }
+                frame = await reader.ReadAsync().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (softStop.IsCancellationRequested && !_lifetimeSource.IsCancellationRequested)
+            {
+                // Graceful drain: the session was idle at the frame boundary.
+                _closeReason = KeyValueDatabaseEventSource.CloseReason.Shutdown;
+                await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, ErrorMessages.DatabaseServerSessionAbortFailure).ConfigureAwait(false);
+                return;
+            }
+            catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested)
+            {
+                // Idle timeout eviction.
+                _closeReason = KeyValueDatabaseEventSource.CloseReason.IdleTimeout;
+                await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, ErrorMessages.ServerSessionReadyLoopAsyncValueTask).ConfigureAwait(false);
+                return;
             }
 
             if (frame is null)
@@ -376,21 +370,26 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseModelServerSession
                     columns.Add((column.Name, (byte)column.Type));
                 }
 
-                await WriteFrameAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader, new ProtocolResultHeaderMessage(columns).Encode(), cancellationToken).ConfigureAwait(false);
+                await WriteFrameAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader, new ProtocolResultHeaderMessage(columns).Encode(), cancellationToken, flush: false).ConfigureAwait(false);
 
-                await foreach (DatabaseRow row in resultSet.GetRowsAsync(cancellationToken).ConfigureAwait(false))
+                var rows = GetRows(resultSet, cancellationToken);
+                await using (rows.ConfigureAwait(false))
                 {
-                    rowWriter.Reset();
-
-                    for (int ordinal = 0; ordinal < row.FieldCount; ordinal++)
+                    while (await MoveNextAsync(rows, cancellationToken).ConfigureAwait(false))
                     {
-                        var value = row.GetValue(ordinal);
-                        if (value is Array and not byte[]) { throw DatabaseException.CreateKeyValueVectorFailure(); }
-                        if (value is byte[] bytes) { rowWriter.AppendBinary(bytes); }
-                        else { DatabaseValueCodec.Append(rowWriter, value); }
-                    }
+                        var row = rows.Current;
+                        rowWriter.Reset();
 
-                    await WriteFrameAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow, rowWriter.ToArray(), cancellationToken).ConfigureAwait(false);
+                        for (int ordinal = 0; ordinal < row.FieldCount; ordinal++)
+                        {
+                            var value = row.GetValue(ordinal);
+                            if (value is Array and not byte[]) { throw DatabaseException.CreateKeyValueVectorFailure(); }
+                            if (value is byte[] bytes) { rowWriter.AppendBinary(bytes); }
+                            else { DatabaseValueCodec.Append(rowWriter, value); }
+                        }
+
+                        await WriteFrameAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow, rowWriter.ToArray(), cancellationToken, flush: false).ConfigureAwait(false);
+                    }
                 }
 
                 // ResultComplete carries the set's real AffectedCount: the model's
@@ -457,13 +456,6 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseModelServerSession
     /// <inheritdoc />
     protected override ValueTask<ProtocolFrame?> ReadFrameAsync(CancellationToken cancellationToken) => _reader!.ReadFrameAsync(cancellationToken);
 
-    /// <inheritdoc />
-    protected override async ValueTask WriteFrameAsync(ProtocolMessageType type, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
-    {
-        await _writer!.WriteFrameAsync(new ProtocolFrame(type, payload), cancellationToken).ConfigureAwait(false);
-        await _writer.FlushAsync(cancellationToken).ConfigureAwait(false);
-    }
-
     private async ValueTask WriteErrorAsync(ProtocolErrorCode code, string message, CancellationToken cancellationToken,
         IReadOnlyList<Diagnostic>? diagnostics = null)
     {
@@ -476,7 +468,7 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseModelServerSession
             }
             if (payload is not null)
             {
-                await WriteFrameAsync(ProtocolMessageType.Diagnostics, payload, cancellationToken).ConfigureAwait(false);
+                await WriteFrameAsync(ProtocolMessageType.Diagnostics, payload, cancellationToken, flush: false).ConfigureAwait(false);
             }
         }
         await WriteFrameAsync(ProtocolMessageType.Error, DatabaseWire.EncodeError(code, message), cancellationToken).ConfigureAwait(false);
@@ -500,7 +492,7 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseModelServerSession
             }
             if (diagnostics is not null)
             {
-                await WriteFrameAsync(ProtocolMessageType.Diagnostics, diagnostics, _terminalDrainSource.Token).ConfigureAwait(false);
+                await WriteFrameAsync(ProtocolMessageType.Diagnostics, diagnostics, _terminalDrainSource.Token, flush: false).ConfigureAwait(false);
             }
             await WriteErrorAsync(code, message, _terminalDrainSource.Token).ConfigureAwait(false);
             _terminalResponseWritten = true;
