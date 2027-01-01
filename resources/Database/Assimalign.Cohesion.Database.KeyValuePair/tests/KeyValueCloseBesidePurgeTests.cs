@@ -36,6 +36,8 @@ public sealed class KeyValueCloseBesidePurgeTests : IDisposable
         var token = timeout.Token;
         await using var engine = KeyValueDatabaseEngine.Create("close-purge", new KeyValueDatabaseEngineOptions { RootPath = _rootPath, MaintenanceInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("db", token);
+        // Without its signal the index worker sleeps. Only the purge removes old entries then.
+        database.IndexPruning.Filled = null;
         await using (var session = await database.CreateSessionAsync(token))
         {
             await using var transaction = await session.BeginTransactionAsync(token);
@@ -69,6 +71,7 @@ public sealed class KeyValueCloseBesidePurgeTests : IDisposable
             return;
         }
         var reopened = await engine.OpenDatabaseAsync("db", token);
+        reopened.IndexPruning.Filled = null;
         await using var reader = await reopened.CreateSessionAsync(token);
         for (int i = 0; i < keys; i++)
         { (await reopened.GetAsync(reader, Key(i), token)).HasValue.ShouldBe(i is 0 or >= 100); }
