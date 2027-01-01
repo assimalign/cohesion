@@ -186,6 +186,7 @@ public sealed class SqlCostAndHashJoinTests
         await using var engine = SqlDatabaseEngine.Create("hash-nulls", new() { StatementMemoryBudget = 13544 });
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string table in new[] { "l", "r" })
         {

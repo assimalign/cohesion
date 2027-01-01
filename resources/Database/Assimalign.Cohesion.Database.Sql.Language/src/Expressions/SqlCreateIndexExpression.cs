@@ -72,6 +72,11 @@ public sealed class SqlCreateIndexExpression : SqlQueryExpression
     public IReadOnlyList<SqlIndexKeyOrder> KeyOrders => _keyOrders;
 
     /// <summary>
+    /// Gets true for CLUSTERED, false for NONCLUSTERED and null when both are omitted.
+    /// </summary>
+    public bool? IsClustered { get; internal init; }
+
+    /// <summary>
     /// Gets whether the index enforces key uniqueness.
     /// </summary>
     public bool IsUnique { get; }
@@ -80,6 +85,11 @@ public sealed class SqlCreateIndexExpression : SqlQueryExpression
     /// Gets whether IF NOT EXISTS was specified.
     /// </summary>
     public bool IfNotExists { get; }
+
+    /// <summary>
+    /// Gets true for DROP_EXISTING = ON, false for OFF and null when the option is omitted.
+    /// </summary>
+    public bool? DropExisting { get; internal init; }
 
     /// <summary>Gets the optional predicate; only rows for which it is TRUE are indexed.</summary>
     public SqlExpression? Predicate { get; }

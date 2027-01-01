@@ -6,9 +6,8 @@ using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Hosting;
 using Assimalign.Cohesion.Database.Sql;
+using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.Hosting;
-
-using Assimalign.Cohesion.Database.Sql.Protocol;
 
 namespace Assimalign.Cohesion.Database.Hosting.Tests;
 
@@ -20,7 +19,8 @@ namespace Assimalign.Cohesion.Database.Hosting.Tests;
 /// </summary>
 internal sealed class DatabaseHostTestHarness : IAsyncDisposable
 {
-    private DatabaseHostTestHarness(SqlDatabaseEngine engine, InMemoryConnectionListener listener, SqlDatabaseServer server, DatabaseApplication application, DatabaseClient client)
+    private DatabaseHostTestHarness(SqlDatabaseEngine engine, InMemoryConnectionListener listener,
+        SqlDatabaseServer server, DatabaseApplication application, SqlClient client)
     {
         Engine = engine;
         Listener = listener;
@@ -37,7 +37,7 @@ internal sealed class DatabaseHostTestHarness : IAsyncDisposable
 
     public DatabaseApplication Application { get; }
 
-    public DatabaseClient Client { get; }
+    public SqlClient Client { get; }
 
     public const string DatabaseName = "app";
 
@@ -69,9 +69,8 @@ internal sealed class DatabaseHostTestHarness : IAsyncDisposable
 
         var application = builder.Build();
 
-        var client = DatabaseClient.Create(new DatabaseClientOptions
+        var client = SqlClient.Create(new SqlClientOptions
         {
-            Family = SqlProtocol.Family,
             Settings = new DatabaseConnectionSettings { Database = DatabaseName, EndPoint = listener.EndPoint },
             ConnectionFactory = listener.CreateFactory(),
         });

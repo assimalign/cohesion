@@ -1,7 +1,9 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Tracing;
+using System.IO.Pipelines;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -47,8 +49,10 @@ public class TcpConnectionEventSourceTests
         manifest.ShouldContain("Assimalign.Cohesion.Connections.Tcp", Case.Sensitive);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - TcpConnectionEventSource: Should report each listener and connection transition once and restore the gauge")]
-    public async Task ConnectionLifecycle_LoopbackPair_ShouldReportEachTransitionOnceAndRestoreGauge()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - TcpConnectionEventSource: Should report each listener and connection transition once and restore the gauge")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConnectionLifecycle_LoopbackPair_ShouldReportEachTransitionOnceAndRestoreGauge(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
@@ -56,11 +60,11 @@ public class TcpConnectionEventSourceTests
         long currentBefore = TcpConnectionEventSource.Log.CurrentConnections;
         long totalBefore = TcpConnectionEventSource.Log.TotalConnections;
 
-        TcpConnectionListener listener = TcpConnectionListener.Create(options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        TcpConnectionListener listener = TcpTestTransport.CreateListener(new IPEndPoint(IPAddress.Loopback, 0), useConnectionThreads);
         await listener.BindAsync(cancellation.Token);
 
         ValueTask<IDuplexConnection> accept = listener.AcceptAsync(cancellation.Token);
-        IDuplexConnection client = await new TcpConnectionFactory().ConnectAsync(listener.EndPoint, cancellation.Token);
+        IDuplexConnection client = await TcpTestTransport.CreateFactory(useConnectionThreads).ConnectAsync(listener.EndPoint, cancellation.Token);
         IDuplexConnection server = await accept;
         long currentWhileOpen = TcpConnectionEventSource.Log.CurrentConnections;
 
@@ -97,14 +101,16 @@ public class TcpConnectionEventSourceTests
         events.Where(e => e.EventName == "ListenerClosed").ShouldHaveSingleItem().Payload![0].ShouldBe(listenerId);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - TcpConnectionEventSource: Should report each queued connection the listener skipped")]
-    public async Task AcceptSkipped_ClientsResetWhileQueued_ShouldReportEachSkippedConnection()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - TcpConnectionEventSource: Should report each queued connection the listener skipped")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcceptSkipped_ClientsResetWhileQueued_ShouldReportEachSkippedConnection(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
         using EventSourceRecorder recorder = new(TcpConnectionEventSource.Log, EventLevel.Verbose);
 
-        await using TcpConnectionListener listener = TcpConnectionListener.Create(options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        await using TcpConnectionListener listener = TcpTestTransport.CreateListener(new IPEndPoint(IPAddress.Loopback, 0), useConnectionThreads);
         await listener.BindAsync(cancellation.Token);
 
         const int resetClients = 4;
@@ -171,8 +177,10 @@ public class TcpConnectionEventSourceTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - TcpConnectionEventSource: Should report the first of a burst of accept back-offs and hold back the rest")]
-    public async Task AcceptBackoff_BurstOfResourceFailures_ShouldReportFirstBackoffOnly()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - TcpConnectionEventSource: Should report the first of a burst of accept back-offs and hold back the rest")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcceptBackoff_BurstOfResourceFailures_ShouldReportFirstBackoffOnly(bool useConnectionThreads)
     {
         // Arrange — three back-offs (5, 10 and 20 ms) fall inside one report interval.
         using CancellationTokenSource cancellation = new(_testTimeout);
@@ -180,7 +188,7 @@ public class TcpConnectionEventSourceTests
         ScriptedAccept accept = new(SocketError.TooManyOpenSockets, SocketError.NoBufferSpaceAvailable, SocketError.TooManyOpenSockets);
 
         await using TcpConnectionListener listener = new(
-            new TcpConnectionListenerOptions { EndPoint = new IPEndPoint(IPAddress.Loopback, 0) },
+            new TcpConnectionListenerOptions { UseConnectionThreads = useConnectionThreads, EndPoint = new IPEndPoint(IPAddress.Loopback, 0) },
             accept.AcceptAsync);
         await listener.BindAsync(cancellation.Token);
 
@@ -214,8 +222,10 @@ public class TcpConnectionEventSourceTests
         backoff.Payload[3].ShouldBe(0);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - TcpConnectionEventSource: Should report an accepted connection the listener could not set up")]
-    public async Task AcceptedConnectionDropped_SetupFails_ShouldReportDroppedConnection()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - TcpConnectionEventSource: Should report an accepted connection the listener could not set up")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcceptedConnectionDropped_SetupFails_ShouldReportDroppedConnection(bool useConnectionThreads)
     {
         // Arrange — setting TCP_NODELAY on a bound UDP socket fails on every platform, which makes the set-up
         // of an "accepted" socket fail the way a client reset can on macOS.
@@ -233,7 +243,7 @@ public class TcpConnectionEventSourceTests
         accept.Return(unusable);
 
         await using TcpConnectionListener listener = new(
-            new TcpConnectionListenerOptions { EndPoint = new IPEndPoint(IPAddress.Loopback, 0) },
+            new TcpConnectionListenerOptions { UseConnectionThreads = useConnectionThreads, EndPoint = new IPEndPoint(IPAddress.Loopback, 0) },
             accept.AcceptAsync);
         await listener.BindAsync(cancellation.Token);
 
@@ -276,6 +286,73 @@ public class TcpConnectionEventSourceTests
 
         // Assert
         await recorder.WaitForCountersAsync(counters, cancellation.Token);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - TcpConnectionEventSource: Should report an error given to a pipe once and close the connection")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ConnectionError_PipeCompletedWithError_ShouldReportItOnceAndClose(bool useConnectionThreads, bool input)
+    {
+        // Arrange
+        using CancellationTokenSource cancellation = new(_testTimeout);
+        using EventSourceRecorder recorder = new(TcpConnectionEventSource.Log, EventLevel.Verbose);
+        await using TcpConnectionListener listener = TcpTestTransport.CreateListener(new IPEndPoint(IPAddress.Loopback, 0), useConnectionThreads);
+        await listener.BindAsync(cancellation.Token);
+        ValueTask<IDuplexConnection> accept = listener.AcceptAsync(cancellation.Token);
+        await using IDuplexConnection client = await TcpTestTransport.CreateFactory(useConnectionThreads)
+            .ConnectAsync(listener.EndPoint, cancellation.Token);
+        await using IDuplexConnection server = await accept;
+        TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using CancellationTokenRegistration registration = server.ConnectionClosed.Register(() => closed.TrySetResult());
+        InvalidOperationException failure = new("The application stopped.");
+
+        // Act
+        if (input)
+        {
+            // The next bytes find a reader that has ended.
+            server.Input.Complete(failure);
+            await client.Output.WriteAsync(new byte[] { 1 }, cancellation.Token);
+        }
+        else
+        {
+            // The error drops the bytes that were not flushed.
+            server.Output.Write(new byte[] { 1, 2, 3 });
+            server.Output.Complete(failure);
+        }
+
+        await closed.Task.WaitAsync(cancellation.Token);
+        long received = await CountUntilClosedAsync(client, cancellation.Token);
+
+        // Assert
+        received.ShouldBe(0);
+        EventWrittenEventArgs reported = recorder.Events.Where(e => IsFor(e, "ConnectionError", server.Id)).ShouldHaveSingleItem();
+        reported.Payload![1].ShouldBe(input ? "receiving" : "sending");
+        reported.Payload[2].ShouldBe(typeof(InvalidOperationException).FullName);
+        reported.Payload[3].ShouldBe(failure.Message);
+    }
+
+    private static async Task<long> CountUntilClosedAsync(IDuplexConnection connection, CancellationToken cancellationToken)
+    {
+        long count = 0;
+        try
+        {
+            ReadResult read;
+            do
+            {
+                read = await connection.Input.ReadAsync(cancellationToken);
+                count += read.Buffer.Length;
+                connection.Input.AdvanceTo(read.Buffer.End);
+            }
+            while (!read.IsCompleted);
+        }
+        catch (ConnectionResetException)
+        {
+            // The end can arrive as a reset.
+        }
+
+        return count;
     }
 
     private static bool IsFor(EventWrittenEventArgs eventData, string eventName, ConnectionId connectionId)

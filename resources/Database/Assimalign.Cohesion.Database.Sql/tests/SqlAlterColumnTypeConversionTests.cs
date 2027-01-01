@@ -243,8 +243,8 @@ public sealed partial class SqlAlterColumnTypeConversionTests
             writable = database.Coordinator.LockManager.TryAcquire(transaction.Context.Sequence,
                 LockResource.Object(neighbor.ObjectId), LockMode.IntentExclusive);
         };
-        int decoded = 0;
-        SqlPlanExecutor.RowDecoded = _ => decoded++;
+        var decoded = new List<object?[]>();
+        SqlPlanExecutor.RowDecoded = decoded.Add;
         try
         {
             // Act
@@ -253,7 +253,11 @@ public sealed partial class SqlAlterColumnTypeConversionTests
             // Assert
             observed.ShouldBe(1);
             writable.ShouldBeTrue();
-            decoded.ShouldBe(1);
+            // One source read, then a scan of the converted row to build t's primary key.
+            // Neither one-column neighbor may be decoded.
+            decoded.Count.ShouldBe(2);
+            decoded[0].ShouldBe([1, 1, 7]);
+            decoded[1].ShouldBe([1, 1, 7L]);
         }
         finally { SqlPlanExecutor.RewriteStage = null; SqlPlanExecutor.RowDecoded = null; }
         await transaction.RollbackAsync(timeout.Token);

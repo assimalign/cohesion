@@ -16,10 +16,18 @@ Conditional misses (compare-and-swap) are first-class outcomes
 (`KeyValueWriteResult`, `bool` returns) — never exceptions; failures map onto
 the stable `KeyValueClientErrorKind` taxonomy with the wire code preserved.
 
+`KeyValueClient` derives from `DatabaseClient` and `KeyValueConnection` from `DatabaseConnection`.
+The connection keeps `Database`, `Principal`, `ServerVersion` and `Capabilities` after close.
+Catch `KeyValueClientException` for this model or `DatabaseClientException` across models.
+A transport failure is the direct `InnerException`.
+
+`AbortAsync` cancels and waits for an active `ScanAsync` exchange and closes its session.
+A canceled scan returns no partial page. Repeated disposal or abort joins the first call.
+
 ## Scope
 
-- `KeyValueClient.Create(options)` → the sealed, pooling `KeyValueClient`; rented
-  `KeyValueConnection`s return to the pool on dispose.
+- `KeyValueClient.Create(options)` creates a pooling client. Disposing a connection returns
+  its healthy session to the pool.
 - `KeyValueClientEntry` (key/value/etag), `KeyValueWriteResult` (applied/etag),
   `KeyValueWriteCondition` (IfAbsent / IfETagMatches), `KeyValueWrite` (one put or delete of
   `WriteAsync`), `KeyValueScanRange`.
@@ -32,7 +40,8 @@ the stable `KeyValueClientErrorKind` taxonomy with the wire code preserved.
 ## Dependencies
 
 - `Assimalign.Cohesion.Database.Client` — the shared pooling/protocol core.
-- `Assimalign.Cohesion.Database.KeyValuePair.Protocol` — shared names, family identifiers and payload codecs.
+- `Assimalign.Cohesion.Database.KeyValuePair.Protocol` — shared
+  names, family identifiers and payload codecs.
 - `Assimalign.Cohesion.Database.Types` — the shared value codec (transitive wire
   encoding of parameters and rows).
 - `Assimalign.Cohesion.Connections` — the transport factory that dials the server.
@@ -45,7 +54,7 @@ and references no hosting module.
 ```csharp
 await using var client = KeyValueClient.Create(new KeyValueClientOptions
 {
-    Settings = DatabaseConnectionSettings.Parse("Database=app;Principal=svc;Endpoint=db-host:5333"),
+    Settings = DatabaseConnectionSettings.Parse("Database=app;Principal=svc;Endpoint=db:5333"),
     ConnectionFactory = new TcpConnectionFactory(),
 });
 
@@ -53,7 +62,8 @@ await using var connection = await client.ConnectAsync();
 
 long etag = await connection.PutAsync(key, value);
 var entry = await connection.GetAsync(key);
-var swap = await connection.PutAsync(key, updated, KeyValueWriteCondition.IfETagMatches(entry!.Value.ETag));
+var condition = KeyValueWriteCondition.IfETagMatches(entry!.Value.ETag);
+var swap = await connection.PutAsync(key, updated, condition);
 var page = await connection.ScanAsync(new KeyValueScanRange { Prefix = prefix, Limit = 100 });
 
 // All of these writes apply, or none of them does.
@@ -66,13 +76,15 @@ var written = await connection.WriteAsync(
 bool applied = written[0].Applied; // the same in every outcome
 ```
 
-Supply an `IDuplexConnectionFactory` through `KeyValueClientOptions.ConnectionFactory`; the shared pool owns the duplex connections it establishes.
+Supply an `IDuplexConnectionFactory` through `KeyValueClientOptions.ConnectionFactory`; the shared
+pool owns the duplex connections it establishes.
 
 ## KeyValuePair diagnostic conventions (#1470)
 
 Exception and diagnostic templates use the project's build-generated `ErrorMessages` resources.
 Parameterized templates format with the current culture; abort/cancellation templates used in
-normal cleanup are cached. The [Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
+normal cleanup are cached. The
+[Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
 assigns this family its two-letter prefix and categorized five-digit identities.
 Existing SQLSTATE meanings, numeric wire error kinds, frame layouts and disk formats are preserved.
 Structured diagnostics keep their code outside the message. Compiler diagnostic identifiers and
@@ -80,9 +92,11 @@ standard .NET argument guards retain their own contracts.
 
 ## Debugger inspection (#1470)
 
-Client debugger inspection shows stored metadata and owned-array counts without transport work, enumeration or decoding.
+Client debugger inspection shows stored metadata and owned-array counts
+without transport work, enumeration or decoding.
 
-Eligible types follow the [Database conventions](../../Assimalign.Cohesion.Database/docs/CONVENTIONS.md) debugger display/proxy rules. Views are private and read-only; inspection does not change the public API, execution paths, error contracts, storage formats or protocol bytes.
+The private, read-only debugger views follow the
+[Database conventions](../../Assimalign.Cohesion.Database/docs/CONVENTIONS.md).
 
 ## Registered scalar CALL
 

@@ -34,6 +34,8 @@ public sealed class SqlCloseBesidePurgeTests : IDisposable
         var token = timeout.Token;
         await using var engine = SqlDatabaseEngine.Create("close-purge", new SqlDatabaseEngineOptions { RootPath = _rootPath, MaintenanceInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("db", token);
+        // Without its signal the index worker sleeps. Only the purge removes old entries then.
+        database.IndexPruning.Filled = null;
         await using (var session = await database.CreateSessionAsync(token))
         {
             await session.ExecuteAsync("CREATE TABLE t(id INT PRIMARY KEY)", cancellationToken: token);
@@ -66,6 +68,7 @@ public sealed class SqlCloseBesidePurgeTests : IDisposable
             return;
         }
         var reopened = await engine.OpenDatabaseAsync("db", token);
+        reopened.IndexPruning.Filled = null;
         await using var reader = await reopened.CreateSessionAsync(token);
         (await SqlPredicateExecutionTests.RowsAsync(reader, "SELECT id FROM t")).ShouldBe([[1]]);
         reopened.Coordinator.RunVersionPurgePass(token).ShouldBeGreaterThan(0);

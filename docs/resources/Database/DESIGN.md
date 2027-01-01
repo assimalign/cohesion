@@ -26,9 +26,8 @@ no schema-owned module. The dependency guards also apply to shared sources.
 
 The five independently consumable Database.Sql.Protocol, Graph.Protocol, Documents.Protocol,
 KeyValuePair.Protocol and Blob.Protocol assemblies own the model messages, family singletons,
-codecs and transferred values. SQL and KeyValuePair move five public types each, Graph thirteen,
-Documents fourteen and Blob fifteen. Each engine references its Protocol sibling; each remote
-client references that sibling plus shared Database.Client, Protocol, Types and Connections.
+codecs and transferred values. Each engine references its Protocol sibling. Each remote client
+references that sibling plus shared Database.Client, Protocol, Types and Connections.
 Documents.Client additionally references model-neutral Execution. Database.Client itself
 references Protocol, Types and Connections. Cache.Client remains an empty placeholder.
 
@@ -48,12 +47,24 @@ encoding algorithm is linked explicitly into both assemblies, with local immutab
 messages and no linked family singleton or event source. Documents' JSON/wire helpers and Blob's
 payload helper live with their codecs. Catalog, storage, requests, planners and servers remain engines.
 
-All six client exceptions derive directly from System.Exception. Their locally owned Diagnostics
-remain non-null read-only snapshots, stably ordered by source offset with unlocated entries last;
-SQL/Graph copy the actual shared-client inner exception. Catching DatabaseException no longer
-catches remote failures. All 52 moved public types intentionally change namespace and assembly
-identity, including engine/client signatures. No forwarders, duplicate DTOs or disk/wire format
-changes accompany the move.
+The five sealed clients derive from `DatabaseClient`. Each supplies its message family and takes
+a sealed `DatabaseClientOptions` subclass with the settings and transport factory. SQL and
+Key-Value also accept an observer. The base validates the options and owns the pool. Each call
+to `ConnectAsync` returns a fresh model connection derived from `DatabaseConnection`. Only the
+authenticated session is pooled. The connection keeps its handshake metadata after disposal.
+Disposal returns a healthy session and abort discards it. Both join an active exchange and
+repeated calls wait for the first return.
+
+The model connections expose typed operations. Protected, non-virtual methods on
+`DatabaseConnection` run the exchanges that implement them. A client for an application protocol
+can derive from the same bases and supply its own exchanges.
+
+One `catch (DatabaseClientException)` covers connection text errors and all five models.
+Each client creates its own sealed exception, even when the shared code detects the failure.
+The base stores the protocol `Code` and a non-null, read-only `Diagnostics` snapshot ordered by
+source offset with unlocated entries last. The direct inner exception is the underlying cause,
+when available. SQL and Key-Value also expose `Kind` and `ConnectionUsable`. Engine exceptions
+derive separately from `DatabaseException`.
 
 COHDBCLIENT001 rejects model and shared engine dependencies from every shipped Database client,
 first by evaluated project references (including build-order-only references), then by actual
@@ -81,7 +92,7 @@ report Degraded during a physical SQL table rewrite.
 
 The schema add-on owns its history in dbo.__cohesion_schema. It evaluates any return
 to an earlier declaration against the last applied record with the usual destructive-change
-gate. Verify compares the declaration with that record. SQL catalog format 54 stores a script receipt in a kind-12
+gate. Verify compares the declaration with that record. The SQL catalog stores a script receipt in a kind-12
 header and ordered continuations. The catalog commits all changes to a receipt together.
 An invalid chain reports CS06059. A different format reports CS06041 before mutation.
 
@@ -185,7 +196,20 @@ Dependency direction is strictly downward. Model engines depend on kernel projec
 - **`Database`** — the public area root: the abstract bases of the concrete-first rule (`DatabaseEngine`, `DatabaseInstance`, `DatabaseSession`, `DatabaseExecutionSession<TRequest>`, `DatabaseLanguageSession<TRequest>`, `DatabaseTransaction`, `DatabaseServer`, `DatabaseServerSession`, `DatabaseEngineWorker`; added beside the interfaces in phase 3 of the concrete-types plan, #1259, which phase 6, #1262, deleted), the kept composition seams (`IDatabaseApplication`, `IDatabaseApplicationBuilder`, `IDatabaseApplicationContext`), `DatabaseException`, `DatabaseNotFoundException`, `DatabaseName`, lifecycle enums, and the `DatabaseObjectOwner`/`DatabaseObjectLockedException` ownership contract four model catalogs persist. It holds no schema type and `DatabaseInstance` has no capability member (owner decisions 50 and 51 of 2026-10-09). It rolls up the child roots so their common vocabulary arrives transitively. A shape that differs by model belongs in that model family, never here. SQL and the SDK Tasks share [Database.Sql.Schema](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema/docs/DESIGN.md) for relational declarations, compilation, serialization and migration planning.
 - **`Database.Storage`** — the physical layer: slotted pages, buffer pool with pin/evict, free-space map, journal (WAL) streams, backup/recovery seams. The buffer pool verifies each page's CRC-32C on load and stamps it on write-back. [Recovery](../../../resources/Database/Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#recovery-replay-rules) replays full page images and committed changes from the journal. Durability policy (fsync cadence, group commit) is an engine-level option surfaced through storage. Data pages carry an owner tag driving **per-owner record chains** (2026-07-14): owner-scoped inserts, iteration, and transactional chain release, so a model's "scan one object" costs O(object) instead of O(storage) — the SQL engine keys chains by table object id.
 - **`Database.Transactions`** — the transaction kernel with `TransactionManager` (begin/commit/rollback under an `IsolationLevel`; sealed, composed per database by `TransactionCoordinator`), `TransactionSnapshot` (MVCC visibility: xmin/xmax/active-set), `LockManager` (shared/update/exclusive + intent modes, deadlock detection), and an internal transaction log (the seam that binds transaction lifecycle to the WAL). `TransactionId` identifies a transaction. `TransactionSequence` orders versions for MVCC.
-- **`Database.Indexing`**: shared index infrastructure: order-preserving byte-comparable `IndexKey` encoding, `BTreeIndex` (point/range search, insert/delete), `BTreeCursor` streaming iteration, compressed, stamped posting lists with per-document length and physical ranking counters (#1626), built on shared pages so index updates ride the same WAL/transaction path as data. B+Tree inserts and deletes take the writer's `TransactionContext`. Current B-tree page format 3 adds optional leaf payloads while preserving empty-payload packing; formats 1 and 2 refuse at open (#1809). Every SQL, Documents, Graph and KeyValuePair index has a separate physical page owner in Storage's resident structure directory (#1808). SQL, Documents and Graph DROP INDEX reclaim exactly their owner after the last reader snapshot; bounded builds charge their workspace. SQL format 54 uses registration kind 3, table extension 10, B-tree index extension 4 and posting index extension 5. Documents uses index format 8 and KeyValuePair uses entry format 5. All models require storage and journal format 6. **SQL was the first live consumer** (2026-07-14); Documents now uses the same package for OQL `CREATE INDEX`/`DROP INDEX`, transactional write-path maintenance, planner seeks, and recovery. Graph adjacency lookups and the KV primary structure follow the same seams.
+- **`Database.Indexing`** provides order-preserving byte-comparable `IndexKey` encoding,
+  `BTreeIndex` (point/range search, insert/delete), `BTreeCursor` streaming iteration, compressed,
+  stamped posting lists with per-document length and physical ranking counters (#1626), built on
+  shared pages so index updates ride the same WAL/transaction path as data. B+Tree inserts and
+  deletes take the writer's `TransactionContext`. In B-tree page format 4 a leaf entry can carry a
+  payload, up to a whole row, and a step. Open refuses other formats (#1809). Every SQL, Documents,
+  Graph and KeyValuePair index has a separate physical page owner in Storage's resident structure
+  directory (#1808). SQL, Documents and Graph DROP INDEX reclaim exactly their owner after the last
+  reader snapshot. Bounded builds charge their workspace. SQL format 57 uses registration kind 3,
+  table extension 10 and the index extensions 4 (B-tree), 5 (full-text), 6 (spatial), 7 (clustered)
+  and 8 (row numbers). Documents uses index format 8 and KeyValuePair uses entry format 5. All
+  models require storage and journal format 6. Documents uses the same package for OQL `CREATE
+  INDEX`/`DROP INDEX`, transactional write-path maintenance, planner seeks, and recovery. Graph
+  adjacency lookups and the KV primary structure follow the same seams.
 - **`Database.Types`** — the shared scalar type system: type identity, comparison/collation, binary encoding. Anything that ends up inside an `IndexKey` or a stored value goes through here so ordering is consistent across models.
   It also owns `DatabaseVector`, a dense value with 1 through 16,000 finite binary32 components and a byte-comparable encoding. Indexing supplies four distance definitions, a bounded exact nearest-neighbor scan and a versioned, page-backed HNSW graph for up to 2,000 coordinates (#1627). Models admit vectors only when their own storage and query contracts support them.
 - **`Database.Types.Spatial`** depends only on Types and supplies planar operations on geometry, great-circle relations on geography and measurements on a sphere of a specified radius or the WGS84 spheroid. It supplies Hilbert cell keys, candidate ranges and exact nearest-neighbour search for a model-owned B-tree. See the [Spatial design](../../../resources/Database/Assimalign.Cohesion.Database.Types.Spatial/docs/DESIGN.md). The area root aggregates Spatial. SQL accepts spatial columns and parameters through the shared value codecs. Compiled SQL schemas still reject spatial declarations.
@@ -302,7 +326,9 @@ open/create/drop behavior are unchanged; persisted formats are unchanged.
 
 - **`Database.Protocol`** — shared wire mechanism: the bounded big-endian frame envelope (`u32 length + u8 type`), startup/authentication, session lifecycle, errors, version negotiation, and immutable `ProtocolMessageFamily` / `ProtocolChannel` binding. Each model package owns its request and result vocabulary. SQL and Key-Value retain their deployed model message identifiers and payload layouts; Blob owns bounded chunk transfer, Documents owns nested JSON results, and Graph owns path-shaped results alongside its existing catalog exchange. No sockets or model payload policy live in this child root.
 - **The per-model servers** — the network front-end. **Servers are per-model** (2026-07-13): each model ships its own `{Model}DatabaseServer` fronting exactly one engine (`SqlDatabaseServer` in `Database.Sql`, `KeyValueDatabaseServer` in `Database.KeyValuePair`), which is where model-specific wire behavior grows. The **root bases are the only area-wide requirement**: a model server derives from `DatabaseServer` (its `Engine` and `Sessions`), and its sessions from `DatabaseServerSession`, against `Connections` and the protocol child root (via the root's rollup). **Each model package carries its own copy of the session machinery** — session table, the session state machine and frame pump, authentication/idle/session-limit guardrails — per-model duplication chosen by the owner (2026-07-14) with the second model's extraction evidence in hand: model independence outweighs the duplication/drift cost, and **wire-behavior parity is maintained by the protocol contract plus per-model E2E suites, not by shared code** (see the decision log and the preserved evidence table in §3.10). The accept loop, the two-phase drain and the frame checks that no model varies are [shared source](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#a-listener-that-fails-under-a-running-server-2316): one file, compiled into each model. So is [the login](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#the-login-of-a-server-session). "Running" lives on the server; engines beneath it are data machines with no lifecycle.
-- **`Database.Client`** — the shared client core: connection settings, pooling, handshake, framing, and a generic model-exchange seam. A pool fixes its message family at composition and rejects an exchange from another family. Per-model `.Client` projects own parameter encoding and result materialization.
+- **`Database.Client`** supplies the client, options, connection and exception bases. A pool
+  fixes its message family at composition and rejects an exchange from another family. Each
+  model's `.Client` project owns parameter encoding and result materialization.
 - **`Database.Security`** — the authentication contract the per-model servers drive from their handshake (`DatabaseAuthenticator`, which returns the caller as a `ClaimsPrincipal`) and the roles (`DatabaseRole`). The root's `DatabaseServerSession` holds them and checks the role before every request ([Principals and roles](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)). Each database stores which callers have which role, and the engines read that from their storage. Which role a request needs is for its model to say.
 
 #### Request flow when one host runs more than one model
@@ -345,8 +371,17 @@ facts it depicts are stated here in prose so the section stands without it:
   codes while leaving the session reusable. `Documents.Client` and `Graph.Client` are NuGet-only,
   outside `App.Database`.
 - **Transport selection belongs to the composition root.** All engine servers accept
-  `IDuplexConnectionListener`. `Database.Tcp` supplies plain TCP and TLS listeners.
-  Engine packages reference no concrete transport.
+  `IDuplexConnectionListener`. `Database.Tcp` sets `UseConnectionThreads` on the TCP
+  listener for plain and TLS endpoints. An active socket can resume the session on its
+  connection thread. Idle sockets share a watcher. The application supplies the client's
+  factory and chooses whether its reads can wait briefly on the caller. Engine packages
+  reference no concrete transport.
+- **A session writes one answer at a time.** The five models share the
+  [channel's bounded batches](../../../resources/Database/Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#bounded-batches-and-borrowed-payloads-1539)
+  and flush rows before waiting for more. A ready session reuses one cancellation source
+  linked to the session lifetime and the server's soft stop. It arms the idle deadline only
+  for a pending frame read and resets it before execution. A source that cannot reset is
+  replaced. A graceful stop still lets a running statement finish.
 - **Wire version is 4.0** for all models. Startup and Ready require counted capability lists.
   Servers reject incompatible versions before authentication. See the
   [shared negotiation contract](../../../resources/Database/Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#statement-diagnostics).

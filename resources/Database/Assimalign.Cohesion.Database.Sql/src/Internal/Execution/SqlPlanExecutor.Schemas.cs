@@ -95,7 +95,11 @@ internal sealed partial class SqlPlanExecutor
         }
         foreach (var table in contents.Tables) { _catalog.EnsureNoFunctionReads(table); }
         foreach (var view in contents.Views) { _catalog.EnsureNoFunctionReads(view); }
-        await SelfCommitAsync(statement, _catalog.DropSchemaAsync(schema.Name, plan.Cascade, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
+        var dropped = contents.Tables.Any(table => table.RowNumberIndex is not null)
+            ? contents.Tables.SelectMany(table => table.AllIndexes(snapshot.GetIndexes(table.ObjectId))).ToArray()
+            : contents.Indexes;
+        await SelfCommitAsync(statement, _catalog.DropSchemaAsync(schema.Name, plan.Cascade, cancellationToken,
+            statement.ScriptReceipt, FindMainTrees(contents.Tables))).ConfigureAwait(false);
         List<Exception>? failures = null;
         foreach (var child in contents.AffectedTables.Where(table => !table.Schema.Equals(schema.Name, StringComparison.OrdinalIgnoreCase)))
         {
@@ -110,7 +114,7 @@ internal sealed partial class SqlPlanExecutor
                 (failures ??= []).Add(failure);
             }
         }
-        await RemoveDroppedIndexesAsync(statement, contents.Indexes, failures, CancellationToken.None).ConfigureAwait(false);
+        await RemoveDroppedIndexesAsync(statement, dropped, failures, CancellationToken.None).ConfigureAwait(false);
         return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
     }
 

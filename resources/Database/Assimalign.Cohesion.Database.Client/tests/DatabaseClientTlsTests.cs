@@ -32,7 +32,7 @@ public sealed class DatabaseClientTlsTests
     [InlineData("wrong-host")]
     [InlineData("plain-client")]
     [InlineData("plain-server")]
-    public async Task RentAsync_TlsMismatch_ShouldFailOnlyThatConnection(string mismatch)
+    public async Task ConnectAsync_TlsMismatch_ShouldFailOnlyThatConnection(string mismatch)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -68,14 +68,15 @@ public sealed class DatabaseClientTlsTests
         await using var client = CreateClient(mismatched);
 
         // Act
-        var failure = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(timeout.Token));
+        var failure = await Should.ThrowAsync<TestClientException>(async () =>
+            await client.ConnectAsync(timeout.Token));
         _output.WriteLine($"{mismatch} [{failure.Code}] {failure.Message}");
         if (failure.InnerException is not null)
         {
             _output.WriteLine(failure.GetBaseException().Message);
         }
         await using var correct = CreateClient(serverUsesTls ? tcp.UseTls(TcpTestCertificate.ClientOptions(certificate)) : tcp);
-        await using var connection = await correct.RentAsync(timeout.Token);
+        await using var connection = await correct.ConnectAsync(timeout.Token);
 
         // Assert
         connection.IsOpen.ShouldBeTrue();
@@ -95,7 +96,7 @@ public sealed class DatabaseClientTlsTests
             failure.Message.ShouldContain(endpoint.ToString(), Case.Sensitive);
         }
 
-        DatabaseClient CreateClient(IDuplexConnectionFactory factory) => DatabaseClient.Create(new DatabaseClientOptions
+        TestClient CreateClient(IDuplexConnectionFactory factory) => TestClient.Create(new TestClientOptions
         {
             Settings = new DatabaseConnectionSettings { Database = "app", EndPoint = endpoint },
             ConnectionFactory = factory,

@@ -159,17 +159,18 @@ public sealed class SqlDialectDocumentationTests
     [InlineData("Sql", "DESIGN.md", "Failed preparation and crash recovery use the kind 14 reclamation intent.")]
     [InlineData("Sql", "DESIGN.md", "Recovery restores either no table plus a kind 14 reclamation intent,")]
     [InlineData("Sql.Language", "DIALECT.md", "Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current")]
-    [InlineData("Sql.Language", "DIALECT.md", "Current format 55 stores multi-record script receipts in kind 12")]
-    [InlineData("Sql", "DESIGN.md", "current format 55 retains index")]
-    [InlineData("Sql", "DESIGN.md", "The current record-space format is 55")]
-    [InlineData("Sql.Language", "DIALECT.md", "Current format 55")]
+    [InlineData("Sql.Language", "DIALECT.md", "Current format 57 stores multi-record script receipts in kind 12")]
+    [InlineData("Sql", "DESIGN.md", "current format 57 retains index")]
+    [InlineData("Sql", "DESIGN.md", "The current record-space format is 57")]
+    [InlineData("Sql.Language", "DIALECT.md", "Current format 57")]
     [InlineData("Sql.Language", "DIALECT.md", "registration per index in kind 3")]
-    [InlineData("Sql", "DESIGN.md", "Format 55 requires extension 10's foreign-key timing byte")]
+    [InlineData("Sql", "DESIGN.md", "Format 57 requires extension 10's foreign-key timing byte")]
     [InlineData("Indexing", "DESIGN.md", "B-tree page format 3, but this engine supports only format 4")]
     [InlineData("Graph", "DESIGN.md", "catalog v3 and B-tree page format 2 therefore reports only CK06101")]
     [InlineData("Graph", "DESIGN.md", "and roots, and catalog v12 records including")]
     [InlineData("Sql.Language", "DIALECT.md", "The engine tracks only scripts.")]
-    [InlineData("Sql", "DESIGN.md", "SQL remains format 29: ordinary dense table records")]
+    [InlineData("Sql", "DESIGN.md", "Format 28 introduced shared sequence definitions and format 29 added ownership.")]
+    [InlineData("Sql", "DESIGN.md", "SQL format 57 stores the dense replacement, its layout and tree registrations, the kind-14")]
     public void Documentation_FormatHistory_ShouldDistinguishHistoricalAndCurrentVersions(string project, string file, string expected)
     {
         // Arrange
@@ -185,7 +186,7 @@ public sealed class SqlDialectDocumentationTests
         // Arrange
         string dialect = ReadDialect();
         int supported = SqlLanguageProfile.Instance.Clauses.Count();
-        const int declared = 101;
+        const int declared = 102;
 
         // Act
         string matrix = dialect.Split("## Statement matrix")[1].Split("\n## ")[0];

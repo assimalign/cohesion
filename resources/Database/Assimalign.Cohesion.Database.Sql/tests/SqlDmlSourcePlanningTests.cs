@@ -83,9 +83,10 @@ public sealed class SqlDmlSourcePlanningTests
         allocated.ShouldBeLessThanOrEqualTo(delete ? 10_836_000 : 11_412_000);
         // The x64 .NET 11 readers specialize on the row shape. A plain key lookup
         // has no captured target flag, even when the seek finds no row. The empty
-        // lock list is sorted directly. DELETE also keeps the joined association reference.
+        // lock list is sorted directly. A bracket with no page touches has no pre-image
+        // table. DELETE also keeps the joined association reference.
         if (RuntimeInformation.ProcessArchitecture == Architecture.X64)
-        { allocated.ShouldBe(delete ? 5_232_000 : 5_824_000); }
+        { allocated.ShouldBe(delete ? 5_136_000 : 5_728_000); }
 
         long Measure(int count)
         {

@@ -1096,6 +1096,11 @@ The wire family widened no engine type, and the builder verb references only the
 
 ## Server lifecycle and failure semantics
 
+The server batches properties and statistics with OperationComplete in writes of up to
+64 KiB. A listing flushes available rows before it waits for more. Ready belongs to the
+handshake. TransferStart, each chunk, its acknowledgment and TransferComplete have their
+own flushes so each side can continue the transfer. Error flushes immediately.
+
 Terminal shared Errors (#1087) use one ShutdownDrainTimeout deadline starting before the
 write. The pump flushes the complete frame, completes connection Output, consumes remaining
 peer input until close, TerminalDrainLinger or deadline, then disposes. Deadline and hard-abort callbacks abort the

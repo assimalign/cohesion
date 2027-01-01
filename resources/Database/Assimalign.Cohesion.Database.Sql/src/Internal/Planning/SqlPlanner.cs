@@ -486,7 +486,8 @@ internal sealed partial class SqlPlanner
     /// <param name="orderBy">The keys.</param>
     /// <param name="scope">The ordering scope (<see cref="SqlExpressionEvaluator.ForOrdering"/>).</param>
     /// <returns>The bound keys.</returns>
-    private static IReadOnlyList<SqlBoundOrdering> BindOrdering(IReadOnlyList<SqlOrderByColumn> orderBy, SqlExpressionEvaluator scope, bool collectionAggregate = false)
+    private static IReadOnlyList<SqlBoundOrdering> BindOrdering(IReadOnlyList<SqlOrderByColumn> orderBy, SqlExpressionEvaluator scope,
+        bool collectionAggregate = false, IReadOnlyList<SqlProjection>? projections = null, int width = 0)
     {
         if (orderBy.Count == 0)
         {
@@ -503,10 +504,37 @@ internal sealed partial class SqlPlanner
             if (collectionAggregate && scope.StaticTypeOf(syntax.Expression) == DatabaseType.Json)
             { throw new SqlPlanningException("CS05032", ErrorMessages.JsonAggregateDistinctType, syntax.Expression.Location); }
             bool nullsFirst = collectionAggregate && syntax.NullPlacement == SqlNullPlacement.Default ? syntax.IsDescending : NullsFirst(syntax);
-            ordering[index] = new SqlBoundOrdering(key, syntax.IsDescending, nullsFirst, collation);
+            int slot = OutputKey(key, projections, width);
+            ordering[index] = new SqlBoundOrdering(key, syntax.IsDescending, nullsFirst, collation,
+                scope.StaticTypeOf(syntax.Expression), slot,
+                SqlPlanExecutor.ApplicationKey(slot < 0 ? key : projections![slot].Value));
         }
 
         return ordering;
+    }
+
+    private static int OutputKey(SqlBoundExpression key, IReadOnlyList<SqlProjection>? projections, int width)
+    {
+        if (projections is null) { return -1; }
+        if (key is SqlBoundSlot slot)
+        {
+            if (slot.Ordinal >= width) { return slot.Ordinal - width < projections.Count ? slot.Ordinal - width : -1; }
+            // A group key or an aggregate that the statement also returns as it is.
+            for (int i = 0; i < projections.Count; i++)
+            {
+                if (projections[i].Value is SqlBoundSlot returned && returned.Ordinal == slot.Ordinal) { return i; }
+            }
+        }
+        if (key is SqlBoundColumn source)
+        {
+            // A column with COLLATE is an expression with the column's own value.
+            for (int i = 0; i < projections.Count; i++)
+            {
+                int? ordinal = projections[i].ColumnOrdinal ?? (projections[i].Value as SqlBoundColumn)?.Ordinal;
+                if (ordinal == source.Ordinal) { return i; }
+            }
+        }
+        return -1;
     }
 
     private static bool ValidateOrderingCalls(SqlExpression expression, SqlExpressionEvaluator scope)
@@ -1230,7 +1258,7 @@ internal sealed partial class SqlPlanner
         }
 
         var partial = create.Predicate is null ? null : SqlPartialIndexPredicate.Declare(table, create, _catalog.DefaultCollation, _functions);
-        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.MapToArray(order => (SqlCatalogIndexKeyOrder)order), included, partial, posting);
+        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.MapToArray(order => (SqlCatalogIndexKeyOrder)order), included, partial, posting, create.IsClustered, create.DropExisting == true);
     }
 
     private SqlDropIndexPlan PlanDropIndex(SqlDropIndexExpression drop)

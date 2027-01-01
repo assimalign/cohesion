@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
@@ -61,7 +62,7 @@ internal sealed partial class SqlPlanExecutor
             if (batch is not null) { batch.ReleaseStaged(); }
             else if (writes is not null)
             {
-                foreach (var abandoned in writes) { ReleaseStagedRow(statement, abandoned.Record); }
+                foreach (var abandoned in writes) { ReleaseStagedRow(statement, table, abandoned.Record); }
             }
             var hashes = new List<ulong>();
             // Build each proposal's keys once, sharing them between locking, arbitration and
@@ -106,6 +107,7 @@ internal sealed partial class SqlPlanExecutor
                     AddUpsertKeyHashes(proposal.Keys, hashes);
                     await AcquireUniqueKeyLocksAsync(statement, table.ObjectId, hashes, cancellationToken).ConfigureAwait(false);
                 }
+                ReadOnlyMemory<byte> clusteringKey = default;
                 SqlRowId? conflict = null;
                 bool pendingConflict = false;
                 for (int arbiterIndex = 0; arbiterIndex < arbiters.Count; arbiterIndex++)
@@ -126,8 +128,12 @@ internal sealed partial class SqlPlanExecutor
                         pendingConflict = true;
                         break;
                     }
-                    ulong? live = (await arbiter.Index.FindLiveEntryAsync(statement.Transaction, key, cancellationToken).ConfigureAwait(false))?.EntryReference;
-                    if (live is { } number) { conflict = new SqlRowId(number); break; }
+                    if (await arbiter.Index.FindLiveEntryAsync(statement.Transaction, key, cancellationToken).ConfigureAwait(false) is { } live)
+                    {
+                        conflict = new SqlRowId(live.EntryReference);
+                        clusteringKey = ArbiterRowKey(table, arbiter, key, live);
+                        break;
+                    }
                 }
 
                 SqlUpsertWrite write;
@@ -146,16 +152,11 @@ internal sealed partial class SqlPlanExecutor
                     // (PostgreSQL nodeModifyTable.c:1207-1211). DO UPDATE locks before WHERE.
                     if (plan.DoUpdate && !locks.TryAcquire(owner, row, LockMode.Exclusive))
                     {
-                        mark = await WaitForUpsertRowAsync(row, LockMode.Exclusive, mark, statement, (table, reference), cancellationToken).ConfigureAwait(false);
+                        mark = await WaitForUpsertRowAsync(row, LockMode.Exclusive, mark, statement, (table, reference), cancellationToken, clusteringKey).ConfigureAwait(false);
                         goto RetryArbitration;
                     }
-                    if (!SqlRowVersions.TryRead(_storage, table, reference, out var record))
-                    { throw SqlRowVersions.MissingLiveRow(table, reference); }
-                    // DO NOTHING asks no more of the row than its stamps. Bytes that do not name a version
-                    // of the table reach the decoder, which reports the damage.
-                    object?[] oldValues = [];
-                    if (plan.DoUpdate || !SqlRowCodec.TryReadStamps(record.Span, table.ObjectId, out var writer, out _))
-                    { oldValues = DecodeRow(record, reference, table, bound.MissingValues, out writer, out _); }
+                    var oldValues = ReadArbiterRow(table, reference, clusteringKey.Span, plan.DoUpdate, bound,
+                        statement, cancellationToken, out var writer);
                     if (statement.Transaction.IsolationLevel != IsolationLevel.ReadCommitted && !statement.Snapshot.IsVisible(writer))
                     { throw SnapshotConflict(reference); }
                     if (!plan.DoUpdate) { continue; }
@@ -175,7 +176,7 @@ internal sealed partial class SqlPlanExecutor
                     if (assigned is not null) { CheckDomains(bound, updated, evaluator, assigned); }
                     ValidateRows(table, [updated], statement, cancellationToken, checksOnly: true);
                     affected.Add(reference);
-                    write = new(reference, oldValues, updated, ReserveStagedRow(statement, SqlRowCodec.Encode(table, updated, statement.Transaction.Sequence), batch, isUpdate: true));
+                    write = new(reference, oldValues, updated, ReserveVersion(table, updated, statement, batch, isUpdate: true));
                     for (int arbiterIndex = 0; arbiterIndex < arbiters.Count; arbiterIndex++)
                     {
                         var arbiter = arbiters[arbiterIndex];
@@ -186,7 +187,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 // PostgreSQL nodeModifyTable.c:1121-1232 arbitrates before heap/index insertion.
                 // Only proposals that survive arbitration need a physical record and write keys.
-                else { write = new(null, null, proposal.Values, ReserveStagedRow(statement, SqlRowCodec.Encode(table, proposal.Values, statement.Transaction.Sequence), batch)); }
+                else { write = new(null, null, proposal.Values, ReserveVersion(table, proposal.Values, statement, batch)); }
                 writes.Add(write);
                 for (int arbiterIndex = 0; arbiterIndex < arbiters.Count; arbiterIndex++)
                 {
@@ -296,6 +297,7 @@ internal sealed partial class SqlPlanExecutor
                             : ProjectRow(write.Values, returning!, evaluator, cancellationToken));
                 }
             }
+            ReservePlanned(table, writes.Count - replacements.Count, cancellationToken, writes);
             applyStarted = true;
             return await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
             {
@@ -304,7 +306,7 @@ internal sealed partial class SqlPlanExecutor
                     cancellationToken.ThrowIfCancellationRequested();
                     if (write.OldRow is { } oldReference)
                     {
-                        EnsureLatestVersion(table, oldReference, statement.Transaction.Sequence);
+                        EnsureWriteVersion(table, oldReference, write.OldValues!, statement);
                         await RemoveVersionAsync(statement, bracket, table, oldReference, write.OldValues!, cancellationToken,
                             (write.Record, write.Values), indexes).ConfigureAwait(false);
                     }
@@ -388,14 +390,43 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
+    // The key that leads from the arbiter's entry to the clustered row.
+    private static ReadOnlyMemory<byte> ArbiterRowKey(SqlCatalogTable table, SqlLiveIndex arbiter, IndexKey key, BTreeEntry live)
+    {
+        if (table.ClusteredIndex is null) { return default; }
+        return arbiter.Metadata.IsClustered ? key.Encoded :
+            live.Payload.Slice(sizeof(ushort), SqlRowVersions.ReadClusteringKey(live.Payload.Span).Length);
+    }
+
+    // DO NOTHING asks no more of the row than its writer. Bytes that do not name a version
+    // of the table reach the decoder, which reports the damage.
+    private object?[] ReadArbiterRow(SqlCatalogTable table, SqlRowId row, ReadOnlySpan<byte> key, bool update,
+        SqlBoundTable bound, SqlStatementContext statement, CancellationToken token, out TransactionSequence writer)
+    {
+        if (table.ClusteredIndex is { } main)
+        {
+            if (!MainTree(table, main).TryReadLive(key, row.Number, out var entry))
+            { throw SqlRowVersions.MissingLiveRow(table, row); }
+            writer = entry.Version.Writer;
+            if (!update) { return []; }
+            KeepChecked(statement, table, row, entry);
+            return DecodeClustered(table, bound.GetIndex(main), row, key, entry.Payload.Span, null, token);
+        }
+        if (!SqlRowVersions.TryRead(_storage, table, row, out var record)) { throw SqlRowVersions.MissingLiveRow(table, row); }
+        if (!update && SqlRowCodec.TryReadStamps(record.Span, table.ObjectId, out writer, out _)) { return []; }
+        return DecodeRow(record, row, table, bound.MissingValues, out writer, out _);
+    }
+
     // No heap/index mutation or RETURNING projection precedes the apply below arbitration.
     // Release new proposal locks, wait through the detector, then discard all pending state.
     // Keep the waited row across every restart: releasing it would let two waiters hand it
     // back and forth forever. A fresh mark also preserves rows kept by earlier waits.
     private async ValueTask<LockStatementMark> WaitForUpsertRowAsync(LockResource row, LockMode mode, LockStatementMark mark,
-        SqlStatementContext statement, (SqlCatalogTable Table, SqlRowId Row)? conflict, CancellationToken cancellationToken)
+        SqlStatementContext statement, (SqlCatalogTable Table, SqlRowId Row)? conflict, CancellationToken cancellationToken,
+        ReadOnlyMemory<byte> clusteringKey = default)
     {
         var locks = statement.Coordinator.LockManager;
+        statement.References.ForgetCheckedRows();
         locks.ReleaseSince(mark);
         await locks.AcquireAsync(statement.Transaction.Sequence, row, mode, cancellationToken).ConfigureAwait(false);
         var retained = locks.MarkStatement(statement.Transaction.Sequence);
@@ -404,7 +435,8 @@ internal sealed partial class SqlPlanExecutor
         {
             // A committed rekey/delete must still abort Snapshot even if re-arbitration would
             // find no live index entry. Rollback has undone the deleter before releasing the row.
-            EnsureLatestVersion(target.Table, target.Row, statement.Transaction.Sequence);
+            if (target.Table.ClusteredIndex is null) { EnsureLatestVersion(target.Table, target.Row, statement.Transaction.Sequence); }
+            else { CheckSnapshotVersion(target.Table, target.Row, clusteringKey.Span, statement); }
         }
         return retained;
     }

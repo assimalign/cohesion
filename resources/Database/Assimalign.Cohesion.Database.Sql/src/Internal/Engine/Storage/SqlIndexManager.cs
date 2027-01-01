@@ -24,6 +24,8 @@ internal sealed class SqlIndexManager
     private readonly BTreeIndexManagerOptions _options;
     private readonly object _sync = new();
     private readonly Dictionary<(ulong, string), Entry> _alternate = new(_keys);
+    // A same-name build is known by root, but invisible to readers until catalog publication.
+    private readonly Dictionary<(ulong, string), Entry> _replacements = new(_keys);
     private readonly Dictionary<long, ulong> _owners = new();
     private readonly List<(BTreeIndexManager Manager, ulong Owner, BTreeIndex? Tree)> _maintenance = new();
     private readonly Dictionary<ulong, int> _maintenancePositions = new();
@@ -57,8 +59,9 @@ internal sealed class SqlIndexManager
                 }
                 else
                 {
-                    var manager = CreatePhysical([registration with { ObjectId = owner }]);
-                    manager.TryGetIndex(owner, name, out var tree);
+                    var physical = PhysicalDefinition(registration.Definition);
+                    var manager = CreatePhysical([registration with { ObjectId = owner, Definition = physical }]);
+                    manager.TryGetIndex(owner, physical.Name, out var tree);
                     entry = new Entry(manager, registration, tree);
                 }
                 _owners.Add(registration.RootPageId, owner);
@@ -73,6 +76,11 @@ internal sealed class SqlIndexManager
         Func<BTreeIndexRegistration, ulong> expectedOwner, Func<ulong, bool> retiringOwner)
         => new(options, forbiddenOwners, nextIdentity, abandonOwner, expectedOwner, retiringOwner);
     private static (ulong, string) Key(ulong table, string name) => (table, name);
+
+    // The kernel requires a nonempty name. Each tree owns a private manager,
+    // so this alias cannot collide with any SQL name, even the same spelling.
+    private static IndexDefinition PhysicalDefinition(IndexDefinition definition)
+        => definition.Name.Length == 0 ? definition with { Name = "rows" } : definition;
 
     private BTreeIndexManager CreatePhysical(IReadOnlyList<BTreeIndexRegistration>? indexes = null)
         => BTreeIndexManager.Create(new BTreeIndexManagerOptions
@@ -127,26 +135,28 @@ internal sealed class SqlIndexManager
     // The caller reserves the owner before apply. If creation throws, the caller
     // abandons that owner after the apply has unwound and released the gate.
     internal async ValueTask<BTreeIndex> CreateIndexAsync(TransactionContext transaction, ulong table,
-        ulong owner, IndexDefinition definition, CancellationToken token)
+        ulong owner, IndexDefinition definition, CancellationToken token, bool replacement = false)
     {
         ArgumentOutOfRangeException.ThrowIfZero(owner);
         var manager = CreatePhysical();
-        var tree = await manager.CreateIndexAsync(transaction, owner, definition, token).ConfigureAwait(false);
-        var registration = manager.ExportRegistrations().Single() with { ObjectId = table };
+        var tree = await manager.CreateIndexAsync(transaction, owner, PhysicalDefinition(definition), token).ConfigureAwait(false);
+        var registration = manager.ExportRegistrations().Single() with { ObjectId = table, Definition = definition };
         lock (_sync)
         {
-            _alternate.Add(Key(table, definition.Name), new Entry(manager, registration, tree));
+            (replacement ? _replacements : _alternate).Add(Key(table, definition.Name), new Entry(manager, registration, tree));
             AddMaintenance(manager, owner, tree);
             _owners.Add(registration.RootPageId, owner);
         }
         return tree;
     }
 
-    internal bool TryGetIndex(ulong table, string name, out BTreeIndex tree)
+    internal bool TryGetIndex(ulong table, string name, out BTreeIndex tree, ulong expectedOwner = 0)
     {
         lock (_sync)
         {
-            if (_alternate.TryGetValue(Key(table, name), out var entry) && entry.Tree is not null) { tree = entry.Tree; return true; }
+            if (_alternate.TryGetValue(Key(table, name), out var entry) && entry.Tree is not null &&
+                (expectedOwner == 0 || _owners[entry.Registration.RootPageId] == expectedOwner))
+            { tree = entry.Tree; return true; }
             tree = null!;
             return false;
         }
@@ -171,7 +181,8 @@ internal sealed class SqlIndexManager
         lock (_sync)
         {
             var key = Key(registration.ObjectId, registration.Definition.Name);
-            return _alternate.TryGetValue(key, out var live) && Matches(live, registration);
+            return _alternate.TryGetValue(key, out var live) && Matches(live, registration) ||
+                _replacements.TryGetValue(key, out var pending) && Matches(pending, registration);
         }
         static bool Matches(Entry entry, BTreeIndexRegistration registration)
             => entry.Registration.RootPageId == registration.RootPageId &&
@@ -179,12 +190,26 @@ internal sealed class SqlIndexManager
                 entry.Registration.Definition.IsUnique == registration.Definition.IsUnique;
     }
 
-    internal BTreeIndexRegistration Registration(ulong table, string name)
+    // Under the catalog image lock. Keep the old handles usable by pinned readers.
+    internal void Exchange(ulong table, string name)
     {
         lock (_sync)
         {
             var key = Key(table, name);
-            return _alternate[key].Registration;
+            var old = _alternate[key];
+            _alternate[key] = _replacements[key];
+            _replacements.Remove(key);
+            _owners.Remove(old.Registration.RootPageId, out ulong owner);
+            RemoveMaintenance(owner);
+        }
+    }
+
+    internal BTreeIndexRegistration Registration(ulong table, string name, bool replacement = false)
+    {
+        lock (_sync)
+        {
+            var key = Key(table, name);
+            return (replacement ? _replacements : _alternate)[key].Registration;
         }
     }
 
@@ -203,16 +228,17 @@ internal sealed class SqlIndexManager
     internal void DetachIndex(BTreeIndexRegistration registration)
         => DetachIndex(registration.ObjectId, registration.Definition.Name, CancellationToken.None, out _, registration.RootPageId);
 
-    private Entry? DetachIndex(ulong table, string name, CancellationToken token, out ulong owner, long? root = null)
+    private Entry? DetachIndex(ulong table, string name, CancellationToken token, out ulong owner, long? root = null, bool replacement = false)
     {
         lock (_sync)
         {
             token.ThrowIfCancellationRequested();
             owner = 0;
             var key = Key(table, name);
-            if (!_alternate.TryGetValue(key, out var entry) || root.HasValue && entry.Registration.RootPageId != root)
+            var directory = replacement ? _replacements : _alternate;
+            if (!directory.TryGetValue(key, out var entry) || root.HasValue && entry.Registration.RootPageId != root)
             { return null; }
-            _alternate.Remove(key);
+            directory.Remove(key);
             _owners.Remove(entry.Registration.RootPageId, out owner);
             RemoveMaintenance(owner);
             return entry;
@@ -220,16 +246,16 @@ internal sealed class SqlIndexManager
     }
 
     internal ValueTask DropIndexAsync(TransactionContext transaction, ulong table, string name,
-        CancellationToken token = default, bool abandonOwner = true)
+        CancellationToken token = default, bool abandonOwner = true, bool replacement = false)
     {
-        var removed = DetachIndex(table, name, token, out ulong owner);
+        var removed = DetachIndex(table, name, token, out ulong owner, replacement: replacement);
         if (removed is null) { return default; }
         // The catalog writer detaches under the directory lock after image publication. Never call back into
         // the catalog while holding the directory monitor, including failure cleanup.
         if (owner == 0) { return default; }
         if (abandonOwner) { _abandonOwner(owner); }
         return removed.Directory is { } directory ? directory.DropIndexAsync(transaction, owner, name, token)
-            : removed.Manager.DropIndexAsync(transaction, owner, name, token);
+            : removed.Manager.DropIndexAsync(transaction, owner, removed.Tree!.Name, token);
     }
 
     // The round-robin cursor needs a dense list. Move the last entry into a

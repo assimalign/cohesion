@@ -54,6 +54,7 @@ internal sealed partial class SqlCatalog
             {
                 if (!_tableNames.ContainsKey(group.Key) ||
                     !_indexes.TryGetValue((group.Key, tree.Definition.Name), out var slot) ||
+                    slot.Index.IsClustered != _registrations[(group.Key, tree.Definition.Name)].IsClustered ||
                     slot.Index.Kind != tree.Definition.Kind || slot.Index.IsUnique != tree.Definition.IsUnique || !roots.Add(tree.RootPageId) ||
                     !owners.Add(PhysicalIndexOwner(tree)))
                 { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
@@ -61,6 +62,24 @@ internal sealed partial class SqlCatalog
                     !spatial.Accepts(FindTableByObjectId(group.Key)?.FindColumn(slot.Index.ColumnNames[0])))
                 { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
                 indexes[position++] = slot.Index;
+            }
+            var table = FindTableByObjectId(group.Key)!;
+            foreach (var index in indexes)
+            {
+                if (!index.IsClustered) { continue; }
+                if (table.ClusteredIndex is not null)
+                { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
+                table.ClusteredIndex = index;
+            }
+            var numbers = Array.Find(indexes, index => index.IsRowNumber);
+            bool required = table.ClusteredIndex is not null && indexes.Any(index => index.Posting is not null);
+            if (required != (numbers is not null))
+            { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
+            if (numbers is not null)
+            {
+                numbers.RowNumberOwner = _registrations[(group.Key, numbers.Name)].Owner;
+                table.RowNumberIndex = numbers;
+                indexes = Array.FindAll(indexes, index => !index.IsRowNumber);
             }
             _tableIndexes.Add(group.Key, indexes);
         }
@@ -89,10 +108,18 @@ internal sealed partial class SqlCatalog
         }
     }
 
+    private IEnumerable<IndexSlot> AllIndexSlots(ulong tableObjectId)
+    {
+        if (!_tableIndexes.TryGetValue(tableObjectId, out var indexes)) { yield break; }
+        foreach (var index in FindTableByObjectId(tableObjectId)!.AllIndexes(indexes))
+        { yield return _indexes[(tableObjectId, index.Name)]; }
+    }
+
     private void RemoveTableIndexes(ulong tableObjectId)
     {
         if (!_tableIndexes.Remove(tableObjectId, out var indexes)) { return; }
         _planningIndexes.Remove(tableObjectId);
+        _indexes.Remove((tableObjectId, string.Empty));
         foreach (var index in indexes) { _indexes.Remove((tableObjectId, index.Name)); }
     }
 
@@ -100,6 +127,7 @@ internal sealed partial class SqlCatalog
     {
         var index = slot.Index;
         _indexes[(index.TableObjectId, index.Name)] = slot;
+        if (index.IsRowNumber) { return; }
         _tableIndexes.TryGetValue(index.TableObjectId, out var previous);
         previous ??= [];
         int position = Array.FindIndex(previous, item => string.Equals(item.Name, index.Name, StringComparison.OrdinalIgnoreCase));
@@ -112,7 +140,7 @@ internal sealed partial class SqlCatalog
 
     private void RemoveIndexSlot((ulong TableObjectId, string Name) key)
     {
-        if (!_indexes.Remove(key)) { return; }
+        if (!_indexes.Remove(key) || key.Name.Length == 0) { return; }
         _planningIndexes.Remove(key.TableObjectId);
         var previous = _tableIndexes[key.TableObjectId];
         if (previous.Length == 1) { _tableIndexes.Remove(key.TableObjectId); return; }

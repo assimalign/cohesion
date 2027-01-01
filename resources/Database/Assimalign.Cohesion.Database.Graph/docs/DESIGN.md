@@ -4025,26 +4025,21 @@ their syntax; the existing closed projection gate propagates entity-valued resul
 
 ### Bounded path delivery (#1539)
 
-The server uses the protocol's bounded writer for path results: at most 64 KiB or 32 frames
-per batch, a cooperative 10 ms latency boundary between already-materialized paths, and an
-explicit flush at completion, diagnostics and errors. A larger frame is sent alone under
-the existing 16 MiB per-frame limit; results have no aggregate wire cap. Every write awaits
-transport backpressure. Path encoding measures first, rents caller-owned storage, writes
-directly from spans and returns cleared storage only after the writer has copied or sent it.
-This keeps a temporary encoding buffer plus the batch copy, including for large paths that fit
-the batch; a reserve API was deferred to keep the framing boundary model-neutral and avoid
-another public seam. Paths larger than the batch use one standalone transport write.
-Only the session pump uses the writer; teardown joins the pump before returning its buffers.
-The terminal error output-completion and drain deadline contract remains unchanged.
-Latency and completion flushes share the transport boundary: disposed flushes close the
-session once and never become an engine CG09019 response or a second transport write.
+Scalar and path answers use the channel's 64 KiB batches. The session groups the result
+frames, diagnostics and completion with statement Ready. It flushes before waiting for a slow
+row source and at Error, Pong and handshake steps. Paths are already materialized. Their
+encoder measures each payload, rents storage, writes from spans and returns cleared storage
+after the channel has copied or sent the frame. A path larger than a batch spans several
+writes under the 16 MiB payload limit. Every write observes transport backpressure. Teardown
+joins the pump before returning its buffers. A disposed transport during a flush closes the
+session once, without an engine CG09019 response or a second transport write.
 
 GraphDatabaseEventSource adds Verbose event 15, PathPhaseCompleted, under Sessions, with
 sessionId, phase (Execute, Encode or Send) and durationMilliseconds. Exact cumulative counters
 path-execute-calls, path-encode-calls, path-send-calls and the corresponding *-milliseconds
 attribute work independently of listeners. Execute includes parse/planning/materialization;
 encode counts each attempted path; send counts each attempted Path handoff, including
-backpressure and latency flush waits. Diagnostics and PathsComplete do not increment path
+backpressure on a full batch. Diagnostics, PathsComplete and the Ready flush do not increment path
 send counts or timings. Failure and cancellation still close the attempted phase. A failed
 transport write faults the batched writer, so even a best-effort soft-stop terminal notice
 cannot append to an uncertain stream; the session closes. Canceling only the final Ready

@@ -67,13 +67,12 @@ var clientOptions = new TlsClientOptions
     },
 };
 var factory = new TcpConnectionFactory().UseTls(clientOptions);
-var options = new DatabaseClientOptions
+var options = new SqlClientOptions
 {
     Settings = DatabaseConnectionSettings.For(endpoint, "app"),
     ConnectionFactory = factory,
-    Family = SqlProtocol.Family,
 };
-await using var client = DatabaseClient.Create(options);
+await using var client = SqlClient.Create(options);
 ```
 
 See [listener composition](DESIGN.md#listener-composition) for certificate selection,

@@ -51,6 +51,8 @@ public sealed class SqlReadCommittedSnapshotPinTests
         // transaction begins after it.
         await using var engine = CreateEngine();
         var database = await CreateDatabaseAsync(engine, indexed);
+        // Without its signal the index worker sleeps. Only the purge removes old entries then.
+        database.IndexPruning.Filled = null;
         var coordinator = database.Coordinator;
         await using var writerSession = await database.CreateSessionAsync();
         await using var readerSession = await database.CreateSessionAsync();

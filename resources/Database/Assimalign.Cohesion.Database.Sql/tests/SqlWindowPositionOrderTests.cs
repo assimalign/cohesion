@@ -61,7 +61,7 @@ public sealed class SqlWindowPositionOrderTests
         {
             var key = new SqlBoundOrdering(new SqlBoundSlot(0), descending, first, new SqlBoundCollation(collation));
             int expected = SqlPlanExecutor.CompareWindowKey(a, b, key, collation);
-            var order = new SqlPositionOrder([type], 2, _ => { }, _ => { }, CancellationToken.None);
+            var order = new SqlByteOrder([type], 2, _ => { }, _ => { }, CancellationToken.None);
 
             // Act
             order.Append(0, a, key).ShouldBeTrue();
@@ -82,13 +82,13 @@ public sealed class SqlWindowPositionOrderTests
         // Arrange
         long live = 0, peak = 0;
         var key = new SqlBoundOrdering(new SqlBoundSlot(0), false, true, new SqlBoundCollation(Collation.Binary));
-        var order = new SqlPositionOrder([DatabaseType.String], 2,
+        var order = new SqlByteOrder([DatabaseType.String], 2,
             bytes => { live += bytes; peak = Math.Max(peak, live); }, bytes => live -= bytes, CancellationToken.None);
 
         // Act
         order.Append(0, new string('x', 128), key).ShouldBeTrue();
         order.Finish(0);
-        order.Append(0, new string('x', 128), key).ShouldBeTrue();
+        order.Append(0, new string('y', 128), key).ShouldBeTrue();
         order.Finish(1);
         long final = live;
         order.Release();
@@ -98,7 +98,7 @@ public sealed class SqlWindowPositionOrderTests
         peak.ShouldBeGreaterThanOrEqualTo(final + 128 + 24);
         foreach (object value in new object[] { "\uD800", 1, new SqlCharacter("x") })
         {
-            var invalid = new SqlPositionOrder([DatabaseType.String], 1, _ => { }, _ => { }, CancellationToken.None);
+            var invalid = new SqlByteOrder([DatabaseType.String], 1, _ => { }, _ => { }, CancellationToken.None);
             invalid.Append(0, value, key).ShouldBeFalse();
         }
     }

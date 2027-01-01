@@ -1,12 +1,61 @@
 using System;
 using System.Threading;
 
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlCatalog
 {
+    private const int rowCounterRecordKind = 19;
+    private const ulong rowReservationSize = 4096;
+    private (PageId PageId, int SlotIndex)? _rowCounterLocation;
+    private ulong _reservedRow;
+    private ulong _lastRow;
+
+    // Called before entering apply. One contiguous interval per batch, in source order.
+    // Reopening discards the unused suffix of the last confirmed reservation.
+    internal ulong TakeRowNumbers(int count, CancellationToken token)
+    {
+        while (true)
+        {
+            try
+            {
+                lock (Writer())
+                {
+                    ObjectDisposedException.ThrowIf(_allocationClosed, this);
+                    ulong last = checked(_lastRow + (ulong)count);
+                    if (last > long.MaxValue) { throw new OverflowException(); }
+                    if (last > _reservedRow)
+                    {
+                        const ulong block = rowReservationSize;
+                        ulong high = last > long.MaxValue - block ? long.MaxValue : (last + block - 1) & ~(block - 1);
+                        ReserveRows(high, token);
+                    }
+                    _lastRow = last;
+                    return last - (ulong)count + 1;
+                }
+            }
+            catch (Assimalign.Cohesion.Database.Transactions.TransactionAdmissionCanceledException)
+                when (!token.IsCancellationRequested) { WaitForAdmission(token); }
+        }
+    }
+
+    private void ReserveRows(ulong high, CancellationToken token)
+    {
+        Write(0, token, transaction =>
+        {
+            var record = new DatabaseKeyWriter().AppendInt32(rowCounterRecordKind).AppendInt64((long)high);
+            var location = _storage.WriteCatalogRecord(transaction, _rowCounterLocation, record.ToArray());
+            return () =>
+            {
+                _rowCounterLocation = location;
+                _reservedRow = high;
+            };
+        });
+    }
+
     private const int allocationReservationSize = 32;
     private bool _allocationClosed;
 

@@ -1,6 +1,7 @@
 # Assimalign.Cohesion.Database.Sql.Client
 
-SqlConnection.CopyToAsync streams text/CSV exports of tables and queries to a caller-owned Stream with bounded buffering and a verified data-row count (#1724).
+SqlConnection.CopyToAsync streams text/CSV exports of tables and queries to a caller-owned Stream
+with bounded buffering and a verified data-row count (#1724).
 
 The typed SQL client: a relational surface — commands, typed result sets, a
 SQL-scoped error taxonomy, and a telemetry hook — layered over the shared
@@ -19,6 +20,14 @@ wire; the server's SQL session parses, plans, and executes them. That keeps the
 client contract stable and independent of the engine's internal plan structures.
 Its wire codecs come from `Database.Sql.Protocol`; it references neither the SQL engine
 nor `Sql.Language`.
+
+`SqlClient` derives from `DatabaseClient` and `SqlConnection` from `DatabaseConnection`.
+The connection keeps `Database`, `Principal`, `ServerVersion` and `Capabilities` after close.
+Catch `SqlClientException` for this model or `DatabaseClientException` across models.
+A transport failure is the direct `InnerException`.
+
+`AbortAsync` discards the session, for example after a failed rollback. Repeated disposal
+or abort waits for the first call to finish.
 
 ## Scope
 
@@ -90,41 +99,28 @@ See `docs/DESIGN.md` for the design decisions behind the surface.
 
 ## Dedicated test actors (#1285)
 
-Deadline-dependent peers and busy test drivers use the linked Storage test helper's LongRunning threads. Ordinary async driver continuations stay on their actor scheduler, without changing SynchronizationContext. Existing deadlines of 25 seconds or more are hang guards. Runner settings impose no parallel-thread cap. See the [scheduling audit](../../Assimalign.Cohesion.Database.Storage/docs/TEST-HYGIENE-AUDIT.md) for every original Task.Run site, the exact journal counters and the physical index-work guards.
+Deadline-dependent peers and busy test drivers use the linked Storage test helper's LongRunning
+threads. Ordinary async driver continuations stay on their actor scheduler, without changing
+SynchronizationContext. Existing deadlines of 25 seconds or more are hang guards. Runner settings
+impose no parallel-thread cap. See the
+[scheduling audit](../../Assimalign.Cohesion.Database.Storage/docs/TEST-HYGIENE-AUDIT.md) for every
+original Task.Run site, the exact journal counters and the physical index-work guards.
 
-Pool return now rolls back unfinished SQL/Graph transactions using server status before reusing a session; uncertified sessions are discarded (#1540).
+Pool return rolls back unfinished transactions. A session without verified status closes (#1540).
 
 ## Sql diagnostic conventions (#1470)
 
 Exception and diagnostic templates use the project's build-generated `ErrorMessages` resources.
 Parameterized templates format with the current culture; abort/cancellation templates used in
-normal cleanup are cached. The [Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
+normal cleanup are cached. The
+[Database error-code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
 assigns this family its two-letter prefix and categorized five-digit identities.
 Existing SQLSTATE meanings, numeric wire error kinds, frame layouts and disk formats are preserved.
 Structured diagnostics keep their code outside the message. Compiler diagnostic identifiers and
 standard .NET argument guards retain their own contracts.
 
-## Rules audit after main cleanup
-
-Private test constants use repository casing. The transaction-outcome guidance is self-contained:
-connection loss after COMMIT can remain uncertain, and the client supplies no automatic replay
-or reconciliation operation. The removed mapper package is no longer a documentation dependency.
-Wire bytes, diagnostics, pooling and public APIs are unchanged.
-
 ## Debugger inspection
 
-Concrete source types with explicit nonpublic instance state use a private nested DebugView
-and debugger display/proxy attributes. The view is the last member in the same type file and
-exposes only reviewed public/protected state through read-only properties. Exception and
-EventSource types remain excluded. A type with no state to filter keeps its normal member view;
-a type whose base supplies both debugger attributes inherits that view.
-
-Inspection does not perform I/O, take lifecycle locks, mutate state, invoke application callbacks,
-or materialize lazy results. The additions are debugger metadata and nested helper types; existing
-instance fields, runtime operations, error identities, data formats and protocol contracts do
-not change. SDK source is outside this rule's scope.
-
-Connection inspection reads its existing database name without checking connection health,
-taking the shared exchange lock, dialing, or returning a lease. Result views read already
-materialized columns/diagnostics and row counts; row and parameter views do not enumerate values
-or call typed conversions. Client exchange behavior and wire framing remain unchanged.
+`SqlClient` and `SqlConnection` inherit their debugger views. Inspection performs no transport
+work. Result views read materialized columns, diagnostics and row counts. Row and parameter
+views neither enumerate values nor call typed conversions.

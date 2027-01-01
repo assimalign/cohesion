@@ -71,11 +71,17 @@ public static partial class SqlExpressionRenderer
             return "ALTER TABLE " + SequenceName(query.Table) + " ALTER COLUMN " + Identifier(drop.ColumnName) +
                 " DROP EXPRESSION" + (drop.IfExists ? " IF EXISTS" : "");
         }
-        if (query.Action is SqlAlterAddColumnAction { Column: { GenerationExpression: { } expression } column })
+        if (query.Action is SqlAlterAddColumnAction { Column: var column })
         {
+            string value = column.GenerationExpression is { } expression
+                ? " GENERATED ALWAYS AS (" + Render(expression) + (column.IsVirtual ? ") VIRTUAL" : ") STORED")
+                : column.Identity is { } generator
+                    ? " GENERATED " + (generator.IsAlways ? "ALWAYS" : "BY DEFAULT") + " AS IDENTITY" +
+                      (generator.Options.Count == 0 ? "" : " (" + SequenceOptions(generator.Options).TrimStart() + ")")
+                    : column.DefaultValue is { } defaultValue ? " DEFAULT " + Render(defaultValue) : "";
             return "ALTER TABLE " + SequenceName(query.Table) + " ADD COLUMN " + Identifier(column.ColumnName) + " " +
                 AlterTypeTarget(column) + (column.CollationName is { } name ? " COLLATE " + Identifier(name) : "") +
-                " GENERATED ALWAYS AS (" + Render(expression) + (column.IsVirtual ? ") VIRTUAL" : ") STORED") + (column.IsNullable ? "" : " NOT NULL") +
+                value + (column.IsNullable ? "" : " NOT NULL") +
                 string.Concat(column.Constraints.Select(constraint => " " + RenderConstraint(constraint, inline: true)));
         }
         if (query.Action is SqlAlterIdentityAction identity)
@@ -109,7 +115,7 @@ public static partial class SqlExpressionRenderer
     public static string Render(SqlCreateIndexExpression query)
     {
         ArgumentNullException.ThrowIfNull(query);
-        return "CREATE " + (query.IsUnique ? "UNIQUE " : "") + "INDEX " +
+        return "CREATE" + (query.IsUnique ? " UNIQUE" : "") + Clustering(query.IsClustered) + " INDEX " +
             (query.IfNotExists ? "IF NOT EXISTS " : "") + Identifier(query.IndexName) +
             " ON " + SequenceName(query.Table) + (query.Method switch
             {
@@ -127,7 +133,8 @@ public static partial class SqlExpressionRenderer
             (query.Method == SqlIndexMethod.FullText ? " WITH (config = '" + query.FullTextConfig!.Replace("'", "''", StringComparison.Ordinal) + "')" :
                 query.SpatialExtent is { } box ? FormattableString.Invariant($" WITH (xmin = {box.XMin:R}, ymin = {box.YMin:R}, xmax = {box.XMax:R}, ymax = {box.YMax:R})") : "") +
             (query.IncludedColumns.Count == 0 ? "" : " INCLUDE (" + string.Join(", ", query.IncludedColumns.Select(Identifier)) + ")") +
-            (query.Predicate is null ? "" : " WHERE " + Render(query.Predicate));
+            (query.Predicate is null ? "" : " WHERE " + Render(query.Predicate)) +
+            (query.DropExisting is { } replace ? " WITH (DROP_EXISTING = " + (replace ? "ON" : "OFF") + ")" : "");
     }
 
     private static void AppendOverride(StringBuilder builder, SqlIdentityOverride value)

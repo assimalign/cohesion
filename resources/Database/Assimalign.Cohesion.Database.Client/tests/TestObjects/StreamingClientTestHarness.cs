@@ -45,7 +45,7 @@ internal sealed class StreamingClientTestHarness : IAsyncDisposable
         }
 
         IDuplexConnectionFactory factory = _listener.CreateFactory();
-        Client = DatabaseClient.Create(new DatabaseClientOptions
+        Client = TestClient.Create(new TestClientOptions
         {
             Settings = new DatabaseConnectionSettings
             {
@@ -57,7 +57,7 @@ internal sealed class StreamingClientTestHarness : IAsyncDisposable
         _accepting = AcceptAsync();
     }
 
-    internal DatabaseClient Client { get; }
+    internal TestClient Client { get; }
     internal byte[] Payload { get; }
     internal int AcceptedConnections => Volatile.Read(ref _acceptedConnections);
     internal TaskCompletionSource ContinueResponse { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -183,7 +183,7 @@ internal sealed class StreamingClientTestHarness : IAsyncDisposable
         if (frame.Type == ProtocolMessageType.Error)
         {
             var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
-            throw new DatabaseClientException(error.Code, error.Message);
+            throw new TestClientException(error.Code, error.Message);
         }
         return frame;
     }

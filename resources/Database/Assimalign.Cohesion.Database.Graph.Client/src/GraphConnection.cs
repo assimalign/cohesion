@@ -20,31 +20,16 @@ namespace Assimalign.Cohesion.Database.Graph.Client;
 /// Lists materialize as <c>object?[]</c>; maps as read-only <c>IReadOnlyDictionary&lt;string, object?&gt;</c>.
 /// Values permit depth 64, 65,536 total values including the root, and 16 MiB encoded bytes.
 /// Pattern property maps remain scalar-only.</remarks>
-[global::System.Diagnostics.DebuggerDisplay("GraphConnection {Database,nq}")]
-[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Client.GraphConnection.DebugView))]
-public sealed class GraphConnection : IAsyncDisposable
+public sealed class GraphConnection : DatabaseConnection
 {
     // The operation names the event source writes: the public members that run a query.
     private const string queryOperation = "Query";
     private const string executeOperation = "Execute";
     private const string queryPathsOperation = "QueryPaths";
 
-    private readonly DatabaseConnection _connection;
-    // Diagnostics finish after a failed stream has returned its shared lease.
-    private readonly string _database;
-    private int _disposed;
-
-    internal GraphConnection(DatabaseConnection connection)
+    internal GraphConnection()
     {
-        _connection = connection;
-        _database = connection.Database;
     }
-
-    /// <summary>Gets the database selected during the handshake.</summary>
-    public string Database => _database;
-
-    /// <summary>Gets whether the connection is open and available for use.</summary>
-    public bool IsOpen => Volatile.Read(ref _disposed) == 0 && _connection.IsOpen;
 
     /// <summary>Executes a value projection or catalog statement and materializes its rows.</summary>
     /// <param name="statement">The GQL statement.</param>
@@ -92,15 +77,20 @@ public sealed class GraphConnection : IAsyncDisposable
         IReadOnlyDictionary<string, object?>? parameters = null,
         CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfClosed();
         var exchange = new GraphPathsExchange(statement, parameters);
         return new GraphPathResult(exchange, QueryPathsCoreAsync(exchange, cancellationToken));
     }
 
+    internal ValueTask<bool> ExecutePathsAsync(GraphPathsExchange exchange, CancellationToken cancellationToken)
+        => base.ExecuteAsync(exchange, cancellationToken);
+
+    internal ValueTask ReleaseFailedPathsAsync() => ReleaseFailedExchangeAsync();
+
     private async IAsyncEnumerable<GraphPath> QueryPathsCoreAsync(GraphPathsExchange exchange,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfClosed();
         long startTimestamp = GraphClientEventSource.Log.GetTimestamp();
         bool startWritten = GraphClientEventSource.Log.QueryStart(this, queryPathsOperation);
 
@@ -121,7 +111,7 @@ public sealed class GraphConnection : IAsyncDisposable
         try
         {
             using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            Task completion = exchange.RunAsync(_connection, operation.Token);
+            Task completion = exchange.RunAsync(this, operation.Token);
             try
             {
                 while (true)
@@ -180,29 +170,6 @@ public sealed class GraphConnection : IAsyncDisposable
         }
     }
 
-    /// <summary>Discards the rental and closes its session without returning it for reuse.</summary>
-    /// <returns>The noncancellable teardown operation.</returns>
-    public async ValueTask AbortAsync()
-    {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0)
-        {
-            await _connection.AbortAsync().ConfigureAwait(false);
-        }
-    }
-
-    /// <summary>
-    /// Returns the connection to its pool, with its authenticated session intact when it is still
-    /// healthy. Idempotent.
-    /// </summary>
-    /// <returns>A task that completes when the rental is returned.</returns>
-    public async ValueTask DisposeAsync()
-    {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0)
-        {
-            await _connection.DisposeAsync().ConfigureAwait(false);
-        }
-    }
-
     /// <summary>
     /// Runs a scalar exchange for <see cref="QueryAsync"/> and <see cref="ExecuteAsync"/>, which
     /// differ only in the operation name the event source writes.
@@ -210,7 +177,7 @@ public sealed class GraphConnection : IAsyncDisposable
     private async ValueTask<GraphResultSet> QueryCoreAsync(string operation, string statement,
         IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfClosed();
         var exchange = new GraphExecuteExchange(statement, parameters);
         long startTimestamp = GraphClientEventSource.Log.GetTimestamp();
         bool startWritten = GraphClientEventSource.Log.QueryStart(this, operation);
@@ -221,16 +188,7 @@ public sealed class GraphConnection : IAsyncDisposable
         Exception? failure = null;
         try
         {
-            try
-            {
-                result = await _connection.ExecuteAsync(exchange, cancellationToken).ConfigureAwait(false);
-            }
-            catch (DatabaseClientException exception)
-            {
-                throw new GraphClientException(exception.Code, exception.Message, exception);
-            }
-
-            return result;
+            return result = await base.ExecuteAsync(exchange, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (GraphClientEventSource.CaptureFailure(exception, out failure))
         {
@@ -276,18 +234,5 @@ public sealed class GraphConnection : IAsyncDisposable
                 _ = value;
             }
         }
-    }
-
-
-    private sealed class DebugView
-    {
-        private readonly global::Assimalign.Cohesion.Database.Graph.Client.GraphConnection _target;
-
-        public DebugView(global::Assimalign.Cohesion.Database.Graph.Client.GraphConnection value)
-        {
-            _target = value;
-        }
-
-        public string Database => _target.Database;
     }
 }

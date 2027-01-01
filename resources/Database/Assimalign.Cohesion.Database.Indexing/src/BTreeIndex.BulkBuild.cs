@@ -14,50 +14,51 @@ public sealed partial class BTreeIndex
     private const int bulkConfirmationBytes = 16 * 1024 * 1024;
 
     /// <summary>
-    /// Loads live entries in ascending order into a new, empty tree that no reader uses yet.
-    /// Each advance of the returned enumerator fills eight leaves and writes them in one storage transaction.
+    /// Loads live and ended versions into a new, empty tree that no reader uses yet.
+    /// Each full batch writes eight completed leaves in one storage transaction.
     /// </summary>
-    /// <param name="entries">The entries in strictly ascending order of unsigned key bytes, then unsigned entry
-    /// reference, then writer and step. The tree copies a key before it takes the next entry, so the source can reuse
-    /// the key's memory.</param>
-    /// <param name="cancellationToken">Cancels the build between two entries and before the installation.</param>
-    /// <returns>The number of entries each committed batch took, a sequence that can be enumerated once.
-    /// The caller can checkpoint after each batch. Advance until the enumerator returns false: that step
-    /// installs the tree.</returns>
+    /// <param name="entries">Entries in strictly ascending order of unsigned key bytes,
+    /// unsigned reference, writer and step. The tree copies the key and payload before
+    /// taking the next entry, so the source can reuse both buffers.</param>
+    /// <param name="cancellationToken">Cancels between entries and before installation.</param>
+    /// <returns>The number of entries consumed for each full batch. Enumerate once.
+    /// The caller can checkpoint after each batch. Advance until the enumerator returns
+    /// false to install the tree.</returns>
     /// <remarks>
     /// <para>
-    /// The build starts with the first advance. It fills each page to 90 percent, which leaves room for later
-    /// inserts. It performs no uniqueness check; the builder owns duplicate detection.
+    /// The build starts with the first advance. It fills each page to 90 percent to leave
+    /// room for later inserts. The builder owns duplicate detection.
     /// </para>
     /// <para>
-    /// The written pages belong to the tree's object, but the tree stays empty until the installation. The caller
-    /// commits the creation of the index and keeps every other writer away from it throughout. When the enumeration
-    /// fails or stops early, it retires the object, which releases the pages.
+    /// The written pages belong to the tree's object. The tree stays empty until installation.
+    /// The caller commits the creation of the index and keeps other writers away throughout.
+    /// If enumeration fails or stops early, the caller retires the object to release its pages.
     /// </para>
     /// <para>
-    /// Batches and installation commit without waiting for the disk. The build waits after a batch when at
-    /// least 16 MiB of the storage's journal is not on the disk yet. The caller makes a waiting commit on this
-    /// storage before it makes the index visible.
+    /// Batches and installation commit without waiting for the disk. The build waits after
+    /// a batch when at least 16 MiB of the journal is still pending. The caller makes a
+    /// waiting commit on this storage before making the index visible.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException">The entries are null.</exception>
-    /// <exception cref="IndexException">A key is longer than <see cref="MaxKeyLength"/> or an entry does not come after
-    /// the one before it (CK06108), or the tree holds entries (CK06109).</exception>
-    /// <exception cref="StorageOfflineException">The storage is offline, or it could not confirm its journal.</exception>
+    /// <exception cref="IndexException">A key or payload is too large, entries are out of
+    /// order (CK06108), or the tree holds entries (CK06109).</exception>
+    /// <exception cref="StorageOfflineException">The storage is offline or could not
+    /// confirm its journal.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    public IEnumerable<int> BulkBuild(IEnumerable<(IndexKey Key, ulong EntryReference, BTreeEntryVersion Version)> entries,
+    public IEnumerable<int> BulkBuild(IEnumerable<BTreeBuildEntry> entries,
         CancellationToken cancellationToken = default)
         => BulkBuild(entries, bulkBatchLeaves, bulkConfirmationBytes, cancellationToken);
 
     // Tests build trees of several levels in small batches.
-    internal IEnumerable<int> BulkBuild(IEnumerable<(IndexKey Key, ulong EntryReference, BTreeEntryVersion Version)> entries,
+    internal IEnumerable<int> BulkBuild(IEnumerable<BTreeBuildEntry> entries,
         int batchLeaves, int byteLimit, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(entries);
         return BuildBatches(entries, batchLeaves, byteLimit, cancellationToken);
     }
 
-    private IEnumerable<int> BuildBatches(IEnumerable<(IndexKey Key, ulong EntryReference, BTreeEntryVersion Version)> entries,
+    private IEnumerable<int> BuildBatches(IEnumerable<BTreeBuildEntry> entries,
         int batchLeaves, int byteLimit, CancellationToken cancellationToken)
     {
         _latch.EnterRead();
@@ -66,10 +67,12 @@ public sealed partial class BTreeIndex
 
         var writer = new BTreeBulkWriter(_storage, _latch, _objectId);
         int count = 0;
-        foreach (var (key, reference, stamp) in entries)
+        foreach (var (key, reference, stamp, deleter, payload) in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (key.Length > MaxKeyLength || !writer.TryAppend(key.Encoded.Span, reference, stamp.Writer.Value, stamp.Step))
+            ValidateEntry(key.Length, payload.Length);
+            if (!writer.TryAppend(key.Encoded.Span, reference, stamp.Writer.Value, stamp.Step,
+                payload.Span, deleter.Value))
             { throw new IndexException(ErrorMessages.SortedBuildInput); }
             count++;
             if (writer.FullLeaves < batchLeaves) { continue; }

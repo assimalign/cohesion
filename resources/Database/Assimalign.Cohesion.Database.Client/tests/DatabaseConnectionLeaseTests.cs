@@ -31,26 +31,25 @@ public sealed class DatabaseConnectionLeaseTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Lease: stale members and disposal cannot affect the next renter")]
-    public async Task RentAsync_AfterStaleHandleUseAndDisposal_ShouldPreserveNextRental()
+    public async Task ConnectAsync_AfterStaleHandleUseAndDisposal_ShouldPreserveNextRental()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = new StreamingClientTestHarness();
         long rentedBefore = DatabaseClientEventSource.Log.CurrentRentedConnections;
         using var listener = new RentalCounterListener();
-        var stale = await harness.Client.RentAsync(timeout.Token);
+        var stale = await harness.Client.ConnectAsync(timeout.Token);
         Task returned = stale.DisposeAsync().AsTask();
         await returned;
-        await using var next = await harness.Client.RentAsync(timeout.Token);
+        await using var next = await harness.Client.ConnectAsync(timeout.Token);
 
         // Act / Assert: every member observes this lease's final state, including invalid arguments.
         next.ShouldNotBeSameAs(stale);
         stale.IsOpen.ShouldBeFalse();
-        Should.Throw<ObjectDisposedException>(() => stale.Database);
-        Should.Throw<ObjectDisposedException>(() => stale.Principal);
-        Should.Throw<ObjectDisposedException>(() => stale.ServerVersion);
-        Should.Throw<ObjectDisposedException>(() => stale.Family);
-        Should.Throw<ObjectDisposedException>(() => stale.Capabilities);
+        stale.Database.ShouldBe("documents");
+        stale.Principal.ShouldBe("tester");
+        stale.ServerVersion.ShouldBe(ProtocolVersion.Current);
+        stale.Capabilities.ShouldBeEmpty();
         await Should.ThrowAsync<ObjectDisposedException>(async () =>
             await stale.ExecuteAsync(StreamingClientTestHarness.CreatePing(), timeout.Token));
         await Should.ThrowAsync<ObjectDisposedException>(async () =>
@@ -63,7 +62,7 @@ public sealed class DatabaseConnectionLeaseTests
         await stale.DisposeAsync();
 
         using var waiting = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
-        Task<DatabaseConnection> excess = harness.Client.RentAsync(waiting.Token).AsTask();
+        Task<TestConnection> excess = harness.Client.ConnectAsync(waiting.Token).AsTask();
         excess.IsCompleted.ShouldBeFalse();
         waiting.Cancel();
         await Should.ThrowAsync<OperationCanceledException>(async () => await excess);
@@ -79,12 +78,12 @@ public sealed class DatabaseConnectionLeaseTests
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = new StreamingClientTestHarness();
-        var original = await harness.Client.RentAsync(timeout.Token);
+        var original = await harness.Client.ConnectAsync(timeout.Token);
         await using var stream = await original.ExecuteStreamingAsync(StreamingClientTestHarness.CreateExchange(), timeout.Token);
         harness.ContinueResponse.TrySetResult();
         await stream.CopyToAsync(Stream.Null, timeout.Token);
         await original.DisposeAsync();
-        await using var next = await harness.Client.RentAsync(timeout.Token);
+        await using var next = await harness.Client.ConnectAsync(timeout.Token);
 
         // Act
         await stream.DisposeAsync();
@@ -107,7 +106,7 @@ public sealed class DatabaseConnectionLeaseTests
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = new StreamingClientTestHarness();
-        var original = await harness.Client.RentAsync(timeout.Token);
+        var original = await harness.Client.ConnectAsync(timeout.Token);
         var exchange = new GatedExchange(throwingCallback, timeout.Token);
         Task<bool> running = original.ExecuteAsync(exchange, timeout.Token).AsTask();
         await exchange.Started.Task.WaitAsync(timeout.Token);
@@ -119,7 +118,7 @@ public sealed class DatabaseConnectionLeaseTests
             returned.IsCompleted.ShouldBeFalse();
             original.DisposeAsync().AsTask().ShouldBeSameAs(returned);
             original.AbortAsync().AsTask().ShouldBeSameAs(returned);
-            Task<DatabaseConnection> pending = harness.Client.RentAsync(timeout.Token).AsTask();
+            Task<TestConnection> pending = harness.Client.ConnectAsync(timeout.Token).AsTask();
             pending.IsCompleted.ShouldBeFalse();
             exchange.Continue.TrySetResult();
             await Should.ThrowAsync<OperationCanceledException>(async () => await running);
@@ -165,7 +164,7 @@ public sealed class DatabaseConnectionLeaseTests
         // Act
         for (int round = 0; round < rounds; round++)
         {
-            var original = await harness.Client.RentAsync(timeout.Token);
+            var original = await harness.Client.ConnectAsync(timeout.Token);
             using var callerCancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
             var exchange = new CancellationExchange(() =>
             {
@@ -218,7 +217,7 @@ public sealed class DatabaseConnectionLeaseTests
             {
                 admitted++;
             }
-            await using var next = await harness.Client.RentAsync(timeout.Token);
+            await using var next = await harness.Client.ConnectAsync(timeout.Token);
             Task stale = DedicatedTestTask.Run(async () =>
             {
                 await original.DisposeAsync();

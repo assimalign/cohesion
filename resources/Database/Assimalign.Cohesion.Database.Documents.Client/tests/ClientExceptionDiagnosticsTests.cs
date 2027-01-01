@@ -29,7 +29,7 @@ public sealed class ClientExceptionDiagnosticsTests
         var failure = new DocumentClientException(ProtocolErrorCode.ExecutionFailure, "outer", inner, diagnostics);
         diagnostics.Clear();
         // Assert
-        typeof(DocumentClientException).BaseType.ShouldBe(typeof(Exception));
+        typeof(DocumentClientException).BaseType.ShouldBe(typeof(DatabaseClientException));
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.Message.ShouldBe("outer");
         failure.InnerException.ShouldBeSameAs(inner);

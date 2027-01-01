@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Internal;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Types;
 
@@ -18,14 +19,14 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
     private readonly ProtocolExecuteMessage? _command;
     private readonly ProtocolFrame _request;
 
-    internal KeyValueExecuteExchange(string statement, IReadOnlyDictionary<string, object?>? parameters)
+    internal KeyValueExecuteExchange(string statement, Dictionary<string, object?>? parameters)
         : base(KeyValueProtocol.Family)
     {
         ArgumentNullException.ThrowIfNull(statement);
         var encoded = new Dictionary<string, byte[]>(parameters?.Count ?? 0);
-        var parameterWriter = new DatabaseKeyWriter();
-        if (parameters is not null)
+        if (parameters is { Count: > 0 })
         {
+            var parameterWriter = new DatabaseKeyWriter();
             foreach ((string name, object? value) in parameters)
             {
                 if (value is Array and not byte[])
@@ -62,7 +63,7 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
         while (true)
         {
             ProtocolFrame frame = await reader.ReadFrameAsync(cancellationToken).ConfigureAwait(false)
-                ?? throw new DatabaseClientException(ProtocolErrorCode.Internal, ErrorMessages.ExecuteCoreAsyncDatabaseClient);
+                ?? throw new KeyValueClientException(ProtocolErrorCode.Internal, ErrorMessages.ExecuteCoreAsyncDatabaseClient, [], null);
             IReadOnlyList<ProtocolDiagnostic> diagnostics = [];
             if (frame.Type == ProtocolMessageType.Diagnostics)
             {
@@ -106,10 +107,10 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
                     {
                         MarkResponseComplete();
                     }
-                    throw new DatabaseClientException(error.Code, error.Message, diagnostics, null);
+                    throw new KeyValueClientException(error.Code, error.Message, ClientDiagnostics.Decode(diagnostics), null);
                 }
                 default:
-                    throw new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExecuteCoreAsyncDatabaseClient2, frame.Type));
+                    throw new KeyValueClientException(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExecuteCoreAsyncDatabaseClient2, frame.Type), [], null);
             }
         }
     }

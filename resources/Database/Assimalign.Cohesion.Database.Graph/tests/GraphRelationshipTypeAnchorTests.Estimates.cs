@@ -23,6 +23,8 @@ public sealed partial class GraphRelationshipTypeAnchorTests
         // Arrange
         await using var engine = GraphDatabaseEngine.Create("posting-history", new() { MaintenanceInterval = TimeSpan.FromDays(1) });
         var db = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
+        // Without its signal the index worker sleeps. Only the purge removes old entries then.
+        db.Store.IndexPruning.Filled = null;
         await using var writer = await db.CreateSessionAsync(CancellationToken.None);
         await using var reader = await db.CreateSessionAsync(CancellationToken.None);
         string keys = string.Join(',', Enumerable.Range(0, relationship ? 63 : 20));

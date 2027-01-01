@@ -19,8 +19,10 @@ public class FileHandleEndPointTests
 {
     private static readonly TimeSpan _testTimeout = TimeSpan.FromSeconds(5);
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - FileHandle: Should adopt an inherited listening socket and accept on it")]
-    public async Task AcceptAsync_WithFileHandleEndPoint_ShouldAdoptInheritedSocketAndAccept()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - FileHandle: Should adopt an inherited listening socket and accept on it")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcceptAsync_WithFileHandleEndPoint_ShouldAdoptInheritedSocketAndAccept(bool useConnectionThreads)
     {
         // Arrange — a "parent" has already bound and started listening; the child inherits the descriptor.
         using CancellationTokenSource cancellation = new(_testTimeout);
@@ -32,13 +34,12 @@ public class FileHandleEndPointTests
         IPEndPoint bound = (IPEndPoint)activated.LocalEndPoint!;
         ulong fileHandle = (ulong)activated.SafeHandle.DangerousGetHandle();
 
-        await using TcpConnectionListener listener = TcpConnectionListener.Create(
-            options => options.EndPoint = new FileHandleEndPoint(fileHandle, FileHandleType.Tcp));
+        await using TcpConnectionListener listener = TcpTestTransport.CreateListener(new FileHandleEndPoint(fileHandle, FileHandleType.Tcp), useConnectionThreads);
         await listener.BindAsync(cancellation.Token);
 
         ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 
-        TcpConnectionFactory factory = new();
+        TcpConnectionFactory factory = TcpTestTransport.CreateFactory(useConnectionThreads);
 
         // Act — dialing the inherited listening socket's address should be accepted by the adopting listener.
         await using IDuplexConnection client = await factory.ConnectAsync(bound, cancellation.Token);

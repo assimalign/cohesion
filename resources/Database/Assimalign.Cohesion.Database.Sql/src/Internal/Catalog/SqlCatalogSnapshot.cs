@@ -53,6 +53,14 @@ internal sealed class SqlCatalogSnapshot
         Namespaces = Array.AsReadOnly((namespaces ?? []).ToArray());
         DefaultCollation = defaultCollation ?? Collation.Binary;
         Tables = Array.AsReadOnly(tables.ToArray());
+        // Keep the ordinary capture free of an extra iterator. Physical lookups
+        // travel on the table description, never in the public directory.
+        for (int i = 0; i < Tables.Count; i++)
+        {
+            if (Tables[i].RowNumberIndex is null) { continue; }
+            indexes = indexes.Where(index => !index.IsRowNumber);
+            break;
+        }
         _directories = indexes.GroupBy(index => index.TableObjectId).ToDictionary(
             group => group.Key, group => (IReadOnlyList<SqlCatalogIndex>)Array.AsReadOnly(group.ToArray()));
     }

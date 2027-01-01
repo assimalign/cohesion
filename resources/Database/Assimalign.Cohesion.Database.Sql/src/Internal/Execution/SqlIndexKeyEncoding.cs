@@ -38,12 +38,11 @@ internal static class SqlIndexKeyEncoding
         for (int i = 0; i < keyOrdinals.Length; i++)
         {
             int ordinal = keyOrdinals[i];
-            var column = table.Columns[ordinal];
             int order = (int)orders[i];
             if (offset == key.Length) { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
             if (key[offset] == ((order & 1) == 0 ? (byte)0 : (byte)255))
             {
-                values[ordinal] = null;
+                if (ordinal >= 0) { values[ordinal] = null; }
                 offset++;
                 continue;
             }
@@ -55,6 +54,12 @@ internal static class SqlIndexKeyEncoding
                 reversedReady = true;
             }
             ReadOnlySpan<byte> component = descending ? reversed[offset..] : key[offset..];
+            if (ordinal < 0)
+            {
+                offset += SqlRowCodec.ComponentLength(component);
+                continue;
+            }
+            var column = table.Columns[ordinal];
             DatabaseType type = column.Type.Type;
             var collation = column.Collation ?? defaultCollation;
             DatabaseType expected = column.Enum is not null ? DatabaseType.Binary : type switch

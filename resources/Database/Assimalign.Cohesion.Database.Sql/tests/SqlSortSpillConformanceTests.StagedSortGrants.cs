@@ -36,6 +36,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var engine = await CreateFix2("fix3-staged", budget, calls);
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceValueSortForTest = true;
         await session.ExecuteAsync("CREATE TABLE t(id INT,k INT,note TEXT)");
         await session.ExecuteAsync("INSERT INTO t VALUES" + string.Join(',', Enumerable.Range(0, 201).Select(i => $"({i},{(i == 200 ? 0 : i + 1)},'{new string('x', i == 200 ? width : 1000)}')")));
         _output.WriteLine($"FIX3_STAGED_BOUND|width={width}|bound={bound}|framed={framed}|margin={bound - framed}");
@@ -96,6 +97,7 @@ public sealed partial class SqlSortSpillConformanceTests
         const long budget = 262144;
         await using var engine = await CreateFix2("fix3-collector", budget, quota: 67108864);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        session.Database.Catalog.ForceValueSortForTest = true;
         await session.ExecuteAsync("CREATE TABLE t(id INT)");
         await session.ExecuteAsync("INSERT INTO t VALUES" + string.Join(',', Enumerable.Range(0, 600).Select(i => $"({i})")));
         string sql = "SELECT id," + string.Join(',', Enumerable.Range(0, cells).Select(i => $"TRUE AS b{i}")) + " FROM t ORDER BY id";

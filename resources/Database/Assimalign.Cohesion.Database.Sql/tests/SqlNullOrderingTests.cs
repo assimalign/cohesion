@@ -71,12 +71,15 @@ public sealed class SqlNullOrderingTests
         window.Select(row => row[0]).ShouldBe(new object?[] { 2, null });
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - ORDER BY: NaN and infinity retain value order separately from NULL and collation")]
-    public async Task Execute_ComparisonEdges_ShouldPreserveValueAndCollationOrder()
+    [Theory(DisplayName = "Cohesion Test [Sql] - ORDER BY: NaN and infinity retain value order separately from NULL and collation")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Execute_ComparisonEdges_ShouldPreserveValueAndCollationOrder(bool forceValues)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("null-edges", new());
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        database.Catalog.ForceValueSortForTest = forceValues;
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await SeedAsync(session);
         await ExecuteAsync(session, "CREATE TABLE numbers (id INT, n DOUBLE PRECISION)");
@@ -91,12 +94,15 @@ public sealed class SqlNullOrderingTests
         Ids(await RowsAsync(session, "SELECT id FROM t ORDER BY name COLLATE case_insensitive DESC NULLS FIRST, id")).ShouldBe("60,40,50,20,10,30");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - ORDER BY: system defaults sort as text with NULL last")]
-    public async Task Execute_SystemDefaults_ShouldOrderVerbatimText()
+    [Theory(DisplayName = "Cohesion Test [Sql] - ORDER BY: system defaults sort as text with NULL last")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Execute_SystemDefaults_ShouldOrderVerbatimText(bool forceValues)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("null-system", new());
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        database.Catalog.ForceValueSortForTest = forceValues;
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await ExecuteAsync(session, "CREATE TABLE defaults (z INT, nine INT DEFAULT 9, ten INT DEFAULT 10, a INT)");
         // Act
@@ -245,7 +251,7 @@ public sealed class SqlNullOrderingTests
             await reopened.OpenDatabaseAsync("db", CancellationToken.None));
         // Assert
         error.Message.ShouldContain("uses data-storage format 23", Case.Sensitive);
-        error.Message.ShouldContain("supports only format 55", Case.Sensitive);
+        error.Message.ShouldContain("supports only format 57", Case.Sensitive);
     }
 
     private static async Task SeedAsync(SqlDatabaseSession session)

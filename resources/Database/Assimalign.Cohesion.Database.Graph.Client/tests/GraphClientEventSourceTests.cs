@@ -158,7 +158,7 @@ public sealed class GraphClientEventSourceTests
         await using var next = await harness.Client.ConnectAsync(harness.Token);
         using var recorder = new GraphClientEventRecorder();
 
-        // Act: the typed wrapper is alive, but its failed stream has already returned its lease.
+        // Act: the failed stream released the session before the caller closed the connection.
         await Should.ThrowAsync<ObjectDisposedException>(async () =>
             await connection.QueryAsync("RETURN 1 AS n", cancellationToken: harness.Token));
         await Should.ThrowAsync<ObjectDisposedException>(async () =>

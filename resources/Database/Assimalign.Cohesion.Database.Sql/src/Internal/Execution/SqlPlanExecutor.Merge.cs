@@ -195,6 +195,27 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
+    // Null selects the record-page successor walk. A stable number has
+    // already acquired its only grant. No successor walk exists for it.
+    private DmlAssociation? RecheckNumber(SqlCatalogTable table, DmlAssociation target,
+        SqlStatementContext statement, CancellationToken token)
+    {
+        if (table.ClusteredIndex is not { } main) { return null; }
+        var key = RowKey(table, target.TargetValues);
+        if (!MainTree(table, main).TryReadLive(key.Encoded.Span, target.Row.Number, out var live))
+        { throw VersionConflict(table, target.Row, default, codeSerialization: true); }
+        KeepChecked(statement, table, target.Row, live);
+        if (target.Writer == live.Version.Writer) { return target; }
+        if (statement.Transaction.IsolationLevel != IsolationLevel.ReadCommitted)
+        { throw VersionConflict(table, target.Row, live.Version.Writer, codeSerialization: true); }
+        var values = DecodeClustered(table, _definitions.Get(table).GetIndex(main), target.Row,
+            key.Encoded.Span, live.Payload.Span, null, token);
+        var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
+        memory.Retain(values);
+        memory.Reserve(128);
+        return new(target.Row, live.Version.Writer, values, values);
+    }
+
     private async Task RecheckMergeActionsAsync(SqlMergePlan plan, List<MergeWrite> writes,
         SqlStatementContext statement, CancellationToken cancellationToken, SqlSubqueryValues?[] frames)
     {
@@ -210,29 +231,37 @@ internal sealed partial class SqlPlanExecutor
             var original = writes[index].Candidate;
             if (original.Target is not { } target) { continue; }
             bool changed = false;
-            while (true)
+            if (RecheckNumber(plan.Table, target, statement, cancellationToken) is { } checkedTarget)
             {
-                var (_, deleter) = ReadVersionStamps(plan.Table, target.Row);
-                if (deleter == TransactionSequence.None || deleter == statement.Transaction.Sequence) { break; }
-                if (statement.Transaction.IsolationLevel != IsolationLevel.ReadCommitted)
-                { EnsureLatestVersion(plan.Table, target.Row, statement.Transaction.Sequence, codeSerialization: true); }
-                changed = true;
-                if (!SqlRowVersions.TryGetSuccessor(_storage, plan.Table, target.Row, deleter, out var successor))
-                { target = null; break; }
-                await AcquireRowWriteLocksAsync(statement, plan.Table, [successor], cancellationToken, cascade: true).ConfigureAwait(false);
-                statement.Metrics.RecordRowRead();
-                var record = SqlRowVersions.Read(_storage, plan.Table, successor);
-                var values = DecodeRow(record, successor, plan.Table,
-                    _definitions.Get(plan.Table, cancellationToken).MissingValues, out var writer, out _);
-                if (writer != deleter)
+                changed = !ReferenceEquals(target, checkedTarget);
+                target = checkedTarget;
+            }
+            else
+            {
+                while (true)
                 {
-                    throw SqlExecutionException.SerializationFailure(new SqlWriteConflictException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                        ErrorMessages.DmlTargetVersionChanged, plan.Table.Schema, plan.Table.Name)));
+                    var (_, deleter) = ReadVersionStamps(plan.Table, target.Row);
+                    if (deleter == TransactionSequence.None || deleter == statement.Transaction.Sequence) { break; }
+                    if (statement.Transaction.IsolationLevel != IsolationLevel.ReadCommitted)
+                    { EnsureLatestVersion(plan.Table, target.Row, statement.Transaction.Sequence, codeSerialization: true); }
+                    changed = true;
+                    if (!SqlRowVersions.TryGetSuccessor(_storage, plan.Table, target.Row, deleter, out var successor))
+                    { target = null; break; }
+                    await AcquireRowWriteLocksAsync(statement, plan.Table, [successor], cancellationToken, cascade: true).ConfigureAwait(false);
+                    statement.Metrics.RecordRowRead();
+                    var record = SqlRowVersions.Read(_storage, plan.Table, successor);
+                    var values = DecodeRow(record, successor, plan.Table,
+                        _definitions.Get(plan.Table, cancellationToken).MissingValues, out var writer, out _);
+                    if (writer != deleter)
+                    {
+                        throw SqlExecutionException.SerializationFailure(new SqlWriteConflictException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                            ErrorMessages.DmlTargetVersionChanged, plan.Table.Schema, plan.Table.Name)));
+                    }
+                    target = new(successor, writer, values, values);
+                    var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
+                    memory.Retain(values);
+                    memory.Reserve(128);
                 }
-                target = new(successor, writer, values, values);
-                var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
-                memory.Retain(values);
-                memory.Reserve(128);
             }
             if (!changed) { continue; }
             MergeTargetRechecked?.Invoke(statement.Metrics);
@@ -333,7 +362,7 @@ internal sealed partial class SqlPlanExecutor
         }
         ValidateRows(plan.Table, proposals, statement, cancellationToken, checksOnly: true);
         foreach (var write in writes)
-        { if (write.Values is { } values) { _ = SqlRowCodec.Encode(plan.Table, values, statement.Transaction.Sequence); } }
+        { if (write.Values is { } values) { _ = EncodeVersion(plan.Table, values, statement); } }
         var deletions = new Dictionary<(ulong ObjectId, SqlRowId Row), SqlConstraintDelete>();
         var updates = new Dictionary<(ulong ObjectId, SqlRowId Row), SqlConstraintUpdate>();
         int insertion = 0;
@@ -408,7 +437,7 @@ internal sealed partial class SqlPlanExecutor
                         ValidateParentUpdate(table, update.OldValues, update.NewValues, statement, cancellationToken, deletions, pending);
                         CollectReleasedReferences(table, [update.OldValues], released, statement, cancellationToken);
                     }
-                    update.NewVersion = SqlRowCodec.Encode(table, update.NewValues, statement.Transaction.Sequence);
+                    update.NewVersion = EncodeVersion(table, update.NewValues, statement);
                     statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!.Retain(update.NewVersion);
                 }
                 ValidateRows(table, replacements, statement, cancellationToken,
@@ -474,6 +503,7 @@ internal sealed partial class SqlPlanExecutor
         {
             foreach (var write in writes) { returned!.Add(ProjectReturning(MergeReturningRow(plan, write), plan.Returning!, evaluator, cancellationToken)); }
         }
+        if (referentialFailure is null) { ReservePlanned(plan.Table, insertion, cancellationToken, updates); }
         try
         {
             return await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
@@ -500,12 +530,13 @@ internal sealed partial class SqlPlanExecutor
                     }
                 }
                 referentialFailure?.Throw();
-                foreach (var target in targets) { EnsureLatestVersion(plan.Table, target.Row, statement.Transaction.Sequence, codeSerialization: true); }
+                foreach (var target in targets)
+                { EnsureWriteVersion(plan.Table, target.Row, target.TargetValues, statement, codeSerialization: true); }
                 foreach (var deletion in deletions.Values)
                 {
                     if (!deletion.Row.IsStored) { continue; }
                     cancellationToken.ThrowIfCancellationRequested();
-                    EnsureLatestVersion(deletion.Table, deletion.Row, statement.Transaction.Sequence, codeSerialization: true);
+                    EnsureWriteVersion(deletion.Table, deletion.Row, deletion.Values, statement, codeSerialization: true);
                     await RemoveVersionAsync(statement, bracket, deletion.Table, deletion.Row, deletion.Values,
                         cancellationToken).ConfigureAwait(false);
                 }
@@ -514,7 +545,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     if (!update.Row.IsStored) { continue; }
                     cancellationToken.ThrowIfCancellationRequested();
-                    EnsureLatestVersion(update.Table, update.Row, statement.Transaction.Sequence, codeSerialization: true);
+                    EnsureWriteVersion(update.Table, update.Row, update.OldValues, statement, codeSerialization: true);
                     await RemoveVersionAsync(statement, bracket, update.Table, update.Row, update.OldValues, cancellationToken,
                         (update.NewVersion, update.NewValues)).ConfigureAwait(false);
                 }

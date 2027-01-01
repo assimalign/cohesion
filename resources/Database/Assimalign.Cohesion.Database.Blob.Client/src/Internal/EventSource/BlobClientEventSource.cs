@@ -130,7 +130,8 @@ internal sealed class BlobClientEventSource : EventSource
     /// <param name="bytes">The content bytes it sent or received; zero for a metadata operation or a failure.</param>
     /// <param name="startTimestamp">The timestamp <see cref="GetTimestamp"/> returned when the transfer started.</param>
     [NonEvent]
-    public void TransferEnded(BlobConnection connection, string operation, string? container, bool startWritten, Exception? failure, ProtocolErrorCode? code, long bytes, long startTimestamp)
+    public void TransferEnded(BlobConnection connection, string operation, string? container, bool startWritten,
+        Exception? failure, ProtocolErrorCode? code, long bytes, long startTimestamp)
     {
         bool failed = failure is not null and not OperationCanceledException;
         if (failed && IsEnabled(EventLevel.Error, EventKeywords.None))
@@ -182,14 +183,8 @@ internal sealed class BlobClientEventSource : EventSource
     private void ListCleanupFailed(string database, string container, string code, string exceptionType)
         => WriteEvent(4, database, container, code, exceptionType);
 
-    // The wire code a failure carries: the Blob client's own, or the shared client's; none for a
-    // failure that is not a wire error (a cancellation, a disposed or busy connection).
-    private static ProtocolErrorCode? GetCode(Exception failure) => failure switch
-    {
-        BlobClientException blob => blob.Code,
-        DatabaseClientException client => client.Code,
-        _ => null,
-    };
+    private static ProtocolErrorCode? GetCode(Exception failure)
+        => (failure as DatabaseClientException)?.Code;
 
     private static string TypeName(Exception exception) => exception.GetType().FullName ?? exception.GetType().Name;
 

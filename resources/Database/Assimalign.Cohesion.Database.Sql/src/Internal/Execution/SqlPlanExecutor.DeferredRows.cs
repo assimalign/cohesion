@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Transactions;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -23,7 +24,8 @@ internal sealed partial class SqlPlanExecutor
             if (parent is null) { continue; }
             var reference = BindReference(child, constraint, parent, statement, cancellationToken);
             if (reference.ChildKey.HasNull(values)) { continue; }
-            statement.GetOrCreateDeferredForeignKeys(this).Record(statement, reference, isParentRemoval: false, rowId);
+            statement.GetOrCreateDeferredForeignKeys(this).Record(statement, reference, isParentRemoval: false, rowId,
+                child.ClusteredIndex is null ? default : RowKey(child, values).Encoded);
         }
     }
 
@@ -39,8 +41,22 @@ internal sealed partial class SqlPlanExecutor
             if (action != SqlCatalogReferentialAction.NoAction || !statement.IsDeferred(constraint)) { continue; }
             if (replacement is not null && !ReferencedKeyChanged(reference.ParentKey, values, replacement, statement.Metrics)) { continue; }
             if (reference.ParentKey.HasNull(values)) { continue; }
-            statement.GetOrCreateDeferredForeignKeys(this).Record(statement, reference, isParentRemoval: true, rowId);
+            statement.GetOrCreateDeferredForeignKeys(this).Record(statement, reference, isParentRemoval: true, rowId,
+                parent.ClusteredIndex is null ? default : DeferredParentValues(reference, values));
         }
+    }
+
+    // A collated index key cannot reproduce the value for a later child lookup.
+    private static byte[] DeferredParentValues(SqlBoundReference reference, object?[] values)
+    {
+        var writer = new DatabaseKeyWriter();
+        foreach (int ordinal in reference.ParentKey.Ordinals)
+        {
+            var column = reference.Parent.Columns[ordinal];
+            if (column.Enum is { } type) { writer.AppendInt32(type.Convert(values[ordinal]!).Label.Id); }
+            else { SqlRowCodec.AppendValue(writer, column.Type.Type, SqlLargeValue.Read(values[ordinal])); }
+        }
+        return writer.ToArray();
     }
 
     private SqlLiveIndex DeferredParentIndex(SqlBoundReference reference, SqlStatementContext statement)
@@ -73,14 +89,33 @@ internal sealed partial class SqlPlanExecutor
     // The transaction wrote or removed the row itself, so the version is there until a rollback, which waits
     // for the caller. Null when the row needs no check or its parent is known.
     internal SqlDeferredForeignKeyRow? ReadDeferredRow(SqlDeferredParentKeys parents, bool isParentRemoval, SqlRowId rowId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, ReadOnlySpan<byte> recorded = default)
     {
         var reference = parents.Reference;
         var table = isParentRemoval ? reference.Parent : reference.Child;
-        var record = SqlRowVersions.Read(_storage, table, rowId);
-        // A later statement replaced or removed the child. The replacement has its own check.
-        if (!isParentRemoval && SqlRowCodec.ReadStamps(record.Span).Deleter != TransactionSequence.None) { return null; }
-        var values = DecodeRow(record, rowId, table, _definitions.Get(table, cancellationToken).MissingValues, out _, out _);
+        object?[] values;
+        // A later statement replaced or removed the child: its version ended, or its key has no live
+        // entry. The replacement has its own check. The values of a lost parent stand in the ledger.
+        if (table.ClusteredIndex is not { } main)
+        {
+            var record = SqlRowVersions.Read(_storage, table, rowId);
+            if (!isParentRemoval && SqlRowCodec.ReadStamps(record.Span).Deleter != TransactionSequence.None) { return null; }
+            values = DecodeRow(record, rowId, table, _definitions.Get(table, cancellationToken).MissingValues, out _, out _);
+        }
+        else if (isParentRemoval)
+        {
+            values = new object?[table.Columns.Count];
+            var reader = new DatabaseKeyReader(recorded);
+            foreach (int ordinal in reference.ParentKey.Ordinals)
+            { values[ordinal] = SqlRowCodec.ReadColumn(ref reader, table.Columns[ordinal]); }
+        }
+        else
+        {
+            if (!MainTree(table, main).TryReadLive(recorded, rowId.Number, out var live)) { return null; }
+            values = DecodeClustered(table, _definitions.Get(table).GetIndex(main), rowId, recorded,
+                live.Payload.Span, null, cancellationToken);
+            if (reference.ChildKey.HasNull(values)) { return null; }
+        }
         var key = BuildIndexKeyUnchecked(table, isParentRemoval ? parents.Index.KeyOrdinals : parents.ChildOrdinals, values,
             parents.Index.Metadata.KeyOrders);
         if (parents.Contains(key)) { return null; }
@@ -125,7 +160,14 @@ internal sealed partial class SqlPlanExecutor
             var mark = locks.MarkStatement(owner);
             await locks.AcquireAsync(owner,
                 SqlRowVersions.Lock(reference.Parent, entry), LockMode.Shared, cancellationToken).ConfigureAwait(false);
-            var (writer, deleter) = ReadVersionStamps(reference.Parent, entry);
+            TransactionSequence writer, deleter;
+            if (reference.Parent.ClusteredIndex is not null)
+            {
+                if (!index.Index.TryReadLive(key.Encoded.Span, entry.Number, out var parent))
+                { locks.ReleaseSince(mark); continue; }
+                (writer, deleter) = (parent.Version.Writer, TransactionSequence.None);
+            }
+            else { (writer, deleter) = ReadVersionStamps(reference.Parent, entry); }
             if (deleter == TransactionSequence.None)
             {
                 // A fixed snapshot needs the live parent and a parent with this key that it saw:

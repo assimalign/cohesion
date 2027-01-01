@@ -29,6 +29,7 @@ public sealed partial class SqlSelectWideMemoryTests
         builder.Options.StatementMemoryBudget = 32L << 40;
         await using var engine = await builder.BuildAsync(CancellationToken.None);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE t(k INT)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO t VALUES" + string.Join(',', Enumerable.Range(0, 4096).Select(k => $"({k})")), cancellationToken: CancellationToken.None);
@@ -82,6 +83,7 @@ public sealed partial class SqlSelectWideMemoryTests
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("binary-identity", new());
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE t(k INT)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO t VALUES(1),(2),(3)", cancellationToken: CancellationToken.None);

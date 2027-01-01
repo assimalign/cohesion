@@ -88,6 +88,7 @@ public sealed partial class SqlSequenceSessionTests
         await using var engine = SqlDatabaseEngine.Create("second-pass", new() { StatementMemoryBudget = budget });
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        db.Catalog.ForceValueSortForTest = true;
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         await Exec(session, "CREATE SEQUENCE s");
         await Exec(session, "CREATE TABLE t(k INT, payload TEXT)");

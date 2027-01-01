@@ -42,7 +42,7 @@ public sealed class SqlRetainedStateResetTests
         var family = scenario == "declared-reset"
             ? new ProtocolMessageFamily("Alternate", [], "CLEAR SESSION", 64, 65, 66, 67)
             : SqlProtocol.Family;
-        await using var client = DatabaseClient.Create(new()
+        await using var client = TestClient.Create(new()
         {
             Family = family,
             Settings = new() { Database = "sql", EndPoint = listener.EndPoint, MaxPoolSize = 1 },
@@ -53,7 +53,7 @@ public sealed class SqlRetainedStateResetTests
         try
         {
             // Act
-            await using (var lease = await client.RentAsync(timeout.Token))
+            await using (var lease = await client.ConnectAsync(timeout.Token))
             {
                 if (scenario == "select") { await lease.ExecuteAsync(new StatementExchange(family, "SELECT 1"), timeout.Token); }
                 if (scenario is "transaction" or "transaction-nextval") { await lease.ExecuteAsync(new StatementExchange(family, "BEGIN"), timeout.Token); }

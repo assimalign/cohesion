@@ -29,6 +29,7 @@ public sealed partial class SqlSortSpillConformanceTests
         var builder = SqlDatabaseEngine.CreateBuilder("ctas-fitting-frame");
         builder.Options.TempDirectory = Path.Combine(_root, "fitting-frame"); builder.Options.StatementMemoryBudget = 1048576;
         await using var engine = await builder.BuildAsync(); var database = await engine.CreateDatabaseAsync("db");
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync(); await Seed(session, 100);
         const string sql = "CREATE TABLE archive AS SELECT id,k,note FROM t ORDER BY k";
         long minimum = long.MaxValue; var peaks = new List<long>(); var admitted = new List<long>();
@@ -194,6 +195,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var engine = await builder.BuildAsync();
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db");
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE t(id INT,note TEXT)");
         for (int start = 0; start < last; start += 100)

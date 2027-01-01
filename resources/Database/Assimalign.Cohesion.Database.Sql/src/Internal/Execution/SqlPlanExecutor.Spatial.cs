@@ -75,6 +75,10 @@ internal sealed partial class SqlPlanExecutor
         // An incomplete probe can still grow. Only the maximum possible
         // estimate after extension is a safe stopping point for the sum.
         double stopAfter = estimate.IsComplete ? estimate.Count : Estimate(estimate with { Count = ceiling });
+        // A clustered posting needs a row number lookup before the main tree.
+        // Keep physical counts in the plan and compare costs in B-tree fetches.
+        int weight = table.ClusteredIndex is null ? 1 : 2;
+        stopAfter /= weight;
         long count = 0;
         // Physical versions include unpruned entries. Duplicate references across
         // cells only increase this bound. No posting cursor is opened for costing.
@@ -86,22 +90,23 @@ internal sealed partial class SqlPlanExecutor
         }
 
         double? fallback = null;
-        bool useSpatial = count < estimate.Count;
+        double cost = (double)count * weight;
+        bool useSpatial = cost < estimate.Count;
         if (!useSpatial && !estimate.IsComplete)
         {
-            int limit = count >= ceiling ? ceiling : (int)count + 1;
+            int limit = cost >= ceiling ? ceiling : (int)cost + 1;
             if (ProbeRange(table, seek, statement, token, ref definitionChanged, limit) is not { } extended)
             { return null; }
             estimate = extended;
-            if (extended.IsComplete) { useSpatial = count < extended.Count; }
-            else if (extended.EntriesExamined > count && extended.EntriesExamined < ceiling)
+            if (extended.IsComplete) { useSpatial = cost < extended.Count; }
+            else if (extended.EntriesExamined > cost && extended.EntriesExamined < ceiling)
             { useSpatial = true; }
             else
             {
                 // At the entry ceiling or page limit use the same visible-row
                 // estimate as ordinary costing, including its tie preference.
                 fallback = Estimate(extended);
-                useSpatial = count < fallback.Value;
+                useSpatial = cost < fallback.Value;
             }
         }
 

@@ -1,17 +1,107 @@
 using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 
+using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
-/// Reads and writes stored table versions. A statement identifies a version by table and row.
+/// Reads and writes stored table versions. A clustered version also has a writer and step.
 /// </summary>
 internal static class SqlRowVersions
 {
+    // Only a prepared clustered version has this temporary header. One array keeps its
+    // number, key and payload together until apply. The high bit distinguishes staged
+    // components even when the entire image would fit on a record page.
+    private const int stepOffset = sizeof(ulong) + sizeof(ushort);
+    internal const int HeaderSize = stepOffset + sizeof(uint);
+    private const int stagedFlag = 1 << 15;
+
+    internal static void WriteKey(Span<byte> image, IndexKey key, bool staged)
+    {
+        BinaryPrimitives.WriteUInt16LittleEndian(image[sizeof(ulong)..], (ushort)(key.Length | (staged ? stagedFlag : 0)));
+        BinaryPrimitives.WriteUInt32LittleEndian(image[stepOffset..], 0);
+        key.Encoded.Span.CopyTo(image[HeaderSize..]);
+    }
+
+    internal static bool IsStaged(byte[] image) => (image[stepOffset - 1] & 128) != 0;
+
+    internal static void Identify(byte[] image, SqlRowId row, uint step)
+    {
+        BinaryPrimitives.WriteUInt64LittleEndian(image, row.Number);
+        BinaryPrimitives.WriteUInt32LittleEndian(image.AsSpan(stepOffset), step);
+    }
+
+    internal static uint Step(byte[] image) => BinaryPrimitives.ReadUInt32LittleEndian(image.AsSpan(stepOffset));
+
+    internal static ReadOnlySpan<byte> PreparedPayload(byte[] image)
+    {
+        ReadOnlySpan<byte> record = IsStaged(image) ? new SqlStagedRow(image).Record : image;
+        return record[(HeaderSize + ClusteringKey(image).Length)..];
+    }
+
+    internal static IndexKey ClusteringKey(byte[] image)
+        => new(image.AsMemory(HeaderSize, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(sizeof(ulong))) & ~stagedFlag));
+
+    internal static void Reserve(SqlCatalog catalog, SqlCatalogTable table,
+        List<(byte[] Record, object?[] Values)> rows, System.Threading.CancellationToken token)
+    {
+        if (table.ClusteredIndex is null || rows.Count == 0) { return; }
+        ulong next = catalog.TakeRowNumbers(rows.Count, token);
+        foreach (var row in rows) { BinaryPrimitives.WriteUInt64LittleEndian(row.Record, next++); }
+    }
+
+    internal static SqlRowId PrepareClustered(SqlStorage storage, SqlCatalogTable table, StorageTransaction bracket,
+        byte[] image, SqlStatementContext statement, out ReadOnlyMemory<byte> payload)
+    {
+        int length = IsStaged(image) ? storage.StoreLargeValues(bracket, table.ObjectId, image,
+            statement.Transaction.Sequence, statement.Coordinator.VersionStore) : image.Length;
+        int offset = HeaderSize + ClusteringKey(image).Length;
+        payload = image.AsMemory(offset, length - offset);
+        var row = new SqlRowId(BinaryPrimitives.ReadUInt64LittleEndian(image));
+        if (row.Number == 0 || !row.IsStored) { throw new InvalidOperationException(); }
+        return row;
+    }
+
+    internal static ReadOnlyMemory<byte> SecondaryPayload(SqlCatalogTable table, int keyBytes, IndexKey clustering,
+        ReadOnlyMemory<byte> included)
+    {
+        int length = sizeof(ushort) + clustering.Length + included.Length;
+        int limit = BTreeIndex.MaxPayloadLength(keyBytes);
+        if (length > limit) { throw SqlEvaluationException.RowTooLarge($"{table.Schema}.{table.Name}", length, limit); }
+        var payload = new byte[length];
+        BinaryPrimitives.WriteUInt16LittleEndian(payload, (ushort)clustering.Length);
+        clustering.Encoded.Span.CopyTo(payload.AsSpan(sizeof(ushort)));
+        included.Span.CopyTo(payload.AsSpan(sizeof(ushort) + clustering.Length));
+        return payload;
+    }
+
+    internal static ReadOnlySpan<byte> ReadClusteringKey(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length >= sizeof(ushort))
+        {
+            int length = BinaryPrimitives.ReadUInt16LittleEndian(payload);
+            if (length is > 0 and <= BTreeIndex.MaxKeyLength && length <= payload.Length - sizeof(ushort))
+            { return payload.Slice(sizeof(ushort), length); }
+        }
+        throw new StorageCorruptionException(default, ErrorMessages.CoveredIndexTupleInvalid);
+    }
+
+    internal static bool TryRead(BTreeIndex main, TransactionSnapshot snapshot, ReadOnlySpan<byte> key,
+        SqlRowId row, bool pinned, out BTreeEntry entry)
+    {
+        if (main.TryReadVisible(snapshot, key, row.Number, out entry)) { return true; }
+        if (!pinned) { return false; }
+        throw new StorageCorruptionException(default, string.Format(CultureInfo.CurrentCulture,
+            ErrorMessages.ClusteredRowMissing, main.Name, row.Number));
+    }
+
     // Pass the predicate to storage so rejected versions never leave the page.
     internal static Cursor Scan(SqlStorage storage, SqlCatalogTable table, StorageUnitFilter? accept = null)
         => new(accept is null ? storage.GetUnitIterator(table.ObjectId)
@@ -88,6 +178,11 @@ internal static class SqlRowVersions
 
     internal static StorageCorruptionException MissingLiveRow(SqlCatalogTable table, SqlRowId row)
     {
+        if (table.ClusteredIndex is { } main)
+        {
+            return new(default, string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.ClusteredRowMissing, main.Name, row.Number));
+        }
         var (page, slot) = row.Unpack();
         return new(page, string.Format(CultureInfo.CurrentCulture,
             ErrorMessages.UpsertLiveRowDamaged, table.Schema, table.Name, slot, (long)page));
@@ -95,6 +190,7 @@ internal static class SqlRowVersions
 
     internal static StorageCorruptionException Corrupt(SqlCatalogTable table, SqlRowId row, string message, Exception cause)
     {
+        if (table.ClusteredIndex is not null) { return new(default, message, cause); }
         var (page, slot) = row.Unpack();
         return new(page, slot, message, cause);
     }

@@ -12,7 +12,11 @@ internal static class DatabaseTcpEndpoint
     {
         Uri.ThrowIfNotEndpoint(endpoint);
         IPAddress address = ResolveHost(endpoint.IdnHost);
-        return TcpConnectionListener.Create(tcp => tcp.EndPoint = new IPEndPoint(address, endpoint.Port));
+        return TcpConnectionListener.Create(tcp =>
+        {
+            tcp.EndPoint = new IPEndPoint(address, endpoint.Port);
+            tcp.UseConnectionThreads = true;
+        });
     }
 
     private static IPAddress ResolveHost(string host)

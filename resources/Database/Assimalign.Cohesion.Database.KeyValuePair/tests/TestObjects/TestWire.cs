@@ -20,6 +20,24 @@ internal static partial class TestWire
     // The smallest request that uses the database.
     internal static ProtocolFrame Request { get; } = new((ProtocolMessageType)KeyValueProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SCAN").Encode());
 
+    internal static (ProtocolFrame Request, ProtocolMessageType Error, bool Ready) FailedRequest
+        => (new ProtocolFrame(Request.Type, ProtocolExecuteMessage.Create("???").Encode()),
+            ProtocolMessageType.Error, false);
+
+    internal static ValueTask<(ProtocolFrame Request, ProtocolMessageType Row, ProtocolMessageType Last)> PrepareQueryAsync(
+        DatabaseServerSession session, WireRows rows, CancellationToken token)
+    {
+        ((KeyValueDatabaseServerSession)session).RowsOverride = rows.RepeatAsync;
+        var command = new ProtocolExecuteMessage("PUT @k @v", new Dictionary<string, byte[]>
+        {
+            ["k"] = DatabaseValueCodec.EncodeComponent(new byte[] { 1 }),
+            ["v"] = DatabaseValueCodec.EncodeComponent(new byte[] { 2 })
+        });
+        var query = new ProtocolFrame(Request.Type, command.Encode());
+        return ValueTask.FromResult((query, (ProtocolMessageType)KeyValueProtocolMessageType.ResultRow,
+            (ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete));
+    }
+
     internal static ValueTask WriteErrorAsync(DatabaseServerSession session, string message, CancellationToken token)
         => WriteErrorAsync((KeyValueDatabaseServerSession)session, ProtocolErrorCode.ExecutionFailure, message, token);
 

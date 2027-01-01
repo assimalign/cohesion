@@ -122,7 +122,13 @@ public sealed class BlobContainerListingServerTests
     public async Task ListContainers_ManyContainers_ShouldStreamWithinServerAllocationBudget()
     {
         const int count = 5_000;
-        const int measuredRows = count - 2;
+        // All names are nine ASCII bytes and carry the same owner and schema.
+        int rowSize = ProtocolFrameHeader.Size + new BlobContainerPropertiesMessage(new BlobContainerProperties
+        {
+            Name = "row-00000", Owner = "Schema", OwningSchema = "app"
+        }).Encode().Length;
+        int rowsPerBatch = 65_536 / rowSize;
+        int measuredRows = count - rowsPerBatch - 1;
         // The steady path costs 368 bytes per row. Allow 144 for pipe segments and runtime differences.
         const int bytesPerRow = 512;
         var token = TestTimeout.Token(60);
@@ -142,50 +148,42 @@ public sealed class BlobContainerListingServerTests
             var container = await writer.GetContainerAsync("row-00000", token);
             await using var first = await container.OpenWriteAsync("first", cancellationToken: token);
         }
-        // Each frame flushes on write and again explicitly. Authenticate and Ready precede the rows.
-        const int firstRowFlush = 6;
-        const int secondRowFlush = firstRowFlush + 2;
-        const int lastRowFlush = secondRowFlush + 2 * measuredRows;
-        await using var listener = new BlockingOutputListener(blockedFlush: firstRowFlush, continueAfterRelease: true);
+        // Authenticate and Ready each flush twice. The first full batch is sent when
+        // the next row has already been encoded and no longer fits.
+        const int firstBatchFlush = 5;
+        const int lastBatchFlush = firstBatchFlush + 1;
+        measuredRows.ShouldBeInRange(1, rowsPerBatch - 1);
+        await using var listener = new BlockingOutputListener(blockedFlush: firstBatchFlush, continueAfterRelease: true);
         await using var server = BlobDatabaseServer.Create(engine, new() { Listener = listener });
         await server.StartAsync(token);
         await using var peer = new BlobProtocolClient(await listener.Factory.ConnectAsync(listener.EndPoint, token));
         await peer.HandshakeAsync("app");
         var transport = await listener.Accepted.WaitAsync(token);
 
-        // The first row blocks and its continuation can move threads. From the second row on,
-        // the non-pausing in-memory pipe writes synchronously. Sample on the writer itself
-        // so a waiting reader, its assertions and unrelated work cannot charge the server.
+        // The first batch blocks and its continuation can move threads. From then
+        // on the non-pausing in-memory pipe writes synchronously. Only charge the
+        // writer for the remaining rows, excluding the reader and its assertions.
         int writerThread = 0;
-        bool sameThread = true;
         long start = 0;
-        long? measured = null;
+        var measured = new TaskCompletionSource<(int Thread, long Bytes)>(TaskCreationOptions.RunContinuationsAsynchronously);
         transport.AfterFlush = flush =>
         {
-            if (flush == secondRowFlush)
+            if (flush == firstBatchFlush)
             {
                 writerThread = Environment.CurrentManagedThreadId;
                 start = GC.GetAllocatedBytesForCurrentThread();
             }
-            else if (flush > secondRowFlush && flush <= lastRowFlush)
+            else if (flush == lastBatchFlush)
             {
-                sameThread &= writerThread == Environment.CurrentManagedThreadId;
-                if (flush == lastRowFlush) { measured = GC.GetAllocatedBytesForCurrentThread() - start; }
+                measured.SetResult((Environment.CurrentManagedThreadId, GC.GetAllocatedBytesForCurrentThread() - start));
             }
         };
 
         await peer.SendAsync(BlobProtocolMessageType.ListContainers);
-        await transport.Blocked.WaitAsync(token);
-        try
-        {
-            AssertRow((await peer.ReadAsync(token)).ShouldNotBeNull(), 0);
-        }
-        finally
-        {
-            transport.ReleaseOutput();
-        }
+        try { await transport.Blocked.WaitAsync(token); }
+        finally { transport.ReleaseOutput(); }
 
-        int rows = 1;
+        int rows = 0;
         while (true)
         {
             var frame = (await peer.ReadAsync(token)).ShouldNotBeNull();
@@ -198,8 +196,8 @@ public sealed class BlobContainerListingServerTests
             rows++;
         }
         rows.ShouldBe(count);
-        sameThread.ShouldBeTrue("The server must stay on one thread between allocation samples.");
-        long allocated = measured.ShouldNotBeNull();
+        var (thread, allocated) = await measured.Task.WaitAsync(token);
+        thread.ShouldBe(writerThread, "The server must stay on one thread between allocation samples.");
         _output.WriteLine($"Server allocated {allocated} bytes for {measuredRows} rows.");
         allocated.ShouldBeLessThanOrEqualTo((long)measuredRows * bytesPerRow);
 

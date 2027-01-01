@@ -6,6 +6,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Tests;
 using Assimalign.Cohesion.Database.Documents.Protocol;
 using Assimalign.Cohesion.Database.Protocol;
 
@@ -23,13 +24,13 @@ public sealed class DocumentTransactionCapabilityTests
     {
         await using var harness = await DocumentClientTestHarness.StartAsync(tcp);
         var family = DocumentProtocol.Family;
-        await using var client = DatabaseClient.Create(new()
+        await using var client = TestClient.Create(new()
         {
             Family = family,
             Settings = new DatabaseConnectionSettings { Database = "documents", Principal = "tester", EndPoint = harness.Listener.EndPoint, MaxPoolSize = 1 },
             ConnectionFactory = harness.Factory,
         });
-        await using var first = await client.RentAsync(harness.Token);
+        await using var first = await client.ConnectAsync(harness.Token);
         await first.ExecuteAsync(new Exchange(family, "CREATE COLLECTION items"), harness.Token);
         var session = harness.Server.Sessions.ShouldHaveSingleItem();
 
@@ -55,7 +56,7 @@ public sealed class DocumentTransactionCapabilityTests
             failure.ShouldNotBeNull().Diagnostics.ShouldContain(item => item.Code == "CD01002");
         }
         await first.DisposeAsync();
-        await using var next = await client.RentAsync(harness.Token);
+        await using var next = await client.ConnectAsync(harness.Token);
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session.Id);
         session.DatabaseSession!.CurrentTransaction.ShouldBeNull();
         (await next.ExecuteAsync(new Exchange(family, "INSERT INTO items (KEY, VALUE) VALUES ('next', {})"), harness.Token)).ShouldBeNull();

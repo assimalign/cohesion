@@ -122,7 +122,11 @@ internal sealed partial class SqlPlanExecutor
         columns[ordinal] = new SqlCatalogColumn(column.Name, column.Type, column.IsNullable, column.DefaultLiteral,
             column.Collation, column.DomainName, column.DefaultFunctionCalls, identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault };
         var updated = new SqlCatalogTable(plan.Table.ObjectId, plan.Table.Schema, plan.Table.Name, columns, plan.Table.PrimaryKeyColumns,
-            plan.Table.Owner, plan.Table.OwningSchema, plan.Table.Constraints, plan.Table.DroppedColumnOrdinals);
+            plan.Table.Owner, plan.Table.OwningSchema, plan.Table.Constraints, plan.Table.DroppedColumnOrdinals)
+        {
+            ClusteredIndex = plan.Table.ClusteredIndex,
+            RowNumberIndex = plan.Table.RowNumberIndex,
+        };
         await SelfCommitAsync(statement, _catalog.ChangeIdentityAsync(plan.Table, updated, options, restart, statement.ScriptReceipt, cancellationToken)).ConfigureAwait(false);
         return new SqlQueryResult(DatabaseResultStatus.Success, 0);
     }

@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Security;
 
@@ -11,9 +14,8 @@ using Assimalign.Cohesion.Database.Security;
 namespace Assimalign.Cohesion.Database;
 
 /// <summary>
-/// The handshake of a server session, from the first frame of a client to the frame that says that
-/// the session is ready. The five models share it. The session of a model derives from this class
-/// and keeps what differs: how it reads and writes its frames, its events, and its request loop.
+/// The handshake, idle read deadline and output buffering of a server session.
+/// Each model owns its request loop, response boundaries and events.
 /// </summary>
 /// <remarks>
 /// The handshake is a chain of steps. A step that ends the handshake has told the peer and the log
@@ -53,6 +55,7 @@ internal abstract class DatabaseModelServerSession<TDatabase> : DatabaseServerSe
     /// <returns>True when the session is ready for requests, or false when the handshake ended it.</returns>
     protected async Task<bool> HandshakeAsync(ProtocolChannel channel, CancellationToken lifetime, CancellationToken softStop)
     {
+        Writer = channel.Writer;
         using var login = new Login(_authenticationTimeout, lifetime, softStop);
         try
         {
@@ -78,14 +81,117 @@ internal abstract class DatabaseModelServerSession<TDatabase> : DatabaseServerSe
     /// <returns>The frame, or null when the peer has closed the connection.</returns>
     protected abstract ValueTask<ProtocolFrame?> ReadFrameAsync(CancellationToken cancellationToken);
 
-    /// <summary>
-    /// Writes one frame and sends it.
-    /// </summary>
-    /// <param name="type">The type of the frame.</param>
-    /// <param name="payload">The payload of the frame.</param>
-    /// <param name="cancellationToken">Cancels the write.</param>
-    /// <returns>A task that ends when the frame is sent.</returns>
-    protected abstract ValueTask WriteFrameAsync(ProtocolMessageType type, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken);
+    // One linked source per ready loop. A synchronously buffered frame never
+    // arms a timer. The deadline covers the whole pending frame, including a
+    // partial payload, and is disarmed before the statement can start.
+    protected sealed class ReadyReader : IDisposable
+    {
+        private readonly DatabaseModelServerSession<TDatabase> _session;
+        private readonly CancellationToken _lifetime;
+        private readonly CancellationToken _softStop;
+        private readonly TimeSpan _timeout;
+        private CancellationTokenSource _idle;
+
+        internal ReadyReader(DatabaseModelServerSession<TDatabase> session, CancellationToken lifetime,
+            CancellationToken softStop, TimeSpan timeout)
+        {
+            _session = session;
+            _lifetime = lifetime;
+            _softStop = softStop;
+            _timeout = timeout;
+            _idle = CancellationTokenSource.CreateLinkedTokenSource(lifetime, softStop);
+        }
+
+        internal ValueTask<ProtocolFrame?> ReadAsync()
+        {
+            var read = _session.ReadFrameAsync(_idle.Token);
+            if (read.IsCompleted) { return read; }
+            _idle.CancelAfter(_timeout);
+            return WaitAsync(read);
+        }
+
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+        private async ValueTask<ProtocolFrame?> WaitAsync(ValueTask<ProtocolFrame?> read)
+        {
+            var frame = await read.ConfigureAwait(false);
+            if (!_idle.TryReset())
+            {
+                // The frame won a race with cancellation. Preserve a stop or
+                // abort on the next read, and leave the elapsed timer behind.
+                _idle.Dispose();
+                _idle = CancellationTokenSource.CreateLinkedTokenSource(_lifetime, _softStop);
+            }
+            return frame;
+        }
+
+        public void Dispose() => _idle.Dispose();
+    }
+
+    internal ProtocolFrameWriter Writer { get; set; } = null!;
+
+    // A failed send stays a transport failure if unwinding also fails in the
+    // row source. In particular Graph distinguishes a disposed transport from
+    // a disposed engine object.
+    protected bool TransportFailed { get; set; }
+
+    // Per-session test seams for delivery failures and slow result sources.
+    internal Action? BeforeTransportWrite { get; set; }
+    internal Action? BeforeTransportFlush { get; set; }
+    internal Func<IAsyncEnumerable<DatabaseRow>, IAsyncEnumerable<DatabaseRow>>? RowsOverride { get; set; }
+
+    // Send by default. Only a model's result frames may wait for an explicit
+    // boundary, such as Ready or OperationComplete.
+    protected async ValueTask WriteFrameAsync(ProtocolMessageType type, ReadOnlyMemory<byte> payload,
+        CancellationToken cancellationToken, bool flush = true)
+    {
+        try
+        {
+            BeforeTransportWrite?.Invoke();
+            await Writer.WriteFrameAsync(new ProtocolFrame(type, payload), cancellationToken).ConfigureAwait(false);
+            if (flush) { await FlushAsync(cancellationToken).ConfigureAwait(false); }
+        }
+        catch
+        {
+            TransportFailed = true;
+            throw;
+        }
+    }
+
+    private ValueTask FlushAsync(CancellationToken cancellationToken)
+    {
+        BeforeTransportFlush?.Invoke();
+        return Writer.FlushAsync(cancellationToken);
+    }
+
+    protected IAsyncEnumerator<DatabaseRow> GetRows(DatabaseResultSet result, CancellationToken cancellationToken)
+    {
+        var rows = result.GetRowsAsync(cancellationToken);
+        return (RowsOverride?.Invoke(rows) ?? rows).GetAsyncEnumerator();
+    }
+
+    protected ValueTask<bool> MoveNextAsync<T>(IAsyncEnumerator<T> rows, CancellationToken cancellationToken)
+    {
+        var move = rows.MoveNextAsync();
+        return move.IsCompleted ? move : FlushAndWaitAsync(move, cancellationToken);
+    }
+
+    private async ValueTask<bool> FlushAndWaitAsync(ValueTask<bool> move, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            TransportFailed = true;
+            // Even a failed send must join the move before the caller disposes
+            // the enumerator. Preserve the initiating transport failure.
+            try { await move.ConfigureAwait(false); }
+            catch (Exception exception) when (exception is not OutOfMemoryException) { }
+            throw;
+        }
+        return await move.ConfigureAwait(false);
+    }
 
     /// <summary>
     /// Sends the last frames of a session, if the peer still takes them.

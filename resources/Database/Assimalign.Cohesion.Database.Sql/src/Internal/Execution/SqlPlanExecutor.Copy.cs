@@ -155,6 +155,15 @@ internal sealed partial class SqlPlanExecutor
 
     private IEnumerable<object?[]> ReadCopyTable(SqlSelectPlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
     {
+        if (plan.Table.ClusteredIndex is not null)
+        {
+            foreach (var row in Scan(new(plan.Table), statement, cancellationToken))
+            {
+                CopyUnitRead?.Invoke(row.Row);
+                yield return row.Values;
+            }
+            yield break;
+        }
         var defaults = _definitions.Get(plan.Table, cancellationToken).MissingValues;
         // Lock/latch order: root session admission -> snapshot -> catalog image monitor
         // (binding only) -> page pin / optimistic page read. No row/object/writer lock or page

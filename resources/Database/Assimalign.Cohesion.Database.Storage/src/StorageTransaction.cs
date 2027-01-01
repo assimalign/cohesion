@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Threading;
 
 namespace Assimalign.Cohesion.Database.Storage;
@@ -29,13 +30,11 @@ using Assimalign.Cohesion.Database.Storage.Internal;
 /// </para>
 /// <para>
 /// The transaction holds the pre-image of every page it touches: rollback restores it in
-/// memory, and commit encodes each page's changes as the byte runs that differ from it. A
-/// pre-image is kept as its full page image encoding, the page's non-zero byte runs, so a page
-/// the transaction allocated, or one with a large free gap, costs a few hundred bytes instead
-/// of 8 KiB, which is what keeps an index build in one bracket small. Past the storage's
-/// pre-image budget a page's pre-image is not kept at all: the storage journals it as a full
-/// page image and the transaction keeps only where that record lies, reading it back for its
-/// commit or its rollback.
+/// memory, and commit encodes each page's changes as the byte runs that differ from it.
+/// The storage lends each transaction buffers for page copies until it ends. Short journal
+/// images, including new allocations, and pages past the copy allowance use compact byte
+/// runs. Past the pre-image budget the transaction keeps only the location of a full page
+/// image in the journal and reads it back for commit or rollback.
 /// </para>
 /// <para>
 /// A rollback restores pages in place, and no reader sees a page half restored (#1371). A record
@@ -49,7 +48,7 @@ using Assimalign.Cohesion.Database.Storage.Internal;
 /// <para>
 /// Disposing an active transaction rolls it back. The type is sealed and created only by its
 /// <see cref="Storage"/> (<see cref="Storage.BeginTransaction()"/>): every record and page
-/// operation of a statement calls through it.
+/// operation of a statement calls through it. Serialize operations on a single transaction.
 /// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("StorageTransaction")]
@@ -57,13 +56,17 @@ using Assimalign.Cohesion.Database.Storage.Internal;
 public sealed class StorageTransaction : IDisposable
 {
     private readonly Storage _owner;
-    private readonly Dictionary<long, StoragePreImage> _preImages = new();
+    private Dictionary<long, StoragePreImage>? _preImages;
     private List<StoragePageLatch>? _latches;
     private HashSet<long>? _latchedPages;
     private Dictionary<long, ulong>? _pendingFrees;
-    private long _runBytes;
+    private long _imageBytes;
+    private long _budget;
     private int _spilledPreImages;
-    private bool _active = true;
+    private const int active = 0;
+    private const int completing = 1;
+    private const int completed = 2;
+    private int _state;
 
     internal StorageTransaction(Storage owner, long sequence)
     {
@@ -84,19 +87,22 @@ public sealed class StorageTransaction : IDisposable
     /// Gets a value indicating whether the transaction is still active (neither
     /// committed nor rolled back).
     /// </summary>
-    public bool IsActive => Volatile.Read(ref _active);
+    public bool IsActive => Volatile.Read(ref _state) != completed;
 
     /// <summary>
     /// Gets the pages this transaction has touched, each with the pre-image captured before its
     /// first change.
     /// </summary>
-    internal IReadOnlyDictionary<long, StoragePreImage> PreImages => _preImages;
+    internal IReadOnlyDictionary<long, StoragePreImage> PreImages
+        => _preImages is { } images ? images : ReadOnlyDictionary<long, StoragePreImage>.Empty;
+
+    private Dictionary<long, StoragePreImage> WritableImages => _preImages ??= new();
 
     /// <summary>
-    /// Gets the estimated bytes of the retained runs and the entire pre-image table,
+    /// Gets the bytes of the retained arrays and the entire pre-image table on 64-bit .NET,
     /// including spilled locations and spare slots.
     /// </summary>
-    internal long PreImageBytes => _runBytes + TableBytes;
+    internal long PreImageBytes => _imageBytes + TableBytes;
 
     /// <summary>
     /// Gets the number of pre-images this transaction spilled to the journal.
@@ -111,7 +117,7 @@ public sealed class StorageTransaction : IDisposable
     /// <summary>
     /// Returns true when the transaction has already captured the page's pre-image.
     /// </summary>
-    internal bool HasTouched(long pageId) => _preImages.ContainsKey(pageId);
+    internal bool HasTouched(long pageId) => _preImages?.ContainsKey(pageId) == true;
 
     // Measured on 64-bit .NET (#1282). Each slot holds a dictionary entry
     // (56 bytes) and its bucket (4). Two array headers and alignment cost 52
@@ -120,36 +126,56 @@ public sealed class StorageTransaction : IDisposable
     {
         get
         {
-            int capacity = _preImages.EnsureCapacity(0);
+            int capacity = _preImages?.EnsureCapacity(0) ?? 0;
             return capacity == 0 ? 0 : 52L + 60L * capacity;
         }
     }
 
-    private static long RunBytes(int length) => (24L + length + 7) & ~7L;
+    private static long ArrayBytes(int length) => (24L + length + 7) & ~7L;
+
+    // Shrinking the pool cannot take away the space reserved for compact images
+    // alongside copies this bracket has already borrowed.
+    internal long ReserveBudget(long budget) => _budget = Math.Max(_budget, budget);
 
     internal bool ShouldSpill(int length, long budget)
     {
         // Reserve an eighth for the table so a bracket can keep spilling after
-        // the runs fill their share. Once the table itself outgrows the budget,
+        // the arrays fill their share. Once the table itself outgrows the budget,
         // keep only locations. Spilling a location would still need a location.
-        if (_preImages.Count == _preImages.EnsureCapacity(0))
+        var images = WritableImages;
+        if (images.Count == images.EnsureCapacity(0))
         {
-            // Grow geometrically as Add would, before deciding if the runs fit.
-            _preImages.EnsureCapacity(Math.Max(1, _preImages.Count * 2));
+            // Grow geometrically as Add would, before deciding if the array fits.
+            images.EnsureCapacity(Math.Max(1, images.Count * 2));
         }
 
-        return _runBytes + RunBytes(length) > budget - Math.Max(TableBytes, budget / 8);
+        return _imageBytes + ArrayBytes(length) > budget - Math.Max(TableBytes, budget / 8);
     }
 
-    internal void RecordPreImage(long pageId, byte[] runs, long baseLsn, ulong? allocationOwnerId = null)
+    internal void RecordPreImage(
+        long pageId, byte[] bytes, long baseLsn, ulong? allocationOwnerId, bool isCopy)
     {
-        _preImages.Add(pageId, new StoragePreImage(runs, baseLsn, allocationOwnerId));
-        _runBytes += RunBytes(runs.Length);
+        WritableImages.Add(pageId, new StoragePreImage(bytes, baseLsn, allocationOwnerId, isCopy));
+        _imageBytes += ArrayBytes(bytes.Length);
+    }
+
+    // Only EndBracket calls this, under the same lock as every loan. Drop all
+    // references before the next bracket can take any of these buffers.
+    internal void ReleasePreImages(Stack<byte[]> buffers)
+    {
+        if (_preImages is null) { return; }
+        foreach (var pair in _preImages)
+        {
+            if (buffers.Count >= Storage.PreImageBufferLimit) { break; }
+            if (pair.Value.Copy is { } copy) { buffers.Push(copy); }
+        }
+        _preImages.Clear();
+        _imageBytes = 0;
     }
 
     internal void RecordSpilledPreImage(long pageId, StorageJournalLocation location, ulong? allocationOwnerId)
     {
-        _preImages.Add(pageId, new StoragePreImage(location, allocationOwnerId));
+        WritableImages.Add(pageId, new StoragePreImage(location, allocationOwnerId));
         _spilledPreImages++;
     }
 
@@ -270,7 +296,7 @@ public sealed class StorageTransaction : IDisposable
     /// A failed rollback record append cannot cause <see cref="Dispose"/> to repeat
     /// the restore over a later allocation.
     /// </summary>
-    internal void MarkCompleted() => Volatile.Write(ref _active, false);
+    internal void MarkCompleted() => Volatile.Write(ref _state, completed);
 
     /// <summary>
     /// Commits the transaction: journals the changed bytes of every modified page and a
@@ -302,8 +328,14 @@ public sealed class StorageTransaction : IDisposable
     /// </exception>
     public void Commit(bool awaitDurability)
     {
-        ThrowIfCompleted();
-        _owner.CommitTransaction(this, awaitDurability);
+        BeginCompletion();
+        try { _owner.CommitTransaction(this, awaitDurability); }
+        finally
+        {
+            // A refused commit or a failure before the commit record leaves
+            // the bracket and all of its pre-images available for rollback.
+            if (IsActive) { Volatile.Write(ref _state, active); }
+        }
     }
 
     /// <summary>
@@ -350,8 +382,12 @@ public sealed class StorageTransaction : IDisposable
     /// </exception>
     public void Rollback()
     {
-        ThrowIfCompleted();
-        _owner.RollbackTransaction(this);
+        BeginCompletion();
+        try { _owner.RollbackTransaction(this); }
+        finally
+        {
+            if (IsActive) { Volatile.Write(ref _state, active); }
+        }
     }
 
     /// <summary>
@@ -360,15 +396,23 @@ public sealed class StorageTransaction : IDisposable
     /// <exception cref="StorageOfflineException">The rollback failed, as <see cref="Rollback"/> describes.</exception>
     public void Dispose()
     {
-        if (_active)
+        if (IsActive)
         {
             Rollback();
         }
     }
 
-    private void ThrowIfCompleted()
+    // A second completion must never return buffers while the first reads them.
+    private void BeginCompletion()
     {
-        if (!_active)
+        int state = Interlocked.CompareExchange(ref _state, completing, active);
+        if (state == completing)
+        {
+            throw new StorageTransactionException(string.Format(
+                System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.StorageTransactionCompleting, Sequence));
+        }
+        if (state == completed)
         {
             throw new StorageTransactionException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageValidateTransactionFailure, Sequence));
         }

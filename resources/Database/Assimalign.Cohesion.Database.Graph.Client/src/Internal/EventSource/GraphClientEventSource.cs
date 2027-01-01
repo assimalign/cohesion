@@ -212,12 +212,8 @@ internal sealed class GraphClientEventSource : EventSource
     private void QueryFailed(string database, string operation, string code, string exceptionType, double durationMilliseconds)
         => WriteEvent(3, database, operation, code, exceptionType, durationMilliseconds);
 
-    private static string GetCode(Exception failure) => failure switch
-    {
-        GraphClientException graph => graph.Code.ToString(),
-        DatabaseClientException client => client.Code.ToString(),
-        _ => string.Empty,
-    };
+    private static string GetCode(Exception failure)
+        => failure is DatabaseClientException client ? client.Code.ToString() : string.Empty;
 
     private static string TypeName(Exception exception) => exception.GetType().FullName ?? exception.GetType().Name;
 

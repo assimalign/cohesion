@@ -1,13 +1,14 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Database.Client.Internal;
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Client;
 
@@ -17,7 +18,7 @@ namespace Assimalign.Cohesion.Database.Client;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <see cref="Create(DatabaseClientOptions)"/> performs no I/O. A slot semaphore bounds the total
+/// Client construction performs no I/O. A slot semaphore bounds the total
 /// connections at the settings' pool size, and an idle stack reuses authenticated sessions.
 /// </para>
 /// <para>
@@ -29,7 +30,8 @@ namespace Assimalign.Cohesion.Database.Client;
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("DatabaseClient")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Client.DatabaseClient.DebugView))]
-public sealed class DatabaseClient : IAsyncDisposable
+// Deviates from the repo interface-first rule per design decision: Database engines are concrete-first — abstract bases with protected cores and sealed model leaves (owner, 2026-10-04; database-area.md).
+public abstract class DatabaseClient : IAsyncDisposable
 {
     private readonly IDuplexConnectionFactory _connectionFactory;
     private readonly ProtocolMessageFamily _family;
@@ -44,25 +46,17 @@ public sealed class DatabaseClient : IAsyncDisposable
     private TaskCompletionSource? _waitersCompletion;
     private int _isDisposed;
 
-    private DatabaseClient(DatabaseConnectionSettings settings, IDuplexConnectionFactory connectionFactory, ProtocolMessageFamily family)
-    {
-        Settings = settings;
-        _connectionFactory = connectionFactory;
-        _family = family;
-        _slots = new SemaphoreSlim(settings.MaxPoolSize, settings.MaxPoolSize);
-    }
-
     /// <summary>
-    /// Creates a pooling client from options. Connections dial lazily — creation
-    /// performs no I/O.
+    /// Initializes a pool for one message family. Connections dial lazily.
     /// </summary>
-    /// <param name="options">The composition options. Requires settings with a database and endpoint, a connection factory, and the model's message family.</param>
-    /// <returns>The client.</returns>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="options"/> is null.</exception>
-    /// <exception cref="ArgumentException">Thrown when the options carry no settings, no connection factory, no family, an invalid database name, no endpoint, or a non-positive pool size.</exception>
-    public static DatabaseClient Create(DatabaseClientOptions options)
+    /// <param name="options">The connection settings and transport factory.</param>
+    /// <param name="family">The model's message family.</param>
+    /// <exception cref="ArgumentNullException">The options or the family are null.</exception>
+    /// <exception cref="ArgumentException">The options are incomplete or invalid.</exception>
+    protected DatabaseClient(DatabaseClientOptions options, ProtocolMessageFamily family)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(family);
 
         if (options.Settings is null)
         {
@@ -85,12 +79,33 @@ public sealed class DatabaseClient : IAsyncDisposable
             throw new ArgumentException(ErrorMessages.DatabaseClientCreateArgument5, nameof(options));
         }
 
-        if (options.Family is null)
-        {
-            throw new ArgumentException(ErrorMessages.DatabaseClientCreateArgument6, nameof(options));
-        }
+        Settings = options.Settings;
+        _connectionFactory = options.ConnectionFactory;
+        _family = family;
+        _slots = new SemaphoreSlim(Settings.MaxPoolSize, Settings.MaxPoolSize);
+    }
 
-        return new DatabaseClient(options.Settings, options.ConnectionFactory, options.Family);
+    /// <summary>
+    /// Creates a fresh model connection. The pool attaches its session before returning it.
+    /// </summary>
+    /// <returns>An unbound connection.</returns>
+    protected abstract DatabaseConnection CreateConnectionCore();
+
+    /// <summary>
+    /// Creates the model's exception for a shared failure.
+    /// </summary>
+    /// <param name="code">The server or client-local protocol error code.</param>
+    /// <param name="message">The failure description.</param>
+    /// <param name="diagnostics">The decoded diagnostics, empty when absent.</param>
+    /// <param name="innerException">The underlying cause, if any.</param>
+    /// <returns>The model exception.</returns>
+    protected abstract DatabaseClientException CreateExceptionCore(ProtocolErrorCode code, string message,
+        IReadOnlyList<Diagnostic> diagnostics, Exception? innerException);
+
+    internal DatabaseClientException CreateException(ProtocolErrorCode code, string message,
+        Exception? innerException = null, IReadOnlyList<Diagnostic>? diagnostics = null)
+    {
+        return CreateExceptionCore(code, message, diagnostics ?? [], innerException);
     }
 
     /// <summary>
@@ -117,7 +132,7 @@ public sealed class DatabaseClient : IAsyncDisposable
     /// <see cref="ProtocolErrorCode.ProtocolViolation"/>. A disconnect without a rejection gives
     /// <see cref="ProtocolErrorCode.Internal"/> with the transport exception, if any, inside.
     /// </exception>
-    public async ValueTask<DatabaseConnection> RentAsync(CancellationToken cancellationToken = default)
+    public async ValueTask<DatabaseConnection> ConnectAsync(CancellationToken cancellationToken = default)
     {
         long waitStartTimestamp = DatabaseClientEventSource.Log.GetPoolTimestamp();
 
@@ -136,7 +151,7 @@ public sealed class DatabaseClient : IAsyncDisposable
         }
         catch (OperationCanceledException) when (Volatile.Read(ref _isDisposed) != 0)
         {
-            throw new ObjectDisposedException(nameof(DatabaseClient));
+            throw new ObjectDisposedException(GetType().FullName);
         }
         finally
         {
@@ -152,13 +167,15 @@ public sealed class DatabaseClient : IAsyncDisposable
 
         long waitEndTimestamp = waitStartTimestamp == 0 ? 0 : Stopwatch.GetTimestamp();
 
+        DatabaseConnector connection;
+        bool reused;
         try
         {
             // Settings are mutable. Check one snapshot before returning an idle lease or dialing.
             string database = Settings.Database ?? string.Empty;
             if (DatabaseFileNames.GetRefusalMessage(database) is { } refusal)
             {
-                throw new DatabaseClientException(ProtocolErrorCode.DatabaseNotFound, refusal);
+                throw CreateException(ProtocolErrorCode.DatabaseNotFound, refusal);
             }
 
             // Prefer an idle, still-healthy connection — this is the session
@@ -169,74 +186,54 @@ public sealed class DatabaseClient : IAsyncDisposable
                 lock (_poolLock)
                 {
                     ObjectDisposedException.ThrowIf(Volatile.Read(ref _isDisposed) != 0, this);
-                    if (!_idle.TryPop(out idle))
+                    _idle.TryPop(out idle);
+                }
+                if (idle is null)
+                {
+                    connection = new DatabaseConnector(this, _connectionFactory, _family, database, _passwordKey);
+                    try
                     {
-                        break;
+                        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+                        // An admitted dial may finish after shutdown drained the idle pool.
+                        ObjectDisposedException.ThrowIf(Volatile.Read(ref _isDisposed) != 0, this);
                     }
+                    catch
+                    {
+                        await connection.CloseAsync().ConfigureAwait(false);
+                        throw;
+                    }
+                    reused = false;
+                    break;
                 }
                 if (!idle.HasEnded())
                 {
-                    var rental = new DatabaseConnection(this, idle);
-                    DatabaseClientEventSource.Log.ConnectionRented(idle, reused: true, waitStartTimestamp, waitEndTimestamp);
-                    return rental;
+                    connection = idle;
+                    reused = true;
+                    break;
                 }
-
                 await idle.CloseAsync().ConfigureAwait(false);
             }
-
-            var connection = new DatabaseConnector(_connectionFactory, Settings, _family, database, _passwordKey);
-
-            try
-            {
-                await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-                // A dial admitted before shutdown may finish after the idle pool was drained.
-                ObjectDisposedException.ThrowIf(Volatile.Read(ref _isDisposed) != 0, this);
-            }
-            catch
-            {
-                await connection.CloseAsync().ConfigureAwait(false);
-                throw;
-            }
-
-            var lease = new DatabaseConnection(this, connection);
-            DatabaseClientEventSource.Log.ConnectionRented(connection, reused: false, waitStartTimestamp, waitEndTimestamp);
-            return lease;
         }
         catch
         {
             ReleaseSlot();
             throw;
         }
-    }
 
-    /// <summary>Rents a connection and starts a bounded, nonseekable response stream.</summary>
-    /// <param name="exchange">The model operation, bound to the client's exact message family.</param>
-    /// <param name="cancellationToken">Cancellation for the rental and the returned stream's lifetime.</param>
-    /// <returns>A readable stream after the operation's initial metadata has been validated.</returns>
-    /// <remarks>
-    /// The caller must dispose the returned stream. Its lease remains reserved through successful
-    /// EOF until disposal. Failure, cancellation, or disposal before verified exchange completion
-    /// closes the connection and releases its lease. Both synchronous and asynchronous reads are
-    /// supported; canceling a read token cancels and joins the entire exchange. A failed response
-    /// never becomes successful EOF, and subsequent reads retain its original failure. An exchange of
-    /// another family is rejected before a connection is rented.
-    /// </remarks>
-    /// <exception cref="ArgumentNullException">The exchange is null.</exception>
-    /// <exception cref="ArgumentException">The exchange belongs to a different message family.</exception>
-    /// <exception cref="ObjectDisposedException">The client is disposed.</exception>
-    /// <exception cref="DatabaseClientException">The server rejects the operation or the connection fails.</exception>
-    /// <exception cref="OperationCanceledException">The rental or streaming operation is canceled.</exception>
-    public async ValueTask<Stream> ExecuteStreamingAsync(DatabaseStreamingExchange exchange,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(exchange);
-        if (!ReferenceEquals(_family, exchange.Family))
+        DatabaseConnection result;
+        try
         {
-            throw new ArgumentException(ErrorMessages.ClientExecuteStreamingAsyncArgument, nameof(exchange));
+            result = CreateConnectionCore() ?? throw new InvalidOperationException(ErrorMessages.ConnectionFactoryReturnedNull);
+            result.Attach(connection);
         }
-        DatabaseConnection connection = await RentAsync(cancellationToken).ConfigureAwait(false);
-        return await DatabaseDownloadStream.CreateAsync(connection, exchange, cancellationToken,
-            ownsConnection: true).ConfigureAwait(false);
+        catch
+        {
+            // The session is healthy. ReturnAsync owns the slot from here, even on failure.
+            await ReturnAsync(connection).ConfigureAwait(false);
+            throw;
+        }
+        DatabaseClientEventSource.Log.ConnectionRented(connection, reused, waitStartTimestamp, waitEndTimestamp);
+        return result;
     }
 
     /// <summary>

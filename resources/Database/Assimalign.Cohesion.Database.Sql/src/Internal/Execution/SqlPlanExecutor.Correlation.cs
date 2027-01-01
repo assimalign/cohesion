@@ -387,7 +387,7 @@ internal sealed partial class SqlPlanExecutor
         SqlBoundExpression? where = null)
     {
         using var collected = new SqlRowCollector(orderBy, _subqueryValues,
-            distinct ? null : limit, distinct ? null : offset, cancellationToken, statement.Metrics, SelectBufferBudget, output: SqlWindowMemory.TakeOutput(_metrics, projections));
+            distinct ? null : limit, distinct ? null : offset, cancellationToken, statement.Metrics, SelectBufferBudget, output: SqlWindowMemory.TakeOutput(_metrics, projections), catalog: _catalog);
         Collation[]? projectionCollations = null;
         foreach (var source in matches)
         {
@@ -408,7 +408,7 @@ internal sealed partial class SqlPlanExecutor
                 source.CopyTo(orderedRow, 0);
                 output.CopyTo(orderedRow, source.Length);
             }
-            var keys = orderBy.Count == 0 ? Array.Empty<object?>() : new object?[orderBy.Count];
+            var keys = collected.Keys();
             for (int i = 0; i < keys.Length; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -488,7 +488,7 @@ internal sealed partial class SqlPlanExecutor
         try
         {
             using var collected = new SqlRowCollector(orderBy, _subqueryValues, limit,
-                offset, cancellationToken, statement.Metrics, SelectBufferBudget);
+                offset, cancellationToken, statement.Metrics, SelectBufferBudget, catalog: _catalog, projected: false);
             foreach (var source in matches)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -503,7 +503,7 @@ internal sealed partial class SqlPlanExecutor
                     ordered[source.Length + index] = projection.ColumnOrdinal is int ordinal ? evaluator.DeliverColumn(source, ordinal)
                         : NormalizeGroupValue(evaluator.Evaluate(projection.Value!, source, copySharedBinary: true), projection.Type);
                 }
-                var keys = new object?[orderBy.Count];
+                var keys = collected.Keys();
                 for (int index = 0; index < keys.Length; index++)
                 {
                     await PrepareSubqueriesAsync(orderBy[index].Key, ordered, statement, cancellationToken).ConfigureAwait(false);

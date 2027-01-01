@@ -139,7 +139,7 @@ internal sealed class DocumentExchange : DatabaseProtocolExchange<DocumentExchan
                 case (byte)ProtocolMessageType.Error:
                     // Shared errors terminate sessions. Only the model's Failure certifies reuse.
                     var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
-                    throw new DatabaseClientException(error.Code, error.Message);
+                    throw new DocumentClientException(error.Code, error.Message);
                 default:
                     throw new ProtocolException(ErrorMessages.ResponseFrameUnexpected);
             }

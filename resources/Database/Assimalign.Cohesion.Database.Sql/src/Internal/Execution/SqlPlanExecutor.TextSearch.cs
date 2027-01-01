@@ -29,7 +29,11 @@ internal sealed partial class SqlPlanExecutor
             PostingTopKResult result = posting.FindTopK(statement.Snapshot, query, count, int.MaxValue, budget,
                 coverDensity: path.CoverDensity, cancellationToken: token);
             if (result.StoppedAtBound) { return null; }
-            return RowValues(FetchPostings(source, result.Matches.MapToArray(hit => new SqlRowId(hit.EntryReference)), statement, token));
+            return RowValues(FetchPostings(source, result.Matches.MapToArray(static hit =>
+            {
+                SqlRowId.TryReadDocument(hit.EntryReference, 0, 1, out var row);
+                return row;
+            }), statement, token));
         }
         catch (IndexException error) when (RequiresTextScan(error)) { return null; }
     }
@@ -46,7 +50,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 var scan = posting.OpenScan(statement.Snapshot, query, int.MaxValue, budget, cancellationToken: token);
                 statement.Metrics.AccessPath = "fulltext:" + path.Index.Name;
-                return FetchPostings(source, References(scan, path.Column, token), statement, token, target);
+                return FetchPostings(source, References(scan, (byte)path.Column, (byte)path.Index.ColumnNames.Count, token), statement, token, target);
             }
             catch (IndexException error) when (RequiresTextScan(error)) { }
         }
@@ -54,13 +58,13 @@ internal sealed partial class SqlPlanExecutor
         return Scan(source, statement, token, target: target);
     }
 
-    private static IEnumerable<SqlRowId> References(PostingQueryScan scan, int column, CancellationToken token)
+    private static IEnumerable<SqlRowId> References(PostingQueryScan scan, byte column, byte columns, CancellationToken token)
     {
         try
         {
             while (scan.MoveNextAsync(token).GetAwaiter().GetResult())
             {
-                if (SqlRowId.TryReadDocument(scan.CurrentEntryReference, column, out var row)) { yield return row; }
+                if (SqlRowId.TryReadDocument(scan.CurrentEntryReference, column, columns, out var row)) { yield return row; }
             }
             if (scan.StoppedAtBound)
             { throw new SqlExecutionException(SqlExecutionException.StatementMemoryBudgetCode, ErrorMessages.TextScanBudget); }
@@ -75,17 +79,32 @@ internal sealed partial class SqlPlanExecutor
         foreach (SqlRowId reference in references)
         {
             token.ThrowIfCancellationRequested();
-            if (FetchPosting(source, reference, defaults, statement, target) is { } values)
+            if (FetchPosting(source, reference, defaults, statement, token, target) is { } values)
             { yield return (reference, values); }
         }
     }
 
-    // Null when the statement does not see the version.
+    private ReadOnlyMemory<byte> PostingClusteringKey(SqlCatalogTable table, SqlRowId row, SqlStatementContext statement)
+    {
+        var key = IndexKey.FromUInt64(row.Number);
+        if (!RowNumberTree(table).TryReadVisible(statement.Snapshot, key.Encoded.Span, row.Number, out var entry))
+        { throw SqlRowVersions.MissingLiveRow(table, row); }
+        int length = SqlRowVersions.ReadClusteringKey(entry.Payload.Span).Length;
+        return entry.Payload.Slice(sizeof(ushort), length);
+    }
+
+    // Null when the statement does not see a record-page version.
     private object?[]? FetchPosting(SqlRelationSource source, SqlRowId reference,
-        IReadOnlyList<SqlBoundExpression?> defaults, SqlStatementContext statement, bool target = false)
+        IReadOnlyList<SqlBoundExpression?> defaults, SqlStatementContext statement, CancellationToken token, bool target = false)
     {
         var table = source.Table!;
         source.Reads?.Close();
+        if (table.ClusteredIndex is not null)
+        {
+            var key = PostingClusteringKey(table, reference, statement);
+            return FetchClustered(table, source.Reads, reference, key.Span, statement.Snapshot, statement,
+                pinned: true, token, target)!.Value.Values;
+        }
         statement.Metrics.RecordsExamined++;
         statement.Metrics.RecordIndexEntry(source.Reads);
         statement.Metrics.RecordBaseFetch(source.Reads);

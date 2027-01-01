@@ -183,12 +183,8 @@ internal sealed class DocumentClientEventSource : EventSource
     private void QueryFailed(string database, string operation, string code, string exceptionType, double durationMilliseconds, int suppressedCount)
         => WriteEvent(3, database, operation, code, exceptionType, durationMilliseconds, suppressedCount);
 
-    private static string GetCode(Exception failure) => failure switch
-    {
-        DocumentClientException document => document.Code.ToString(),
-        DatabaseClientException client => client.Code.ToString(),
-        _ => string.Empty,
-    };
+    private static string GetCode(Exception failure)
+        => failure is DatabaseClientException client ? client.Code.ToString() : string.Empty;
 
     private static string TypeName(Exception exception) => exception.GetType().FullName ?? exception.GetType().Name;
 

@@ -18,7 +18,8 @@ public class DatabaseProtocolExchangeTests
     public async Task ExecuteAsync_Ping_ShouldCompleteWithoutResultMaterialization()
     {
         await using var harness = await ClientTestHarness.StartAsync();
-        await using var connection = await harness.Client.RentAsync(ClientTestHarness.Timeout());
+        await using var client = harness.CreateProtocolClient();
+        await using var connection = await client.ConnectAsync(ClientTestHarness.Timeout());
 
         ProtocolMessageType response = await connection.ExecuteAsync(new PingExchange(SqlProtocol.Family), ClientTestHarness.Timeout());
 
@@ -30,7 +31,8 @@ public class DatabaseProtocolExchangeTests
     public async Task ExecuteAsync_DifferentFamily_ShouldRejectAndPreserveConnection()
     {
         await using var harness = await ClientTestHarness.StartAsync();
-        await using var connection = await harness.Client.RentAsync(ClientTestHarness.Timeout());
+        await using var client = harness.CreateProtocolClient();
+        await using var connection = await client.ConnectAsync(ClientTestHarness.Timeout());
         var other = new PingExchange(new ProtocolMessageFamily("another-model", 64, 65, 66, 67));
 
         await Should.ThrowAsync<ArgumentException>(async () => await connection.ExecuteAsync(other, ClientTestHarness.Timeout()));
@@ -44,7 +46,8 @@ public class DatabaseProtocolExchangeTests
     public async Task ExecuteAsync_CanceledExchange_ShouldPreventSessionReuse()
     {
         await using var harness = await ClientTestHarness.StartAsync();
-        var connection = await harness.Client.RentAsync(ClientTestHarness.Timeout());
+        await using var client = harness.CreateProtocolClient();
+        var connection = await client.ConnectAsync(ClientTestHarness.Timeout());
         Guid sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
@@ -53,7 +56,7 @@ public class DatabaseProtocolExchangeTests
 
         connection.IsOpen.ShouldBeFalse();
         await connection.DisposeAsync();
-        await using var replacement = await harness.Client.RentAsync(ClientTestHarness.Timeout());
+        await using var replacement = await client.ConnectAsync(ClientTestHarness.Timeout());
         harness.Server.Sessions.ShouldContain(session => session.Id != sessionId);
         (await replacement.ExecuteAsync(new PingExchange(SqlProtocol.Family), ClientTestHarness.Timeout())).ShouldBe(ProtocolMessageType.Pong);
     }

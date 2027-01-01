@@ -22,7 +22,7 @@ public sealed class ClientExceptionDiagnosticsTests
         var failure = new BlobClientException(ProtocolErrorCode.ExecutionFailure, "outer", inner);
 
         // Assert
-        typeof(BlobClientException).BaseType.ShouldBe(typeof(Exception));
+        typeof(BlobClientException).BaseType.ShouldBe(typeof(DatabaseClientException));
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.Message.ShouldBe("outer");
         failure.InnerException.ShouldBeSameAs(inner);

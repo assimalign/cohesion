@@ -14,7 +14,7 @@ internal sealed partial class SqlCatalog
 {
     // Slot reuse and relocation make scan order unsuitable for deciding which index to probe first.
     private const int indexRegistrationKind = 3;
-    private sealed record RegistrationSlot(BTreeIndexRegistration Registration, ulong Owner, ulong Order,
+    private sealed record RegistrationSlot(BTreeIndexRegistration Registration, ulong Owner, ulong Order, bool IsClustered,
         (PageId PageId, int SlotIndex) Location);
 
     private readonly Dictionary<(ulong TableObjectId, string Name), RegistrationSlot> _registrations = new(IndexNameComparer.Instance);
@@ -30,6 +30,15 @@ internal sealed partial class SqlCatalog
         IReadOnlyList<SqlCatalogIndex> indexes)
     {
         if (indexes.Count == 0) { return []; }
+        // A single root and its description need no temporary directory.
+        if (indexes.Count == 1 && registrations.Count == 1)
+        {
+            var index = indexes[0];
+            var tree = registrations[0];
+            bool matchesName = IndexNameComparer.Instance.Equals((index.TableObjectId, index.Name),
+                (tree.ObjectId, tree.Definition.Name));
+            return [Validate(index, matchesName ? tree : null)];
+        }
         var matches = new Dictionary<(ulong, string), BTreeIndexRegistration?>(IndexNameComparer.Instance);
         foreach (var registration in registrations)
         {
@@ -41,8 +50,14 @@ internal sealed partial class SqlCatalog
         for (int i = 0; i < indexes.Count; i++)
         {
             var index = indexes[i];
-            if (!matches.Remove((index.TableObjectId, index.Name), out var tree) || tree is null ||
-                tree.Definition.IsUnique != index.IsUnique || tree.Definition.Kind != index.Kind ||
+            matches.Remove((index.TableObjectId, index.Name), out var tree);
+            result[i] = Validate(index, tree);
+        }
+        return result;
+
+        BTreeIndexRegistration Validate(SqlCatalogIndex index, BTreeIndexRegistration? tree)
+        {
+            if (tree is null || tree.Definition.IsUnique != index.IsUnique || tree.Definition.Kind != index.Kind ||
                 tree.RootPageId <= 0 || IndexPageOwner?.Invoke(tree) is not ulong owner ||
                 owner == 0 || owner == index.TableObjectId || IndexOwnerKnown?.Invoke(tree) != true ||
                 _pendingReclamations.ContainsKey(owner) && !_preparedTruncateOwners.Contains(owner))
@@ -50,24 +65,24 @@ internal sealed partial class SqlCatalog
                 throw new SqlCatalogException("CS05060", string.Format(CultureInfo.CurrentCulture,
                     ErrorMessages.MergePublishedRegistrationsSqlCatalog, index.Name));
             }
-            result[i] = tree;
+            return tree;
         }
-        return result;
     }
 
     // Called inside the description transaction. Kept trees retain both their
     // slots and their positions. A new tree under a retained name keeps its
     // position too. No unrelated registration participates in this publication.
     private Action StageRegistrations(StorageTransaction transaction, IReadOnlyList<IndexSlot> previous,
-        IReadOnlyList<BTreeIndexRegistration> published, int additionalOwners = 0, TransactionSequence? marker = null)
+        IReadOnlyList<BTreeIndexRegistration> published, IReadOnlyList<SqlCatalogIndex>? descriptions = null,
+        int additionalOwners = 0, TransactionSequence? marker = null)
     {
         if (previous.Count == 0 && published.Count == 0) { return static () => { }; }
-        var retained = previous.Count == 0 ? null : published.Select(tree => tree.RootPageId).ToHashSet();
+        var retained = previous.Count == 0 || published.Count == 0 ? null : published.Select(tree => tree.RootPageId).ToHashSet();
         var removed = new List<BTreeIndexRegistration>();
         foreach (var slot in previous)
         {
             var old = _registrations[(slot.Index.TableObjectId, slot.Index.Name)];
-            if (retained!.Contains(old.Registration.RootPageId)) { continue; }
+            if (retained?.Contains(old.Registration.RootPageId) == true) { continue; }
             _storage.DeleteCatalogRecord(transaction, old.Location.PageId, old.Location.SlotIndex);
             removed.Add(old.Registration);
         }
@@ -75,20 +90,24 @@ internal sealed partial class SqlCatalog
         var retire = StageIndexRetirements(transaction, removed, additionalOwners, marker);
         ulong lastOrder = _lastRegistrationOrder;
         var additions = new List<RegistrationSlot>(published.Count);
-        foreach (var tree in published)
+        for (int i = 0; i < published.Count; i++)
         {
+            var tree = published[i];
+            bool clustered = descriptions![i].IsClustered;
             _registrations.TryGetValue((tree.ObjectId, tree.Definition.Name), out var old);
             if (old?.Registration.RootPageId == tree.RootPageId) { continue; }
             ulong order = old?.Order ?? checked(++lastOrder);
             ulong owner = IndexPageOwner!(tree);
+            if (descriptions[i].IsRowNumber) { descriptions[i].RowNumberOwner = owner; }
             var record = new DatabaseKeyWriter().AppendInt32(indexRegistrationKind)
                 .AppendInt64((long)order).AppendInt64((long)tree.ObjectId)
                 .AppendString(tree.Definition.Name, Collation.Binary)
-                .AppendInt8((sbyte)tree.Definition.Kind).AppendBoolean(tree.Definition.IsUnique)
-                .AppendInt64(tree.RootPageId).AppendInt64((long)owner).ToArray();
+                .AppendInt8((sbyte)tree.Definition.Kind)
+                .AppendBoolean(tree.Definition.IsUnique).AppendBoolean(clustered).AppendInt64(tree.RootPageId)
+                .AppendInt64((long)owner).ToArray();
             var location = _storage.WriteCatalogRecord(transaction, null, EnsureStorable(record,
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogIndexSubject, tree.Definition.Name)));
-            additions.Add(new RegistrationSlot(tree, owner, order, location));
+            additions.Add(new RegistrationSlot(tree, owner, order, clustered, location));
         }
 
         lock (_sync)
@@ -116,11 +135,12 @@ internal sealed partial class SqlCatalog
         string name = reader.ReadString(out _);
         var kind = (IndexKind)reader.ReadInt8();
         bool unique = reader.ReadBoolean();
+        bool clustered = reader.ReadBoolean();
         long root = reader.ReadInt64();
         ulong owner = (ulong)reader.ReadInt64();
         var tree = new BTreeIndexRegistration(table, new IndexDefinition(name, kind, unique), root);
         if (!reader.IsAtEnd || order == 0 || table is 0 or ulong.MaxValue || kind is not (IndexKind.BTree or IndexKind.Posting) || root <= 0 ||
-            owner is 0 or ulong.MaxValue || owner == table || !_registrations.TryAdd((table, name), new RegistrationSlot(tree, owner, order, location)))
+            owner is 0 or ulong.MaxValue || owner == table || !_registrations.TryAdd((table, name), new RegistrationSlot(tree, owner, order, clustered, location)))
         {
             throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid);
         }

@@ -89,10 +89,9 @@ public sealed class SqlConstraintDiagnosticWireTests
         failure.Message.ShouldBe(diagnostic.Message);
         diagnostic.Message!.ShouldContain(constraint, Case.Sensitive);
         if (table.Length > 0) { diagnostic.Message!.ShouldContain(table, Case.Sensitive); }
-        var inner = failure.InnerException.ShouldBeOfType<DatabaseClientException>().Diagnostics.ShouldHaveSingleItem();
-        inner.Code.ShouldBe(code);
-        inner.Start.ShouldBe(diagnostic.Start);
-        inner.End.ShouldBe(diagnostic.End);
+        DatabaseClientException shared = failure;
+        shared.InnerException.ShouldBeNull();
+        shared.Diagnostics.ShouldBeSameAs(failure.Diagnostics);
         var rows = await connection.QueryAsync("SELECT id, u, qty, d, pid FROM t ORDER BY id", cancellationToken: SqlClientTestHarness.Timeout());
         rows.Count.ShouldBe(2);
         for (int i = 0; i < 2; i++)

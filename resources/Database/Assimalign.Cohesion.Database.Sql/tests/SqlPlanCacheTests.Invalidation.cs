@@ -37,6 +37,8 @@ public sealed partial class SqlPlanCacheTests
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Parameterized lookups refresh their schema and physical owner")]
     [InlineData("CREATE INDEX by_v ON t(v)")]
+    [InlineData("CREATE CLUSTERED INDEX by_v ON t(v)")]
+    [InlineData("CREATE INDEX by_v ON t(v) WITH (DROP_EXISTING = ON)")]
     [InlineData("DROP INDEX by_v ON t")]
     [InlineData("ALTER TABLE t ALTER COLUMN v SET DATA TYPE BIGINT USING CAST(v AS BIGINT)+1")]
     [InlineData("TRUNCATE t;INSERT INTO t VALUES (2,2)")]
@@ -49,6 +51,7 @@ public sealed partial class SqlPlanCacheTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await ExecuteAsync(session, "CREATE TABLE t(id INT PRIMARY KEY,v INT)", "INSERT INTO t VALUES (1,1)");
         if (change.StartsWith("DROP INDEX", StringComparison.Ordinal)) { await ExecuteAsync(session, "CREATE INDEX by_v ON t(v)"); }
+        if (change.Contains("DROP_EXISTING", StringComparison.Ordinal)) { await ExecuteAsync(session, "CREATE INDEX by_v ON t(id)"); }
         const string sql = "SELECT * FROM t WHERE v>=@p";
         var args = new Dictionary<string, object?> { ["p"] = 1 };
         await WarmAsync(session, sql, args);

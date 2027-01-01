@@ -4,7 +4,6 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
-  <data name="BlobClientCreateArgument" xml:space="preserve"><value>Connection settings and a connection factory are required.</value></data>
   <data name="BlobConnectionUploadAsyncArgument" xml:space="preserve"><value>The source must be readable and the length must be nonnegative or -1.</value></data>
   <data name="BlobConnectionUploadAsyncProtocol" xml:space="preserve"><value>The server did not acknowledge the uploaded Blob's publication and length.</value></data>
   <data name="BlobConnectionDeleteAsyncProtocol" xml:space="preserve"><value>A Blob delete acknowledged more than one object.</value></data>

@@ -138,6 +138,7 @@ public sealed partial class SqlSelectMemoryTests
             await using var engine = await builder.BuildAsync(CancellationToken.None);
             TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
             var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+            database.Catalog.ForceValueSortForTest = true;
             await using var session = await database.CreateSessionAsync(CancellationToken.None);
             await Setup(session);
             database.Definitions.ForceSelectRetentionBasePath = forceBase;
@@ -232,6 +233,7 @@ public sealed partial class SqlSelectMemoryTests
         builder.Options.StatementMemoryBudget = 1_048_576;
         await using var engine = await builder.BuildAsync(CancellationToken.None);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE SEQUENCE s", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE t(k INT)", cancellationToken: CancellationToken.None);
@@ -282,6 +284,7 @@ public sealed partial class SqlSelectMemoryTests
         await using var engine = await builder.BuildAsync(CancellationToken.None);
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE SEQUENCE s", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE t(k INT)", cancellationToken: CancellationToken.None);
@@ -354,6 +357,7 @@ public sealed partial class SqlSelectMemoryTests
         builder.Options.StatementMemoryBudget = budget;
         await using var engine = await builder.BuildAsync(CancellationToken.None);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE bins(k INT,p BINARY)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO bins VALUES(1,@p),(2,NULL),(3,@p)",
@@ -407,6 +411,7 @@ public sealed partial class SqlSelectMemoryTests
         var builder = SqlDatabaseEngine.CreateBuilder("shared-wide-charge");
         await using var engine = await builder.BuildAsync(CancellationToken.None);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE t(k INT)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO t VALUES" + string.Join(',', Enumerable.Range(0, 4096).Select(i => $"({i})")), cancellationToken: CancellationToken.None);
@@ -477,6 +482,7 @@ public sealed partial class SqlSelectMemoryTests
             builder.Options.StatementMemoryBudget = (round == 0 ? 64L : 256L) * 1024 * 1024;
             await using var engine = await builder.BuildAsync(CancellationToken.None);
             var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+            database.Catalog.ForceValueSortForTest = true;
             await using var session = await database.CreateSessionAsync(CancellationToken.None);
             await session.ExecuteAsync("CREATE TABLE users(id INT NOT NULL,name VARCHAR(100),score BIGINT)", cancellationToken: CancellationToken.None);
             await session.ExecuteAsync("INSERT INTO users(id,name,score) VALUES(1,'ada',100),(2,'grace',200)", cancellationToken: CancellationToken.None);
@@ -520,6 +526,7 @@ public sealed partial class SqlSelectMemoryTests
         builder.Functions.Add(SqlScalarFunction.Create("record_value", (long value) => value));
         await using var engine = await builder.BuildAsync(CancellationToken.None);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        database.Catalog.ForceValueSortForTest = true;
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await (setup is null ? Setup(session) : setup(session));
         database.Definitions.ForceSelectRetentionBasePath = forceBase;

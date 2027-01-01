@@ -22,7 +22,7 @@ namespace Assimalign.Cohesion.Database.Client.Tests;
 
 /// <summary>
 /// The failures owner decision 39 leaves after the dial: a transport the peer breaks during the
-/// handshake reaches the caller of <see cref="DatabaseClient.RentAsync"/> as a
+/// handshake reaches the caller of <see cref="DatabaseClient.ConnectAsync"/> as a
 /// <see cref="DatabaseClientException"/> with <see cref="ProtocolErrorCode.Internal"/> and the
 /// transport's exception inside, never raw; and a peer that sends the client-local
 /// <see cref="ProtocolErrorCode.ConnectionFailure"/> code, or a malformed error frame, breaks
@@ -31,7 +31,7 @@ namespace Assimalign.Cohesion.Database.Client.Tests;
 public sealed class DatabaseClientHandshakeFailureTests
 {
     [Fact(DisplayName = "Cohesion Test [Database.Client] - A refusal after authentication retains the engine's reason and diagnostic")]
-    public async Task RentAsync_DatabaseInUse_ShouldReportCodedRefusal()
+    public async Task ConnectAsync_DatabaseInUse_ShouldReportCodedRefusal()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -47,7 +47,8 @@ public sealed class DatabaseClientHandshakeFailureTests
             await using var client = CreateClient(listener);
 
             // Act
-            var error = await Should.ThrowAsync<DatabaseClientException>(() => client.RentAsync(timeout.Token).AsTask());
+            var error = await Should.ThrowAsync<SqlClientException>(() =>
+                client.ConnectAsync(timeout.Token).AsTask());
 
             // Assert
             error.Code.ShouldBe(ProtocolErrorCode.Unavailable);
@@ -62,7 +63,7 @@ public sealed class DatabaseClientHandshakeFailureTests
     [Theory(DisplayName = "Cohesion Test [Database.Client] - Clean handshake EOF names startup and releases the pool slot")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task RentAsync_CleanHandshakeEof_ShouldNameStartupAndReleaseSlot(bool afterChallenge)
+    public async Task ConnectAsync_CleanHandshakeEof_ShouldNameStartupAndReleaseSlot(bool afterChallenge)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -88,7 +89,8 @@ public sealed class DatabaseClientHandshakeFailureTests
         // Act / Assert: the second attempt also proves the one-slot pool was released.
         for (int attempt = 0; attempt < 2; attempt++)
         {
-            var error = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(timeout.Token));
+            var error = await Should.ThrowAsync<SqlClientException>(async () =>
+                await client.ConnectAsync(timeout.Token));
             error.Code.ShouldBe(ProtocolErrorCode.Internal);
             error.Message.ShouldContain("during the startup handshake", Case.Sensitive);
             error.Message.ShouldNotContain("mid-exchange", Case.Sensitive);
@@ -97,7 +99,7 @@ public sealed class DatabaseClientHandshakeFailureTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Handshake: a peer reset after the startup frame is wrapped with the socket error and frees the slot")]
-    public async Task RentAsync_PeerResetsDuringHandshake_ShouldWrapSocketException()
+    public async Task ConnectAsync_PeerResetsDuringHandshake_ShouldWrapSocketException()
     {
         // Arrange: the peer accepts each connection, reads the startup frame and resets it. The TCP
         // transport completes the connection's input with the raw SocketException in that case,
@@ -117,11 +119,13 @@ public sealed class DatabaseClientHandshakeFailureTests
         });
 
         // Act
-        var first = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(timeout.Token));
+        var first = await Should.ThrowAsync<SqlClientException>(async () =>
+            await client.ConnectAsync(timeout.Token));
 
         // The pool holds one connection, so the peer accepts a second one only if the failed
         // handshake released its slot.
-        var second = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(timeout.Token));
+        var second = await Should.ThrowAsync<SqlClientException>(async () =>
+            await client.ConnectAsync(timeout.Token));
         await server;
 
         // Assert
@@ -131,7 +135,7 @@ public sealed class DatabaseClientHandshakeFailureTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Handshake: a startup error frame carrying the client-local ConnectionFailure code is a protocol violation")]
-    public async Task RentAsync_HandshakeErrorCarriesConnectionFailure_ShouldThrowProtocolViolation()
+    public async Task ConnectAsync_HandshakeErrorCarriesConnectionFailure_ShouldThrowProtocolViolation()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -140,7 +144,8 @@ public sealed class DatabaseClientHandshakeFailureTests
         Task server = RejectStartupAsync(listener, new ProtocolErrorMessage(ProtocolErrorCode.ConnectionFailure, "Spoofed dial failure.").Encode(), timeout.Token);
 
         // Act
-        var exception = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(timeout.Token));
+        var exception = await Should.ThrowAsync<SqlClientException>(async () =>
+            await client.ConnectAsync(timeout.Token));
         await server;
 
         // Assert
@@ -150,7 +155,7 @@ public sealed class DatabaseClientHandshakeFailureTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Handshake: a malformed startup error frame is a protocol violation, not a raw ProtocolException")]
-    public async Task RentAsync_MalformedHandshakeError_ShouldThrowProtocolViolation()
+    public async Task ConnectAsync_MalformedHandshakeError_ShouldThrowProtocolViolation()
     {
         // Arrange: one byte cannot hold the error frame's u16 code.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -159,7 +164,8 @@ public sealed class DatabaseClientHandshakeFailureTests
         Task server = RejectStartupAsync(listener, new byte[] { 0x01 }, timeout.Token);
 
         // Act
-        var exception = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(timeout.Token));
+        var exception = await Should.ThrowAsync<SqlClientException>(async () =>
+            await client.ConnectAsync(timeout.Token));
         await server;
 
         // Assert
@@ -178,10 +184,10 @@ public sealed class DatabaseClientHandshakeFailureTests
         Task server = AnswerStatementAsync(listener, timeout.Token);
         try
         {
-            await using DatabaseConnection connection = await client.RentAsync(timeout.Token);
+            await using SqlConnection connection = await client.ConnectAsync(timeout.Token);
 
             // Act
-            var exception = await Should.ThrowAsync<DatabaseClientException>(async () =>
+            var exception = await Should.ThrowAsync<SqlClientException>(async () =>
                 await connection.ExecuteAsync("SELECT 1", cancellationToken: timeout.Token));
 
             // Assert
@@ -204,7 +210,7 @@ public sealed class DatabaseClientHandshakeFailureTests
     [InlineData(3, ProtocolErrorCode.UnsupportedVersion)]
     [InlineData(4, ProtocolErrorCode.ProtocolViolation)]
     [InlineData(5, ProtocolErrorCode.ProtocolViolation)]
-    public async Task RentAsync_MalformedReady_ShouldRejectAndFreeSlot(int invalid, ProtocolErrorCode expected)
+    public async Task ConnectAsync_MalformedReady_ShouldRejectAndFreeSlot(int invalid, ProtocolErrorCode expected)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -236,14 +242,15 @@ public sealed class DatabaseClientHandshakeFailureTests
         // Act / Assert
         for (int attempt = 0; attempt < 2; attempt++)
         {
-            var error = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(timeout.Token));
+            var error = await Should.ThrowAsync<SqlClientException>(async () =>
+                await client.ConnectAsync(timeout.Token));
             error.Code.ShouldBe(expected);
         }
         await server;
     }
 
-    private static DatabaseClient CreateClient(InMemoryConnectionListener listener)
-        => DatabaseClient.Create(new DatabaseClientOptions
+    private static SqlClient CreateClient(InMemoryConnectionListener listener)
+        => SqlClient.Create(new SqlClientOptions
         {
             Settings = new DatabaseConnectionSettings
             {
@@ -253,7 +260,6 @@ public sealed class DatabaseClientHandshakeFailureTests
                 MaxPoolSize = 1,
             },
             ConnectionFactory = listener.CreateFactory(),
-            Family = SqlProtocol.Family,
         });
 
     private static async Task RejectStartupAsync(InMemoryConnectionListener listener, byte[] errorPayload, CancellationToken cancellationToken)

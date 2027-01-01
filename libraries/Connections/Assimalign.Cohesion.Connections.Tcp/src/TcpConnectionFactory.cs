@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Connections.Tcp;
 /// </summary>
 /// <remarks>
 /// Each call to <see cref="DuplexConnectionFactory.ConnectAsync(EndPoint, CancellationToken)"/> connects a
-/// fresh socket and returns a live <see cref="TcpConnection"/> whose IO loops are already running.
+/// fresh socket and returns a live connection.
 /// <see cref="DnsEndPoint"/> values use the socket constructor that selects IPv4 or dual-mode IPv6
 /// according to platform support so name resolution is not constrained by an unspecified address family.
 /// </remarks>
@@ -58,6 +58,24 @@ public sealed class TcpConnectionFactory : DuplexConnectionFactory
     {
         ArgumentNullException.ThrowIfNull(endPoint);
 
+        if (_options.UseConnectionThreads && endPoint is DnsEndPoint dns)
+        {
+            IPAddress[] addresses = await Dns.GetHostAddressesAsync(dns.Host, dns.AddressFamily, cancellationToken).ConfigureAwait(false);
+            for (int i = 0; i < addresses.Length; i++)
+            {
+                try
+                {
+                    return await ConnectCoreAsync(new IPEndPoint(addresses[i], dns.Port), cancellationToken).ConfigureAwait(false);
+                }
+                catch (SocketException) when (i + 1 < addresses.Length)
+                {
+                    // The next address may use another family and needs a fresh socket.
+                }
+            }
+
+            throw new SocketException((int)SocketError.HostNotFound);
+        }
+
         Socket socket = endPoint switch
         {
             UnixDomainSocketEndPoint => new Socket(
@@ -79,6 +97,25 @@ public sealed class TcpConnectionFactory : DuplexConnectionFactory
         if (endPoint is IPEndPoint ip && ip.Address == IPAddress.IPv6Any)
         {
             socket.DualMode = true;
+        }
+
+        if (_options.UseConnectionThreads)
+        {
+            try
+            {
+                await ConnectNonBlockingAsync(socket, endPoint, cancellationToken).ConfigureAwait(false);
+                if (socket.LocalEndPoint is IPEndPoint)
+                {
+                    socket.NoDelay = _options.NoDelay;
+                }
+
+                return new ThreadedTcpConnection(socket, isClient: true, _options.MaxReadBufferSize, default);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
         }
 
         SocketPipeOptionsContext pipeOptions = SocketPipeOptionsFactory.CreateSocketPipeOptions(
@@ -129,6 +166,31 @@ public sealed class TcpConnectionFactory : DuplexConnectionFactory
         configure.Invoke(options);
 
         return new TcpConnectionFactory(options);
+    }
+
+    // Even ConnectAsync can leave the socket registered for asynchronous events on Unix.
+    // Poll both success and failure without tying up a caller while connecting to a distant host.
+    private static async ValueTask ConnectNonBlockingAsync(Socket socket, EndPoint endpoint, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        socket.Blocking = false;
+        try
+        {
+            socket.Connect(endpoint);
+        }
+        catch (SocketException exception) when (exception.SocketErrorCode is SocketError.WouldBlock or SocketError.InProgress)
+        {
+            while (!socket.Poll(0, SelectMode.SelectWrite) && !socket.Poll(0, SelectMode.SelectError))
+            {
+                await Task.Delay(1, cancellationToken).ConfigureAwait(false);
+            }
+
+            int error = (int)socket.GetSocketOption(SocketOptionLevel.Socket, SocketOptionName.Error)!;
+            if (error != 0 || !socket.Connected)
+            {
+                throw new SocketException(error != 0 ? error : (int)SocketError.NotConnected);
+            }
+        }
     }
 
     private sealed class DebugView

@@ -18,10 +18,11 @@ public sealed class SqlIdentityDmlAllocationTests
     public SqlIdentityDmlAllocationTests(ITestOutputHelper output) { _output = output; }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Ordinary DML: retain pre-identity Release allocations")]
-    [InlineData("INSERT INTO plain VALUES(1)", 534296L)]
-    [InlineData("UPDATE t SET v=2 WHERE id=-1", 826368L)]
-    [InlineData("DELETE FROM t WHERE id=-1", 789504L)]
-    [InlineData("MERGE INTO t USING (SELECT 1 AS id) s ON t.id=s.id WHEN MATCHED THEN UPDATE SET v=2", 1815040L)]
+    [InlineData("INSERT INTO plain VALUES(1)", 279040L)]
+    [InlineData("UPDATE t SET v=2 WHERE id=-1", 437760L)]
+    [InlineData("DELETE FROM t WHERE id=-1", 403968L)]
+    [InlineData("MERGE INTO t USING (SELECT 1 AS id) s ON t.id=s.id " +
+        "WHEN MATCHED THEN UPDATE SET v=2", 1431552L)]
     public async Task ExecuteAsync_SequenceFreeDml_ShouldRetainBaseAllocations(string sql, long maximum)
     {
         // Arrange: an FK-referenced parent exercises the former unconditional closure walk.

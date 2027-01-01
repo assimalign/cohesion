@@ -13,7 +13,9 @@ internal sealed record SqlCreateIndexPlan(
     IReadOnlyList<SqlCatalogIndexKeyOrder> KeyOrders,
     IReadOnlyList<string> IncludedColumns,
     SqlCatalogIndex? PartialIndex = null,
-    SqlPostingOptions? Posting = null) : SqlPlan
+    SqlPostingOptions? Posting = null,
+    bool? IsClustered = null,
+    bool DropExisting = false) : SqlPlan
 {
     private sealed class DebugView
     {

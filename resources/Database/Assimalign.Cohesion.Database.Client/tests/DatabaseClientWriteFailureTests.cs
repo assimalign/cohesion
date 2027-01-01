@@ -27,7 +27,7 @@ public sealed class DatabaseClientWriteFailureTests
     [Theory(DisplayName = "Cohesion Test [Database.Client] - A failed handshake write reports the server's rejection once")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task RentAsync_FailedHandshakeWrite_ShouldReportRejection(bool authentication)
+    public async Task ConnectAsync_FailedHandshakeWrite_ShouldReportRejection(bool authentication)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -45,7 +45,8 @@ public sealed class DatabaseClientWriteFailureTests
         await using var client = peer.CreateClient();
 
         // Act
-        var error = await Should.ThrowAsync<DatabaseClientException>(() => client.RentAsync(timeout.Token).AsTask());
+        var error = await Should.ThrowAsync<TestClientException>(() =>
+            client.ConnectAsync(timeout.Token).AsTask());
 
         // Assert
         AssertRejection(error, authentication);
@@ -78,10 +79,10 @@ public sealed class DatabaseClientWriteFailureTests
         }, failFlush: second ? 4 : 3);
         using var recorder = new EventSourceRecorder(DatabaseClientEventSource.Log, EventLevel.Verbose);
         await using var client = peer.CreateClient();
-        await using var connection = await client.RentAsync(timeout.Token);
+        await using var connection = await client.ConnectAsync(timeout.Token);
 
         // Act
-        var error = await Should.ThrowAsync<DatabaseClientException>(async () =>
+        var error = await Should.ThrowAsync<TestClientException>(async () =>
         {
             if (second)
             {
@@ -120,11 +121,11 @@ public sealed class DatabaseClientWriteFailureTests
             await RejectAsync(channel, diagnostics: false, timeout.Token);
         });
         await using var client = peer.CreateClient();
-        await using var connection = await client.RentAsync(timeout.Token);
+        await using var connection = await client.ConnectAsync(timeout.Token);
         var failure = new IOException("The source stream failed.");
 
         // Act
-        var error = await Should.ThrowAsync<DatabaseClientException>(
+        var error = await Should.ThrowAsync<TestClientException>(
             () => connection.ExecuteAsync(new FailingSourceExchange(peer.Session, failure), timeout.Token).AsTask());
 
         // Assert
@@ -161,9 +162,9 @@ public sealed class DatabaseClientWriteFailureTests
         await using var client = peer.CreateClient();
 
         // Act
-        var error = await Should.ThrowAsync<DatabaseClientException>(async () =>
+        var error = await Should.ThrowAsync<TestClientException>(async () =>
         {
-            await using var connection = await client.RentAsync(timeout.Token);
+            await using var connection = await client.ConnectAsync(timeout.Token);
             await connection.ExecuteAsync(StreamingClientTestHarness.CreatePing(), timeout.Token);
         });
 
@@ -175,7 +176,7 @@ public sealed class DatabaseClientWriteFailureTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Caller cancellation ends the search for a silent peer's reason")]
-    public async Task RentAsync_SilentPeer_ShouldStopReadingOnCallerCancellation()
+    public async Task ConnectAsync_SilentPeer_ShouldStopReadingOnCallerCancellation()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -188,13 +189,14 @@ public sealed class DatabaseClientWriteFailureTests
             (await channel.Reader.ReadFrameAsync(timeout.Token)).ShouldBeNull();
         }, failFlush: 1, silent: true);
         await using var client = peer.CreateClient();
-        var pending = client.RentAsync(caller.Token).AsTask();
+        var pending = client.ConnectAsync(caller.Token).AsTask();
         await received.Task.WaitAsync(timeout.Token);
         pending.IsCompleted.ShouldBeFalse();
 
         // Act
         caller.Cancel();
-        var error = await Should.ThrowAsync<DatabaseClientException>(() => pending.WaitAsync(TimeSpan.FromSeconds(2)));
+        var error = await Should.ThrowAsync<TestClientException>(() =>
+            pending.WaitAsync(TimeSpan.FromSeconds(2)));
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.Internal);
@@ -206,7 +208,7 @@ public sealed class DatabaseClientWriteFailureTests
     [Theory(DisplayName = "Cohesion Test [Database.Client] - A failed write cannot legitimize an invalid Error frame")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task RentAsync_InvalidRejection_ShouldReportProtocolViolation(bool malformed)
+    public async Task ConnectAsync_InvalidRejection_ShouldReportProtocolViolation(bool malformed)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -219,7 +221,8 @@ public sealed class DatabaseClientWriteFailureTests
         await using var client = peer.CreateClient();
 
         // Act
-        var error = await Should.ThrowAsync<DatabaseClientException>(() => client.RentAsync(timeout.Token).AsTask());
+        var error = await Should.ThrowAsync<TestClientException>(() =>
+            client.ConnectAsync(timeout.Token).AsTask());
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);

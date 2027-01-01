@@ -33,6 +33,7 @@ public sealed class SqlJoinFittingAllocationTests
         {
             await using var engine=await builder.BuildAsync(CancellationToken.None);
             await using var session=await (await engine.CreateDatabaseAsync("db",CancellationToken.None)).CreateSessionAsync(CancellationToken.None);
+            session.Database.Catalog.ForceValueSortForTest = true;
             foreach(string table in new[]{"a","b","c"})
             {
                 await session.ExecuteAsync($"CREATE TABLE {table}(k INT,v INT)",cancellationToken:CancellationToken.None);

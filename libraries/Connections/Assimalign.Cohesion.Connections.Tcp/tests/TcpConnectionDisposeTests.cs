@@ -33,13 +33,19 @@ public class TcpConnectionDisposeTests
     private static readonly TimeSpan _closeTimeout = TimeSpan.FromMilliseconds(250);
 
     [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - DisposeAsync: Should deliver every flushed byte, then end of stream")]
-    [InlineData(false, 1)]
-    [InlineData(false, FrameSize)]
-    [InlineData(false, 64 * 1024)]
-    [InlineData(true, 1)]
-    [InlineData(true, FrameSize)]
-    [InlineData(true, 64 * 1024)]
-    public async Task DisposeAsync_ImmediatelyAfterFlush_ShouldDeliverEveryByteThenEndOfStream(bool unixDomainSocket, int size)
+    [InlineData(false, 1, false)]
+    [InlineData(false, 1, true)]
+    [InlineData(false, FrameSize, false)]
+    [InlineData(false, FrameSize, true)]
+    [InlineData(false, 64 * 1024, false)]
+    [InlineData(false, 64 * 1024, true)]
+    [InlineData(true, 1, false)]
+    [InlineData(true, 1, true)]
+    [InlineData(true, FrameSize, false)]
+    [InlineData(true, FrameSize, true)]
+    [InlineData(true, 64 * 1024, false)]
+    [InlineData(true, 64 * 1024, true)]
+    public async Task DisposeAsync_ImmediatelyAfterFlush_ShouldDeliverEveryByteThenEndOfStream(bool unixDomainSocket, int size, bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(TimeSpan.FromSeconds(120));
@@ -51,7 +57,7 @@ public class TcpConnectionDisposeTests
 
         try
         {
-            await using TcpConnectionListener listener = TcpConnectionListener.Create(options => options.EndPoint = endPoint);
+            await using TcpConnectionListener listener = TcpTestTransport.CreateListener(endPoint, useConnectionThreads);
             await listener.BindAsync(cancellation.Token);
 
             // Act
@@ -87,12 +93,14 @@ public class TcpConnectionDisposeTests
         failures.ShouldBe(0, firstFailure);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - DisposeAsync: Should abort within the close timeout when the peer never reads")]
-    public async Task DisposeAsync_WhenPeerNeverReads_ShouldAbortWithinCloseTimeout()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - DisposeAsync: Should abort within the close timeout when the peer never reads")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisposeAsync_WhenPeerNeverReads_ShouldAbortWithinCloseTimeout(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(TimeSpan.FromSeconds(30));
-        await using RawLoopback loopback = await RawLoopback.CreateAsync(cancellation.Token);
+        await using RawLoopback loopback = await RawLoopback.CreateAsync(useConnectionThreads, cancellation.Token);
         (_, Task<FlushResult> pendingFlush) = await FillUntilSendStallsAsync(loopback.Connection.Output, cancellation.Token);
 
         try
@@ -114,12 +122,14 @@ public class TcpConnectionDisposeTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - Abort: Should discard unsent output and signal ConnectionClosed when the send loop stalls")]
-    public async Task Abort_WhenSendLoopStalls_ShouldDiscardUnsentOutputAndSignalConnectionClosed()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - Abort: Should discard unsent output and signal ConnectionClosed when the send loop stalls")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Abort_WhenSendLoopStalls_ShouldDiscardUnsentOutputAndSignalConnectionClosed(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(TimeSpan.FromSeconds(30));
-        await using RawLoopback loopback = await RawLoopback.CreateAsync(cancellation.Token);
+        await using RawLoopback loopback = await RawLoopback.CreateAsync(useConnectionThreads, cancellation.Token);
         PipeWriter output = loopback.Connection.Output;
         (int bytesWrittenBeforeExtraChunk, Task<FlushResult> stalledFlush) = await FillUntilSendStallsAsync(output, cancellation.Token);
         output.CancelPendingFlush();
@@ -146,12 +156,14 @@ public class TcpConnectionDisposeTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - Complete: Should close gracefully, not abort, once the output drains")]
-    public async Task Complete_OnOutput_ShouldMoveToClosingOnceDrained()
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - Complete: Should close gracefully, not abort, once the output drains")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Complete_OnOutput_ShouldMoveToClosingOnceDrained(bool useConnectionThreads)
     {
         // Arrange
         using CancellationTokenSource cancellation = new(TimeSpan.FromSeconds(10));
-        await using RawLoopback loopback = await RawLoopback.CreateAsync(cancellation.Token);
+        await using RawLoopback loopback = await RawLoopback.CreateAsync(useConnectionThreads, cancellation.Token);
         byte[] payload = CreatePayload(FrameSize);
         Task<byte[]> reading = ReceiveToEndAsync(loopback.Peer, cancellation.Token);
 
@@ -171,6 +183,44 @@ public class TcpConnectionDisposeTests
         received.ShouldBe(payload);
         drained.ShouldBe(ConnectionState.Closing);
         loopback.Connection.State.ShouldBe(ConnectionState.Closed);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Connections.Tcp] - A full socket releases the pool caller and resumes when the peer reads", Timeout = 30000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FlushAsync_FullSocket_ShouldReturnPendingAndResumeOnDrain(bool isClient)
+    {
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(20));
+        await using var pair = await RawLoopback.CreateAsync(true, timeout.Token, isClient);
+        var output = pair.Connection.Output;
+
+        // The producer has to return a pending task before the test starts reading on the other end.
+        var (written, pending) = await Task.Run(() => FillUntilSendStallsAsync(output, timeout.Token), timeout.Token)
+            .WaitAsync(TimeSpan.FromSeconds(5), timeout.Token);
+        pending.IsCompleted.ShouldBeFalse();
+        Task<long> received = CountToEndAsync(pair.Peer, timeout.Token);
+        var flushed = await pending.WaitAsync(timeout.Token);
+        await output.CompleteAsync();
+
+        flushed.IsCanceled.ShouldBeFalse();
+        (await received).ShouldBe((long)written);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - Concurrent aborts end a pending flush to a stalled peer", Timeout = 30000)]
+    public async Task Abort_DuringPendingFlush_ShouldReleaseWriter()
+    {
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(20));
+        for (int i = 0; i < 8; i++)
+        {
+            await using var pair = await RawLoopback.CreateAsync(true, timeout.Token, isClient: i % 2 == 0);
+            var (_, pending) = await FillUntilSendStallsAsync(pair.Connection.Output, timeout.Token);
+
+            await TcpTestTransport.AbortTogetherAsync(pair.Connection, timeout.Token);
+
+            await ObservePendingFlushAsync(pending, timeout.Token);
+            pending.IsCompleted.ShouldBeTrue();
+            pair.Connection.State.ShouldBe(ConnectionState.Aborted);
+        }
     }
 
     // Windows completes a send in full while the socket is under its SO_SNDBUF quota, so one large write won't stall.
@@ -307,17 +357,17 @@ public class TcpConnectionDisposeTests
     /// </summary>
     private sealed class RawLoopback : IAsyncDisposable
     {
-        private RawLoopback(TcpConnection connection, Socket peer)
+        private RawLoopback(IDuplexConnection connection, Socket peer)
         {
             Connection = connection;
             Peer = peer;
         }
 
-        public TcpConnection Connection { get; }
+        public IDuplexConnection Connection { get; }
 
         public Socket Peer { get; }
 
-        public static async Task<RawLoopback> CreateAsync(CancellationToken cancellationToken)
+        public static async Task<RawLoopback> CreateAsync(bool useConnectionThreads, CancellationToken cancellationToken, bool isClient = false)
         {
             using Socket listener = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
             listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
@@ -333,6 +383,11 @@ public class TcpConnectionDisposeTests
                 await peer.ConnectAsync(listener.LocalEndPoint!, cancellationToken);
                 Socket accepted = await listener.AcceptAsync(cancellationToken);
                 accepted.SendBufferSize = 4096;
+
+                if (useConnectionThreads)
+                {
+                    return new RawLoopback(new ThreadedTcpConnection(accepted, isClient, null, default, _closeTimeout), peer);
+                }
 
                 SocketPipeOptionsContext pipeOptions = SocketPipeOptionsFactory.CreateSocketPipeOptions(
                     maxReadBufferSize: null,

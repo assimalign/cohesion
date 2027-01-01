@@ -174,7 +174,7 @@ public sealed class KeyValueClientEventSourceTests
             .Where(e => Equals(e.Payload?[0], KeyValueClientTestHarness.DatabaseName) && e.EventName == "ExchangeFailed")
             .ShouldHaveSingleItem();
         exchangeFailed.PayloadNames.ShouldBe(["database", "code", "exceptionType"]);
-        exchangeFailed.Payload![2].ShouldBe("Assimalign.Cohesion.Database.Client.DatabaseClientException", "The core writes the failure's type, never the server's message.");
+        exchangeFailed.Payload![2].ShouldBe(typeof(KeyValueClientException).FullName, "The core writes the failure's type, never the server's message.");
 
         recorder.Events.Concat(recorder.CoreEvents).SelectMany(e => e.Payload!).OfType<string>().ShouldNotContain(value =>
             value.Contains(keyHex, StringComparison.OrdinalIgnoreCase) || value.Contains("secret", StringComparison.Ordinal));

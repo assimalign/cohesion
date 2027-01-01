@@ -54,7 +54,7 @@ public sealed class DocumentTransactionResetTests
             : new InMemoryConnectionListener();
         IDuplexConnectionFactory factory = listener is InMemoryConnectionListener memory ? memory.CreateFactory() : new TcpConnectionFactory();
         await listener.BindAsync(token);
-        await using var client = DatabaseClient.Create(new()
+        await using var client = TestClient.Create(new()
         {
             Family = DocumentProtocol.Family,
             Settings = new() { Database = "documents", EndPoint = listener.EndPoint, MaxPoolSize = 1 },
@@ -67,7 +67,7 @@ public sealed class DocumentTransactionResetTests
         try
         {
             // Act
-            await using var first = await client.RentAsync(token);
+            await using var first = await client.ConnectAsync(token);
             var expected = scenario == "primary-error" ? new InvalidOperationException("Original complete failure.") : null;
             if (expected is not null)
             {
@@ -75,10 +75,10 @@ public sealed class DocumentTransactionResetTests
                     await first.ExecuteAsync(new Exchange(false, expected), token))).ShouldBeSameAs(expected);
             }
             else if (scenario is "invalid-status" or "missing-status")
-            { await Should.ThrowAsync<DatabaseClientException>(async () => await first.ExecuteAsync(new Exchange(false), token)); }
+            { await Should.ThrowAsync<TestClientException>(async () => await first.ExecuteAsync(new Exchange(false), token)); }
             else { await first.ExecuteAsync(new Exchange(false), token); }
             await first.DisposeAsync();
-            await using var next = await client.RentAsync(token);
+            await using var next = await client.ConnectAsync(token);
             // Command uses the default exchange constructor: shared request observation must drain Ready.
             (await next.ExecuteAsync(new Exchange(true), token)).ShouldBe(0);
             await client.DisposeAsync();
@@ -167,7 +167,7 @@ public sealed class DocumentTransactionResetTests
         await using IDuplexConnectionListener listener = tcp
             ? new TcpConnectionListener(new() { EndPoint = new IPEndPoint(IPAddress.Loopback, 0) }) : new InMemoryConnectionListener();
         await listener.BindAsync(timeout.Token);
-        await using var client = DatabaseClient.Create(new()
+        await using var client = TestClient.Create(new()
         {
             Family = DocumentProtocol.Family,
             Settings = new() { Database = "documents", EndPoint = listener.EndPoint, MaxPoolSize = 1 },
@@ -176,14 +176,14 @@ public sealed class DocumentTransactionResetTests
         Task peer = ServeCommitAsync();
         try
         {
-            await using var connection = await client.RentAsync(timeout.Token);
+            await using var connection = await client.ConnectAsync(timeout.Token);
 
             // Act / Assert
             (await connection.ExecuteAsync(new Exchange(false, completed: () => { caller.Cancel(); decoded.TrySetResult(); }), caller.Token)).ShouldBe(0);
             caller.IsCancellationRequested.ShouldBeTrue();
             connection.IsOpen.ShouldBeTrue();
             await connection.DisposeAsync();
-            await using var next = await client.RentAsync(timeout.Token);
+            await using var next = await client.ConnectAsync(timeout.Token);
             (await next.ExecuteAsync(new Exchange(true), timeout.Token)).ShouldBe(0);
             await client.DisposeAsync();
             await next.DisposeAsync();

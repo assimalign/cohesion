@@ -224,7 +224,7 @@ internal sealed partial class SqlPlanExecutor
             if (plan.OrderBy.Count == 0)
             { return await FinishUnorderedHashGroupAsync(spill, summaries, plan, evaluator, statement, token).ConfigureAwait(false); }
             var ordering = plan.OrderBy;
-            using var collected = new SqlRowCollector(ordering, _subqueryValues, plan.Limit, plan.Offset, token, _metrics, SelectBufferBudget);
+            using var collected = new SqlRowCollector(ordering, _subqueryValues, plan.Limit, plan.Offset, token, _metrics, SelectBufferBudget, catalog: _catalog);
             long ordinal = 0;
             foreach (var summary in spill.Read(summaries, token))
             {
@@ -241,7 +241,7 @@ internal sealed partial class SqlPlanExecutor
                     await PrepareSubqueriesAsync(plan.Projections[i].Value, row, statement, token).ConfigureAwait(false);
                     row[start + i] = NormalizeGroupValue(evaluator.Evaluate(plan.Projections[i].Value!, row, copySharedBinary: true), plan.Projections[i].Type);
                 }
-                var keys = new object?[ordering.Count];
+                var keys = collected.Keys();
                 for (int i = 0; i < keys.Length; i++) { keys[i] = plan.OrderBy.Count == 0 ? ordinal++ : evaluator.Evaluate(ordering[i].Key, row); }
                 collected.Add(row[start..], keys, spill.Owner, spill.Statement);
             }

@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Blob.Client.Internal;
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Client.Internal;
 using Assimalign.Cohesion.Database.Protocol;
 
 using Assimalign.Cohesion.Database.Blob.Protocol;
@@ -20,9 +22,7 @@ namespace Assimalign.Cohesion.Database.Blob.Client;
 /// and enumerators before starting another operation. Disposing this connection cancels and waits
 /// for its active exchange before returning the pool lease. Failed exchanges close the connection.
 /// </remarks>
-[global::System.Diagnostics.DebuggerDisplay("BlobConnection {Database,nq}")]
-[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Blob.Client.BlobConnection.DebugView))]
-public sealed class BlobConnection : IAsyncDisposable
+public sealed class BlobConnection : DatabaseConnection
 {
     // The operation names the event source writes: the public members that run a transfer.
     private const string uploadOperation = "Upload";
@@ -33,23 +33,9 @@ public sealed class BlobConnection : IAsyncDisposable
     private const string listContainersOperation = "ListContainers";
     private const string getContainerStatisticsOperation = "GetContainerStatistics";
 
-    private readonly DatabaseConnection _connection;
-    // Diagnostics finish after a failed stream has returned its shared lease.
-    private readonly string _database;
-    private int _disposed;
-    private int _returned;
-
-    internal BlobConnection(DatabaseConnection connection)
+    internal BlobConnection()
     {
-        _connection = connection;
-        _database = connection.Database;
     }
-
-    /// <summary>Gets the database selected at handshake.</summary>
-    public string Database => _database;
-
-    /// <summary>Gets whether the connection remains open and usable.</summary>
-    public bool IsOpen => Volatile.Read(ref _disposed) == 0 && Volatile.Read(ref _returned) == 0 && _connection.IsOpen;
 
     /// <summary>Streams content and waits for the server's atomic publication acknowledgement.</summary>
     /// <param name="container">The container within this connection's database.</param>
@@ -79,8 +65,18 @@ public sealed class BlobConnection : IAsyncDisposable
         {
             await WriteAsync(writer, BlobProtocolMessageType.Write,
                 new BlobWriteMessage(container, name, overwrite).Encode(), token).ConfigureAwait(false);
-            long sent = await BlobProtocolTransfer.SendAsync(reader, writer, source,
-                new BlobTransferStartMessage(length, contentType), token).ConfigureAwait(false);
+            long sent;
+            try
+            {
+                sent = await BlobProtocolTransfer.SendAsync(reader, writer, source,
+                    new BlobTransferStartMessage(length, contentType), token).ConfigureAwait(false);
+            }
+            catch (DatabaseClientException exception) when (
+                reader is BlobErrorReader { Failed: false } && writer is BlobFrameWriter { Failed: false })
+            {
+                // A source may itself be a client stream. Its failure is not a server Error frame.
+                throw new UploadSourceException(exception);
+            }
             ProtocolFrame published = await ExpectAsync(reader, token).ConfigureAwait(false);
             if (published.Type != (ProtocolMessageType)BlobProtocolMessageType.TransferComplete ||
                 BlobTransferCompleteMessage.Decode(published.Payload.Span).Length != sent)
@@ -120,17 +116,10 @@ public sealed class BlobConnection : IAsyncDisposable
         Exception? failure = null;
         try
         {
-            try
-            {
-                Stream stream = await _connection.ExecuteStreamingAsync(
-                    new BlobDownloadExchange(this, container, name, startWritten, startTimestamp), cancellationToken).ConfigureAwait(false);
-                opened = true;
-                return new BlobDownloadStream(stream);
-            }
-            catch (DatabaseClientException exception)
-            {
-                throw new BlobClientException(exception.Code, exception.Message, exception);
-            }
+            Stream stream = await ExecuteStreamingAsync(
+                new BlobDownloadExchange(this, container, name, startWritten, startTimestamp), cancellationToken).ConfigureAwait(false);
+            opened = true;
+            return stream;
         }
         catch (Exception exception) when (BlobClientEventSource.CaptureFailure(exception, out failure))
         {
@@ -322,18 +311,6 @@ public sealed class BlobConnection : IAsyncDisposable
         }
     }
 
-    /// <summary>
-    /// Returns the pool lease, after canceling and joining an active exchange. Idempotent.
-    /// </summary>
-    /// <returns>A task that completes when the lease is returned.</returns>
-    public async ValueTask DisposeAsync()
-    {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0)
-        {
-            await ReturnAsync().ConfigureAwait(false);
-        }
-    }
-
     private async Task ListCoreAsync<T>(ChannelWriter<T> items, string operation, string container, Func<ProtocolFrame> createRequest,
         BlobProtocolMessageType rowType, Func<ReadOnlyMemory<byte>, T> decodeRow, CancellationToken cancellationToken)
     {
@@ -393,25 +370,21 @@ public sealed class BlobConnection : IAsyncDisposable
         {
             try
             {
-                TResult result = await _connection.ExecuteAsync(new BlobExchange<TResult>(action), cancellationToken).ConfigureAwait(false);
+                TResult result = await base.ExecuteAsync(new BlobExchange<TResult>(action), cancellationToken).ConfigureAwait(false);
                 bytes = TransferredBytes(operation, result);
                 return result;
             }
-            catch (DatabaseClientException exception)
-            {
-                if (!_connection.IsOpen)
-                {
-                    await ReturnAsync().ConfigureAwait(false);
-                }
-                throw new BlobClientException(exception.Code, exception.Message, exception);
-            }
-            catch
+            catch (Exception exception)
             {
                 // The shared client invalidates the incomplete exchange before returning here.
                 // Return it immediately so cancellation also disconnects the server and aborts its write.
-                if (!_connection.IsOpen)
+                if (!IsOpen)
                 {
-                    await ReturnAsync().ConfigureAwait(false);
+                    await DisposeAsync().ConfigureAwait(false);
+                }
+                if (exception is UploadSourceException source)
+                {
+                    ExceptionDispatchInfo.Throw(source.Failure);
                 }
                 throw;
             }
@@ -437,17 +410,7 @@ public sealed class BlobConnection : IAsyncDisposable
             ? Unsafe.As<TResult, long>(ref result)
             : 0;
 
-    private void EnsureOpen()
-        => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0 ||
-            Volatile.Read(ref _returned) != 0 || !_connection.IsOpen, this);
-
-    private async ValueTask ReturnAsync()
-    {
-        if (Interlocked.Exchange(ref _returned, 1) == 0)
-        {
-            await _connection.DisposeAsync().ConfigureAwait(false);
-        }
-    }
+    private void EnsureOpen() => ObjectDisposedException.ThrowIf(!IsOpen, this);
 
     private static async ValueTask<long> ReadCountAsync(ProtocolFrameReader reader, CancellationToken token)
     {
@@ -471,6 +434,16 @@ public sealed class BlobConnection : IAsyncDisposable
     {
         await writer.WriteFrameAsync(frame, token).ConfigureAwait(false);
         await writer.FlushAsync(token).ConfigureAwait(false);
+    }
+
+    private sealed class UploadSourceException : Exception
+    {
+        internal UploadSourceException(DatabaseClientException failure) : base(failure.Message)
+        {
+            Failure = failure;
+        }
+
+        internal DatabaseClientException Failure { get; }
     }
 
     // Never certifies a failed response complete: a transfer can leave unread frames even when its
@@ -510,6 +483,7 @@ public sealed class BlobConnection : IAsyncDisposable
     private sealed class BlobErrorReader : ProtocolFrameReader
     {
         private readonly ProtocolFrameReader _reader;
+        internal bool Failed { get; private set; }
 
         /// <summary>
         /// Initializes a new instance of the <see cref="BlobErrorReader"/> class.
@@ -531,7 +505,8 @@ public sealed class BlobConnection : IAsyncDisposable
             {
                 // Retain Blob's existing transport diagnostics for materialized operations and
                 // uploads. Normalize only frame I/O, never exceptions from caller-owned streams.
-                throw new DatabaseClientException(ProtocolErrorCode.Internal,
+                Failed = true;
+                throw new BlobClientException(ProtocolErrorCode.Internal,
                     ErrorMessages.ReadFrameCoreAsyncDatabaseClient, exception);
             }
             IReadOnlyList<ProtocolDiagnostic> diagnostics = [];
@@ -546,7 +521,8 @@ public sealed class BlobConnection : IAsyncDisposable
                 ProtocolErrorMessage error = ProtocolErrorMessage.Decode(errorFrame.Payload.Span);
                 // BlobProtocolTransfer otherwise flattens shared errors into ProtocolException.
                 // Preserve diagnostics; shared exchange completion alone determines pool health.
-                throw new DatabaseClientException(error.Code, error.Message, diagnostics, null);
+                Failed = true;
+                throw new BlobClientException(error.Code, error.Message, ClientDiagnostics.Decode(diagnostics), null);
             }
             return frame;
         }
@@ -567,6 +543,7 @@ public sealed class BlobConnection : IAsyncDisposable
     private sealed class BlobFrameWriter : ProtocolFrameWriter
     {
         private readonly ProtocolFrameWriter _writer;
+        internal bool Failed { get; private set; }
 
         /// <summary>
         /// Initializes a new instance of the <see cref="BlobFrameWriter"/> class.
@@ -585,7 +562,8 @@ public sealed class BlobConnection : IAsyncDisposable
             }
             catch (InvalidOperationException exception)
             {
-                throw new DatabaseClientException(ProtocolErrorCode.Internal,
+                Failed = true;
+                throw new BlobClientException(ProtocolErrorCode.Internal,
                     ErrorMessages.WriteFrameCoreAsyncDatabaseClient, exception);
             }
         }
@@ -598,7 +576,8 @@ public sealed class BlobConnection : IAsyncDisposable
             }
             catch (InvalidOperationException exception)
             {
-                throw new DatabaseClientException(ProtocolErrorCode.Internal,
+                Failed = true;
+                throw new BlobClientException(ProtocolErrorCode.Internal,
                     ErrorMessages.WriterFlushCoreAsyncDatabaseClient, exception);
             }
         }
@@ -703,17 +682,5 @@ public sealed class BlobConnection : IAsyncDisposable
                 _ = value;
             }
         }
-    }
-
-    private sealed class DebugView
-    {
-        private readonly global::Assimalign.Cohesion.Database.Blob.Client.BlobConnection _target;
-
-        public DebugView(global::Assimalign.Cohesion.Database.Blob.Client.BlobConnection value)
-        {
-            _target = value;
-        }
-
-        public string Database => _target.Database;
     }
 }

@@ -66,7 +66,7 @@ internal sealed partial class SqlPlanExecutor
             var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
             memory.Retain(updated);
             memory.Reserve(384L + 32L * plan.Assignments.Count); // replacements and final-state constraint maps
-            var version = SqlRowCodec.Encode(plan.Table, updated, statement.Transaction.Sequence);
+            var version = EncodeVersion(plan.Table, updated, statement);
             memory.Retain(version);
             replacements.Add((rowId, values, updated, version));
         }
@@ -81,13 +81,22 @@ internal sealed partial class SqlPlanExecutor
         var references = new List<SqlParentReference>();
         var pendingUpdates = BuildConstraintUpdates(plan.Table, replacements,
             static row => (row.Row, row.OldValues, row.NewValues), plan.Assignments);
-        foreach (var replacement in replacements)
+        try
         {
-            ValidateParentUpdate(plan.Table, replacement.OldValues, replacement.NewValues, statement, cancellationToken, updates: pendingUpdates);
-        }
+            foreach (var replacement in replacements)
+            {
+                ValidateParentUpdate(plan.Table, replacement.OldValues, replacement.NewValues, statement, cancellationToken, updates: pendingUpdates);
+            }
 
-        ValidateRows(plan.Table, replacements.ConvertAll(static row => row.NewValues), statement, cancellationToken,
-            references: references, updates: pendingUpdates);
+            ValidateRows(plan.Table, replacements.ConvertAll(static row => row.NewValues), statement, cancellationToken,
+                references: references, updates: pendingUpdates);
+        }
+        catch (SqlConstraintViolationException violation) when (violation.ConstraintKind == "FOREIGN KEY")
+        {
+            // A target that another transaction replaced is a write conflict, as in a plain UPDATE.
+            RecheckDmlTargets(plan.Table, associations, statement, cancellationToken);
+            throw;
+        }
         await AcquireParentRowLocksAsync(references, statement, cancellationToken).ConfigureAwait(false);
 
         // A reassigned foreign key releases the row's old parent as well as taking

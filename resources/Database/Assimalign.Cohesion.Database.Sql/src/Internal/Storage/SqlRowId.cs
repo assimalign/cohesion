@@ -6,7 +6,7 @@ using Assimalign.Cohesion.Database.Transactions;
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
-/// Names one version of a table row. Locks, index entries and undo use the same number.
+/// Names a clustered row or a record-page version. Locks, index entries and undo use the same number.
 /// </summary>
 internal readonly record struct SqlRowId(ulong Number) : IComparable<SqlRowId>
 {
@@ -26,17 +26,19 @@ internal readonly record struct SqlRowId(ulong Number) : IComparable<SqlRowId>
 
     public int CompareTo(SqlRowId other) => Number.CompareTo(other.Number);
 
-    // An 8 KiB page spends four bytes per slot, so a slot fits in eleven bits.
-    // Full-text postings carry the column ordinal in the other five.
-    private const int columnShift = 11;
-    private const ulong columnMask = 31UL << columnShift;
+    // Each column owns one document in the row's consecutive block.
+    internal ulong Document(int column, int columns) => checked(Number * (ulong)columns + (ulong)column);
 
-    internal ulong Document(int column) => Number | ((ulong)column << columnShift);
-
-    internal static bool TryReadDocument(ulong document, int column, out SqlRowId row)
+    internal static bool TryReadDocument(ulong document, int column, int columns, out SqlRowId row)
     {
-        row = new(document & ~columnMask);
-        return (document & columnMask) == (ulong)column << columnShift;
+        if (columns == 1)
+        {
+            row = new(document);
+            return column == 0;
+        }
+        var (number, position) = Math.DivRem(document, (ulong)columns);
+        row = new(number);
+        return position == (ulong)column;
     }
 
     // Signed BIGINT cells preserve both unsigned bit patterns in a frame or a temporary run.
