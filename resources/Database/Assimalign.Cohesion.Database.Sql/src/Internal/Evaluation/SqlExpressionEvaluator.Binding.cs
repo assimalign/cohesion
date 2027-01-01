@@ -211,7 +211,7 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlSubqueryExpression or SqlExistsExpression:
                 collation = CollationOf(expression, []);
                 return _subquerySlots is not null && _subquerySlots.TryGetValue(expression, out var slot)
-                    ? SearchInput(slot.SearchValue, new SqlBoundSubquery(slot.Id))
+                    ? SearchInput(slot.SearchValue, new SqlBoundSubquery(slot.Id) { Independent = slot.Independent })
                     : NotMaterialized(expression.Location);
             case SqlNextValueExpression next:
                 collation = default;

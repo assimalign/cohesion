@@ -75,7 +75,9 @@ public sealed class SqlJoinFittingAllocationTests
             // has learned about its inputs, and it estimates a derived input from its plan.
             // Streaming volatile projections drop the matches list. Tree predicates no longer
             // need a draining iterator. LIMIT skips unused pairs and DISTINCT captures keys once.
-            long[] originalBytes = [20336000, 19744000, 16136000, 16016000, 29464000, 24920000, 17080000, 17936000, 17776000, 20976000, 19416000, 19904000, 24488000, 22248000, 24056000];
+            // The catalog gives the search and the count of rows the same list of indexes. That saves
+            // two 32-byte lists per stored input.
+            long[] originalBytes = [20208000, 19616000, 16136000, 16016000, 29272000, 24920000, 17080000, 17936000, 17776000, 20848000, 19288000, 19776000, 24360000, 22120000, 23992000];
             long[] originalPeaks = [1368, 1440, 1936, 2104, 3040, 3576, 2104, 2088, 2216, 1888, 1096, 1472, 1712, 3776, 2048];
             for(int index=0;index<sql.Length;index++)
             {

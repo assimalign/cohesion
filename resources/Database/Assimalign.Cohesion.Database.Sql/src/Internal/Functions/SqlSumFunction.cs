@@ -66,6 +66,20 @@ internal sealed class SqlSumFunction : SqlAggregateFunction
         }
     }
 
+    // A direct decimal input can keep its running value in the ordered group
+    // frame. Both it and the ordinary accumulator use the same arithmetic.
+    internal decimal AddExact(decimal sum, decimal number)
+    {
+        try { return checked(sum + number); }
+        catch (OverflowException exception) { throw Overflow(exception); }
+    }
+
+    internal decimal FinishExact(decimal sum, long count) => _average ? sum / count : sum;
+
+    private SqlEvaluationException Overflow(OverflowException exception)
+        => SqlEvaluationException.NumericValueOutOfRange(
+            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AccumulatorAddCoreSqlEvaluation2, Name), exception);
+
     /// <summary>One group's count and decimal sum.</summary>
     [global::System.Diagnostics.DebuggerDisplay("Accumulator")]
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlSumFunction.Accumulator.DebugView))]
@@ -73,7 +87,7 @@ internal sealed class SqlSumFunction : SqlAggregateFunction
     {
         private decimal _sum;
 
-        private bool Average => ((SqlSumFunction)Function)._average;
+        private SqlSumFunction Sum => (SqlSumFunction)Function;
 
         /// <inheritdoc />
         /// <exception cref="SqlEvaluationException">The sum or the count overflowed (<c>CS02002</c>).</exception>
@@ -81,31 +95,24 @@ internal sealed class SqlSumFunction : SqlAggregateFunction
         protected override void AddCore(scoped in SqlArguments arguments)
         {
             var value = arguments[0];
-            try
+            try { CountRow(); }
+            catch (OverflowException exception) { throw Sum.Overflow(exception); }
+            _sum = Sum.AddExact(_sum, value.Type switch
             {
-                CountRow();
-                decimal number = value.Type switch
-                {
-                    DatabaseType.Int8 => value.AsSByte(),
-                    DatabaseType.Int16 => value.AsInt16(),
-                    DatabaseType.Int32 => value.AsInt32(),
-                    DatabaseType.Int64 => value.AsInt64(),
-                    DatabaseType.Decimal => value.AsDecimal(),
-                    _ => throw DatabaseException.CreateEngineFailure(SqlExecutionException.DatatypeMismatchCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AccumulatorAddCoreDatabase, Function.Name)),
-                };
-                _sum = checked(_sum + number);
-            }
-            catch (OverflowException exception)
-            {
-                throw SqlEvaluationException.NumericValueOutOfRange(
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AccumulatorAddCoreSqlEvaluation2, Function.Name), exception);
-            }
+                DatabaseType.Int8 => value.AsSByte(),
+                DatabaseType.Int16 => value.AsInt16(),
+                DatabaseType.Int32 => value.AsInt32(),
+                DatabaseType.Int64 => value.AsInt64(),
+                DatabaseType.Decimal => value.AsDecimal(),
+                _ => throw DatabaseException.CreateEngineFailure(SqlExecutionException.DatatypeMismatchCode,
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AccumulatorAddCoreDatabase, Function.Name)),
+            });
         }
 
         /// <summary>Decimal division keeps a fractional mean, rounding to even at the last digit.</summary>
         /// <returns>The sum or the mean; NULL for a group without a non-NULL value.</returns>
         protected override SqlValue FinishCore()
-            => RowCount == 0 ? SqlValue.Null : SqlValue.FromDecimal(Average ? _sum / RowCount : _sum);
+            => RowCount == 0 ? SqlValue.Null : SqlValue.FromDecimal(Sum.FinishExact(_sum, RowCount));
 
         private sealed class DebugView
         {

@@ -98,7 +98,7 @@ public sealed class SqlWhereJoinOrderTests
     /// <param name="expected">The rows, those of PostgreSQL 16.</param>
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join order: two columns of one key find one row together")]
-    [InlineData("SELECT COUNT(*), SUM(a.nr) FROM line a, line b WHERE a.sale = b.sale AND a.nr = b.nr AND NOT a.item < 50", "a scan, b by key", "4530,6810")]
+    [InlineData("SELECT COUNT(*), SUM(a.nr) FROM line a, line b WHERE a.sale = b.sale AND a.nr = b.nr AND NOT a.item < 50", "a by key, b by key", "4530,6810")]
     [InlineData("SELECT COUNT(*), SUM(a.nr) FROM line a, line b, item i WHERE a.sale = b.sale AND a.nr = b.nr AND a.item IN " +
         "(3, 5) AND i.id = b.item", "a scan, b by key, i hash", "60,60")]
     public Task Execute_KeyOfTwoColumns_ShouldFindOneRow(string sql, string plan, string expected) => CheckAsync(sql, plan, expected);

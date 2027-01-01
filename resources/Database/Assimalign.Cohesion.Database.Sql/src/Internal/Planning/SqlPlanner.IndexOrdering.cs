@@ -18,11 +18,12 @@ internal sealed partial class SqlPlanner
         SqlBoundExpression? where, SqlExpressionEvaluator evaluator)
     {
         if (SelectTextAccess(table, select, projections, ordering, where, evaluator) is { } text) { return text; }
-        var original = SelectAccessPath(table, where, delayLists: ordering.Count == 0 || _subquerySlots.Count != 0);
+        var original = SelectAccessPath(table, where, delayLists: ordering.Count == 0);
         if (HasOuterAccessScope) { return SelectOuterAccess(table, original, where); }
         if (original is SqlIndexSeekPath { IsUniqueEquality: true } or SqlEmptyPath)
         { return original; }
-        if (ordering.Count == 0 || _subquerySlots.Count != 0 || _queryScopes?.DeferQueryEvaluation == true ||
+        if (ordering.Count == 0 || _catalog.DisableReadOrder ||
+            (_subquerySlots.Count != 0 && (ordering is SqlDistinctOnOrdering || select.Locking is not null)) || _queryScopes?.DeferQueryEvaluation == true ||
             ViewDefinitionBinding is not null || _inferringTableOutput && !_tableAsWithData || _commonTableState?.BindingUnused == true)
         { return original; }
         // Reject expressions even if constant folding happens to turn them into a column.
@@ -45,27 +46,35 @@ internal sealed partial class SqlPlanner
             { return original; }
         }
 
+        foreach (var projection in select.Columns)
+        { if (RequiresRuntimeEvaluation(projection.Expression, evaluator)) { return original; } }
+
+        return OrderCandidates(table, original, projections, ordering, where);
+    }
+
+    // Independent lists can supply new ranges after the subqueries have run.
+    internal SqlAccessPath OrderCandidates(SqlCatalogTable table, SqlAccessPath original,
+        IReadOnlyList<SqlProjection> projections, IReadOnlyList<SqlBoundOrdering> ordering, SqlBoundExpression? where)
+    {
         var indexes = ViewImageState is { } image ? image.Snapshot.GetIndexes(table.ObjectId) : _catalog.GetPlanningIndexes(table.ObjectId);
         if (indexes.Count == 0) { return original; }
+        var facts = new SqlReadOrder(_catalog, table, null, where, projections, ordering, access: original);
         OrderedPrecheck?.Invoke(false);
         bool possible = false;
         for (int indexOrdinal = 0; indexOrdinal < indexes.Count; indexOrdinal++)
         {
             var index = indexes[indexOrdinal];
             OrderedIndexInspected?.Invoke(index);
-            if (MatchOrderedIndex(table, index, original, projections, ordering, where, out _, out _, out _)) { possible = true; break; }
+            if (MatchOrderedIndex(table, index, original, facts, out _, out _, out _)) { possible = true; break; }
         }
         OrderedPrecheck?.Invoke(true);
         if (!possible) { return original; }
-        foreach (var projection in select.Columns)
-        { if (RequiresRuntimeEvaluation(projection.Expression, evaluator)) { return original; } }
-
         OrderedCandidatesStarted?.Invoke();
         List<SqlIndexSeekPath>? candidates = null;
         for (int indexOrdinal = 0; indexOrdinal < indexes.Count; indexOrdinal++)
         {
             var index = indexes[indexOrdinal];
-            if (!MatchOrderedIndex(table, index, original, projections, ordering, where, out var seek, out var proof, out bool reverse)) { continue; }
+            if (!MatchOrderedIndex(table, index, original, facts, out var seek, out var proof, out bool reverse)) { continue; }
             if (candidates is null)
             {
                 candidates = original is SqlIndexSeekPath existing ? new(existing.Cost?.Alternatives ?? [existing]) : [];
@@ -80,20 +89,15 @@ internal sealed partial class SqlPlanner
     }
 
     private bool MatchOrderedIndex(SqlCatalogTable table, SqlCatalogIndex index, SqlAccessPath original,
-        IReadOnlyList<SqlProjection> projections, IReadOnlyList<SqlBoundOrdering> ordering, SqlBoundExpression? where,
-        out SqlIndexSeekPath? seek, out string? proof, out bool reverse)
+        SqlReadOrder facts, out SqlIndexSeekPath? seek, out string? proof, out bool reverse)
     {
         seek = null; proof = null; reverse = false;
         if (index.Posting is not null) { return false; }
-        if (original is SqlIndexSeekPath chosen)
-        {
-            if (ReferenceEquals(chosen.Index, index)) { seek = chosen; }
-            else if (chosen.Cost is { } cost)
-            {
-                for (int i = 0; i < cost.Alternatives.Count; i++)
-                { if (ReferenceEquals(cost.Alternatives[i].Index, index)) { seek = cost.Alternatives[i]; break; } }
-            }
-        }
+        seek = SqlReadOrder.FindSeek(original, index);
+        // If every sort key is constant, retain the selective path. Adding unrelated
+        // full trees here would issue extra count probes even on an exact NULL range.
+        if (seek is null && original is SqlIndexSeekPath &&
+            facts.MatchesOrdering(table, 0, null, 0, null, out _)) { return false; }
         // Ordinary access has already performed the same strong implication proof,
         // including for an unbounded partial path. Reuse that membership proof.
         if (index.Predicate is not null)
@@ -101,31 +105,9 @@ internal sealed partial class SqlPlanner
             if (seek is not SqlPartialIndexSeekPath partial) { return false; }
             proof = partial.Proof;
         }
-        int equalityPrefix = seek?.Keys.FixedCount ?? 0;
-        // An equality-bound leading component may be omitted from ORDER BY. The
-        // remaining requested keys must be a contiguous prefix of the suffix.
-        // PostgreSQL pathkeys.c:720-814 flips direction AND NULL placement together.
-        for (int start = 0; start <= equalityPrefix && start + ordering.Count <= index.ColumnNames.Count; start++)
-        {
-            bool forward = true, backward = true;
-            for (int i = 0; i < ordering.Count; i++)
-            {
-                var order = ordering[i];
-                int ordinal = OrderingOrdinal(order, table, projections);
-                if (!string.Equals(table.Columns[ordinal].Name, index.ColumnNames[start + i], StringComparison.OrdinalIgnoreCase))
-                { forward = backward = false; break; }
-                var keyOrder = index.KeyOrders[start + i];
-                bool descending = ((int)keyOrder & 2) != 0, nullsFirst = ((int)keyOrder & 1) == 0;
-                bool noNulls = start + i < equalityPrefix || !table.Columns[ordinal].IsNullable || SqlPredicateImplication.RejectsNull(where, ordinal) ||
-                    index.Predicate is not null && SqlPredicateImplication.RejectsNull(
-                        SqlPartialIndexPredicate.Bind(table, index, _catalog.DefaultCollation, _functions, _cancellationToken), ordinal);
-                forward &= order.IsDescending == descending && (noNulls || order.NullsFirst == nullsFirst);
-                backward &= order.IsDescending != descending && (noNulls || order.NullsFirst != nullsFirst);
-            }
-            if (forward || backward) { reverse = backward; return true; }
-        }
-        reverse = false;
-        return false;
+        return facts.MatchesOrdering(table, 0, index, seek?.Keys.FixedCount ?? 0,
+            index.Predicate is null ? null : SqlPartialIndexPredicate.Bind(table, index,
+                _catalog.DefaultCollation, _functions, _cancellationToken), out reverse);
     }
 
     private static int OrderingOrdinal(SqlBoundOrdering order, SqlCatalogTable table, IReadOnlyList<SqlProjection> projections)

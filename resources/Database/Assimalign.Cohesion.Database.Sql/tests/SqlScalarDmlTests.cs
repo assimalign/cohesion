@@ -112,7 +112,7 @@ public sealed class SqlScalarDmlTests
         var update = await session.ExecuteAsync(sql);
 
         // Assert
-        plan.ShouldContain("IndexOnlyScan,dbo.t,ix,; direction=backward; sort_removed=true");
+        plan.ShouldContain("IndexOnlyScan,dbo.t,ix,direction=backward; sort_removed=true");
         plan.ShouldContain("IndexSeek,dbo.t,ix");
         update.AffectedCount.ShouldBe(10);
         (await RowsAsync(session, "SELECT COUNT(*) FROM t WHERE x=64")).ShouldBe("11");

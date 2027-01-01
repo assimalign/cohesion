@@ -27,8 +27,8 @@ internal record SqlSearchedJoinPlan : SqlJoinPlan
     internal SqlJoinPlan? Fallback { get; init; }
 
     /// <summary>
-    /// Gets the rows of each table that the search worked with, or <see langword="null"/> when it used only
-    /// <see cref="SqlJoinPlan.InputEstimates"/>.
+    /// Gets the row counts in binding order, followed by owner page counts when the
+    /// search priced pages. A null value uses only <see cref="SqlJoinPlan.InputEstimates"/>.
     /// </summary>
     internal double[]? InputSizes { get; init; }
 

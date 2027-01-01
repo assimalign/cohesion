@@ -222,7 +222,7 @@ public sealed class SqlFlatJoinTests
     [InlineData("a JOIN b ON a.id=b.k AND 1/(a.id-2)>0 JOIN c ON c.id=a.id", true, "((b,a),c)", 7)]
     [InlineData("a JOIN b ON a.id=b.k JOIN c ON c.id=a.id AND 1/(a.id-2)>0", true, "((c,a),b)", 7)]
     [InlineData("a LEFT JOIN b ON a.id=b.k JOIN c ON c.id=a.id AND 1/COALESCE(b.id,0)>0", true, "((a,b),c)", 10)]
-    [InlineData("a JOIN (SELECT k FROM b) b ON b.k=a.id JOIN c ON c.id=a.id AND 1/(a.id-3)>0", false, "((b,a),c)", 10)]
+    [InlineData("a JOIN (SELECT k FROM b) b ON b.k=a.id JOIN c ON c.id=a.id AND 1/(a.id-3)>0", false, "((b,a),c)", 8)]
     public async Task ExecuteAsync_ThrowingTerm_ShouldSeeOnlyEligibleRows(string from, bool fails, string order, int reads)
     {
         // Arrange

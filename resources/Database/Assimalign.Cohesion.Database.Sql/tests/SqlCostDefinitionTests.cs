@@ -8,6 +8,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -91,6 +92,73 @@ public sealed class SqlCostDefinitionTests
             try { await select.WaitAsync(TimeSpan.FromSeconds(30)); }
             finally { SqlPlanExecutor.CostProbeCompleted = null; }
         }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Costing: a complete count of a whole index is also the count of its table")]
+    [InlineData("SELECT DISTINCT c FROM t ORDER BY c", 1, new[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 })]
+    [InlineData("SELECT id FROM t WHERE c IN (SELECT id FROM k WHERE r=3) ORDER BY id LIMIT 5", 2, new[] { 3, 8, 13, 18, 23 })]
+    public async Task ExecuteAsync_WholeIndexCounted_ShouldNotCountTheTableAgain(string sql, int expectedProbes, int[] expectedRows)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("cost-whole-index", new());
+        var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        string rows = string.Join(',', Enumerable.Range(0, 100).Select(id => $"({id},{id % 10})"));
+        string keys = string.Join(',', Enumerable.Range(0, 10).Select(id => $"({id},{id % 5})"));
+        foreach (string setup in new[]
+        {
+            "CREATE TABLE t(id INT PRIMARY KEY,c INT)", "CREATE INDEX by_c ON t(c)", $"INSERT INTO t VALUES {rows}",
+            "CREATE TABLE k(id INT PRIMARY KEY,r INT)", $"INSERT INTO k VALUES {keys}",
+        })
+        { await session.ExecuteAsync(setup, cancellationToken: CancellationToken.None); }
+        var probes = new List<BTreeRangeCount>();
+        SqlPlanExecutor.CostProbeCompleted = probes.Add;
+        try
+        {
+            // Act
+            await using var result = (await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None))
+                .ShouldBeAssignableTo<DatabaseResultSet>();
+            var actual = new List<int>();
+            await foreach (var row in result.GetRowsAsync(CancellationToken.None)) { actual.Add((int)row.GetValue(0)!); }
+
+            // Assert
+            actual.ShouldBe(expectedRows);
+            probes.Count.ShouldBe(expectedProbes);
+            probes.ShouldAllBe(probe => probe.IsComplete);
+            probes[^1].Count.ShouldBe(100);
+        }
+        finally { SqlPlanExecutor.CostProbeCompleted = null; }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Costing: an estimate, a partial index and a range do not count their table")]
+    [InlineData("CREATE INDEX by_c ON t(c)", 1000, "SELECT DISTINCT c FROM t ORDER BY c", 10)]
+    [InlineData("CREATE INDEX by_c ON t(c) WHERE v=1", 100, "SELECT DISTINCT c FROM t WHERE v=1 ORDER BY c", 5)]
+    [InlineData("CREATE INDEX by_c ON t(c)", 100, "SELECT DISTINCT c FROM t WHERE c>=5 ORDER BY c", 5)]
+    public async Task ExecuteAsync_IndexCountedInPart_ShouldCountTheTable(string index, int rows, string sql, int expectedRows)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("cost-part-of-index", new());
+        var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        string values = string.Join(',', Enumerable.Range(0, rows).Select(id => $"({id},{id % 10},{id % 2})"));
+        foreach (string setup in new[] { "CREATE TABLE t(id INT PRIMARY KEY,c INT,v INT)", index, $"INSERT INTO t VALUES {values}" })
+        { await session.ExecuteAsync(setup, cancellationToken: CancellationToken.None); }
+        var probes = new List<BTreeRangeCount>();
+        SqlPlanExecutor.CostProbeCompleted = probes.Add;
+        try
+        {
+            // Act
+            await using var result = (await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None))
+                .ShouldBeAssignableTo<DatabaseResultSet>();
+            int count = 0;
+            await foreach (var _ in result.GetRowsAsync(CancellationToken.None)) { count++; }
+
+            // Assert
+            count.ShouldBe(expectedRows);
+            // The index first, then the table.
+            probes.Count.ShouldBe(2);
+        }
+        finally { SqlPlanExecutor.CostProbeCompleted = null; }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Costing: a definition that changes while the inputs of a join are counted does not change its rows")]

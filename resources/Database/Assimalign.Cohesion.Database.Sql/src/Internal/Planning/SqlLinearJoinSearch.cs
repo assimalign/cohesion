@@ -73,8 +73,10 @@ internal static class SqlLinearJoinSearch
     /// <summary>
     /// Finds a cheap order for all tables of a join.
     /// </summary>
-    internal static SqlLinearJoinResult Find(SqlLinearJoinGraph graph, bool isGreedy, CancellationToken cancellationToken, bool exists = false)
-        => isGreedy ? FindGreedy(graph, Fraction(graph, exists), cancellationToken) : FindExact(graph, Fraction(graph, exists), cancellationToken);
+    internal static SqlLinearJoinResult Find(SqlLinearJoinGraph graph, bool isGreedy, CancellationToken cancellationToken,
+        bool exists = false, int driver = -1)
+        => isGreedy ? FindGreedy(graph, Fraction(graph, exists), cancellationToken, driver)
+            : FindExact(graph, Fraction(graph, exists), cancellationToken, driver);
 
     /// <summary>
     /// Gets the cost of an order that was not found by the search, with the same estimates.
@@ -149,7 +151,7 @@ internal static class SqlLinearJoinSearch
         return share;
     }
 
-    private static SqlLinearJoinResult FindExact(SqlLinearJoinGraph graph, double fraction, CancellationToken cancellationToken)
+    private static SqlLinearJoinResult FindExact(SqlLinearJoinGraph graph, double fraction, CancellationToken cancellationToken, int driver)
     {
         int count = BitOperations.PopCount(graph.Group), sets = 1 << count, evaluations = 0;
         // The memo has 2^count entries even when the last member is binding 63.
@@ -176,6 +178,8 @@ internal static class SqlLinearJoinSearch
             logs[set] = LogRows(graph, masks[set]);
             filled[set] = filled[set & (set - 1)] * graph.Inputs[first].Chance;
             chances[set] = Chance(logs[set], filled[set]);
+            // A pinned start cannot reach a subset that omits its driver.
+            if (driver >= 0 && (masks[set] & 1ul << driver) == 0) { counts[set] = 0; continue; }
             double joined = fraction * Rows(logs[set]);
             if (BitOperations.IsPow2(set))
             {
@@ -188,7 +192,7 @@ internal static class SqlLinearJoinSearch
             for (int index = count - 1; index >= 0; index--)
             {
                 int before = set & ~(1 << index), inner = members[index];
-                if (before == set || !isTight && number > 0 && found[before].Cost >= here[0].Cost) { continue; }
+                if (before == set || counts[before] == 0 || !isTight && number > 0 && found[before].Cost >= here[0].Cost) { continue; }
                 double rows = Rows(logs[before]), chance = chances[before], refused = Refused(graph, masks[before], masks[set], logs[set]);
                 for (int way = before * ways, end = way + counts[before]; way < end; way++)
                 {
@@ -226,7 +230,7 @@ internal static class SqlLinearJoinSearch
         }
     }
 
-    private static SqlLinearJoinResult FindGreedy(SqlLinearJoinGraph graph, double fraction, CancellationToken cancellationToken)
+    private static SqlLinearJoinResult FindGreedy(SqlLinearJoinGraph graph, double fraction, CancellationToken cancellationToken, int driver)
     {
         int count = BitOperations.PopCount(graph.Group), states = 0, evaluations = 0;
         var classes = ByInput(graph.Inputs.Length, graph.Classes.Length, number =>
@@ -239,9 +243,9 @@ internal static class SqlLinearJoinSearch
         SqlLinearJoinStep[] best = new SqlLinearJoinStep[count], steps = new SqlLinearJoinStep[count];
         double least = double.PositiveInfinity;
         ulong started = ~graph.Group;
-        for (int number = 0; number < Math.Min(count, greedyStarts); number++)
+        for (int number = 0; number < (driver < 0 ? Math.Min(count, greedyStarts) : 1); number++)
         {
-            int start = Start(number);
+            int start = driver < 0 ? Start(number) : driver;
             started |= 1ul << start;
             for (int rule = 0; rule < 2; rule++)
             {
@@ -312,6 +316,7 @@ internal static class SqlLinearJoinSearch
             for (int position = 0, idle = 0, left = count * greedyMoves; idle < count && left > 0; idle++, left--, position = (position + 1) % count)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (driver >= 0 && position == 0) { continue; }
                 int moved = order[position].Input, target = position;
                 double gain = costs[count] * tie, cost = costs[position], log = logs[position], full = filled[position], chance = chances[position];
                 ulong set = sets[position];
@@ -329,7 +334,7 @@ internal static class SqlLinearJoinSearch
                 }
                 // To an earlier place, and the tables between go one place back.
                 cost = costs[position + 1];
-                for (int other = position - 1; other >= 0; other--)
+                for (int other = position - 1; other >= (driver < 0 ? 0 : 1); other--)
                 {
                     log = Add(moved, sets[other], logs[other], chances[other], 0, out _, out double own);
                     chance = Chance(log, filled[other] * graph.Inputs[moved].Chance);
@@ -436,7 +441,7 @@ internal static class SqlLinearJoinSearch
             case Hash:
                 return (input.ReadCost + input.Kept * buildCost) * input.BuildShare + overflow * hashSpillCost +
                     fraction * (rows * (probeCost + weight * hashSpillCost) + refused * pairCost);
-            default: return fraction * rows * input.Indexes[method].ProbeCost(before);
+            default: return input.Indexes[method].ProbeCost(before, fraction * rows, rows);
         }
     }
 

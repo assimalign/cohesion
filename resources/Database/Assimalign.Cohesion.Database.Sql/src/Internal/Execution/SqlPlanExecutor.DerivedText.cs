@@ -70,6 +70,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
                 {
+                    if (plan.Inputs[plan.FirstBinding] is OpenDriver open) { open.Used = false; }
                     var smaller = (plan as SqlSearchedJoinPlan)?.Fallback;
                     if (smaller is null)
                     {
@@ -82,7 +83,7 @@ internal sealed partial class SqlPlanExecutor
                         smaller = CheckDerivedText(smaller, statement, derivedRows, cancellationToken);
                         moved = smaller.Where;
                         evaluator = ExecutionEvaluator(null, cancellationToken);
-                        if (statement.Metrics.Analysis(plan) is { } work) { work.WrittenOrderRuns++; }
+                        if (statement.Metrics.Analysis((plan.Inputs[plan.FirstBinding] as OpenDriver)?.Owner ?? plan) is { } work) { work.WrittenOrderRuns++; }
                     }
                     if (ReferenceEquals(smaller, plan)) { throw; }
                     plan = smaller;

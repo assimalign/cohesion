@@ -561,6 +561,9 @@ public sealed class SqlWhereJoinMemoryTests
         "c scan, kind hash, a hash", "274,2852")]
     [InlineData(60000, "SELECT COUNT(*), SUM(note.id) FROM note, mark b, mark c WHERE c.k = note.id AND b.k = note.id",
         "b scan, note hash, c hash", "336,9930")]
+    // The order of a.id would save the sort, but it keeps the 1,200 rows of big in memory instead of the 400 of wide.
+    [InlineData(60000, "SELECT a.k, b.v, a.id FROM wide a, big b WHERE a.k = b.v ORDER BY a.id LIMIT 3",
+        "b scan, a hash", "7,7,1;7,7,1;7,7,1")]
     public Task Execute_NarrowInputs_ShouldFitInHalfTheGrant(int memory, string sql, string plan, string expected)
         => RunAsync(memory, false, async session =>
         {
