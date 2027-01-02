@@ -36,22 +36,16 @@ using Assimalign.Cohesion.Database.Transactions.Internal;
 /// couple unrelated databases' snapshot horizons.
 /// </para>
 /// <para>
-/// <b>The bracket model (per-statement, §3.8's migration path):</b> the
-/// physical WAL bracket is per <em>statement</em>, not per transaction — a
-/// statement's page mutations open a bracket under the apply gate, commit it
-/// (non-durably; the transaction's own commit record owns durability through
-/// journal ordering) and release its page locks at statement end. Page-grain
-/// contention therefore never outlives a statement, and the apply gate — one
-/// writer statement applies at a time per database — removes it entirely as a
-/// user-visible conflict surface: model locks (acquired <em>before</em> the gate,
-/// never inside it) are the only conflict arbiter. The cost accepted: physical
-/// write application is serialized per database; the alternative (concurrent
-/// appliers with page-conflict retry loops) reintroduced unbounded retry and
-/// gate-invisible deadlocks between page and row waits. Transaction rollback is
-/// consequently <em>logical</em>: the version store's ledger undoes the
-/// writer's stamps (statement-level failures still revert physically via the
-/// statement bracket, and crash recovery scrubs unproven writers from the
-/// record space at open).
+/// <b>The bracket model (§3.8).</b> Each statement opens a physical WAL bracket
+/// under the apply gate and commits it without waiting for durability, releasing
+/// its page locks at statement end. The logical commit may carry a final bracket
+/// under the transaction sequence. Its commit record covers the earlier
+/// statement brackets through journal ordering. The gate serializes physical
+/// changes per database. Model locks acquired <em>before</em> the gate arbitrate
+/// conflicts, avoiding cycles between page and row waits. A failed bracket
+/// restores its pages. Transaction rollback uses the version store's ledger
+/// to undo the writer's stamps, and crash recovery scrubs unproven writers
+/// from the record space at open.
 /// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("TransactionCoordinator")]
@@ -570,6 +564,150 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         {
             UntrackEnded(context);
         }
+    }
+
+    /// <summary>
+    /// Commits page changes and the transaction's row versions with one journal record,
+    /// then publishes the corresponding in-memory changes as the rows become visible.
+    /// </summary>
+    /// <param name="context">The transaction to end, even if it applied no statement.</param>
+    /// <param name="write">
+    /// Makes the page changes synchronously under the statement permit. Acquire model locks
+    /// beforehand. Do not retain, complete or dispose the supplied bracket.
+    /// </param>
+    /// <param name="publish">
+    /// Installs the new image under the manager's snapshot lock. This must be short, must
+    /// not call back into the coordinator or manager and must not throw. It runs even if
+    /// confirmation of the written commit failed.
+    /// </param>
+    /// <param name="cancellationToken">Observed only before the end is claimed.</param>
+    /// <returns>A task to await once. Blocking callers set <see cref="TransactionContext.BlockingCaller"/>.</returns>
+    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation preceded the claim.</exception>
+    /// <exception cref="ObjectDisposedException">The manager has closed.</exception>
+    /// <exception cref="StorageTransactionException">This flow already owns the storage gate.</exception>
+    /// <exception cref="Exception">Pending partial undo, classified by <see cref="GetUndoFailureCode"/>.</exception>
+    /// <exception cref="TransactionAbortedException">
+    /// The context cannot be ended here or the commit failed before its record was written.
+    /// </exception>
+    /// <exception cref="TransactionCommitUnconfirmedException">
+    /// The record was written but confirmation or publication failed. The transaction ended committed.
+    /// </exception>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    public async ValueTask CommitAsync(
+        TransactionContext context,
+        Action<StorageTransaction> write,
+        Action publish,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(write);
+        ArgumentNullException.ThrowIfNull(publish);
+
+        bool claimed = false;
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _applyGate.ThrowIfWriteNested();
+            // Even a transaction with no statements needs the bracket and the disposal barrier.
+            _manager.ClaimEnd(context);
+            claimed = true;
+            await context.WaitForAppliesAsync().ConfigureAwait(false);
+            if (context.HasFailedCompensation)
+            {
+                if (_manager.ReopenAfterFailedCompensation(context))
+                {
+                    throw new TransactionUndoException("CK04009", ErrorMessages.PartialUndoPending);
+                }
+                await _manager.EndAbortedAsync(context, TransactionState.Faulted).ConfigureAwait(false);
+                throw TransactionManager.AbortedByDisposal(context);
+            }
+
+            long sequence = (long)context.Sequence.Value;
+            bool appended = false;
+            TransactionCommitUnconfirmedException? unconfirmed = null;
+            try
+            {
+                if (context.BlockingCaller) { _applyGate.Wait(default, "PageCommit", sequence, drain: true); }
+                else { await _applyGate.WaitAsync(default, "PageCommit", sequence, drain: true).ConfigureAwait(false); }
+
+                long lsn;
+                TransactionCheckpointInterlock.Ownership? ownership = null;
+                try
+                {
+                    ownership = BeginApplyScope();
+                    using var bracket = _storage.BeginTransaction(sequence);
+                    write(bracket);
+                    lsn = _log.CommitPages(bracket, out appended);
+                }
+                finally
+                {
+                    try { _applyGate.Release(); }
+                    finally { EndApplyScope(ownership); }
+                }
+
+                if (context.BlockingCaller) { _storage.EnsureCommitDurable(lsn); }
+                else { await _storage.EnsureCommitDurableAsync(lsn).ConfigureAwait(false); }
+            }
+            catch (Exception failure) when (!appended)
+            {
+                // Any callback failure is an abort, regardless of its exception type.
+                // The bracket has rolled back and undo can acquire the permit again.
+                await _manager.EndAbortedAsync(context, TransactionState.Faulted).ConfigureAwait(false);
+                throw _manager.CommitRecordFailed(context, failure);
+            }
+            catch (Exception failure)
+            {
+                // No failure after append, including at gate release, permits row undo.
+                // A failed force fences itself. A failed notification can also stop
+                // confirmation, and has to fence the same uncertain outcome.
+                var cause = _storage.IsOffline ? failure : FenceCommitted(ErrorMessages.PageConfirmationFailed, failure);
+                unconfirmed = new TransactionCommitUnconfirmedException(
+                    JournalTransactionLog.UnconfirmedMessage(context.Sequence), cause);
+            }
+
+            try { _manager.PublishCommitted(context, () => Publish(publish)); }
+            catch (StorageOfflineException failure)
+            {
+                unconfirmed ??= new TransactionCommitUnconfirmedException(ErrorMessages.PagePublicationFailed, failure);
+            }
+
+            if (context.HadEffects) { _versionStore.OnCommitted(context.Sequence); }
+            if (unconfirmed is not null)
+            {
+                TransactionEventSource.Log.CommitUnconfirmed(_storage, context, unconfirmed);
+                throw unconfirmed;
+            }
+            TransactionEventSource.Log.TransactionCommitted(_storage, context);
+        }
+        finally
+        {
+            // Even a refused end must unlist a context the manager already ended.
+            try { UntrackEnded(context); }
+            finally { if (claimed) { _manager.ExitEnd(); } }
+        }
+    }
+
+    private void Publish(Action publish)
+    {
+        try { publish(); }
+        catch (Exception failure)
+        {
+            // Any failure installing the committed image must fence the storage before
+            // another snapshot can see the rows. Recovery reconstructs both together.
+            throw FenceCommitted(ErrorMessages.PagePublicationFailed, failure);
+        }
+    }
+
+    private StorageOfflineException FenceCommitted(string reason, Exception failure)
+    {
+        try { _storage.TakeOffline(StorageOfflineCause.ProvisioningFailure, reason, failure); }
+        catch (Exception fence)
+        {
+            // Allowing another operation against an unfenced, inconsistent image is unsafe.
+            Environment.FailFast(nameof(FenceCommitted), fence);
+        }
+        return StorageOfflineException.CommitUnconfirmed(_storage.OfflineError!);
     }
 
     /// <summary>
@@ -1555,6 +1693,43 @@ public sealed class TransactionCoordinator : IAsyncDisposable
 
                 _coordinator._journal.AppendBegin(writer);
                 _writers.TryAdd(writer, 0);
+            }
+        }
+
+        // The caller holds the permit until after Forget. A deferred BEGIN at release
+        // must see either a writer still needing undo or a commit that precedes it.
+        internal long CommitPages(StorageTransaction bracket, out bool appended)
+        {
+            appended = false;
+            var storage = _coordinator._storage;
+            if (storage.CommitDurability != StorageCommitDurability.None && !storage.Journal.SupportsDurableFlush)
+            {
+                // Commit(false) does not check whether the later wait is possible.
+                throw new NotSupportedException(ErrorMessages.PageCommitNotSupported);
+            }
+
+            lock (_gate)
+            {
+                _coordinator.BeforeCommitRecord?.Invoke(bracket.Sequence);
+                try
+                {
+                    bracket.Commit(awaitDurability: false);
+                    appended = true;
+                }
+                catch (StorageOfflineException error) when (error.CommitRecordWritten && !bracket.IsActive)
+                {
+                    // Storage can fail while finishing a bracket whose record exists.
+                    appended = true;
+                    throw;
+                }
+                finally
+                {
+                    if (appended) { Forget(bracket.Sequence); }
+                }
+
+                // Both coordinated append paths are excluded. Even an independent
+                // append can only raise this bound, so the wait covers our record.
+                return _coordinator._journal.LastLsn;
             }
         }
 

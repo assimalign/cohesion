@@ -637,8 +637,9 @@ context begun on a different manager instance (identity check, not just type che
 ### Beginning and ending under several clients
 
 Every statement of an auto-commit client begins and ends a transaction, and a READ COMMITTED
-statement begins and ends a pin, so the manager's one lock is what clients meet first. The work
-under it is kept to the table changes themselves:
+statement begins and ends a pin, so the manager's one lock is what clients meet first.
+It protects the tables below and the in-memory publication of a
+[commit that carries pages](#a-commit-that-carries-pages).
 
 - **One begin step.** A coordinated manager assigns the sequence, captures the snapshot, enters
   the context in the active table and counts it in the `current-transactions` gauge in one take
@@ -647,7 +648,7 @@ under it is kept to the table changes themselves:
   manager's active table. A context carries a flag that says whether the coordinator still lists
   it as open. A transaction that left the active table while the coordinator completes its end
   (the version store takes its tombstones over) waits in a second, small table until then.
-- **A transaction that only read ends in one step.** It applied no statement and made no
+- **An ordinary read-only end takes one step.** It applied no statement and made no
   savepoint, so it has no ledger entry and no record in the coordinator's log. `TryEndReader`
   claims its end, sets the state, and takes it off the active table and the list of open
   transactions in one take of the lock, then releases its locks. The ordinary end takes over
@@ -748,7 +749,7 @@ the end ignores caller cancellation while it drains admitted applies and appends
 the log. Commit still reports real append failures as `TransactionAbortedException`, or a
 written record whose durability failed as `TransactionCommitUnconfirmedException`; cancellation
 cannot turn a started commit into either failure or a `CommitRecordWriteFailed` event.
-The rule includes read-only contexts, which still append and flush nothing (#1280).
+The ordinary end of a read-only context appends and flushes nothing (#1280).
 
 Every model's explicit transaction uses the root end state machine. Automatic commit also
 owns an uncancellable end once execution has completed: SQL and KeyValuePair pass no caller
@@ -1709,6 +1710,88 @@ after an end begins, not that a multi-bracket operation commits whole. Documents
 refuse a commit while an operation or stream is open, and KeyValuePair refuses one while a
 command runs.
 
+### A commit that carries pages
+
+`TransactionCoordinator.CommitAsync(context, write, publish, cancellationToken)` commits an
+engine image, such as catalog definitions, together with the rows of a transaction. The engine
+keeps the proposed image private, obtains all its model grants before commit and protects
+conflicting changes until publication. Readers use the published image and then take a fresh
+snapshot. A snapshot already taken keeps its view. The engine must account for a publication
+between those reads, for example by checking the image version again.
+
+**Order and locks.** The checkpoint writer list answers which stamps recovery may need to
+scrub. The manager's active table answers which stamps a snapshot must hide. A successful
+commit leaves the two at different times.
+
+1. The manager claims the end under its lock and the context end latch, in that order.
+   Cancellation counts only before the claim. Both locks are free while the end drains
+   admitted applies. A failed compensation leaves the transaction open for rollback or
+   retry of the undo, unless disposal has taken responsibility for closing the database.
+   In that case the commit aborts the transaction. Disposal waits for a claimed end,
+   including its waits for admission and confirmation.
+2. The end takes the apply permit as `PageCommit`, with the transaction sequence as owner.
+   It bypasses an admission pause. It holds no lifecycle monitor while waiting, so the
+   current holder can take that monitor for a deferred checkpoint BEGIN. Storage opens
+   the bracket with `BeginTransaction(sequence)`. The short synchronous `write` changes
+   pages through that bracket. It never waits for a model grant or ends the bracket.
+   The first admitted statement enrolls the writer even if it stamps no rows. A commit
+   with no such statement needs no begin record or checkpoint writer entry.
+3. Under the permit, the lifecycle monitor precedes storage's bracket and journal locks.
+   A durable policy requires a journal that can flush durably. `Commit(false)` appends
+   the changes and **one** commit record under the transaction sequence, releases the page
+   locks and returns freed pages to the allocator. The log removes the writer and samples
+   `LastLsn` under the monitor. That LSN covers the record even if another append raises
+   it. Only then can releasing the permit hand off BEGIN. Listing a writer whose commit
+   lies before the new redo point would make recovery scrub its committed rows.
+4. With both gates and all page latches released, the caller confirms the journal prefix
+   through that LSN. `BlockingCaller` selects blocking entry and confirmation. Other callers
+   use the asynchronous paths. The same flush can serve ordinary and page commits.
+   `Grouped` uses the worker and bounded self-help. `None` drains to the handle, including
+   for memory storage, and makes no power-loss guarantee. The transaction remains active
+   with its logical locks throughout.
+5. Under the manager lock, the manager withdraws the cached active writer list **before**
+   calling `publish`. A capture that sees the new image during publication must take that
+   lock. Later captures can share a fresh copy that excludes the committed writer.
+   The engine may take its image monitor below the manager lock. It must release that
+   monitor before taking a snapshot elsewhere and must never call back into the manager,
+   wait for the permit or acquire a grant from `publish`. The manager removes the writer
+   from the active table in the same critical section. After leaving it, the manager sets
+   the state to committed and releases the logical locks. The coordinator retains committed
+   tombstones, reports the outcome and unlists the transaction.
+
+**Failure and recovery.** A begin or checkpoint entry identifies a row writer even before
+the page bracket opens. Physical replay follows the page's LSN chain. An earlier statement's
+separately committed delta on the same page supplies the base for the next change, or a
+checkpoint starts a fresh chain with a full image. Replay restores unconditional pre-images
+even for a stolen page. Without the shared commit record it skips the bracket's deltas and
+committed images, so a new allocation is reclaimed and a pending free has no effect.
+The logical scrub removes the statement's creations and clears its tombstones by stamp.
+
+A failure of `write` or any step before append rolls back the active bracket under the permit.
+It restores the pages before row undo, which may need the very stamps it restores. The
+bracket's rollback record uses the transaction number. Before that record, after it and
+during row undo the decision is identical. Without a commit the writer is unproven. A
+checkpoint in that interval still lists it. A crash can leave any number of committed undo
+batches. Scrub skips their completed work and repeats the rest, even after a second crash.
+Only completed undo allows the advisory logical rollback and removal from the writer list.
+The transaction ends faulted with `TransactionAbortedException`, without publication.
+Failed undo retains the writer and its grants for deferred cleanup.
+
+Once appended, a surviving record proves both the page changes and the row stamps. Loss of
+the journal tail through that record loses both. A reused page gets a new full image whose
+force also covers the preceding free. A checkpoint already in WRITE can publish its earlier
+BEGIN because the commit follows it. A later BEGIN omits the writer and WRITE forces the
+commit before END can retire it. Durable confirmation therefore protects both changes even
+if power fails before or during publication.
+
+A failure after append, including a failed flush, leaves the transaction committed in memory.
+Storage goes offline, publication still runs and the caller receives
+`TransactionCommitUnconfirmedException`. If publication itself throws, the coordinator
+fences the storage with `ProvisioningFailure` before releasing the snapshot lock. The
+caller gets `TransactionCommitUnconfirmedException` with the storage error as its cause.
+The end still removes the writer and releases its grants. Reopening reconstructs the engine
+image from the recovered pages.
+
 ### Record stamp prefix: the 16-byte contract
 
 Every record supplied by the adapter starts with this prefix. `RecordVersionStamp`
@@ -1797,6 +1880,11 @@ lets a statement holding the data gate read the catalog image during gate conten
 checkpoint handoff or commit confirmation. SQL catalog writes release the gate before confirmation and publication.
 SQL reclamation takes its run monitor, the data interlock, the accounting monitor, then storage
 and page latches. It releases the data interlock before catalog retirement.
+A [commit carrying pages](#a-commit-that-carries-pages) takes the data gate before the
+lifecycle monitor. Confirmation holds neither. Publication then takes the manager lock
+before the engine image monitor. No code holding that monitor may wait for the manager.
+On publication failure the callback unwinds first. The manager lock stays held while
+`TakeOffline` takes the journal medium lock and then the append lock to fence the image.
 No raw body waits for a model grant inside the gate. The uncontended synchronous and
 asynchronous internal gate paths allocate zero bytes in the minimum of three warmed
 rounds, as does the SemaphoreSlim
@@ -1913,9 +2001,10 @@ A KeyValuePair catalog writer holds its writer permit and waits at gate entry
 outside the catalog monitor, so catalog reads continue during a pause.
 
 Reclamation and version pruning yield on refused admission so the maintenance
-lane can retry deferred undo. Whole and partial undo and the three mandatory
-joint-intent cleanup discards drain through a pause. Nested scopes reuse outer
-admission. Checkpoint work bypasses the pause. No holder waits for model grants.
+lane can retry deferred undo. Page commits, whole and partial undo
+and the three mandatory joint-intent cleanup discards drain through a pause.
+Nested scopes reuse outer admission. Checkpoint work bypasses the pause.
+No holder waits for model grants.
 
 Every admission back-out releases under _state, ordered with TryCheckpoint's second look, and
 signals pending work. The state monitor never spans storage/model work or event callbacks.
@@ -1964,10 +2053,11 @@ deadline. A startup script retains its apply lease during the checkpoint wait.
 The worker visits the registered database while the script runs.
 
 The merged raw-site audit covers every BeginTransaction call under Database src and shared:
-SQL catalog (including `ReserveIndexTreeOwnerAsync`), key/value catalog, reclamation, statement apply,
-undo and prune enter the matching storage interlock. RecordSpaceVersionStore recovery, SQL and
-key/value constructor index scrubs, DocumentCatalog.RecoverIndexesAsync and GraphStore.RecoverIndexesAsync
-run before sessions and remain ungated. KeepDeferredWritersInFlight adopts failed undo writers at
+SQL catalog (including `ReserveIndexTreeOwnerAsync`), key/value catalog, reclamation, statement
+apply, page commit, undo and prune enter the matching storage interlock.
+RecordSpaceVersionStore recovery, SQL and key/value constructor index scrubs,
+DocumentCatalog.RecoverIndexesAsync and GraphStore.RecoverIndexesAsync run before sessions
+and remain ungated. KeepDeferredWritersInFlight adopts failed undo writers at
 disposal to retain the journal records that still list them. Storage's protected
 InsertRecord/DeleteRecord/ UpdateRecord one-shot wrappers and standalone BTreeIndex pruning retain
 caller-owned exclusion; engine pruning invokes the latter under the data gate. No Blob
@@ -2048,8 +2138,8 @@ first admitted apply calls EnterWriter before opening its physical bracket: it a
 begin record and adds the sequence to the writer set.
 An apply remains a writer even if its callback makes no changes or its bracket rolls back; this
 conservative classification avoids inspecting model mutations. Later applies append no second
-logical begin. A commit or abort of a sequence outside that set returns without the log gate: no lifecycle
-record and no durable wait. This includes autocommit reads, explicit read-only transactions,
+logical begin. An ordinary end outside that set skips the log gate, lifecycle records
+and confirmation. This includes autocommit reads, explicit read-only transactions,
 read-committed snapshot pins and readers aborted during disposal. They still end through the
 manager, leave the active table and release their locks; visibility and pruning horizons do not
 change. A reader cannot report an unconfirmed commit because it appends no commit record. The
@@ -2077,7 +2167,7 @@ and persist nothing; no durable state can refer to the reissued reader sequence.
 Only writers appear in the checkpoint (#1242). A transaction joins the writer set before its first
 stamp, and leaves with its commit or abort record; a rolled-back writer whose undo is deferred stays
 until undo completes. A reader spanning a checkpoint has no journal record or checkpoint entry. If
-it later writes, its first begin record enrolls it under the same monitor, before any bracket or
+it later stamps rows, its first begin record enrolls it under the same monitor before any
 stamp, so recovery still classifies and scrubs it after a crash. There is no separate active-log or
 journaled-reader set to reconcile after a failed checkpoint. The standalone
 JournalTransactionLog follows the same rule, enrolled by the manager's apply admission; it does

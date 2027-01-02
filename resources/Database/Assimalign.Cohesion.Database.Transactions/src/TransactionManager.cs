@@ -578,22 +578,12 @@ public sealed class TransactionManager : IAsyncDisposable
             await owned.WaitForAppliesAsync().ConfigureAwait(false);
             if (owned.HasFailedCompensation)
             {
-                FailedCompensationDrained?.Invoke();
-                bool closing;
-                lock (_sync)
+                if (ReopenAfterFailedCompensation(owned))
                 {
-                    // Disposal either sees the returned end claim or this commit
-                    // remains responsible for aborting the writer it is draining.
-                    closing = _disposed;
-                    if (!closing) { owned.ReopenAfterFailedCompensation(); }
+                    throw new TransactionUndoException("CK04009", ErrorMessages.PartialUndoPending);
                 }
-                if (closing)
-                {
-                    await EndAbortedAsync(owned, TransactionState.Faulted).ConfigureAwait(false);
-                    throw new TransactionAbortedException(
-                        string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorCommitAbortedByDisposal, owned.Sequence));
-                }
-                throw new TransactionUndoException("CK04009", ErrorMessages.PartialUndoPending);
+                await EndAbortedAsync(owned, TransactionState.Faulted).ConfigureAwait(false);
+                throw AbortedByDisposal(owned);
             }
 
             try
@@ -619,9 +609,7 @@ public sealed class TransactionManager : IAsyncDisposable
             catch (Exception exception)
             {
                 await EndAbortedAsync(owned, TransactionState.Faulted).ConfigureAwait(false);
-                TransactionEventSource.Log.CommitRecordWriteFailed(_database, owned.Sequence, exception);
-                throw new TransactionAbortedException(
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorTransactionManagerCommitAsyncFailure, owned.Sequence), exception);
+                throw CommitRecordFailed(owned, exception);
             }
 
             EndCommitted(owned);
@@ -629,6 +617,50 @@ public sealed class TransactionManager : IAsyncDisposable
         finally
         {
             ExitEnd();
+        }
+    }
+
+    // Both commits arbitrate a failed drain with disposal under the same lock as ClaimEnd.
+    internal bool ReopenAfterFailedCompensation(TransactionContext owned)
+    {
+        FailedCompensationDrained?.Invoke();
+        lock (_sync)
+        {
+            // Disposal either sees the returned end claim or this commit
+            // remains responsible for aborting the writer it is draining.
+            if (_disposed) { return false; }
+            owned.ReopenAfterFailedCompensation();
+            return true;
+        }
+    }
+
+    internal static TransactionAbortedException AbortedByDisposal(TransactionContext owned) =>
+        new(string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorCommitAbortedByDisposal, owned.Sequence));
+
+    internal TransactionAbortedException CommitRecordFailed(TransactionContext owned, Exception exception)
+    {
+        TransactionEventSource.Log.CommitRecordWriteFailed(_database, owned.Sequence, exception);
+        return new TransactionAbortedException(
+            string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorTransactionManagerCommitAsyncFailure, owned.Sequence), exception);
+    }
+
+    // No gate or storage lock is held. The engine may take its image lock below _sync.
+    internal void PublishCommitted(TransactionContext context, Action publish)
+    {
+        try
+        {
+            lock (_sync)
+            {
+                // A fresh capture can otherwise reuse the published writer set without
+                // taking _sync, even after the engine made its new image visible.
+                _writers.Withdraw();
+                try { publish(); }
+                finally { LeaveActiveLocked(context.Sequence); }
+            }
+        }
+        finally
+        {
+            ReleaseCommitted(context);
         }
     }
 
@@ -643,6 +675,11 @@ public sealed class TransactionManager : IAsyncDisposable
             LeaveActiveLocked(context.Sequence);
         }
 
+        ReleaseCommitted(context);
+    }
+
+    private void ReleaseCommitted(TransactionContext context)
+    {
         // The state changes before the locks release: a request granted after the
         // release then sees an ended owner and must give the grant back (the engines'
         // post-grant check), and one granted before it is released here.
@@ -1016,7 +1053,7 @@ public sealed class TransactionManager : IAsyncDisposable
     /// Ends a claimed context as aborted. Throws nothing and observes no token: this is
     /// the part of a rollback that, once started, always completes.
     /// </summary>
-    private async ValueTask EndAbortedAsync(TransactionContext context, TransactionState outcome)
+    internal async ValueTask EndAbortedAsync(TransactionContext context, TransactionState outcome)
     {
         var sequence = context.Sequence;
 
@@ -1242,7 +1279,7 @@ public sealed class TransactionManager : IAsyncDisposable
     /// Validates a context and claims its end for the caller. Every successful claim is
     /// paired with one <see cref="ExitEnd"/> when the end returns.
     /// </summary>
-    private TransactionContext ClaimEnd(TransactionContext context, bool allowPendingUndo = false)
+    internal TransactionContext ClaimEnd(TransactionContext context, bool allowPendingUndo = false)
     {
         ArgumentNullException.ThrowIfNull(context);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -1286,7 +1323,7 @@ public sealed class TransactionManager : IAsyncDisposable
     /// <summary>
     /// Marks a claimed end as returned, and wakes a disposal waiting for the last one.
     /// </summary>
-    private void ExitEnd()
+    internal void ExitEnd()
     {
         TaskCompletionSource? drained = null;
         lock (_sync)
