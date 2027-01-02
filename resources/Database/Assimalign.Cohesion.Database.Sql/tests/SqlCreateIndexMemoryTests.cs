@@ -90,7 +90,9 @@ public sealed class SqlCreateIndexMemoryTests : IDisposable
         var engineHook = storage.OnCheckpointNeeded;
         storage.OnCheckpointNeeded = () =>
         {
-            atCommit = SqlStorageMemoryProbe.PreImageBytes(storage);
+            // The handoff also signals after release, with pre-images freed.
+            // Retain the largest observation, including the crossing append.
+            atCommit = Math.Max(atCommit, SqlStorageMemoryProbe.PreImageBytes(storage));
             engineHook?.Invoke();
         };
         storage.CheckpointJournalSize = storage.JournalLength + (1024 * 1024);

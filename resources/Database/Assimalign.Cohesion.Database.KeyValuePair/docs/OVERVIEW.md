@@ -184,7 +184,7 @@ adapter writes records with zero writer and deleter stamps under owner `1UL << 6
 #### Storage: Scope
 
 - The engine opens with `checkpointOnOpen: false` so recovery can classify
-  writers before a checkpoint truncates the journal.
+  writers before a checkpoint retires the earlier journal records.
 - Entry encoding belongs to the model. The kernel owns physical pages, buffer
   pool, free-space map, journal and physical recovery.
 

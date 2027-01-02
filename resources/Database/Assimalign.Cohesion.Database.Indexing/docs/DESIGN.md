@@ -1373,7 +1373,7 @@ continues to compare raw bytes.
 
 ## The B+Tree implementation
 
-The page refusal fixture recomputes valid storage format 5 checksums after rewriting
+The page refusal fixture recomputes valid storage format 7 checksums after rewriting
 node bodies (#1160). It uses the public BCL CRC-32C primitive in test code, so format tests
 reach the B-tree format fence without disabling page integrity checks or granting access
 to storage internals.
@@ -1397,7 +1397,7 @@ version tiebreakers are separate. Both insertion paths accept 1,024 bytes and re
 
 - **Every page mutation rides the owning storage transaction** through the storage
   layer's `OpenPageForWrite`/`AllocatePageForWrite` — a full page image on a page's first
-  change since the checkpoint, byte-range deltas at commit (storage format 3, #1253), and an
+  change since BEGIN, byte-range deltas at commit (#1253), and an
   in-memory pre-image for rollback. That is the whole crash story: a crash mid-split reverts
   to the consistent pre-transaction tree; committed splits replay from the journal
   (the crash suites prove both). `BTreeIndexManagerOptions.TransactionSource`, a
@@ -2150,7 +2150,7 @@ read five times, in Release with tiered compilation and ReadyToRun disabled.
   with the tree latch.
 - **Recovery replays pages, so it is order-agnostic.** The journal carries each page's
   full image once per checkpoint interval and the bytes each committed bracket changed
-  (storage format 3, #1253): a crash mid-split leaves the pre-transaction tree, because no
+  (#1253). A crash mid-split leaves the pre-transaction tree, because no
   change of an uncommitted bracket is redone, and committed inserts, deletes and splits
   replay byte for byte in journal order. The open-time purge removes and restores
   entries in place, preserving leaf order. A separator remains a valid bound after
@@ -2301,7 +2301,7 @@ builds, and report the median over every round.
 | SQL hot row: `UPDATE t SET v = v + 1 WHERE id = 2` 20,000 times under the primary key's unique index, per update in updates 1–2,500 / 7,501–10,000 / 10,001–12,500 / 17,501–20,000 | 0.55 / 1.07 / 4.19 / 8.29 ms | 0.40 / 0.97 / 3.67 / 5.98 ms |
 | `SqlCascadeDeleteDepthTests`' 100,000-row self-referencing cascade (Debug, whole test, builds alternating) | 41 s, 41 s | 41 s, 42 s (unchanged) |
 
-**Since storage format 2 (#1251, 2026-10-04).** Most of the per-leaf before-image cost
+**CRC-32C (#1251, 2026-10-04).** Most of the per-leaf before-image cost
 above was the storage layer's byte-at-a-time CRC over each 8 KiB image and page. With
 CRC-32C through `BitOperations.Crc32C` the duplicate-run rows, re-measured on reserved cores
 with both builds alternating (`Database.Storage` DESIGN.md, "Measurements"), read: random
@@ -2310,7 +2310,7 @@ references 11.6k–14.0k → 77.7k–80.6k inserts/s at the 128-page pool and 34
 348k–408k; shuffled blocks 115k–128k → 200k–261k and 113k–166k → 380k–450k. The full
 before- and after-image per leaf per transaction remains (#1252, #1253).
 
-**Since storage format 3 (#1253, 2026-10-04).** A leaf is journaled as a full image once per
+**Page deltas (#1253, 2026-10-04).** A leaf is journaled as a full image once per
 checkpoint interval, on its first change since the checkpoint, and each commit journals only the
 bytes it changed. The duplicate-run rows, measured the same way (`Database.Storage` DESIGN.md,
 "Measurements (#1253)", six alternating runs, the machine's other load moving rates by up to

@@ -144,10 +144,20 @@ public sealed class JournalAdmissionPauseTests
             writing.IsCompleted.ShouldBeFalse();
             if (ending == 2) { engine.Dispose(); }
             else if (shutdown) { await engine.DisposeAsync().AsTask().WaitAsync(guard.Token); }
-            else { gate.TryCheckpoint(TimeSpan.Zero, guard.Token).ShouldBeTrue(); }
+            else
+            {
+                gate.TryCheckpoint(TimeSpan.Zero, guard.Token).ShouldBeTrue();
+                // Identity reservation and publication need separate admissions.
+                // Let the real worker finish any BEGIN handed off by the first.
+                worker.BeforeCheckpoint = null;
+            }
             try { await writing.WaitAsync(guard.Token); }
             catch (Exception exception) when (shutdown && exception is ObjectDisposedException or OperationCanceledException or DatabaseTransactionAbortedException) { }
             // Assert
+            if (!shutdown)
+            {
+                while (gate.IsAdmissionPaused) { await Task.Delay(1, guard.Token); }
+            }
             gate.IsAdmissionPaused.ShouldBeFalse();
             if (shutdown) { engine.State.ShouldBe(EngineState.Disposed); }
             recorder.Events.ShouldNotContain(e => e.EventId == 0);

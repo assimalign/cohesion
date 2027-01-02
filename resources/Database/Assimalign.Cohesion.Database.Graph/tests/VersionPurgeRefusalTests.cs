@@ -409,6 +409,9 @@ public sealed class VersionPurgeRefusalTests
             DeferredUndoRetryDelay = TimeSpan.FromHours(1),
             WorkerFailureWindow = TimeSpan.FromMilliseconds(1),
             WorkerFailureMinimumPasses = checkpoint ? int.MaxValue : 1,
+            // The one-byte trigger exercises refusal classification. Do not
+            // pause admission between the statements that arrange the refusal.
+            JournalSizeLimit = long.MaxValue,
             CheckpointJournalSize = checkpoint ? 1 : 0,
             TimeProvider = clock,
         });

@@ -52,7 +52,7 @@ public sealed class JournalConcurrencyTests
             using var crash = StorageJournal.Create(new MemoryStream(medium.CaptureDurable()));
             crash.ReadAll().Select(record => record.Lsn).ShouldBe([1L, first, later]);
             reopened.Length.ShouldBe(3 * 38);
-            medium.Length.ShouldBe(38 + StorageJournal.InitialBufferSize);
+            medium.Length.ShouldBe(StorageJournal.InitialBufferSize);
         }
         finally
         {
@@ -218,7 +218,7 @@ public sealed class JournalConcurrencyTests
             exclusive.Start();
             SpinWait.SpinUntil(() => (exclusive.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0, TimeSpan.FromSeconds(10)).ShouldBeTrue();
             journal.IsOffline.ShouldBeFalse();
-            medium.Length.ShouldBe(38);
+            medium.Length.ShouldBe(StorageJournal.InitialBufferSize);
             faults.Clear();
             await force.WaitAsync(TimeSpan.FromSeconds(10));
             exclusive.Join(TimeSpan.FromSeconds(10)).ShouldBeTrue();

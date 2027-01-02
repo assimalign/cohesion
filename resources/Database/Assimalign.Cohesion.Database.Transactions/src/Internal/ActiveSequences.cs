@@ -70,7 +70,7 @@ internal sealed class ActiveSequences
         _sequences[place] = sequence;
         _count++;
         _copy = null;
-        Volatile.Write(ref _published, null);
+        Withdraw();
     }
 
     /// <summary>
@@ -90,7 +90,7 @@ internal sealed class ActiveSequences
         _count--;
         Array.Copy(_sequences, place + 1, _sequences, place, _count - place);
         _copy = null;
-        Volatile.Write(ref _published, null);
+        Withdraw();
     }
 
     /// <summary>
@@ -103,6 +103,9 @@ internal sealed class ActiveSequences
     /// when no capture published them yet.
     /// </summary>
     internal ActiveWriters? Published => Volatile.Read(ref _published);
+
+    // Force captures through the manager lock while an engine publishes a committed image.
+    internal void Withdraw() => Volatile.Write(ref _published, null);
 
     /// <summary>
     /// Publishes the sequences listed now with the next sequence, for the captures that follow

@@ -45,7 +45,7 @@ public sealed class KeyValueInterruptedCreationTests : IDisposable
     }
 
     /// <summary>
-    /// A checkpoint record or materialized registrations without their bootstrap journal
+    /// Committed user data, or materialized registrations without their bootstrap journal,
     /// contradict the first header generation even when the second slot cannot verify.
     /// </summary>
     /// <param name="eraseSlot">Clear the complete slot instead of damaging only its checksum.</param>
@@ -66,6 +66,13 @@ public sealed class KeyValueInterruptedCreationTests : IDisposable
             database.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
             var storage = database.DataStorage;
             storage.WriteAheadJournal.ReadAll().ShouldHaveSingleItem().Type.ShouldBe(JournalRecordType.Checkpoint);
+            // A checkpoint alone could be the BEGIN before a torn slot write.
+            // A user write proves publication when the journal survives.
+            if (!emptyJournal)
+            {
+                await using var session = await database.CreateSessionAsync(token);
+                await database.PutAsync(session, new byte[] { 1 }, new byte[] { 2 }, cancellationToken: token);
+            }
             storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, "Simulated stop after creation.",
                 new IOException("Stopped before close.")).ShouldBeTrue();
         }

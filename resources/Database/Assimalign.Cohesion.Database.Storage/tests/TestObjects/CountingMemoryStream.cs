@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 
 namespace Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
@@ -15,17 +16,26 @@ internal sealed class CountingMemoryStream : MemoryStream
 
     /// <summary>
     /// Counts read-ahead into the spare extent on the initial verification only.
-    /// Later passes can read at most the verified prefix.
+    /// Later passes read the verified prefix, including any overlap of chunks.
     /// </summary>
     internal static long JournalReadBytes(byte[] image, int passes)
     {
         if (passes == 0) { return 0; }
         using var file = new CountingMemoryStream(image);
         using var journal = StorageJournal.Create(file);
-        long used = journal.Length;
-        return file.BytesRead + (passes - 1) * used;
+        _ = journal.Length;
+        // A standalone journal locates its last checkpoint between reading
+        // the directory and rewinding for analysis. Storage has the data
+        // header, so neither charge this extra pass nor cancel inside it.
+        long initial = file._directoryBytes + file.BytesRead - file._firstRewind;
+        if (passes == 1) { return initial; }
+        long beforeReplay = file.BytesRead;
+        _ = journal.ReadSequential().Count();
+        return initial + (passes - 1) * (file.BytesRead - beforeReplay);
     }
 
+    private long _directoryBytes;
+    private long _firstRewind;
     internal int Writes { get; private set; }
     internal long BytesRead { get; private set; }
     internal Action? BytesReading { get; set; }
@@ -35,8 +45,18 @@ internal sealed class CountingMemoryStream : MemoryStream
     {
         BytesReading?.Invoke();
         int count = base.Read(buffer);
+        if (BytesRead == _directoryBytes && count == JournalFrames.PieceHeader)
+        {
+            _directoryBytes += count;
+        }
         BytesRead += count;
         return count;
+    }
+
+    public override long Seek(long offset, SeekOrigin origin)
+    {
+        if (_firstRewind == 0 && origin == SeekOrigin.Begin && offset == 0) { _firstRewind = BytesRead; }
+        return base.Seek(offset, origin);
     }
 
     public override void Write(ReadOnlySpan<byte> buffer) => Write(buffer.ToArray(), 0, buffer.Length);

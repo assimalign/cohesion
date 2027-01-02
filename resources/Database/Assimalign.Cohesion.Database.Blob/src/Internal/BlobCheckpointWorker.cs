@@ -7,15 +7,15 @@ namespace Assimalign.Cohesion.Database.Blob.Internal;
 /// The engine-owned checkpointer: checkpoints a database when its journal reaches
 /// <see cref="BlobDatabaseEngineOptions.CheckpointJournalSize"/>, or when
 /// <see cref="BlobDatabaseEngineOptions.CheckpointInterval"/> has passed since its last
-/// checkpoint and its journal received records since (#1254). A checkpoint flushes all page
-/// state by the database's durability policy and truncates the journal with continued LSNs.
+/// checkpoint and its journal received records since (#1254). A checkpoint writes dirty pages
+/// beside writers and retires the journal prefix after publishing the new redo point.
 /// </summary>
 /// <remarks>
 /// The pass, its lanes and its failure handling are the engines' shared checkpointer
 /// (<see cref="DatabaseCheckpointWorker{TDatabase}"/>): each database's checkpoint runs on a lane of
 /// its own, so a checkpoint that hangs or crawls in its device holds back its own database only,
 /// and a failed checkpoint is that database's failure (#1268). A blob database checkpoints its
-/// data storage through its transaction coordinator, which defers the checkpoint to a statement
+/// data storage through its transaction coordinator, which defers BEGIN to a statement
 /// holding the apply gate. Before #1268 any failure escaped the pass and ended the worker for good.
 /// A database its holder closed is never due (<see cref="IsCheckpointDue"/>), so a failure recorded
 /// for it ends with the first pass after its backoff.
@@ -37,7 +37,7 @@ internal sealed class BlobCheckpointWorker : DatabaseCheckpointWorker<BlobDataba
     }
 
     /// <inheritdoc />
-    protected override long GetJournalLength(BlobDatabase database) => database.DataStorage.JournalLength;
+    protected override long GetJournalLength(BlobDatabase database) => database.DataStorage.JournalBytesRetained;
 
     /// <inheritdoc />
     protected override ManualResetEventSlim CheckpointNeededSignal => _engine.CheckpointNeededSignal;
@@ -67,7 +67,7 @@ internal sealed class BlobCheckpointWorker : DatabaseCheckpointWorker<BlobDataba
     protected override bool IsCheckpointDue(BlobDatabase database, TimeSpan interval, DatabaseWorkerPass.Visit? visit)
     {
         bool closed = database.IsClosed;
-        bool dataDue = !closed && (database.DataStorage.IsCheckpointDue(interval) || Transactions.TransactionCheckpointInterlock.ForStorage(database.DataStorage).ObserveAdmissionPause());
+        bool dataDue = !closed && Transactions.TransactionCheckpointInterlock.ForStorage(database.DataStorage).IsCheckpointDue(interval);
         if (visit is not null)
         {
             visit.Due = new DatabaseWorkerPass.DueState(closed, dataDue,
@@ -78,11 +78,10 @@ internal sealed class BlobCheckpointWorker : DatabaseCheckpointWorker<BlobDataba
 
     /// <inheritdoc />
     /// <remarks>
-    /// A statement holding the apply gate takes the checkpoint over and runs it as it ends, so the
-    /// checkpoint never waits on the database's own statements either.
+    /// A statement holding the apply gate starts the checkpoint and wakes the lane to finish it.
     /// </remarks>
     protected override bool Checkpoint(BlobDatabase database, TimeSpan interval, CancellationToken cancellationToken)
-        => !(database.DataStorage.IsCheckpointDue(interval) || Transactions.TransactionCheckpointInterlock.ForStorage(database.DataStorage).ObserveAdmissionPause()) || database.Coordinator.TryCheckpoint(TimeSpan.Zero, cancellationToken);
+        => !IsCheckpointDue(database, interval, null) || database.Coordinator.TryCheckpoint(TimeSpan.Zero, cancellationToken);
 
     private sealed class DebugView
     {

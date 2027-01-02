@@ -169,7 +169,7 @@ insufficient grants fail argument validation.
 SeekFixedRecord(ordinal) supports fixed-width runs such as a window partition's position
 index. It verifies equal record widths before translating an ordinal into a boundary.
 Both operations allow seeking to EOF and preserve a prior read failure.
-This disposable format is independent of durable storage format 6 and its physical index-owner
+This disposable format is independent of durable storage format 7 and its physical index-owner
 directory. Temp runs allocate separate files, never owner pages or free-space-map entries; owner
 retirement never sees or reclaims temp runs, and temp cleanup never changes the owner directory. No
 WAL, MVCC, recovery or StorageBufferPool participates, and no durable I/O counter moves.
@@ -289,10 +289,10 @@ compensation path without taking storage offline or introducing a public test su
 
 ## Checkpoint accounting and unsafe-storage failures (#1447)
 
-`JournalBytesSinceCheckpoint` excludes the last completed checkpoint's own record, and
-`IsCheckpointDue` uses that count for its size test. A checkpoint-only journal is never due,
-even with a one-byte threshold; appends still trigger the existing once-per-cycle wake.
-The count is advisory across a concurrent checkpoint and introduces no journal-format change.
+`JournalBytesSinceCheckpoint` counts appends following the last BEGIN record.
+`JournalBytesRetained` counts appends following the checkpoint named by the current slot.
+A checkpoint by itself adds no pressure after END. While WRITE runs, admission still
+counts the older interval and the new BEGIN record. Both counters measure logical bytes.
 
 Journal frame writes, drains and flushes fence on
 failure, including ENOSPC or an exception before the provider reports any written byte: the
@@ -425,13 +425,13 @@ Cohesion throws immediately rather than deferring the cursor's out-of-bounds fla
   checksum (16), flags (20), type (21), slot count (22), free-data end (24), overflow
   size (28), reserved nonce/MAC space for encryption at rest (32–63), then the
   owner tag (64) driving per-owner record chains (72–95 reserved).
-- **Free and reclaimed pages (format 6).** `PageType.Free` is zero and only an
+- **Free and reclaimed pages (format 7).** `PageType.Free` is zero and only an
   entirely zero-filled page may carry it. Freed pages use `PageType.Reclaimed` (10), retain
   checksummed metadata and rebuild the free-space map at open. Before classifying either
   kind as reusable, open reads the whole page and validates it: a zeroed first sector of a
   live page cannot silently remove that page from its owner or expose it to allocation.
 - **Page LSN.** Every page carries the LSN of the journal record that last modified it
-  (in storage format 6, its full page image or its last committed delta, a bracket's
+  (in storage format 7, its full page image or its last committed delta, a bracket's
   uncommitted changes carrying none). This is the hook for the write-ahead rule (a page may
   not be written to the data stream until the journal is durable up to its LSN), for rule F
   (a page at or below the last checkpoint's LSN is imaged on its next change), and for
@@ -461,11 +461,9 @@ make an intact file appear short. Open reconstructs the map from the actual file
 
 `StorageHeaderSlotFormat` in the shared `JournalFormat` module lets Storage and model
 creation checks verify a slot from page-zero bytes. Both require the slot magic, a valid
-CRC-32C, a positive generation, non-negative floors and a consistent anchor description.
-Storage also checks the identity, reads the referenced anchor chain and checks journal
-coverage after a read failure. Storage decides which checkpoint is usable. SQL and
-KeyValuePair read the slot ranges individually to check creation and propagate a read
-failure unless the other slot proves that the creation checkpoint finished.
+CRC-32C, a positive generation, ordered nonnegative LSNs, a nonnegative sequence
+floor and a valid logical position. Storage also verifies the identity and journal
+coverage. SQL and KeyValuePair inspect the slots separately for creation evidence.
 
 Open reads page 0 in two independent 4 KiB halves (#1270), completing short reads within
 each half. An `IOException` or `StorageIOException` (including a premature zero-byte read)
@@ -476,51 +474,28 @@ mean page-0 corruption (`CK06003`). A recovered leading half uses deferred ident
 repair on the next slot-0 write. This extends the existing self-contained-header design
 from Voron (`src/Voron/Impl/FileHeaders/HeaderAccessor.cs:71-86`) to a sector read failure.
 
-After any half-page read error, a valid other slot is accepted only if the verified journal
-still covers that generation: its first retained LSN is at or below the slot's `LsnFloor`,
-or it retains a checkpoint record indistinguishable from that generation's: at `LsnFloor + 1`
-with the same complete anchor. A newer idle checkpoint with the same floor and anchor matches
-too; equal floors mean no journal records were discarded between the two generations, so only
-the newer generation's higher `SequenceFloor` (reservations that stamped nothing) is lost.
-Checkpoints retire their entire prefix, so this record must be first. The proof
-runs before recovery writes any pages. An empty/torn prefix, or a newer checkpoint with a different floor or anchor,
-proves nothing. Open then rethrows the header read error without writing either file.
-Every accepted fallback emits Warning `HeaderReadFallback` (18), including
-consecutive opens; a device degradation must not silently roll back the checkpoint anchor
-or sequence floor. `StorageHeaderReadTests` exercises both slot orders, journal restart,
-empty journals, both coverage proofs, warning payloads, rows and sequence monotonicity.
+The newest verified generation determines where recovery starts. Its checkpoint LSN R,
+logical frame position and random number must agree with the first verified checkpoint
+there. A different database can use exactly the same LSN and offset. Checking the piece
+number guards against this substitution. There is no search for a more recent checkpoint
+in the journal. Such a record could belong to an interrupted WRITE. Only the creation
+point has R zero and can start with an empty file or ordinary frames at the origin.
 
-The page-header scan cannot cheaply reconstruct the sequence floor: the shared 96-byte
-header carries an LSN and owner, but no transaction sequence, and record bodies are opaque
-model data. Interpreting version stamps here would cross the model boundary and still miss
-reserved sequences with no rows. Sequence assignment therefore resumes above the verified
-header floor and the retained journal's maximum; the coverage proof prevents accepting an
-older floor after a newer checkpoint has discarded its journal witnesses. No disk layout or
-format version changes.
+If a half cannot be read, a surviving slot still needs journal coverage. A creation
+point then requires a verified first frame at LSN one. Without coverage, open rethrows
+the read error. Each accepted fallback emits warning 18. When both halves were readable,
+a missing or mismatched checkpoint is corruption. All these checks precede replay,
+tail cleanup and trimming. A failed open leaves the files untouched.
 
-`StorageFileHeader` sits in the **body** of page 0, after the standard 96-byte page header,
-not at file offset 0. An earlier draft overlaid it on the page header, which made page 0
-un-checksummable and un-typed. Storage format 2 (#1251) splits what page 0 holds by how
-often it changes:
+The identity block is 256 bytes at offset 96. Magic and storage version are at 96
+and 100. The slots occupy bytes 512 through 4095 and 4608 through 8191. In each slot,
+magic and CRC-32C occupy the first eight bytes. Generation, LSN floor, sequence floor,
+complete page count, free count and modified time follow in eight-byte fields. R is
+at offset 56, its logical byte position at 64 and its starting piece number at 72.
+The identity copy starts at 80. Reserved bytes are zero. With a sound identity, only
+the first sector of a slot changes. A tear that retains that sector can leave a fully
+valid new generation.
 
-```
-Page 0 (8 KiB)
-┌──────────────┬──────────────────────┬──────────┬────────────┬──────────┬────────────┐
-│ page header  │ StorageFileHeader    │ reserved │ header     │ reserved │ header     │
-│ 0..96        │ 96..352 (identity)   │ ..512    │ slot 0     │ ..4608   │ slot 1     │
-│              │                      │          │ 512..4096  │          │ 4608..8192 │
-└──────────────┴──────────────────────┴──────────┴────────────┴──────────┴────────────┘
-```
-
-- **The identity block** (magic, format version, page size, model, storage id, creation
-  time, name, and its own CRC-32C) is written when the file is created. Magic and format
-  version stay at page offsets 96 and 100 in every format, which is what lets the format
-  fence read them before anything is verified ("Storage format 2 and the format fence").
-- **Two header slots** carry everything that changes: the generation counter, the LSN floor,
-  the transaction sequence floor, page counts, the modification time and the checkpoint
-  anchor, plus a copy of the identity block, each slot under its own CRC-32C. Each slot is
-  3,584 bytes, seven 512-byte sectors that share no sector with the other slot or the
-  identity block, and each lies inside one 4 KiB block.
 - **A header write goes to the slot that does not hold the newest generation**, as
   generation + 1, rewriting only that slot's bytes (a positional write, not the page). It is
   made durable before it counts: only once the data flush after it returns does the storage
@@ -552,31 +527,10 @@ Page 0 (8 KiB)
   `Storage.OpenPageForWrite`, and recovery never replays a journal image onto page 0. A
   pooled copy would be stale after the next header write, and a write-back or replay of it
   would roll both slots back.
-- **Tested by tearing.** The test crash simulation (`CrashSimulationStream` with a shared
-  `CrashPoint`) loses power at a chosen write and keeps a durable prefix of k 512-byte
-  sectors of it. `StorageFormatTests` tears a slot write after 0, 1, 3 and 6 of its seven
-  sectors and opens from the previous generation each time (and from the new one when all
-  seven landed); with both slots damaged the open fails as corruption. It also destroys
-  page 0's leading 4 KiB block (zeros, then random bytes) and opens from slot 1, and checks
-  that the identity block is rewritten with slot 0 and never with slot 1.
-  `StorageHeaderPageAccessTests` covers each page-0 guard.
+## Storage format 7 and the format fence
 
-Page 0 used to be one page rewritten in place at every checkpoint and checksum-verified at
-open, so a torn 8 KiB write (an 8 KiB page is sixteen 512-byte sectors, and power loss can
-leave some written and others not) made the file set unopenable — and since #1226 page 0
-carries checkpoint state the journal cannot replace. RavenDB's Voron alternates its header
-files the same way: `Initialize` reads `headers.one` and `headers.two`, keeps the valid
-ones and takes the higher `HeaderRevision`, and `Modify` writes `HeaderFileNames[_revision & 1]`
-(`src/Voron/Impl/FileHeaders/HeaderAccessor.cs:44-99, 177-196`). PostgreSQL instead keeps its
-single `pg_control` copy within one 512-byte sector so that one write is atomic
-(`PG_CONTROL_MAX_SAFE_SIZE`, `src/include/catalog/pg_control.h:284-290`); the checkpoint
-anchor is far larger than a sector, so Cohesion double-buffers.
-
-## Storage format 6 and the format fence
-
-`StorageFileHeader.CurrentFormatVersion` is 6. It covers page and slot checksums,
-journal version 6, the identity block and alternating header slots of page 0,
-the persisted LSN floor and the chained checkpoint anchor.
+`StorageFileHeader.CurrentFormatVersion` is 7. It covers the page checksums,
+the journal piece and frame layouts and the identity block and slots on page zero.
 
 - **The fence reads the raw bytes first.** Open reads magic (page offset 96) and format
   version (100) from the raw page-0 bytes before it verifies any checksum. With the magic in
@@ -597,14 +551,14 @@ the persisted LSN floor and the chained checkpoint anchor.
 - **Engines name the database.** Every model engine catches the refusal around its storage
   open and rethrows it with the database's name, as it already does for an index-format
   refusal. The SQL server forwards the format exception to the client.
-- **Journal frames are fenced too.** A frame whose length, cycle and CRC-32C verify but whose
-  version byte differs from 6 raises `StorageFormatException` with the frame position.
+- **Journal frames are fenced too.** A frame whose length, piece number and CRC-32C verify but whose
+  version byte differs from 7 raises `StorageFormatException` with the frame position.
   Silently stopping there could drop a commit. The ordinary page-0 fence refuses older file
   sets before interpreting their journal. There is only one frame codec.
 
 ### Page integrity
 
-Storage format 6 separates checksummed reclaimed pages from zero-only uninitialized pages and
+Storage format 7 separates checksummed reclaimed pages from zero-only uninitialized pages and
 requires a checksum on every nonzero pooled page. The open scan checks the full bytes of
 free/reclaimed pages and pages whose stored checksum is zero before trusting their header.
 This follows PostgreSQL's `PageIsVerified` all-zero exception
@@ -791,9 +745,11 @@ are `unsafe` overlays — the pool guarantees pointer stability for the handle's
   smaller request from truncating a concurrent extension. The backing handle serializes
   growth with its page I/O, so replacement of an in-memory array cannot lose a write
   into the previous array (#1157). Cached pins keep progressing during growth.
-- **Flush and maintenance ownership.** FlushAll snapshots dirty identities under the
-  monitor, then uses one rented image in 16-page bursts, yielding between bursts.
-  FlushSome skips pinned candidates; FlushPage uses the same frame-I/O lease. Eviction
+- **Flush and maintenance ownership.** Explicit full flushes and paced passes
+  take candidates from the concurrent map without holding the mapping monitor
+  during the walk. They recheck each binding under the monitor before leasing the
+  frame. Both reuse a rented image in bursts of 16 pages and yield between bursts.
+  `FlushSome` skips pinned candidates. `FlushPage` takes the same lease. Eviction
   skips a leased frame, or waits with the monitor released if it is the only candidate.
   A snapshot waits for an already reserved eviction to finish before deciding whether
   its old mapping still needs writing. This preserves WAL-before-data and final device
@@ -813,34 +769,50 @@ are `unsafe` overlays — the pool guarantees pointer stability for the handle's
   PostgreSQL `src/backend/storage/buffer/bufmgr.c:7290–7345` rechecks buffer validity
   after shared I/O; Neo4j `MuninnPageCursor.java:345–398` retries lookup after its fault
   latch completes. These informed failure ownership; no code copied.
-  No public async pin, format change, checkpoint time target or spread checkpoint is added.
-- **Write-back writes a private copy.** Every flush checks frame-I/O ownership and
-  atomically reserves a zero-pin frame before copying, including in Release where
-  cached pins never enter the mapping monitor. A failed reservation skips the page.
-  The reservation is released after the copy; writers can then pin and modify the
-  live page during physical I/O. A full flush also handles stable read-pinned pages:
-  it holds an extra pin and I/O lease while confirming a private copy against D1,
-  retrying any copy that crosses a writer boundary. A mutable image qualifies only
-  for the serialized owning scope, as an own read does. If dirty images still cannot be copied, the full flush refuses with
-  StorageIOException and preserves their journal recovery base. Read pins therefore
-  neither strand checkpoints nor allow truncation ahead of the data images.
-  Write-back stamps the
-  checksum on the copy, and writes the copy: the bytes on the stream always verify. The
-  write-ahead
-  LSN is read from the copy as well. In storage format 6 a bracket's changes are journaled
-  only at commit, so the copy's LSN does not cover an uncommitted change in it; it covers the
-  page's full image since the checkpoint (invariant P, "Recovery replay rules"), which is what
-  recovery rebuilds the page from, overwriting the uncommitted bytes.
-- **Dirty state is a version, not a flag.** `MarkDirty` advances the entry's
-  modification version; a write-back records the entry clean only up to the version it
-  observed before copying. A change made during the write keeps the page dirty. With a
-  boolean, a writer's `MarkDirty` could land between the write and the write-back's
-  "clean", the page was later evicted without being written, and the reload either lost
-  the change or failed its checksum — the storage concurrency suite reproduces exactly
-  that against the old pool.
-- **Paced write-back skips pinned pages.** An unpinned page is quiescent, so the page
-  writer only ever writes complete images; a pinned dirty page waits for a later pass,
-  an eviction, or the checkpoint (which runs with no transaction active).
+- **Write-back writes a private copy.** Ordinary flushes reserve an unpinned frame
+  atomically so cached pins cannot enter while copying. The reservation ends with
+  the copy, allowing writers to pin and change the live frame during physical I/O.
+  `FlushAll` can also confirm a copy under a read pin with the D1 change count,
+  retrying if it crosses a writer boundary. Only the owning scope may copy mutable
+  bytes this way. If no remaining dirty image can be confirmed, `FlushAll` throws
+  `StorageIOException`. The paced page writer skips pinned frames for a later pass.
+  Every write-back stamps a checksum on its private copy and takes the write-ahead
+  LSN from that same copy. A page stolen between a bracket's changes and its
+  commit carries an LSN covering the full image from which recovery can rebuild
+  the page, overwriting the uncommitted bytes.
+- **Dirty versions and checkpoints.** Each `MarkDirty` increments the version.
+  A clean frame becoming dirty also takes the pool's current checkpoint number.
+  Further changes keep that number. BEGIN increments the number without entering
+  the pool monitor. WRITE owes every dirty frame with an earlier number. On successful
+  write-back only the version copied becomes clean. If another change intervened,
+  the frame stays dirty from the checkpoint number sampled **before copying**.
+  Sampling at completion could hide a change made before BEGIN while the paced
+  page writer was still writing an older copy. A page changed during WRITE already
+  has a sufficiently new copy on the file and can remain dirty for the next pass.
+- **Bounded walk.** WRITE takes `_flushGate` for a batch, sharing it with the
+  other flushes, resize and disposal. Under `_syncRoot` it inspects up to 128
+  clock nodes and leases up to 32 dirty frames, fewer for a small pool. Detaching
+  the next node advances this cursor. A reserved eviction must finish before the
+  cursor passes it, because it might fail and leave the original dirty mapping.
+  New mappings join the tail, so the initial resident count bounds the walk even
+  if allocations continue. A successful eviction has already done the required
+  write. A failed batch releases every lease and leaves its unwritten frames dirty.
+- **Pins during WRITE.** The frame's `DirtySync` monitor uses its permanent clock node as
+  its lock object to avoid a separate allocation. It serializes a one-page
+  copy with mutable scope boundaries and dirty version changes. Read pins need
+  no special handling. A writer taking an old dirty frame after BEGIN first
+  copies its input and version to a rented page under that monitor. A nested scope
+  keeps the outer scope's copy. If WRITE finds the writer still inside the scope,
+  it uses that input, which is at least as new as BEGIN because no physical bracket
+  crosses BEGIN. Even a statement holding the pin for its entire execution cannot
+  delay the checkpoint. The last scope releases the copy. Between scopes WRITE
+  can take live bytes, including those of an open bracket, under the same monitor.
+- **Batch ordering.** WRITE makes the journal durable through the highest LSN of
+  its private images once per batch, with no frame, mapping or page I/O lock held.
+  With durability `None` it ensures those bytes are written. It then uses one
+  physical I/O stripe at a time to write each page. The final data flush therefore
+  follows all required page writes, including those completed by eviction and the
+  paced writer. It holds none of the pool's locks.
 - **Invariants.** The structural check (`CheckInvariants`) verifies, under the lock,
   that every resident entry has a non-negative pin count, is not on the recycle stack,
   and owns exactly one node of the clock list keyed by its page; that the clock list holds
@@ -862,10 +834,8 @@ are `unsafe` overlays — the pool guarantees pointer stability for the handle's
 - **Allocation does not read the page it allocates.** `AllocatePage` clears every byte
   of the page it hands out, so it pins through `PinForOverwrite`, which takes a resident
   entry as it is and gives a non-resident page a zeroed buffer instead of reading and
-  verifying the free page's old bytes. Besides the wasted read, verification refused the
-  allocation of a free page whose last write a crash tore — recovery repairs torn pages
-  from journal images, and an unjournaled checkpoint anchor page has none. The clear zeroes
-  the page LSN too, which storage format 6 relies on (invariant A, "Write ordering rules").
+  verifying the free page's old bytes. The clear zeroes the page LSN too, so reuse
+  always gets a new full image (invariant A, "Write ordering rules").
   If obtaining the overwrite pin or initializing the page fails, allocation releases any pin
   and returns the reserved id to the free map; repeated refusals when every frame is pinned
   therefore consume no allocated pages (#1269). The unjournaled-write audit runs after
@@ -930,13 +900,9 @@ third of the 4,096-page rate ("Measurements").
   unbounded second buffer set. An open database costs up to about 33 MiB of pool memory
   at default capacity. The journal has two retained buffers of 64 KiB to 1 MiB
   (up to 2 MiB per database, #1276). In memory the database also holds
-  its data and journal. The journal
-  is bounded by the checkpoint size ("Checkpoint triggers"), but its buffer is a `MemoryStream`'s,
-  which doubles as it grows: when the journal passes 256 MiB the buffer becomes 512 MiB until the
-  checkpoint truncates it. Truncating an in-memory stream to zero releases its buffer
-  (`StreamFileHandle.SetLength`); before the #1254 review a `MemoryStream` kept it, so an
-  in-memory database held up to twice the checkpoint size for its lifetime once its journal first
-  reached it.
+  its data and journal. A checkpoint can recycle released pieces inside the file.
+  In-memory handles return every free trailing piece immediately. On disk the extent
+  policy retains room for future appends.
 - **Resizing.** Growing and shrinking first drain in-flight pool I/O. Shrinking evicts clock-selected unpinned
   pages, writing dirty ones back through the write-ahead gate, until the resident set fits; if
   more pages than the new capacity are pinned, the resize throws `StorageIOException` and the
@@ -1245,7 +1211,7 @@ object ids, so a table scan stops decoding the whole database.
   (`_bt_allocbuf`, `src/backend/access/nbtree/nbtpage.c`).
 - **Why release is O(pages), not O(1).** Page logging prices a transactional free at one
   page touch per page: the page's full image when it is its first change since the checkpoint,
-  then a committed image of little more than its header (storage format 6; two 8 KiB images per
+  then a committed image of little more than its header (storage format 7; two 8 KiB images per
   page before it). A directory-level O(1) release needs a persisted allocation structure
   (the reserved bitmap-FSM page type) so freeing can be a metadata write; until
   that lands, chains keep releases proportional to the object, which is already
@@ -1376,52 +1342,110 @@ the page's line pointers, or a line pointer that is no longer normal, is "not fo
 
 ## The journal (write-ahead log)
 
-`StorageJournal` assigns increasing LSNs to lifecycle, checkpoint, page and opaque operation
-records. A cycle starts at byte zero and lasts until the next checkpoint restarts the file.
-A version 6 frame has this little-endian layout.
+A database owns one file. Logical positions count frame bytes, grow across checkpoints
+and exclude piece headers and unused file space. Divide a position by the payload
+capacity to get its ordinal and the remainder within it. An in-memory table maps each
+live ordinal to a physical slot. A frame may cross any number of boundaries, including
+one in its length or checksum. Only clean shutdown can skip unused space to align its
+final record, when no more appends can follow the old point.
+
+Each 256 KiB piece starts with a 512-byte sector. All fields are little endian.
+
+| Offset | Bytes | Meaning |
+| --- | --- | --- |
+| 0 | 4 | WAL7 |
+| 4 | 8 | Logical ordinal |
+| 12 | 4 | Fresh random number |
+| 16 | 4 | Previous piece's number |
+| 20 | 4 | First frame start within the payload, or capacity for a continuation only |
+| 24 | 4 | CRC-32C of the frame continued here, zero when no frame crosses into this piece |
+| 28 | 4 | Reserved zeros |
+| 32 | 24 | Publication witness, initially zero |
+| 56 | 452 | Reserved zeros |
+| 508 | 4 | CRC-32C of the preceding 508 bytes, treating the witness as zeros |
+
+A frame has a 38-byte overhead. The body starts with the version and ends with the payload.
 
 ```text
-i32 body length | u32 cycle | u8 version | i64 LSN | i64 transaction sequence
-                | u8 record type | i64 page | payload | u32 CRC-32C
+i32 body length | u32 starting piece number | u8 version (7) | i64 LSN
+                | i64 transaction sequence | u8 type | i64 page | payload | u32 CRC-32C
 ```
 
-The body runs from version through payload. A frame costs 38 bytes plus its payload.
-CRC-32C covers **every byte from length through payload**. A sector boundary can fall
-after the eight-byte prefix. If the new prefix survives over an old body of equal length,
-a body-only checksum would accept the old record under the new cycle number.
+CRC-32C includes the length and number. A sector tear can retain a new prefix over
+an old body of exactly the expected length. An old payload can even contain whole
+checksummed frames with invented high LSNs. The next number comes from
+`RandomNumberGenerator` so the payload author cannot predict it. This probabilistic
+guard does not authenticate the file. Only headers at fixed slot boundaries count.
 
-The first append to an empty journal and every restart choose a fresh 32-bit number with
-`RandomNumberGenerator`. A payload can itself be a journal file, or can contain a deliberately
-constructed high-LSN commit with a valid checksum. Reusing the file can place the next scan
-exactly at that embedded frame. Its author must be unable to predict the next cycle.
-The number is a probabilistic guard against stale bytes, not authentication of the file.
+Each continuation header repeats the checksum of the entire incoming frame.
+Suppose a lost length ends one piece and all the remaining bytes of that record
+survive in the next. After reopening, a different record of the same size can
+replace it. If only the new length and the fresh piece header survive another
+power loss, the original continuation still has a valid checksum and the number
+of the starting piece. Its checksum must also match the fresh header to pass.
 
-`FrameReader.TryRead` takes the cycle from the first complete verified frame. Every scan stops at
-the first invalid length, incomplete frame, failed checksum, foreign cycle or non-increasing LSN.
-Even if two cycles draw the same number, genuine older records have lower LSNs. Gaps are legal
-because open raises the assignment floor. The indexed recovered view checks the cycle again at
-each recorded offset. A spilled pre-image also verifies the length, CRC, version and expected LSN.
-Its offset is measured from byte zero. The checkpoint refuses an active physical bracket, so a
-restart cannot move a live pre-image.
+Open reads the piece headers and follows the consecutive ordinals from the slot's
+redo point, requiring each successor to name its predecessor. The scan ends at the
+first missing link, invalid length, incomplete frame, wrong starting number, bad
+checksum or non-increasing LSN. A verified foreign version raises a format error.
+Gaps in assigned LSNs are legal because the header can advance the floor.
+The recovery index stores frame positions relative to the logical scan origin.
+A recovered view is immutable, and checked open finishes using it before admitting
+writers. A spilled pre-image lives only inside its physical bracket. BEGIN refuses
+a live bracket, and brackets opened after BEGIN can only spill after R. Neither
+kind of address can refer to a recycled piece.
+
+The first drain after open clears the rest of the final piece and the headers
+of later pieces, and forces the cut before appending. Clearing a torn payload in
+place could repair a record whose lost sectors originally held zeros. If a
+nonempty rejected length precedes a multi-sector cut, the drain first forces a
+negative length by changing one byte, even when that length crosses sectors.
+The marker stays until the replacement frame. For a length split between pieces,
+the drain first forces removal of the successor header. A second loss during
+cleanup must leave the same end of log.
 
 ### Used and filled journal bytes
 
-The append position counts frames. `Length` includes buffered frames. `PendingBytes`, peak,
-checkpoint triggers and backpressure use the same accounting, excluding any unused extent.
-The medium lock owns the verified scan length, append offset, pending tail cut and filled end.
-Opening an existing file counts its full physical length as filled. After the first successful
-durable flush, a small write crossing that end first writes one zero block **at the filled end**.
-Its size is the current filled length clamped to 64 KiB through 1 MiB. The next force covers both
-writes. There is no background work. Writing existing blocks avoids allocating space and updating
-the file length at each small commit.
+The append lock reserves random numbers and encodes frames. The drain writes the
+piece header first, then the first bytes, all covered by the same journal flush.
+On a durable file it fills new space with zeros before those bytes, initially to
+64 KiB for a small file, then in whole pieces. Reservation failure still permits
+the frame write to try. The lowest free file slot is used before extending the file.
+END can release only pieces strictly before the piece containing R. It trims free
+trailing space beyond twice the last interval, retaining at least 64 KiB on durable
+storage. A memory journal trims free trailing pieces immediately. A partial last
+piece is legal.
 
-A write at least as large as the block extends the file itself. A full append buffer also drains
-directly, so a bulk writer never waits for speculative zeros. An I/O error while reserving space
-turns filling off until the next checkpoint. The frame write still runs, and a failure there takes
-storage offline.
-A clean close that wrote frames attempts to cut the file to the used length. A failed trim leaves
-the valid prefix readable. A refused open, an offline close and closing a reader leave the bytes
-alone.
+A fallback to an older readable data slot needs coverage through the last
+published checkpoint. Recycling the lowest physical slot can leave the older
+redo piece intact while removing a middle ordinal. A reader could mistake this
+hole for a torn append and lose confirmed work. When R crosses into a new piece,
+after flushing the data slot, END writes a witness into the reserved part of its
+piece header. This holds the ordinal, piece number, logical position of R and a
+CRC-32C of those 20 bytes. A short witness write leaves the immutable fields and
+their checksum intact. The next journal flush covers the witness. Reuse or a
+trim that would destroy older bytes forces it first if necessary. A writer
+reopening after a crash between slot publication and this force reestablishes
+the witness before recycling. If the slot could still be in the operating system
+cache after a process crash, writable recovery first forces the data file even
+when no pages need replay. A matching witness proves this flush had completed.
+Publication within the same piece releases no
+additional ordinals. The journal medium monitor covers at most 32 retirements
+or returned slots at a time.
+
+If the scan cannot reach a later witnessed checkpoint, open refuses the
+fallback. Higher ordinal headers alone are insufficient evidence. A first
+unconfirmed append across pieces can lose its initial header sector and leave
+later headers intact. A journal opened without a data file has no slot to
+consult. Its own checkpoint publishes on flush, so it reads from the last
+complete checkpoint on the verified stream.
+
+A quiescent close drains the prefix and puts its checkpoint at a piece boundary.
+After publication it can copy that exact piece to the front, force the copy and
+cut the rest. With two copies on a crash the higher original wins until the cut.
+A crash before publication leaves the previous prefix intact. A close with active
+brackets keeps the same redo point, as does a header-only flush. A refused open,
+a read-only view and an offline close perform no cleanup.
 
 ### The append buffer (#1252)
 
@@ -1460,11 +1484,12 @@ Neo4j `54a7dcf7c25` and RavenDB `83399cb8bc8`.
   1 MiB, the 1/32 of the default 32 MiB pool that PostgreSQL gives its WAL buffers
   (`NBuffers / 32`, `xlog.c:5248`; Neo4j's `db.tx_log.buffer.size` is 512 KiB to 4 MiB,
   `community/configuration/src/main/java/org/neo4j/configuration/GraphDatabaseSettings.java:679-684`).
-  It never shrinks: the append and spare/draining buffers retain at most 2 MiB per open
-  journal. A full buffer
-  is written out in
-  one call before the next frame is encoded. A frame larger than 1 MiB (an operation record of
-  that size; no page image is) is written directly after the buffered frames, from a pooled array.
+  In ordinary operation the append and spare buffers retain at most 2 MiB per
+  open journal. A full buffer drains before the next ordinary frame. An operation
+  larger than 1 MiB uses a pooled array and drains directly. BEGIN can instead
+  seal a segment and start a fresh one, sized for its writer list. An interrupted
+  BEGIN can leave that extra segment queued until the next drain. A segment
+  can itself require multiple writes where it crosses piece boundaries.
 - **The drain rule.** The buffer drains to the operating system before:
   - **every commit is acknowledged, in every durability mode.** `Synchronous` and `Grouped` drain
     in the durable flush. `None` drains through the commit record
@@ -1480,8 +1505,8 @@ Neo4j `54a7dcf7c25` and RavenDB `83399cb8bc8`.
   - **the write-ahead gate** lets a page reach the data file: `EnsureDurable(pageLsn)` when the
     storage flushes durably, `EnsureWritten(pageLsn)` under `None`, so the full page image a
     stolen page is rebuilt from is never still in the process when the page is on the file.
-  - **a checkpoint restarts the file.** It first drains the old cycle. A drain failure stops
-    the restart. The new checkpoint record is written and flushed on its own.
+  - **WRITE publishes any page.** Its initial force covers the checkpoint and the entire preceding
+    prefix.
   - **`Flush` and disposal.** A clean close drains; an offline one writes nothing. Disposal marks
     the journal disposed under the append lock, and every append, flush, read and checkpoint
     checks that flag again under the same lock, so a call that raced the close cannot buffer a
@@ -1509,12 +1534,11 @@ Neo4j `54a7dcf7c25` and RavenDB `83399cb8bc8`.
   rechecks its flushed prefix after acquiring `WALWriteLock` (`src/backend/access/transam/xlog.c:2935-2951`).
   A failed write/fsync latches offline before releasing the medium; no later prefix can be
   acknowledged. Detached frames remain readable for spilled pre-images during and after a
-  failed write. The medium lock protects all file offsets. A restart pauses appends
-  through the flush of its checkpoint record. Disposal waits
-  for the medium, closes appends under the append lock, and drains all remaining frames once.
-  A borrowed stream closed while the journal is live is a write/flush failure and latches it
-  offline. ObjectDisposedException escapes without latching only during Dispose's final drain,
-  when the journal has already closed appends.
+  failed write. The medium lock protects all file offsets. BEGIN may grow the buffer to fit even a
+  large writer list. Disposal waits for the medium, closes appends under the append lock, and drains
+  all remaining frames once. A borrowed stream closed while the journal is live is a write/flush
+  failure and latches it offline. ObjectDisposedException escapes without latching only during
+  Dispose's final drain, when the journal has already closed appends.
 
 **The handle keeps `FileOptions.Asynchronous | FileOptions.RandomAccess`.** The physical file
 system opens every handle overlapped with the random-access hint (`PhysicalFileSystemFile.OpenHandle`),
@@ -1548,10 +1572,10 @@ that commits. The earlier allocations stay linked into their structures, includi
 ordinary B-tree space created by splits. User rollback does not shrink the index.
 
 1. **Rule F: a full page image on the first change since the checkpoint.** A bracket's first
-   touch of a page whose LSN is at or below the *redo point* — the LSN of the checkpoint the
-   journal starts at ("Checkpoints") — appends a `FullPageImage` of the page as it stands, then
-   stamps the pooled page with that record's LSN (and marks it dirty, so the stamp is never lost
-   to a clean eviction). A page above the redo point already has its image in the journal
+   touch of a page whose LSN is at or below the *redo point* — the LSN of the latest BEGIN, even if
+   its slot is still pending ("Checkpoints") — appends a `FullPageImage` of the page as it stands,
+   then stamps the pooled page with that record's LSN (and marks it dirty, so the stamp is never
+   lost to a clean eviction). A page above the redo point already has its image in the journal
    (invariant P, "Recovery replay rules"). Unless the page spills, its first touch leaves its LSN
    alone. PostgreSQL makes the same decision per registered buffer: `needs_backup = (page_lsn <=
    RedoRecPtr)` (`XLogRecordAssemble`, `src/backend/access/transam/xloginsert.c:684-699`). Its
@@ -1569,8 +1593,7 @@ ordinary B-tree space created by splits. User rollback does not shrink the index
    the append buffer through that LSN first (#1252); under `CommitDurability.None` the gate
    drains without a durable flush (`EnsureWritten`). A warm first touch stamps no new LSN, so a
    page stolen in the middle of a bracket usually finds its LSN durable already and costs no
-   fsync. A page written outside the journal (a checkpoint anchor page) carries the journal's
-   last LSN at the time its page was allocated, so the gate holds for it too ("Checkpoints").
+   fsync.
 4. **Commit = deltas + commit record + drain + fsync.** For every page the bracket touched,
    commit encodes the byte runs in which the page differs from its pre-image and appends a
    `PageDelta` naming the base LSN, then stamps the page with the delta's LSN. A page whose
@@ -1604,8 +1627,8 @@ ordinary B-tree space created by splits. User rollback does not shrink the index
    the pool monitor is released before that monitor is taken. Completion takes the owner
    directory and free-map locks inside the transaction monitor, and releases page locks
    before returning any ids. These bracket paths acquire no structure latch under
-   the transaction monitor. An idle checkpoint instead takes transaction monitor, header,
-   pool flush gate, pool monitor and journal, as documented at `Checkpoint`.
+   the transaction monitor. Only BEGIN needs the transaction monitor.
+   WRITE and END use the locks described in "Checkpoints".
 
    A page touched by an active transaction is
    write-locked to it (conflicts throw rather than wait). Record-level concurrency is
@@ -1620,15 +1643,14 @@ ordinary B-tree space created by splits. User rollback does not shrink the index
    no delta and would be lost, or corrupt the page, at the next recovery; on a page not imaged
    since the checkpoint, the next image would even make it committed content. The storage's own
    exceptions are page 0 (never in the pool), allocation's clear (the allocating bracket images
-   the page at its touch, invariant A), the checkpoint anchor pages (written only by header
-   writes, never replayed onto, "Checkpoints"). The page manager's raw `AllocatePage` and
+   the page at its touch, invariant A). The page manager's raw `AllocatePage` and
    `FreePage` are internal (#1270); external allocation uses `AllocatePageForWrite`, and
    releases use transactional record deletion, `FreeOwnerPages` or `Storage.FreePage` with
    commit-deferred reuse.
    The debug consistency check audits the rule on every page, whether or not it was imaged
    since the checkpoint ("The debug consistency check").
 
-### Page records (storage format 6)
+### Page records (storage format 7)
 
 | Record | Payload | Recovery applies it |
 |---|---|---|
@@ -1750,7 +1772,7 @@ excluding buffers back on the stack.
 
 When the runs would exceed the total limit, the first touch journals a full page image,
 stamps its LSN and keeps just the location. Commit and rollback read it from the append
-buffer or journal file. No checkpoint can truncate it while the bracket is active.
+buffer or journal file. No checkpoint can free its piece while the bracket is active.
 A spilled image contains committed bytes, so recovery applies it under rule F like any
 other full page image. Locations themselves cannot spill. If the table alone exceeds the
 budget, the bracket charges the excess and spills every subsequent image.
@@ -1927,13 +1949,13 @@ as the failed statement left it or as it was before.
 
 ### The debug consistency check (#1253)
 
-Format 3's correctness rests on rule 8: nothing changes a pooled page outside a bracket's touch.
-A change made outside one is invisible to every later delta, so a full image used to mask it and
-format 3 would not. The check is PostgreSQL's `wal_consistency_checking` moved into the writing
-process: PostgreSQL logs a full-page image with every record of the chosen resource managers
-(`src/backend/access/transam/xloginsert.c:653-654`, `717-720`) and, after replaying the record,
-compares the replayed page with it, failing with "inconsistent page found"
-(`verifyBackupPageConsistency`, `src/backend/access/transam/xlogrecovery.c:2452-2551`).
+Rule 8 requires every change of a pooled page to go through a bracket's touch.
+A change outside one is invisible to every later delta. The check is PostgreSQL's
+`wal_consistency_checking` moved into the writing process: PostgreSQL logs a full-page image with
+every record of the chosen resource managers (`src/backend/access/transam/xloginsert.c:653-654`,
+`717-720`) and, after replaying the record, compares the replayed page with it, failing with
+"inconsistent page found" (`verifyBackupPageConsistency`,
+`src/backend/access/transam/xlogrecovery.c:2452-2551`).
 
 `StorageConsistencyCheck` replays every page record the storage journals onto a shadow copy of
 the page, exactly as recovery would (the same decoder, the same base-LSN check), and compares the
@@ -1946,35 +1968,32 @@ shadow with the pooled page, outside the LSN and checksum fields:
   not repeated;
 - at every first touch above the redo point, before even a spill can replace the base
   image. The pre-image must equal what recovery rebuilds at the page's LSN.
-- at every checkpoint, every shadowed page, before the restart discards the records.
+- at a checkpoint, each chain about to retire. The comparison checks the LSN
+  as well as the content of both the pooled and the stored page. The stored
+  comparison catches a dirty frame WRITE missed, while the pooled comparison
+  catches an unmarked change that never reached the file.
 
-Those compares cover the pages with a record since the redo point. **The audit of rule 8** covers
-every other page too (#1253 review). A page at or below the redo point has no shadow, but only a
-bracket's touch may change it, and that touch first journals an image and stamps the page above
-the redo point. So:
+A new full image after BEGIN takes over this last comparison. Its first touch
+compares the pre-image with the previous shadow, since WRITE may still owe the
+stored page. Once that chain has retired, the file itself supplies the reference.
+A change made outside a transaction must be detected before the next full image
+could make it committed content. The check remembers the image LSN even when
+the shadow was evicted. It reads the two pages outside its monitor and rechecks
+the chain under that monitor. A newer image supersedes the comparison and its
+chain stays live across END. For a long chain, replay for the comparison stops
+at BEGIN, excluding a newly appended image still waiting to enter the check.
 
-- **a write-back of a dirty page at or below the redo point is refused** (the buffer pool's
-  `WriteBackAudit` hook): a checkpoint, a steal or the page writer would otherwise put a change
-  no record describes into the data file;
-- **the touch that images such a page first compares the pool's copy with the data file's**: the
-  image would otherwise journal the change as committed content. The compare also catches a
-  change that was never marked dirty.
-
-Before the review only a page imaged since the checkpoint was checked: a byte flipped through a
-pinned handle right after a checkpoint went unreported whether a checkpoint wrote it out or the
-next bracket's image absorbed it (the review's probes A1 and A2, now `StorageConsistencyCheckTests`
-cases). The pages the storage writes outside the journal on purpose — allocation's clear (the
-allocating bracket images the page at its touch, invariant A), a new file set's first page, the
-checkpoint anchor pages, and test-only raw frees through the internal page-manager API — are reported to
-the check and exempt from those two audits until the next checkpoint has written them; page 0
-never enters the pool. What remains unchecked is a change never marked dirty to a page that is
-neither touched nor written back again: readers see it until the page leaves the pool, and
-neither the data file nor the journal ever held it.
+The buffer pool's `WriteBackAudit` also refuses a dirty page at or below the
+**durable header's** redo LSN. That page should already be clean. The LSN set
+by BEGIN can still have legitimate dirty pages below it. The check exempts
+bootstrap, allocation's clear and test-only raw frees through the internal
+page-manager API. It retires only exemptions that preceded BEGIN. Page 0 never
+enters the pool. A change never marked dirty to an untracked page that nobody
+touches again can escape both audits.
 
 The check is off unless `COHESION_STORAGE_CONSISTENCY_CHECKS` is `1` or `true` or a
-test calls `EnableConsistencyChecks`. Only an enabled check creates a shadow cache or
-tracks journal frames for comparison. A touch at or below the redo point still checks
-the data file's copy unless exempt.
+test calls `EnableConsistencyChecks`. Only an enabled check creates a shadow cache
+or tracks journal frames for comparison.
 
 **Shadow bound (#1282).** Each check uses at most 128 materialized shadows (1 MiB
 of page bytes), including the comparison in progress. Committed shadows leave in
@@ -1997,7 +2016,7 @@ Only the live check continues the scan through the frozen detached and append
 buffers. It skips LSNs already read from the medium in case a partial write included
 complete frames. A missing image violates invariant P and fails the comparison.
 
-A checkpoint checks every tracked id before truncation. Only the page buffers
+Only the page buffers
 have a fixed bound. The page index and write-back exemptions grow with pages,
 pending locations with changes awaiting commit, and the general scan temporarily
 collects committed transaction ids.
@@ -2031,15 +2050,12 @@ offline" below). The bookkeeping below still holds for every failed append, offl
   with `JournalException` only when the cut failed too. A buffered journal cannot do that
   safely — the frames a failed drain carried are already described by pages in the buffer pool,
   full page images included — so the cut and the refusal are gone.
-- **Appends resume after the last verified frame.** The opening scan sets the append offset.
-  When extra bytes follow, the first write of frames cuts the file to that offset **and forces
-  the cut before writing** in a durable mode. A crash can leave frame n, a hole, then an intact
-  n + 2 from the same cycle. Filling the hole with a different n + 1 could expose n + 2. A
-  second crash could keep the replacement and lose the cut unless the cut was forced first.
-  This also protects recovery scrubs before the deferred opening checkpoint. Under `None` the
-  cut alone suffices for the process-crash guarantee. An opening checkpoint can start a fresh
-  cycle immediately. A refused open writes nothing. Live scans (`ReadAll`, `ReadSequential`,
-  `GetRecoverySummary`, `ReadRecoveryAnalysis`) neither reposition the writer nor request a cut.
+- **Appends resume after the last verified frame.** Before writing replacement frames,
+  the first drain zeros the remaining bytes of this piece and the headers of successors
+  beyond the verified end. Durable storage forces the cut before writing a replacement.
+  A hole can hide a complete later frame of the same number and greater LSN. Filling the
+  hole and losing the cut in another crash would make that frame look current. A crash
+  during clearing still leaves the original gap. Read-only scans cannot request a cut.
 - **A page whose full page image fails is not locked.** A first touch takes the page's
   write lock, then appends the page's full image when rule F asks for one. When that append
   fails the page is still unmodified and the transaction holds no pre-image of it, and commit
@@ -2161,7 +2177,7 @@ caller that tells the causes apart reads the enum, never the message:
 
 Before #1243 a failed journal fsync surfaced as a plain `IOException` from the commit, and the
 next commit's flush could succeed and acknowledge work whose earlier records had been dropped. A
-failed data fsync in a header write let a retried checkpoint restart the journal over pages the
+failed data fsync in a header write let a retried checkpoint recycle the journal before pages the
 operating system may have discarded. `StorageOfflineTests` covers both files, the refusals, the
 quiet close and the reopen; every engine has an offline test that fails a journal fsync through
 a fault-injecting storage strategy and reopens with and without the unconfirmed record's bytes.
@@ -2210,51 +2226,38 @@ refusal of a device cause.
 
 ### The physical/logical bracket interplay (MVCC layering rules)
 
-Logical readers reserve storage-counter sequences but open no physical bracket and append no
-lifecycle records (#1280). The coordinator appends a logical begin only at first apply, before
-the physical bracket can stamp versions, and only enrolled writers append logical commit/abort
-records or wait for commit durability. A reader promoted after a checkpoint enrolls at that same
-point, so recovery can classify its stamps even though the checkpoint never anchored it.
-Physical bracket durability and the rules below are unchanged.
+Logical readers reserve storage-counter sequences and append no lifecycle records (#1280).
+The coordinator enrolls a potential row writer at its first statement apply. Its logical
+begin precedes the separately numbered physical statement bracket, so recovery can classify
+stamps even when a reader starts writing after a checkpoint.
 
-The MVCC session binding (area DESIGN.md §3.8, first delivered by the SQL
-engine) added three storage-side rules that keep the logical layer sound:
-
-- **One sequence namespace.** `Storage.ReserveTransactionSequence()` +
-  `Storage.BeginTransaction(long sequence)` let an engine's transaction manager
-  allocate from the storage's own counter and pair each logical transaction with
-  a bracket that *adopts the same sequence*. The bracket's commit record then
-  proves the logical transaction at recovery — there is no window in which page
-  images are committed under one sequence while the logical outcome hangs on
-  another, and internally sequenced brackets (catalog self-commits, auto-commit
-  record operations) can never collide with manager-assigned sequences. An
-  adopted bracket appends **no begin record** — the reserving caller's
-  transaction log owns lifecycle records; the bracket contributes page images
-  and its commit/rollback record.
+- **One sequence namespace.** The manager reserves transaction numbers with
+  `Storage.ReserveTransactionSequence()`. Internally numbered brackets use that same counter.
+  For a commit that carries pages, `TransactionCoordinator.CommitAsync` opens a final bracket
+  with `Storage.BeginTransaction(long sequence)` under the reserved number. It appends no
+  begin record. Its single commit record proves both the bracket's page changes and the
+  transaction's row stamps. With pages alone the transaction needs no logical begin or
+  writer-list entry. The coordinator defers confirmation until it has removed any enrolled
+  writer and released the checkpoint interlock.
 - **The sequence floor.** Every header generation persists the storage's high-water
   transaction sequence (the slot's sequence floor, written with every header
   write). On open, sequence assignment resumes above `max(journal-max, floor)`:
-  a checkpoint restarts the journal, the only other sequence witness, while
+  a checkpoint retires earlier journal witnesses while
   MVCC row stamps persist in data pages, so a recycled sequence would corrupt
   snapshot visibility.
   Reservations use `Interlocked.Increment`, including internally sequenced brackets;
   adoption raises the same counter with compare/exchange. Reservation takes no transaction
   lock, so manager begin cannot hold its snapshot lock behind a checkpoint (#1269).
-  At a checkpoint, physical brackets and logical writer enrollment are excluded through
-  truncation: the captured floor bounds every stamp whose journal witness can be discarded.
-  Concurrent reservations above it stamp nothing, and later promotion appends a new BEGIN
-  and physical records to the retained journal. Non-checkpoint header writes truncate nothing.
+  At a checkpoint, physical brackets and logical writer enrollment are excluded during BEGIN. The
+  captured floor bounds every stamp whose journal witness can be discarded. Concurrent reservations
+  above it stamp nothing, and later promotion appends a new BEGIN and physical records to the
+  retained journal. Non-checkpoint header writes truncate nothing.
 - **Checkpoints carry logical writers; the open-time checkpoint is deferrable.**
   `Checkpoint(ReadOnlySpan<long>)` embeds the in-flight *logical* sequences it is given
-  in the new checkpoint record and, first, in the header's checkpoint anchor
-  before their begin records disappear. `TransactionRecovery.Analyze` combines the anchor
-  with the journal summary so an unproven writer still classifies as aborted even if the
-  checkpoint record was lost (see "Checkpoints"). The transaction layer passes only its writers: a reader
-  stamps nothing. Storage-level brackets must still be quiescent — the
-  active-count interlock is unchanged, and logical actives are the caller's to
-  supply because storage cannot see above its own layer. Symmetrically,
-  `OpenExisting(checkpointOnOpen: false)` lets an engine analyze the recovered
-  journal *before* the restart retires the records classification reads.
+  in the record at R. A reader stamps nothing. A writer may have stamped versions
+  whose begin record falls before R. Recovery treats its presence here as evidence
+  of an uncommitted writer until a later commit proves otherwise. Engines use
+  `OpenExisting(checkpointOnOpen: false)` until classification and scrub finish.
 - **A bracket may defer confirmation.** `Commit(awaitDurability: false)` appends
   the same records and releases page locks. An outer logical commit can confirm its
   statement brackets by confirming a later record in the same ordered journal.
@@ -2262,20 +2265,14 @@ engine) added three storage-side rules that keep the logical layer sound:
   before publication ("Commit durability modes"). Recovery redoes any bracket whose
   commit record survived. The write-ahead gate still protects stolen pages.
   Its frees return pages to the allocator once its commit record is appended,
-  before the record is durable. A page written outside the journal must not reuse
-  one first. A header write makes the
-  journal durable through its last record before it writes an anchor page ("Checkpoints").
-
-Until storage format 3 the journal carried two full 8 KiB images per page per bracket, chosen
-so that recovery was a pure last-record-wins overwrite. The cost (33 KB per one-row SQL
-statement, #1236) made byte-range deltas a measured need; format 3 (#1253) keeps recovery
-model-agnostic — deltas are byte runs, not per-model operations — at the price of ordered redo
-("Recovery replay rules").
+  before the record is durable. An allocating bracket must journal a new full image
+  before it exposes reused bytes. Forcing that image covers the preceding free.
+  WRITE also forces R before writing even a single page from its prefix.
 
 ### Recovery replay rules
 
 Recovery is ordered, redo-only replay from the checkpoint the journal starts at
-(`StorageRecovery`, storage format 6):
+(`StorageRecovery`, storage format 7):
 
 - **A full page image is restored unconditionally**, whatever became of the bracket that
   journaled it. For an allocation the image overwrites even an initialized page stolen
@@ -2294,8 +2291,8 @@ Recovery is ordered, redo-only replay from the checkpoint the journal starts at
 - **Each rebuilt page is written with the LSN of the last record applied to it**, which is the
   base the next bracket's delta names. An engine's open defers its checkpoint and scrubs first
   (`Database.Transactions` DESIGN.md, "Recovery and checkpoint interlock"), so the journal grows
-  past the recovered records before it is truncated; the scrub's deltas name the recovered LSNs,
-  and a crash during the scrub recovers through the same chain
+  past the recovered records before that prefix can be recycled; the scrub's deltas name the
+  recovered LSNs, and a crash during the scrub recovers through the same chain
   (`TransactionCoordinatorScrubCrashTests`).
 - **No undo.** Rollback is in memory (rule 5 above), and an uncommitted bracket's stolen bytes on
   disk are overwritten by the page's image and the committed changes after it. That also repairs a
@@ -2328,13 +2325,10 @@ LSN:
 
 1. *Where C is set.* Only a checkpoint and an open set C, and each leaves every page at or below
    it, or rebuilt from an image in the journal.
-   - *A checkpoint* runs with no bracket active and flushes every page first, and every LSN a page
-     carries came from a record appended before the checkpoint record, whose LSN becomes C. Every
-     page is at or below C, and P holds vacuously.
-   - *An open* sets C to the highest of three LSNs. The journal's checkpoint record. The LSN floor
-     of the newest header generation protects a restart that loses its first frame.
-     Without this floor C could fall to zero, leaving pages above it whose next delta would
-     have no image to chain onto (`StorageFormatTests`). Every
+   - *BEGIN* chooses C with no bracket active. At that instant every existing page
+     LSN precedes C. The first touch after C establishes the new image chain.
+   - *An open* chooses the highest of three values. R names the first record to replay.
+     The header's LSN floor prevents reuse of a previously assigned LSN. Every
      header generation persists the floor, a non-checkpoint one too (`Flush`, a non-idle
      shutdown), which truncates nothing: C then lies above images still in the journal, which is
      why P places the image only below the page's LSN. And the LSN of every page recovery did not
@@ -2360,9 +2354,7 @@ LSN:
 5. *Recovery* stamps each page it rebuilt with the LSN of the last record it applied; replay starts
    every such page at its image, so P holds for every rebuilt page.
 6. *Allocation* zeroes the LSN (invariant A): at or below C, P holds vacuously.
-7. *Checkpoint anchor pages* carry the journal's last LSN, written outside the journal: they are
-   never touched by a bracket while they belong to a chain, and freeing one clears it (LSN zero).
-8. *Nothing else* stamps a page LSN (rule 8 above); the debug consistency check verifies it on
+7. *Nothing else* stamps a page LSN (rule 8 above); the debug consistency check verifies it on
    every page.
 
 Two consequences follow. Every record recovery applies to a page is preceded, in the journal, by
@@ -2391,7 +2383,7 @@ uses streaming replay. The first range uses pooled blocks of up to 32 pages.
 A second range keeps counts and LSNs and checks the same chains and byte runs
 using one scratch page. No candidate
 reaches the data file until the entire scan and header coverage check have succeeded.
-The plan excludes page zero, protected anchors and uncommitted extensions. For each
+The plan excludes page zero, uncommitted extensions. For each
 remaining page the candidate saw every record, and the plan admits a subset. Equal
 counts prove the two histories identical. A missing base, malformed run, unequal count,
 non-increasing page-record LSN, invalidated analysis or third range sends the original
@@ -2417,16 +2409,8 @@ checksum-stamped page and the next change reads it back and checks its checksum 
 Recovery runs on open, writes directly to the data stream (bypassing the pool — a corrupt page
 must be overwritable), and finishes with a checkpoint unless the caller defers it.
 
-Recovery never replays onto the pages of either complete, verified checkpoint anchor chain.
-The chain contents are written outside the journal while no transaction can touch them. Any
-image of one in the journal is its initialization image or from its earlier life, which ended
-with the free that returned the page to the allocator. That free is durable before the chain page is
-written — the header write flushes the journal through it first, and the chain page's LSN
-makes the write-ahead gate enforce the same order ("Checkpoints") — so the free is committed in
-the journal recovery reads, and replaying an image of the page's earlier life would only
-overwrite the anchor open has just read (the next open would then refuse the file as
-corrupt). Open reads page 0 and both valid chains before recovery and passes their pages to it.
-Recovery never replays onto page 0 either: nothing journals it, so an image of it is damage.
+Page zero never participates in replay. A journal image of it would roll back the
+control information that determines which records to read.
 
 ### Recovered view (#1744)
 
@@ -2440,7 +2424,7 @@ no writes, truncation, checkpoint, backup or sidecar creation. A read failure ke
 I/O or corruption identity. A write through the view is API misuse and throws a resource-backed
 `NotSupportedException`, without a new Database diagnostic.
 
-The header and both valid checkpoint chains are read first. The same verification
+The header selects the journal scan start. The same verification
 pass produces the transaction summary and page plan. The view allocates no writable
 redo buffers. Analysis counts applicable records per page. Prefix sums allocate one exact flat long[] grouped
 by page, and a streaming pass fills it with locations selected by ShouldApply: a 48-bit offset in
@@ -2450,20 +2434,20 @@ and underfill also refuse as corruption. No payload, per-record object or growin
 survives. Each requested page is reconstructed in one scratch page in file order, then checksum-stamped.
 Replay coalesces consecutive frames for that page only while each gap is at most 4 KiB and the
 span is at most 256 KiB; otherwise it reads exactly one frame. Thus scattered replay reads only
-the page's frame bytes, while clustered replay amortizes read calls. Replay rechecks the cycle,
-body-length bounds, indexed length and decoded page identity; version errors name the page and
-absolute frame byte offset without calling the later replay bytes a newer format. It borrows each payload until Apply returns and uses the indexed scan's verified
-length, with no per-record length queries. `StorageRecovery.GetPlans`,
-`ShouldApply` and `Apply` are shared with physical recovery: protected anchors, page zero, absent
-uncommitted extensions, commit selection, images, deltas and base-LSN checks have one implementation.
-There is no separate undo algorithm: recovery is already redo-only and overwrites stolen bytes.
-The pass that fills the index also applies each record to a 96-byte header per page, with the same
-checks. The owner/free-space scan takes the recovered headers from there, so it rebuilds no page
-body. Until #2277 it rebuilt every indexed page, which read the journal once more. Unchanged pages
-read only the requested header bytes, so a body I/O fault unrelated to any gate cannot introduce a
-refusal. The read-only buffer pool caches only pages subsequently read by a gate; its write guard,
-all transaction-begin overloads, the data stream and journal append/truncation guards reject
-mutation.
+the page's frame bytes, while clustered replay amortizes read calls. Replay rechecks the starting
+piece number, body-length bounds, indexed length and decoded page identity; version errors name the
+page and absolute frame byte offset without calling the later replay bytes a newer format. It
+borrows each payload until Apply returns and uses the indexed scan's verified length, with no
+per-record length queries. `StorageRecovery.GetPlans`, `ShouldApply` and `Apply` are shared with
+physical recovery: page zero, absent uncommitted extensions, commit selection, images, deltas and
+base-LSN checks have one implementation. There is no separate undo algorithm: recovery is already
+redo-only and overwrites stolen bytes. The pass that fills the index also applies each record to a
+96-byte header per page, with the same checks. The owner/free-space scan takes the recovered headers
+from there, so it rebuilds no page body. Until #2277 it rebuilt every indexed page, which read the
+journal once more. Unchanged pages read only the requested header bytes, so a body I/O fault
+unrelated to any gate cannot introduce a refusal. The read-only buffer pool caches only pages
+subsequently read by a gate; its write guard, all transaction-begin overloads, the data stream and
+journal append/truncation guards reject mutation.
 
 Let R be retained applicable page records, D distinct indexed pages, P file pages, T journal
 transaction identities, G the number of distinct pages gates read and C the buffer capacity.
@@ -2494,7 +2478,7 @@ Paths use `<project>/...` as shorthand for
 
 | Engine / layer | Gates over the recovered view |
 |---|---|
-| Shared Storage, every set | `Storage/src/Storage.cs` ReadHeader (file format and checkpoint chains); `Storage/src/Journal/StorageJournal.cs` DecodeRecord (verified journal frame format) |
+| Shared Storage, every set | `Storage/src/Storage.cs` ReadHeader (file format and checkpoint location); `Storage/src/Journal/StorageJournal.cs` DecodeRecord (verified journal frame format) |
 | Shared Indexing | `Indexing/src/BTreeIndexManager.cs` EnsureFormat and `Indexing/src/BTreeIndex.cs` EnsureFormat, reading every registered root |
 | Graph | `Graph/src/Internal/Storage/GraphStore.cs` EnsureIndexFormat (entity headers via `Graph/src/Internal/Storage/GraphRecordCodec.cs`, registration version at `Graph/src/Internal/Storage/GraphStore.Indexes.cs`, roots) and `Graph/src/Internal/Catalog/GraphCatalog.cs` EnsureFormat (every catalog record version via `Graph/src/Internal/Catalog/GraphCatalogCodec.cs`) |
 | Documents | `Documents/src/Internal/Catalog/DocumentCatalog.cs` EnsureIndexFormat (metadata kind/version headers via `Documents/src/Internal/Catalog/DocumentCatalogCodec.cs` EnsureHeader and EnsureVersion, registrations at `Documents/src/Internal/Catalog/DocumentCatalog.Indexes.cs`, and roots) |
@@ -2504,15 +2488,15 @@ Paths use `<project>/...` as shorthand for
 | Transactions | No model-specific persisted database-open format gate |
 | Cache | No persisted database-open format gate; it owns no storage file set |
 
-The view adds **no durable boundary**. Its boundaries are read header/chains, analyze/index journal,
-scan recovered headers, gate catalog/registrations/roots, then hand off to the existing
-physical-recovery boundaries. Cancellation or a read fault before handoff leaves the original
-crash image intact. Acceptance proceeds through physical recovery, logical scrub and checkpoint.
-Process-exit fixtures leave committed and stolen uncommitted physical
+The view adds **no durable boundary**. Its boundaries are read header and piece directory,
+analyze/index journal, scan recovered headers, gate catalog/registrations/roots, then hand off to
+the existing physical-recovery boundaries. Cancellation or a read fault before handoff leaves the
+original crash image intact. Acceptance proceeds through physical recovery, logical scrub and
+checkpoint. Process-exit fixtures leave committed and stolen uncommitted physical
 brackets in every engine. Refusals
 compare every file through engine disposal; current-format cases tear journal-covered root stamps
 and data pages and assert exact committed bytes after recovery and a second reopen. Storage tests
-compare every page of a view with real recovery over mixed histories and protected anchors; the
+compare every page of a view with real recovery over mixed histories; the
 1,000-history oracle checks intermediate writes in ordered replay and full-file byte parity
 for grouped writes. The unread-journal and many-small-record tests assert retained-byte ceilings and
 per-page replay byte and call ceilings for contiguous and round-robin layouts; durations never
@@ -2546,306 +2530,95 @@ cases.
 
 ### Checkpoints
 
-The Transactions interlock adds T3-27 bounded admission at half the engine journal limit
-and requests a checkpoint even with the ordinary size trigger disabled (#1283, EN-C2). Persistent
-worker failures retain the existing offline window while paused. JournalBytesSinceCheckpoint is the public
-advisory appended-byte count, excluding the completed checkpoint record. Storage retains
-its sharp checkpoint, active-bracket refusal, blocker events and append-locked peak counter.
-Engine pauses affect admission rather than storage reads or the durable safety fence; one
-huge admitted bracket can still overshoot (#1270). Transactions DESIGN records lock order,
-undo/nesting/close exceptions, coded timeout, events and counter semantics. No format changes.
+A physical bracket needs its old images and possibly a spilled pre-image until commit
+or rollback. BEGIN therefore requires the end of every bracket. A logical writer can
+survive many checkpoints. Its sequence in the record at R lets recovery classify the
+versions that survive after its earlier journal records have gone.
 
-`Checkpoint()` requires every physical bracket to have ended. A live bracket may need the
-old cycle's full images to rebuild stolen pages and its deltas need their base. Logical writers
-may remain active. The checkpoint records their sequences in the header anchor and again in
-the new journal. LSNs continue across the restart.
+1. **BEGIN** holds the apply gate, the coordinator's writer-list lock, the storage
+   transaction lock and the journal append lock. It appends the writers and obtains
+   the checkpoint LSN R and its logical offset. It sets the full-image threshold to R,
+   increments the buffer pool's dirty generation and starts the next size and time
+   interval. The captured sequence floor includes even a transaction with no page
+   records. Only the writer list can grow this work. There is no file access or page
+   scan. If the frame does not fit, BEGIN seals the buffer and uses a fresh
+   segment. The next drain writes both in order and forces them together. A
+   statement servicing a deferral hands the completion to its worker here.
+2. **WRITE** forces the journal through R. This also covers deferred commits and
+   frees that the allocator has already made available. Each dirty frame keeps its
+   oldest outstanding generation. WRITE walks at most 128 mappings at a time and
+   reserves up to 32 frames older than the new generation. It copies the images,
+   forces the highest page LSN once, then writes the images. A successful eviction
+   removes a mapping only after writing it. WRITE waits out an eviction in progress
+   and retries a failed one. A page changed during I/O stays dirty in the new
+   generation. Chasing it again could let a hot page prevent completion. With
+   durable commits, one large data sync can delay a commit's journal sync on the
+   same device. During normal operation WRITE flushes outside the pool locks
+   after each group of about 4 MiB of page writes. Close has no competing
+   commits. All modes finish with a data flush after the walk, even at an exact
+   boundary, to cover completed evictions and paced writes as well.
+3. **END** writes the alternate header slot with R, its logical offset and piece
+   number, the covered page extent and monotone floors. It forces the slot before
+   releasing any preceding piece. A concurrent header-only flush can advance the
+   floors and must preserve the published point. A failure before publication leaves
+   that point and its journal intact. Continuing to image against the higher volatile
+   threshold is conservative. A later attempt takes a fresh point. An uncertain slot
+   write or failed durable flush fences the storage.
 
-**The redo point (#1253).** The checkpoint record's LSN becomes the storage's redo point C,
-set under the transaction lock with no bracket active, so no bracket sees it move: every page
-now carries a lower LSN, the journal holds no record of any page, and each page's next first
-touch journals its full image again (rule F, "Write ordering rules"). An open sets C to the
-highest of the journal's checkpoint record, the header's LSN floor, and the LSN of any page
-recovery did not rebuild ("Recovery replay rules", invariant P).
+A page unchanged after BEGIN is on the file when the slot names R. A first change
+after BEGIN must log the page's full pre-image and install its LSN before mutation
+(rule F). The page write-ahead gate covers that image before any changed bytes can
+reach the file. Thus even a stolen page from a bracket still open during WRITE has
+a base for replay after R. Further committed changes replay from the journal.
+A reader's pin does not make the bytes mutable. Opening a mutable scope on a page
+owed to WRITE saves its input under the frame lock. WRITE can take that copy at
+any time during a long statement. Opening the scope and copying the frame serialize
+at that boundary. A raw mutable scope unprotected by a bracket that already owned
+the bytes at BEGIN can force a retry.
 
-**What the images cost.** Rule F re-images every page a workload touches once per checkpoint
-interval, so image bytes per row are about `image size × distinct pages first touched in the
-interval / rows written in it`. A workload that keeps returning to the same pages (a growing
-table's last page, a hot index range, the #1236 benchmark's 540 leaves) pays the image once and
-then only deltas; a *cold* workload, which touches more distinct pages per interval than it
-writes rows to each (random inserts into an index far larger than the pool, with checkpoints
-between), pays close to one image per row and gains mainly the hole elision. "Measurements
-(#1253)" reports both. PostgreSQL's full-page-write volume scales with checkpoint frequency the
-same way (`doc/src/sgml/wal.sgml:737-743`); the size trigger below ("Checkpoint triggers", 256 MiB
-by default) rather than the time backstop decides how often a write-heavy storage pays it.
+**Locks after BEGIN.** The storage completion monitor serializes the worker with
+shutdown. No ordinary statement takes it. The pool flush gate excludes paced
+write-back for one batch. The mapping monitor is shared with pins, misses and
+evictions. It covers the short scan and reservation release. The frame dirty lock
+is shared with the mutator for one copy or state change. An I/O stripe covers
+one page write and also serves loads and evictions. The journal medium lock is
+shared with forces and readers. Its nested append lock protects the buffer swap,
+prefix accounting and piece mapping changes. Appenders can proceed during a force.
+The group commit gate publishes the confirmed prefix to waiters. END serializes
+slot publication with other header writers under the header lock. Neither the apply
+gate nor the bracket lock spans the walk or either data flush.
 
-A checkpoint runs in PostgreSQL's order — data flush, then WAL flush of the checkpoint
-record, then control file, then WAL recycling (`CreateCheckPoint` in
-`src/backend/access/transam/xlog.c`: `CheckPointGuts` at 8016, `XLogFlush` of the checkpoint
-record at 8055, the control-file update at 8088-8140, `RemoveOldXlogFiles` at 8200) — with the
-header carrying what the journal is about to lose:
+A direct checkpoint runs all three steps synchronously. A worker completion runs
+outside both coordinator gates. A second request waits for the current publication
+and rechecks work accumulated since BEGIN. Cancellation, fencing and shutdown stop
+the walk at a batch boundary. Close joins it before its own checkpoint when idle.
+If writers remain, close preserves the published point for recovery.
 
-1. The anchor's overflow pages of the slot being written (allocated, then written in the
-   pool, each carrying the journal's last LSN), then the journal made durable through that
-   LSN, then every dirty page, then a durable data flush.
-2. A new header generation into the other slot of page 0 — the sequence floor, the LSN floor,
-   the anchor — then a durable data flush. Only now is that slot the newest.
-3. With appends paused, write the new checkpoint frame alone at offset zero and force it
-   before writing any frames after it. For a frame longer than 512 bytes, write and force
-   **only its first 512 bytes**, then write the remainder and force again. Only the final
-   force confirms the frame. Each successful durable flush counts once.
-4. Only now may the file shrink. Keep the existing extent up to twice the used length of
-   the finished cycle, with a minimum limit of 64 KiB and room for the entire new frame.
-   This bounds space after a large load while keeping a steady workload on already written
-   blocks. A trim needs no force of its own. Either file length contains the new cycle.
+### Checkpoint triggers
 
-Physical recovery replays from the front. The header LSN floor is an allocation and redo
-boundary, never permission to skip records during replay. A **prefix** of the finished cycle
-could therefore roll a page back behind the checkpointed data. With independent old or new
-512-byte sectors, writing a later sector first could destroy the tail while leaving that
-prefix valid. The first-sector force leaves either the whole old cycle or a new cycle whose
-first record may still be incomplete. The final force protects the same boundary before
-subsequent appends or a trim. Under `None`, including in-memory storage, restart cuts to zero
-before writing the checkpoint. This releases a memory journal's large allocation.
-
-A crash before step 2 completes leaves the previous generation and the untruncated journal,
-which together describe everything; a crash after it leaves the new generation, which names
-what the restart retires. `StorageFormatTests` cuts power at every write a checkpoint
-issues (anchor pages, data pages, the slot, the checkpoint record and trim), each torn
-at 0, 1, 7 and 15 sectors, with the inline capacity plus 40 logical writers in flight (an
-anchor that needs a chain page), and checks after each that the file opens, the writers are
-still named by the journal or the anchor, LSNs keep increasing and the committed data reads
-back. `Database.Transactions`' `TransactionCoordinatorCheckpointCrashTests` repeats it through
-the transaction coordinator and checks that every in-flight writer's version is scrubbed after
-each crash.
-
-**The write-ahead rule for anchor pages (#1251 review).** The anchor's overflow pages are the
-only pages written outside the journal, and allocation can hand them a page whose free is
-still in a journal tail that is not durable: a bracket committed with
-`Commit(awaitDurability: false)` — a statement bracket or an undo batch —
-returns its pages to the allocator as soon as its commit record is appended. An anchor page
-written over such a page, and made durable, before that commit record is durable destroyed the
-page's committed content while the bracket that freed it could still vanish in a crash, with
-nothing left to restore either. So once the chain's pages are allocated, the header write reads
-the journal's last LSN — every free that returned one of those pages appended its commit
-record before it did — stamps each chain page with it, and makes the journal durable through
-it before the data flush. The stamp makes the buffer pool's write-ahead gate enforce the same
-order on any write-back of a chain page that comes first (an eviction by a concurrent reader,
-or the page writer), which the explicit flush alone would not cover. PostgreSQL applies the
-rule before every data write (`FlushBuffer` → `XLogFlush(recptr)`,
-`src/backend/storage/buffer/bufmgr.c:4567-4585`). `StorageCheckpointAnchorTests` reproduces
-the loss with a flush-gated journal — a checkpoint and a non-checkpoint header write each reuse
-the page a non-durable bracket freed, and power is lost before the restart or the slot write
-— and fails on both without the rule. The flush costs an fsync only when the journal has a
-tail that is not yet durable; a checkpoint with any dirty data page flushed it through the
-gate before.
-
-**Retired anchors and torn initialization (#1160, #1251).** A header write collects retired
-pages and returns them to the in-memory allocator only after the target slot write and its
-data flush succeed, when that slot becomes the newest durable generation. A failed header
-write leaves them allocated until reopen. `Flush` and non-idle shutdown hold no transaction
-lock, so freeing sooner could let a concurrent transaction allocate and commit a page still
-protected as the older slot's anchor at recovery; replay would then skip committed user data.
-Retirement leaves the page's `CheckpointAnchor` bytes unchanged. An unjournaled
-conversion to `Reclaimed` could tear after the header sector and make a harmless obsolete anchor
-fail the mandatory free-page checksum check. Open preserves the complete, verified chains of
-both header slots in the allocator and excludes them from recovery replay. The newest slot's
-chain must verify; the older chain may already have been rewritten by an interrupted header
-update and is protected only when it still verifies completely. Only pages typed
-`CheckpointAnchor` outside those live chains are reclaimed without trusting their checksum,
-including a missing checksum. Ordinary `Free` and `Reclaimed` pages still require whole-page
-verification and are never excused merely because their bytes could resemble an anchor tear.
-
-A newly allocated anchor receives a journal full-page image of its initialized anchor header
-while still pinned; failure before it joins the chain releases its allocation. Its image LSN
-gates every write-back; the final chain write retains the
-journal's latest LSN as before. If only the second half of a new anchor write lands, its old
-`Free` or `Reclaimed` header cannot identify it as an anchor: recovery restores this image before
-the open scan. The image cannot be truncated until the chain and its new header slot are
-durable. Subsequent unjournaled rewrites and retirement therefore always leave an anchor type,
-or a journal image that repairs the transition. `StorageAnchorReclamationTests` covers the
-acknowledged-record/two-1,200-writer-checkpoints/shrink reproduction, out-of-order writes onto
-zero and reclaimed pages, both live chains, missing anchor checksums, and torn non-anchor pages.
-`StorageAnchorDurabilityTests` forces a concurrent allocation and durable commit during a
-shrinking `Flush`, interrupts before the slot write, and verifies the record through recovery
-and a later checkpoint. It also checks release after a successful slot flush, retention after
-a failed slot flush, and allocation cleanup when the initialization image append fails.
-
-**A header write that fails after its slot write was issued takes the storage offline
-(#1268).** A failed write or fsync after the slot write leaves that slot either the previous
-generation or, already on the media, the newest one pointing at this generation's chain.
-Retrying used to target the same slot at the same generation and rewrite that chain in place,
-and a crash during the retry left the newest valid slot pointing at pages that do not verify
-(an unopenable file) or at a chain mixing two generations. So no header write may run again in
-this process, and without one no checkpoint can restart the journal. #1251 first answered this
-by refusing every later header write with `StorageIOException` while everything else went on,
-which left the database accepting commits into a journal nothing could truncate: the #1268
-reproduction committed 200 rows after the fault and grew the journal from 16,688 to 3,339,088
-bytes, and the engines' checkpoint workers died on the refusal. Now the failing header write
-takes the storage offline exactly as a failed durable flush does ("A failed durable flush takes
-the storage offline"): it throws `StorageOfflineException` (`Cause` is `HeaderWrite`, the slot write's
-failure the inner exception), raises `OnOffline`, and every
-later write is refused, the close included, until the storage is reopened. When something else
-took the storage offline while the slot write was in flight (a drain on another thread), the
-header write throws the refusal of that first error instead, which stays the storage's (#1268
-review, "The failing call throws" above). The reopen finds a
-whole generation either way, and the untruncated journal describes everything before the
-failure. `Storage.HeaderFaulted` (internal) still records that the offline state came from a
-failure after the slot write. A failure before the slot write is issued leaves the target slot
-older than the newest, so its chain may still be rewritten and the retry is allowed, unless it
-was a failed durable flush. PostgreSQL stops on a failed control-file write or fsync
-(`src/common/controldata_utils.c:245-265`; data-file fsync failures are PANIC unless
-`data_sync_retry`, `src/backend/storage/file/fd.c:3984-3987`); Voron never rewrites a header
-revision (`HeaderAccessor.cs:186-191`) and marks its environment catastrophically failed on a
-failed data-file flush or sync, refusing every later transaction
-(`src/Voron/GlobalFlushingBehavior.cs:174-181`, `246-254`; `StorageEnvironmentOptions.cs:302-343`).
-Since #1243 a failed *durable flush* of the data file — the one before the slot write, or the one
-after it — takes the storage offline too: the write-backs that flush covered may have been
-dropped while the pool recorded the pages clean, so even the retry that a failure before the slot
-write allows could restart the journal over pages that never reached the media.
-`StorageFormatTests` covers the four cases: a failed write before and after the slot write, and a
-failed data flush before and after it; the crash tests take a power loss at the slot write either
-as itself or as the cause of the offline error (`SimulatedPowerLossException.ShouldBeThrownBy`).
-
-**The LSN floor (#1242).** Every header generation persists the journal's last LSN, and open
-raises the journal to `max(last record, floor)` before anything appends. If a torn checkpoint
-leaves no complete first frame, the journal alone would restart LSNs at 1 while the
-data pages keep theirs. In format 2 the next transaction's after-image of a page could then
-carry the LSN the stale page already held, recovery's exact-LSN skip took it for applied, and a
-committed update was lost; `StorageFormatTests` reproduced exactly that loss with the floor
-disabled. Format 3 rests on the floor differently: it is the redo point after a lost checkpoint
-record, without which no page would be imaged again and the next delta of a page would have no
-image to chain onto (invariant P, "Recovery replay rules"). The field (`LastCheckpointLsn`)
-existed in format 1 but nothing ever wrote it.
-Voron seeds its transaction counter the same way, from the journal's last transaction or,
-when the journal has none, from the file header (`src/Voron/StorageEnvironment.cs:324`).
-
-The floor bounds only the LSNs a header generation saw. A data page can carry a higher one when
-the journal lost the records that stamped it after the page was written — a power loss under
-`CommitDurability.None`, whose write-ahead gate drains the journal without an fsync, or a journal
-file lost or restored from an older copy. So the open's scan of every page header, which rebuilds
-the free-space map, also reads the LSN of each allocated page recovery did not rebuild; when one
-is above the redo point and the page's stamped checksum verifies, the open raises the journal's
-next LSN above it and moves the redo point to it (#1253 review). Without that, LSNs restarted
-below the page's, the page journaled no image (it was above the redo point), its next delta named
-a base no record produced, and the next open refused the file set as a chain gap; in format 2 the
-same case lost the later commit silently. A page that does not verify moves nothing (it fails its
-checksum when it is read), and neither does one whose checksum field reads zero, which no
-write-back leaves and nothing verifies (`StorageRedoTests`, "a damaged page's header LSN").
-
-**The checkpoint anchor (#1226 integration review, #1242).** `Checkpoint(ReadOnlySpan<long>)`
-writes the logical sequences into the new header generation before restarting the journal.
-A torn checkpoint frame can leave no verifiable begin records while the writers' versions
-remain in durable data pages. Recovery would then read those versions as committed. With
-the anchor, `Storage.CheckpointActiveTransactions` returns the list at the next open and
-`TransactionRecovery.Analyze` classifies it like a checkpoint record's list
-(`Database.Transactions` DESIGN.md, "Recovery and checkpoint interlock").
-
-- **Writers only.** The transaction coordinator passes the transactions that applied a
-  statement (including a rolled-back writer whose undo is deferred): only they can have
-  stamped row versions. A reader that becomes a writer after a checkpoint is announced again
-  with a begin record before its first statement bracket.
-- **No capacity limit.** A slot holds the first 406 sequences itself (after its fields and
-  its copy of the identity block); the rest go on a chain of `PageType.CheckpointAnchor` pages
-  (1,008 sequences each: generation, slot, count, next page and chain position, then the
-  sequences, under the ordinary page checksum, the page LSN set as above). Each slot
-  owns its own chain, so writing one slot never touches the pages the other slot's generation
-  reads; the chain grows from and shrinks back to the free-space map, and open frees any
-  anchor page neither valid generation chains, leaving retired anchor bytes unchanged on disk.
-  The anchor used to live in page 0 alone,
-  980 sequences readers included, and a checkpoint above that was refused as busy while the
-  journal kept growing.
-- Every checkpoint replaces the anchor; the non-idle shutdown path and `Flush`, which do not
-  truncate, write a new generation that carries the anchor the last checkpoint wrote, so it
-  always matches the journal's truncation point. PostgreSQL keeps the equivalent outside its
-  WAL too (`pg_control` holds the checkpoint location that survives WAL recycling).
-
-**Except when nothing was written since open.** An opened file set whose journal
-position and sequence counter are unchanged at shutdown (no transaction, no
-reservation, no checkpoint since recovery finished) closes without writing: the
-shutdown checkpoint would only restamp the header's modification time and rewrite
-the journal's checkpoint record, and under a deferred open-time checkpoint it would
-truncate records the owner never analyzed. Skipping it is crash-equivalent (as if
-the process stopped right after recovery, which the next open already handles), and
-it also avoids writes when an instance-level recheck refuses an open. Engine format
-checks use the recovered view described above (#1744), alone or in a checked open. Its disposal
-always skips shutdown writes. A refused clean or crashed file set stays byte-identical;
-only an accepted open runs physical redo.
-
-With a background checkpointer (#902) checkpoints race live transactions, so the
-emptiness check hardened from "no page write locks" to an **active-transaction count**
-taken in `BeginTransaction` under the transaction lock and released exactly once per
-commit/rollback: a begun-but-untouched transaction holds no page lock yet has already
-appended its begin record, and the whole checkpoint now runs *under* the transaction
-lock, so no transaction can slip between the emptiness check and the truncation.
-(Lock order is transaction lock → header → flush gate. Mapping snapshots briefly take the
-pool monitor; page I/O takes its stripe → journal medium → journal append with that monitor
-released. Eviction never takes the flush gate, and frame-lease waits release the monitor.
-No path takes these locks in reverse. In particular, never wait for the medium while holding the
-append lock. Medium owners briefly acquire the append lock to detach or publish a prefix,
-and latch failures before yielding the medium. The offline latch may then take the group-commit
-gate; gate owners release it before calling the journal. Offline notifications run outside both
-journal locks.) A checkpoint attempted while transactions are active still throws
-`StorageTransactionException` — background checkpointers treat that as "busy, retry
-next pass".
-
-### Checkpoint triggers (#1254)
-
-Until #1254 every engine checkpointed on a fixed 30-second timer and nothing else, so the
-journal — and with it recovery time, disk use, and for an in-memory database memory — grew
-with the write rate, without bound. Two triggers now decide when a storage is due, the two
-PostgreSQL uses:
-
-- **Size.** `Storage.CheckpointJournalSize` (zero, the storage-level default, disables it)
-  is compared with `JournalBytesSinceCheckpoint`, including buffered appends but excluding
-  the completed checkpoint's own frame. The journal records that frame's exact length before
-  resuming appends, so a concurrent logical writer can never be included in the residue.
-  Before the first checkpoint, all verified journal bytes count. `JournalLength` continues to
-  report the full physical/buffered length. The
-  first append that reaches the size invokes `OnCheckpointNeeded`, outside every storage lock
-  and once per checkpoint cycle; an engine sets the signal its checkpoint worker waits on. This
-  is PostgreSQL's `XLogWrite` requesting a checkpoint once the WAL written since the last one
-  passes its share of `max_wal_size` (`XLogCheckpointNeeded` and
-  `RequestCheckpoint(CHECKPOINT_CAUSE_XLOG)`, `src/backend/access/transam/xlog.c:2358-2367`,
-  `2579-2584`).
-- **Time, as a backstop.** `Storage.IsCheckpointDue(interval)` is also true once `interval` has
-  passed since the last checkpoint (or the open) *and* the journal has work
-  beyond that checkpoint. Even when the engine defers checkpointing on open,
-  a journal ending at its recovered checkpoint sets the idle baseline.
-  An idle storage is not checkpointed by time, as PostgreSQL skips a checkpoint when no important
-  WAL was written since the last one (`CreateCheckPoint`,
-  `src/backend/access/transam/xlog.c:7759-7775`); its timer is `checkpoint_timeout`
-  (`CheckpointerMain`, `src/backend/postmaster/checkpointer.c:405-412`). An offline storage is
-  never due.
-
-Each engine's checkpoint worker waits on its signal for at most a second, then checkpoints every
-database whose storage `IsCheckpointDue(CheckpointInterval)`. The time-only worker had a second
-defect the size trigger exposed: under a sustained statement load some statement bracket was
-always active, every checkpoint was refused as busy, and the journal grew without bound no
-matter how often the worker tried. A data storage's checkpoint therefore runs under the
-transaction coordinator's statement apply gate (`Database.Transactions` DESIGN.md, "Recovery
-and checkpoint interlock"), between two statements.
-
-One worker visits every database of an engine in turn (each checkpoint then runs on a lane of
-its own, so a device that hangs holds back its database only; `Database` DESIGN.md), so it must
-not wait for any one database's gate: a long statement there (an index build, an `INSERT ... SELECT`, a large upload
-bracket) would stop every other database's checkpoints, and the #1254 review measured a second
-database's journal at 130 times a 4 MiB size after six seconds of that. The worker calls
-`TransactionCoordinator.TryCheckpoint(TimeSpan.Zero, …)`: when the gate is free it checkpoints at
-once; when a statement holds it, the coordinator defers the checkpoint to that statement, which
-runs it as it ends, before it releases the gate, and the worker moves on. A bounded wait would
-trade the busy database against the others (a short one rarely catches the end of a long
-statement, a long one lets the others overshoot); the deferral needs no trade.
+The engine defaults are a 256 MiB journal interval and a five-minute backstop.
+The first append reaching the configured size signals once. The time test requires
+an append since BEGIN. A zero size disables only that trigger. The interlock checks
+size again before releasing a holder. Admission uses the retained count for both
+the half-limit pause and the hard limit, so a slow or failed WRITE cannot hide
+unreleased bytes. One already admitted statement can exceed the limit. Transactions
+DESIGN describes the exceptions needed for undo, nested work and shutdown.
 
 **Concurrent-writer attribution (#1283, EN-C1).** Four continuous short-transaction writers,
 with a 64 KiB trigger and the Windows process pinned to three CPUs, observed baseline peaks of
 85,457 bytes (SQL), 92,296 (Documents), 79,494 (Graph), 110,449 (KeyValuePair), and 89,753 (Blob).
-That run did not reproduce the historical 544 MB peak. The always-on five-engine regression now
+That run did not reproduce the historical 544 MB peak. The five-engine regression
 requires at least two seconds, four completed autonomous checkpoints and 32 writes from every
 writer, continuing until those counters move with a 45-second ceiling. It asserts an exact
-append-locked journal high-water mark of at most four triggers; rates remain diagnostic only.
+append-locked journal high-water mark of at most four triggers with admission enabled.
+A 64 KiB interval can fill more quickly than a worker gets scheduled, so this test also
+checks that each pause ends. Its test-only negative control disables admission. With
+writers still running and the worker off CPU there is no fixed peak in that control.
+It tracks peak bytes and checks the average per completion and absence of pauses.
+Rates remain diagnostic only.
 Linux affinity is per thread and the test makes no affinity claim there.
 
-Final isolated Release measurements retain the per-engine attribution. These use the same
+Historical isolated Release measurements retain the per-engine attribution. These use the same
 four writers, 65,536-byte trigger and three-CPU Windows affinity; all peaks remain below 4×.
 
 | Engine | Deferred holders (count) | Busy refusals | Journal peak (bytes) | Peak / 65,536 | 4× bound (bytes) |
@@ -2890,71 +2663,6 @@ owner. A permit given to a waiter that has not run yet is attributed when that a
 publishes its class; it is not reported as an unidentified raw bracket. Maintenance, undo and
 checkpoint holders are distinguished from statements. The catalog/reclamation stress parks both
 real bracket classes while a statement queues and proves both deferred checkpoints complete.
-
-Reclamation yields before admission for due or worker-signaled work. A post-admission size-due exit
-runs the checkpoint at disposal; each committed batch awaits durability after gate release and
-before removing its retirement intent. The model remains
-sharp, with a soft size trigger and unchanged crash recovery and formats. EN-C2 owns the approved
-bounded admission pause near the journal limit (T3-27); EN-C1 adds no pause, fuzzy checkpoint or
-segmented journal. PostgreSQL's concurrent-insertion exclusion around checkpoint state capture
-is confined to its redo-point work (local src/backend/access/transam/xlog.c:7791-7795); that fuzzy
-model is not copied into Cohesion's steal/no-force journal.
-
-**Readers can progress during a checkpoint (#1269).** The #1254 review measured point-read
-stalls of 166–267 ms while the checkpoint held the lifecycle, transaction and pool locks.
-Readers now reserve sequences without the transaction lock, append no lifecycle records and
-end without the log gate; flush write-back and its stream flush run outside the pool monitor.
-The checkpoint still excludes statement apply, so writers wait through the sharp checkpoint.
-`StorageCheckpointFlushTests` parks write-ahead, page writes and stream flushes and proves cached
-pins progress; it also covers dirty versions, recycled snapshots, failed I/O, disposal and
-counter-driven contention. `CheckpointLatencyProbeTests` reports nearest-rank p99 for reads overlapping at least five
-checkpoints (continuing until overlap is observed) over physical files with a 32 MiB pool.
-Timing is reported, never a CI threshold;
-the controlled-storage p99 < 10 ms gate remains a #1511/SF10 measurement. PostgreSQL spreads
-writes toward `checkpoint_completion_target` in `CheckpointWriteDelay`
-(`src/backend/postmaster/checkpointer.c:782-865`); this change only yields between bounded
-bursts, without spreading a checkpoint while the apply gate is held.
-
-**The defaults** are engine options (every engine has the same three): `CheckpointJournalSize`
-256 MiB, `CheckpointInterval` 5 minutes (was 30 seconds), `BufferPoolCapacity` 32 MiB. The
-reference is PostgreSQL's `max_wal_size` of 1 GB (`max_wal_size_mb = 1024`,
-`src/backend/access/transam/xlog.c:121`) and `checkpoint_timeout` of 5 minutes, beside its
-128 MB `shared_buffers`:
-
-- PostgreSQL's WAL bound is eight times its buffer pool. The engines keep that ratio to their
-  32 MiB pool, which gives 256 MiB.
-- PostgreSQL's checkpoints are spread (`checkpoint_completion_target`, 0.9) and keep the
-  previous cycle's WAL until the next checkpoint completes, so it requests a checkpoint at about
-  `max_wal_size / (1 + checkpoint_completion_target)` of WAL (`CalculateCheckpointSegments`,
-  `src/backend/access/transam/xlog.c:2245-2275`) and lets the total float up to the full size.
-  A sharp checkpoint resets the used length at once. The trigger counts used frame bytes
-  independently of the retained file length. Writes that land while the worker wakes, while the
-  statement holding the gate finishes, and while the checkpoint runs overshoot it; the engines'
-  sustained-write tests require a checkpoint to restart the journal on average before it holds
-  four times a 4 MiB size, also while another database of the engine holds its gate, and at the
-  default the overshoot is a small fraction ("Measurements"). How far one cycle overshoots is the
-  scheduler's, so the tests report the peak without bounding it: in format 3, on three cores
-  beside another engine's suite, one late checkpoint took a peak to 4.4 sizes while the journal
-  written per truncation stayed between 0.89 and 1.06 sizes (in format 2 a peak reached almost
-  ten). It is not a hard bound: a single statement journals all of its bracket before the
-  checkpoint can run, so one statement that writes more than the size (`INSERT ... SELECT` or a large upload) overshoots it by that much. The owner default for
-  #1270 keeps this soft trigger: bracket caps remain rejected, and splitting a statement
-  requires a separate design that preserves statement atomicity.
-  The shared index build loop (#1808) groups up to 64 entries per bracket and
-  leaves durability to the model. Posting builds use their own loop. Both allow
-  checkpoints between brackets and publish the index once.
-  Their size overshoot is limited to the admitted chunk; the generic journal-size hard
-  bound remains deferred, and #1270 is not fully delivered by this soft trigger.
-- Recovery replayed about 20 ms per MB of journal from a warm file cache in format 2 (the #1251
-  table below: a 50.2 MB journal in 0.9–1.2 s), so the bound capped a crash recovery at about five
-  seconds. Format 3 (#1253) replays 5–8 ms per MB from a file, a journal of small deltas or of
-  images alike ("Measurements (#1253)"), so the same bound now caps it nearer two seconds, and the
-  same work fills it far more slowly. PostgreSQL's 1 GB allows minutes, and its
-  `checkpoint_timeout` is the time bound for slow writers, which Cohesion adopts unchanged.
-- An in-memory database (no root path) keeps its journal in memory too, so the size is also a
-  memory bound for it: up to 256 MiB beside its data, and briefly up to 512 MiB, because the
-  in-memory buffer doubles when the journal passes 256 MiB; the checkpoint's truncation releases
-  the buffer ("Capacity").
 
 ### Commit durability modes (group commit)
 
@@ -3002,7 +2710,7 @@ do not read this setting.
 `Storage.ConfirmPendingCommits(byteLimit)` checks the whole journal between deferred
 brackets. Under a durable policy it waits through the last LSN when the appended
 length exceeds the durably flushed position by at least the limit. A flush confirms
-only bytes already written when it began. Opening and restarting the journal start
+only bytes already written when it began. Opening the journal starts
 the confirmed position at zero. A failed wait takes the storage offline and sets
 `CommitRecordWritten`. Under None the check returns without draining.
 
@@ -3066,36 +2774,13 @@ below cannot fire on it. The public setter is the low-level path, and it is vali
   a separate `ConfirmCommit` or `EnsureCommitDurable` reads the setting once at the
   start of that call. A change during one wait applies to subsequent calls
   (`StorageCommitDurabilitySettingTests`, `StorageCommitConfirmationTests`).
-- **A checkpoint reads one value.** The setter takes the transaction lock, which a checkpoint
-  holds from its header write to its journal restart, so a change waits for a running
-  checkpoint, and the header's data flushes, its page write-backs and the restart's flush all
-  see the same mode. The checkpoint still reads the value once for its truncation and its
-  publication to the gate.
-- **`None` is fixed once the storage is initialized.** A change into it or out of it throws
-  `InvalidOperationException`, also through `ConfigureCommitDurability`; setting the current value
-  again is allowed. `None` is PostgreSQL's `fsync = off`, not `synchronous_commit = off`: unlike
-  the latter, which "does not create any risk of database inconsistency"
-  (`config.sgml:3412-3418`), a checkpoint under `None` restarts the journal without flushing the
-  data file durably, so the truncation can reach the media ahead of the pages it stands for.
-  - *Entering it* exposes every commit acknowledged durable before the change to that
-    truncation, and a logical commit already waiting in the gate under `Grouped` (the
-    `TransactionCoordinator` path, whose statement brackets committed without waiting and so
-    left the storage free to checkpoint) makes the truncation durable with its own self-help
-    fsync while the pages stay volatile. The kernel review reproduced it: after a switch to
-    `None` and a checkpoint during that wait, a power loss lost both the waiting commit, which had
-    been acknowledged, and an earlier commit acknowledged under `Synchronous`.
-  - *Leaving it*, the first durable journal flush does the same to a truncation made under
-    `None`.
+- **Durable policy can change during WRITE.** Both durable settings require exactly
+  the same page, journal and header ordering. Switching into or out of `None` after
+  initialization is refused. Otherwise a durable journal force could persist reuse
+  of a piece while the pages replacing it remain volatile. A reopen with the desired
+  policy establishes the ordering again. With `None`, WRITE drains through R and
+  each page LSN, and the data and header flushes are ordinary flushes.
 
-  PostgreSQL changes `fsync` only through its configuration file (`PGC_SIGHUP`,
-  `guc_parameters.dat:1117`; `config.sgml:3375-3376`), warns that turning it off risks
-  "unrecoverable data corruption" (`config.sgml:3339-3341`), and forces all modified buffers to
-  durable storage before it is turned back on (`config.sgml:3360-3365`). The equivalent here is a
-  reopen with the new mode configured before the open; a durable open's recovery checkpoint
-  flushes the data file durably before it restarts the journal. With `None` fixed, every
-  checkpoint a durable wait can meet flushed the data file durably first, which is what the
-  wait's self-help fsync and `TransactionCoordinator.AppendCommitAsync` rely on
-  (`StorageCommitDurabilitySettingTests`, the switch-to-`None` case).
 - **The setter does not check the backing store.** A durable mode on a journal that cannot flush
   durably is still refused at commit, before anything is journaled (below).
 
@@ -3127,22 +2812,18 @@ contributes the worker loop and the wake signal.
 
 ### Paced page write-back
 
-`Storage.WriteBackDirtyPages(maxPages)` writes back a bounded batch of dirty
-buffered pages without evicting them — the page-writer worker's pass between
-checkpoints, so a checkpoint's `FlushAll` does not spike. Every write-back path (this
-one, eviction, `FlushAll`) funnels through the buffer pool's single write-back
-routine, so the write-ahead gate (journal durable ≥ page LSN) holds for stolen pages
-here exactly as everywhere else.
+The page writer spreads write-back between checkpoints. It shares frame reservations
+and the write-ahead gate with eviction and WRITE. Cleaning a frame requires the
+version that supplied its image. A newer mutation still needs write-back.
 
 ### What is deliberately unlogged
 
-Page 0 (the file header) carries its identity, recomputable bookkeeping, and the LSN and
-sequence floors and checkpoint anchor, which are not recomputable but need no journal: every
-checkpoint writes them into a new header generation and makes it durable before it
-restarts the journal ("Checkpoints"), and the alternating slots keep a torn write from
-destroying the previous generation. Page 0 and later rewrites of checkpoint
-anchors follow the header protocol above. Bracket allocations use the ordinary
-full image and commit records.
+The two page-zero slots protect their own publication. Their sequence floors and
+redo coordinates are covered by each slot checksum. The writer list is journaled.
+Free-space hints are reconstructed at open. Bracket allocations use the ordinary
+page journal and commits. Bootstrap dirties the empty shared page 1 without a bracket. It forces
+that page before publishing page zero, so the first verified slot cannot name an uninitialized page.
+That page has no committed payload to recover.
 
 ## Empty pages and streaming journal recovery
 
@@ -3165,22 +2846,13 @@ paths drain before reading; offline readers see only the medium. The borrowed-re
 test measures the minimum of three warmed rounds across 20,000 frames and permits no per-frame
 allocation.
 
-**Transaction summary.** `StorageJournal.GetRecoverySummary` supplies an immutable
-`StorageJournalSummary` from the same verified prefix, including empty journals and
-journals with no applicable pages. It records all commit sequences and the union of
-positive non-checkpoint header sequences and positive complete little-endian words
-from every checkpoint list. Its maximum covers that union. The physical sequence
-floor still uses every header, including a checkpoint's header, and ignores list
-entries. The header anchor remains separate. Storage has no dependency on Transactions.
-Only Transactions combines these facts with the anchor and decides which writers to scrub.
-
-A read-only recovered open and a writable open with a deferred checkpoint each keep
-their own snapshot through format checks and classification. An append, an ordinary
-read or a restart invalidates it. A restart clears the snapshot, plan and replay
-permission before issuing `SetLength`, including on failure. A subsequent live request
-scans borrowed records under the reader's normal drain and offline rules. This covers
-the replacement checkpoint after an automatic checkpoint and later scrub appends.
-Neither path copies page payloads for classification.
+**Transaction summary.** The verified scan supplies an immutable summary.
+Its sequences include the writers at the selected redo point and positive
+non-checkpoint header sequences. A later checkpoint in the scanned interval
+is an unpublished BEGIN. It cannot replace the starting writer set. Transactions
+combines the summary with commit and rollback facts to decide which writers
+to scrub. A deferred open or recovered view can reuse the analysis. Appending
+invalidates the snapshot before another classification can read it.
 
 **Verified extent.** A torn frame contributes nothing, including its header. Replay is
 bounded by the end of the last verified frame. Only the immediate recovery enumeration
@@ -3357,28 +3029,6 @@ move this test. The whole Debug suites, one run each: `Database.Sql` (1,048 test
 before, 4 min 6 s with format 2 and the walk on every access, 1 min 2 s after; `Database.Indexing`
 (74 tests, two runs each) 25–26 s with the walk on every access, 14 s after.
 
-**The review fixes (#1251 review).** Same machine and probe, base = format 2 as first written
-(`bbd42475`), review = with the write-ahead rule for anchor pages, the slot-fault latch, the
-identity copy in each slot, the page-0 guards and the torn-tail cut; builds alternating three
-times on four reserved cores, each cell the range of the three medians. The machine's load had
-changed since the table above, so compare the columns, not the table:
-
-| Workload | Base | Review |
-|---|---|---|
-| Page touch, 4,096-page pool: first touch / commit after-image, per page | 12.4–16.1 / 9.9–15.2 µs | 14.3–16.0 / 12.8–15.3 µs |
-| the same, 128-page pool | 8.3–11.2 / 11.5–12.4 µs | 9.2–10.6 / 12.7–13.5 µs |
-| #1236 benchmark, random references, 128 / 4,096-page pool | 93.1k–99.5k / 104.0k–150.0k inserts/s | 100.3k–106.2k / 130.5k–142.7k inserts/s |
-| Reopen after a crash with a 50.2 MB journal, in memory / physical files | 90–107 / 1,054–1,089 ms | 99–128 / 853–1,067 ms |
-| One-page committed bracket over physical files, durability `None` | 87–99 µs | 66–82 µs |
-| Durable journal flushes per checkpoint: idle / after lifecycle records only / after a non-durable free | 1 / 1 / 2 | 1 / 2 / 2 |
-
-Page touch, the index benchmark and recovery move within the noise. The physical-file commit
-is faster because the journal no longer asks the file for its length on every append: it
-appends at the offset its last append ended, and checks the length only once after a read scan
-(the torn-tail cut). The write-ahead rule adds a durable journal flush to a checkpoint only when
-the journal holds records past its durable point and no dirty data page's write-back flushed
-it first — lifecycle records alone, here; after any page change the gate already flushed it.
-
 ## Measurements (#1254, 2026-10-04)
 
 Release builds of this change on the same machine (win-arm64, 12 logical cores, .NET 10), from a
@@ -3425,7 +3075,7 @@ reviewed commit's binaries).
 
 The deferred checkpoint keeps a second database's journal at its size while another database's
 statement holds its gate: the worker no longer waits on that gate, and the held database is
-checkpointed by its statement as the statement ends. The single-database bound and the write rate
+captured by its statement as the statement ends. The single-database bound and the write rate
 are unchanged, and the per-statement cost of the reentrancy mark and the deferral check is within
 the noise of the statement rate.
 
@@ -3578,7 +3228,7 @@ A physical-file probe measured Release on .NET 11 with four shared cores and a w
 file cache. Each version had five warm-ups and 13 measured opens per workload.
 Each open started from the same crash bytes restored outside the timer. Timing
 started before opening the handles and ended after
-`TransactionRecovery.Analyze(journal, storage.CheckpointActiveTransactions, cancellationToken)`.
+`TransactionRecovery.Analyze(journal, cancellationToken)`.
 The writable open deferred its checkpoint. The timer includes the durable data flush
 and excludes model preflight, scrub, checkpoint and disposal.
 
@@ -3629,37 +3279,6 @@ on the starting tree and from 34.993 to 48.681 ms with grouped writes. The latte
 still required a further 25.273 ms median for the durable flush. The delta workload
 cleared the yardstick in both comparisons.
 
-## Measurements for journal version 6
-
-Release build on .NET 11 with the default thread pool and ordinary process priority, on Linux x64
-with four cores. Each SQL client updated random rows in its own part of a table with a million rows,
-and each statement had its own durable commit. The engine without and with version 6 ran in turn,
-twice, for five seconds per number of clients. No build and no test ran beside them. The rate and
-the CPU time of an update stand for both runs, the allocated bytes are their mean. Both include the
-client.
-
-| Clients | Updates/s, before | Updates/s, v6 | CPU µs, before | CPU µs, v6 | Bytes, before | Bytes, v6 |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 2,690 and 2,854 | 4,215 and 4,531 | 276 and 249 | 202 and 182 | 39,754 | 37,557 |
-| 2 | 4,978 and 5,208 | 7,653 and 8,868 | 204 and 177 | 221 and 189 | 32,297 | 31,686 |
-| 4 | 6,057 and 6,211 | 14,338 and 13,539 | 234 and 220 | 166 and 166 | 31,300 | 31,943 |
-| 8 | 6,696 and 8,269 | 20,587 and 20,404 | 237 and 183 | 134 and 131 | 31,890 | 32,420 |
-| 16 | 7,149 and 6,726 | 24,569 and 24,181 | 223 and 221 | 125 and 125 | 32,149 | 33,143 |
-| 32 | 5,292 and 5,405 | 23,041 and 23,765 | 243 and 243 | 126 and 125 | 33,292 | 33,576 |
-| 64 | 5,556 and 6,894 | 20,641 and 20,018 | 255 and 213 | 140 and 140 | 33,180 | 34,813 |
-
-The part with one client comes first and holds the compiler's warm-up. In a later run of version 6
-alone, the second and the third five seconds with one client gave 5,209 and 6,100 updates per second
-at 113 and 103 µs.
-
-The physical size of the file, sampled every second for eight seconds with a checkpoint at 32 MiB,
-stayed at 32.7 MiB in all 24 samples of three runs across 11 checkpoints. Without version 6 the
-file moved between 0 and 32.0 MiB.
-
-A run with counters shows how commits share flushes. With 64 clients, 60,940 updates shared 10,469
-journal flushes of about 0.36 ms each. With one client, 22,237 updates took 22,237 flushes, and no
-commit registered as a waiter.
-
 ## Diagnostics
 
 The storage kernel reports through one internal event source named for the assembly,
@@ -3681,8 +3300,8 @@ session enables.
 | 2 | `RecoveryStart` | Informational | — | `database`, `storageId` | `OpenExisting`, before `StorageRecovery.Run` |
 | 3 | `RecoveryStop` | Informational | — | `database`, `status` (`Success`, or `Error` for a recovery that threw), `rebuiltPages`, `maxSequence` (the journal's highest sequence), `redoLsn`, `durationMilliseconds` | `OpenExisting`, once the page scan set the redo point (before the open-time checkpoint, which reports itself) |
 | 4 | `JournalTailLost` | Warning | — | `database`, `strayLsn`, `redoLsn` (before the open moved it) | `OpenExisting`: a page outlived the journal records that stamped it (a lost journal tail under `None`, or a journal older than the data file); the open raises the LSN floor and the redo point to it |
-| 5 | `CheckpointStart` | Informational | `Checkpoints` | `database`, `activeTransactions` (the logical writers the anchor lists), `journalLength` | `Checkpoint`, after the active-transaction check (a refused checkpoint writes nothing) |
-| 6 | `CheckpointStop` | Informational | `Checkpoints` | `database`, `status` (`Success`, or `Error` for a checkpoint that threw), `checkpointLsn`, `durationMilliseconds` | the end of `Checkpoint`, on every path, from a `finally` |
+| 5 | `CheckpointStart` | Informational | `Checkpoints` | `database`, `activeTransactions` (the writers recorded at R), `journalLength` | `Checkpoint`, after the active-transaction check (a refused checkpoint writes nothing) |
+| 6 | `CheckpointStop` | Informational | `Checkpoints` | `database`, `status` (`Success`, or `Error` for a checkpoint that threw), `checkpointLsn`, `durationMilliseconds`, `gateMilliseconds` | the end of `Checkpoint`, on every path, from a `finally` |
 | 19 | `CheckpointBusy` | Verbose | Checkpoints | `database`, `bracketClass`, `owner`, `transactionSequence`, `refusal` | once for each physical bracket blocking a refused checkpoint |
 | 20 | `CheckpointJournalPeak` | Verbose | Checkpoints | `database`, `peakLength` | exact journal high-water mark since open, before an admitted checkpoint |
 | 21 | `TempSpaceBytes` | Verbose | TempSpace | `deltaBytes`, `currentBytes` | temporary physical-page reservation or release |
@@ -3702,18 +3321,11 @@ session enables.
 | 17 | `StorageClosed` | Informational | — | `database`, `durationMilliseconds` | the first `Dispose`/`DisposeAsync` of a storage whose create or open completed |
 | 18 | `HeaderReadFallback` | Warning | — | `database`, `slot`, `generation`, `lsnFloor`, `exceptionType`, `exceptionMessage` | every header fallback after a half-page I/O failure, once journal coverage is proved and before replay; never throttled |
 
-**Start/Stop pairs always close.** Recovery and checkpoints are same-flow work, so they are
-`Start`/`Stop` activities. A recovery or a checkpoint that throws still writes its stop, with
-`status` `Error` and zeros (`rebuiltPages`, `maxSequence`, `redoLsn`; `checkpointLsn`), so the
-activity does not stay open on the caller's flow and an empty recovery's zeros are never read as a
-failure; the stop's `status` uses the area's names (`Success`, `Error`; neither pair is cancellable),
-which Storage spells itself because a child root takes no `DatabaseResultStatus` (the area
-[`DESIGN.md`](../../../../docs/resources/Database/DESIGN.md#diagnostics-one-event-source-per-assembly)
-holds the convention and the failure rule); the exception is the failure, which the engine reports (a failed open through
-the root source's `DatabaseOperationFailed`; a failed checkpoint through its
-worker's `WorkerFailed`). The runtime's own sources pair
-their stops the same way (`System.Net.Http`'s `RequestStop` after `RequestFailed`). A stop is
-written only when its start was, so a listener that attaches in the middle sees neither.
+**Start/Stop pairs always close.** Checkpoint events can run on different threads.
+They disable automatic activity tracking. Duration runs from BEGIN through END
+including handoff and I/O. The gate measurement covers the synchronous capture.
+A failed completion reports Error with zero checkpoint LSN. Recovery stays on
+one thread and closes its activity even when replay throws.
 
 **Cost while nobody listens.** Every write is behind `IsEnabled(level, keyword)`, every
 `ToString` (the storage id, the model, the cause) runs inside it, and a duration's first

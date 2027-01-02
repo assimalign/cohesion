@@ -121,7 +121,7 @@ internal sealed partial class DocumentCatalog
         var registrations = ReadRegistrations(storage);
         var retiring = registrations.Where(entry => entry.Registration.RootPageId < 0)
             .Select(entry => entry.Registration.ObjectId).ToHashSet();
-        var aborted = retiring.Count == 0 ? null : TransactionRecovery.Analyze(storage.WriteAheadJournal, storage.CheckpointActiveTransactions).Aborted;
+        var aborted = retiring.Count == 0 ? null : TransactionRecovery.Analyze(storage.WriteAheadJournal).Aborted;
         using (var iterator = storage.GetUnitIterator(0))
         {
             while (iterator.MoveNext())

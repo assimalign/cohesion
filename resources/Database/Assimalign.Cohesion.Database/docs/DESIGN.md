@@ -318,7 +318,7 @@ cause and page id, naming the database and page, and advising restoration from a
 backup. Its structured diagnostic crosses the existing wire execution-failure path; a
 failed read never becomes an absent row, document, node, key or blob. Legitimate slot
 reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 5
+from the root lifecycle after the model has released its resources. Storage format 7
 reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
 
 Corruption translation searches coded inner exceptions and every aggregate branch with
@@ -633,7 +633,9 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     SQL and KeyValuePair resume a valid creation prefix in place only on a
     declaration. Journal bytes or a third page establish that both creation
     syncs succeeded under durable policies. `DatabaseCreation` checks both slots
-    and counts creation commits. The model checks its own records. A generation
+    and counts creation commits. A checkpoint frame can precede the slot that
+    publishes it, so it requires the final SQL marker or KeyValuePair registration.
+    The model checks its own records and required commit count. A generation
     above one proves that the creation checkpoint finished and rules out resumption.
     The [file ownership rules](#file-ownership) govern
     whether a restart may remove files.
@@ -775,7 +777,7 @@ Failure to inspect or clear the directory safely gives `CK06004`.
   exceptions) or silence. `EngineState` therefore shrank from a six-state
   lifecycle enum to three observational conditions: `Running` (from creation),
   `Faulted` (a background-worker fault was recorded; the engine keeps serving —
-  grouped commits self-help, checkpoints just stop truncating — but the owner
+  grouped commits self-help, checkpoints stop retiring journal pieces — but the owner
   should learn it runs degraded), `Disposed`. The default control-plane health
   aggregate delivered by #973 reads this surface; nothing drives transitions
   from outside. Since #1268 `Faulted` means a worker *holds a failure it has not
@@ -852,11 +854,14 @@ ordinary storage transaction contention is retried as busy.
   backoff above bounds how often a failing database is tried, not how long one try takes:
   the checkpoint worker used to run every database's checkpoint on its own thread, so a
   device that took seconds to answer an fsync, or to fail a write, stopped every other
-  database's journal truncation for as long (a hung data-file fsync in one database left
+  database's journal recycling for as long (a hung data-file fsync in one database left
   the other with no checkpoint at all in five seconds of writes). The engines' checkpointer
   is now one shared copy, `shared/Engine/DatabaseCheckpointWorker.cs`, that runs each database's
   checkpoint on a lane (`shared/Engine/DatabaseWorkerLanes.cs`): a dedicated lane thread,
-  at most one checkpoint per database at a time. The pass waits for the lane while no
+  at most one checkpoint per database at a time. If the apply gate is busy, the
+  holder appends the checkpoint record as it releases the gate and signals the lane.
+  The lane collects that BEGIN even if it cleared the size trigger. It writes pages
+  and publishes the header beside the writers. The pass waits for the lane while no
   other database needs the worker, so a checkpoint that ends is settled by the pass that
   started it, as before. Once another database's journal reaches its size (the engine's
   checkpoint signal), or the poll interval passes, the pass leaves the checkpoint running
@@ -891,7 +896,8 @@ ordinary storage transaction contention is retried as busy.
   failure is recorded on its visit. Typed visit reasons distinguish interruption from cancellation. Due evidence retains
   the closed and due flags used by the model predicate, plus the sampled journal
   length and threshold. An attempted due visit and a collected
-  lane outcome are explicit; a statement's checkpoint header write is not worker progress.
+  lane outcome are explicit. Progress requires END, including for a BEGIN run by
+  a statement.
   When a pass collects a detached checkpoint and finds no further work due, the visit keeps
   the collected reason (`Completed` or `Deferred`). The due flag describes the recheck.
   An idle visit with nothing to collect reports `NotDue`.
@@ -1049,11 +1055,12 @@ ordinary storage transaction contention is retried as busy.
     each model calls `ConfigureJournalAdmission(database, journalSizeLimit, storage)`.
     The database and the engine's weak-key registry share the storage's checkpoint interlock.
     `IsJournalAdmissionPaused` reads its live pause state without starting a pause.
-    Reaching half the limit
-    requests a checkpoint even with the size trigger off. SQL statements wait for it before
-    starting a write bracket. They may keep model grants, a snapshot pin, the DDL definition lease
-    and a script's apply lease. They release catalog locks and any publication gate before
-    waiting. Only the statement deadline reports CK04014 for this wait. LockTimeout bounds
+    The ordinary trigger counts bytes since BEGIN. Admission and the limit count
+    bytes after the durable checkpoint until END publishes its replacement.
+    Reaching half the limit requests a checkpoint even with the size trigger off. SQL statements
+    wait for it before starting a write bracket. They may keep model grants, a snapshot pin, the DDL
+    definition lease and a script's apply lease. They release catalog locks and any publication gate
+    before waiting. Only the statement deadline reports CK04014 for this wait. LockTimeout bounds
     individual lock waits. Undo and nested scopes drain. Readers retain ordinary snapshot
     and locking rules. The root disables
     the backstop before server disposal or worker joins, then before individual database cleanup.

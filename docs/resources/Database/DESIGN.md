@@ -207,7 +207,7 @@ Dependency direction is strictly downward. Model engines depend on kernel projec
   reader snapshot. Bounded builds charge their workspace. SQL format 57 uses registration kind 3,
   table extension 10 and the index extensions 4 (B-tree), 5 (full-text), 6 (spatial), 7 (clustered)
   and 8 (row numbers). Documents uses index format 8 and KeyValuePair uses entry format 5. All
-  models require storage and journal format 6. Documents uses the same package for OQL `CREATE
+  models require storage and journal format 7. Documents uses the same package for OQL `CREATE
   INDEX`/`DROP INDEX`, transactional write-path maintenance, planner seeks, and recovery. Graph
   adjacency lookups and the KV primary structure follow the same seams.
 - **`Database.Types`** — the shared scalar type system: type identity, comparison/collation, binary encoding. Anything that ends up inside an `IndexKey` or a stored value goes through here so ordering is consistent across models.
@@ -534,20 +534,25 @@ table's separate catalog-record size limit can refuse a narrower shape.
 - **Atomicity** — all writes stage through the transaction's WAL records; commit is a single durable WAL commit record; rollback replays undo.
 - **Consistency** — per-model catalogs enforce constraints (SQL: PK/unique/FK/check; Documents: optional schema + unique indexes; Graph: relationship endpoint integrity and optional CLOSED graph types validating labels, properties and membership; KV/Blob: key/etag uniqueness) inside the transaction boundary.
 - **Isolation** — MVCC snapshots (`ReadCommitted`, `Snapshot` by default) with a lock manager for write-write conflicts.
-- **Durability**: WAL flushed per durability policy before commit acknowledges; group commit batches fsyncs; recovery replays the journal in order on open, each page from its full image (journaled once per checkpoint interval) and the committed byte-range deltas after it, so torn data pages and stolen uncommitted writes are rewritten without an undo pass (storage format 6); the file header (page 0) keeps two alternating, checksummed header slots, so a torn header write leaves the previous generation to open from (storage format 2, `Database.Storage` DESIGN.md).
+- **Durability** — Commit confirmation follows the selected WAL flush policy. Group commit batches the durable flushes. Recovery rebuilds each changed page from its first full image after the redo point and committed byte-range deltas. This repairs torn pages and pages written during uncommitted brackets. Two alternating checksummed slots on page 0 select the redo point in the journal's logical stream of frames (storage format 7, `Database.Storage` DESIGN.md).
 
 Crash/recovery test suites (kill the process mid-commit, replay, verify) are the acceptance bar for R1 — per-model correctness tests build on a shared crash-harness in the kernel.
 
-Sharp checkpoints serialize with physical write brackets and retain active logical writer
-sequences. With a journal size limit J above zero, observing appended bytes at ceil(J/2) requests a
-checkpoint, independently of the size trigger, and pauses new physical brackets (#1283). A pending
+Checkpoint BEGIN runs between physical brackets under the statement apply gate.
+It records the active logical writers. WRITE covers the preceding interval's dirty
+pages beside new writers. END publishes the redo point before Storage can recycle
+earlier pieces of the same journal file. The size trigger counts frame bytes since
+BEGIN. Admission and the journal limit J count the bytes after the checkpoint
+named by the newest durable header. At ceil(J/2), an observation requests a
+checkpoint independently of the size trigger and pauses new physical brackets
+(#1283). A pending
 checkpoint that is not failing may pause indefinitely online (Degraded, `CK06006`). Persistent
 checkpoint and write-back failures keep the default offline window of 100 seconds across at least
 three failed passes, and two failed checkpoints past J can fence sooner. Blob refuses a failing
 database, and going offline wakes parked writers. One admitted bracket, mandatory undo and
 lifecycle records can overshoot J.
 
-SQL statements wait for the checkpoint, including catalog writes, index builds, table copies
+During an admission pause SQL statements wait, including catalog writes, index builds, table copies
 and startup scripts. Self-committing statements check catalog admission before taking locks.
 A pause that starts later can leave a writer holding model grants, a snapshot pin, the DDL
 definition lease and a script's apply lease. It releases catalog locks and the publication gate
@@ -586,7 +591,7 @@ The integration architecture, in the order the work items landed:
 3. **Row-grain write conflicts through the lock manager** — **implemented (#909)**. Write-write detection moved from page-grain no-wait to row-grain waits via `LockManager` — exclusive locks on row identity (packed page/slot location, the same identity the version-store ledger keys on) plus IntentExclusive table locks, the precedent the B+Tree's uniqueness enforcement set; DDL takes the Exclusive table lock, so DROP/ALTER wait for in-flight row writers. Page-level single-writer locks *remain* beneath as the storage invariant that makes page logging correct — realized as **per-statement brackets applied under a per-database gate** (the migration path's "per-statement brackets" option): page locks never outlive a statement and one writer statement applies at a time, so page contention cannot surface to users at all; the trade (physical apply serialization per database, which page-grain single-writer never bettered anyway) and the rejected alternative (concurrent appliers with page-conflict retry, which reintroduces unbounded retries and lock-manager-invisible wait cycles) are recorded in the Sql DESIGN.md. Same-row writers wait, then resolve **first-updater-wins** by a latest-state re-validation under the lock (snapshot-only checks would admit write skew — the B+Tree lesson). A statement that loses outside a `Snapshot` transaction begins again by itself (Sql DESIGN.md, "A statement begins again"). Transaction rollback consequently became *logical* — the version store's ledger undoes the writer's stamps before its locks release — while statement failures and crash recovery still revert physically. Deadlocks surface to sessions as the manager's `TransactionDeadlockException` (retryable by construction), wrapped in the root's `DatabaseTransactionDeadlockException` at the model boundary per the area error policy — `ExecutionFailure` on the wire, session stays usable.
 4. **Version-purge worker activation** — **implemented (#910)**. `SqlVersionPurgeWorker`'s body is real: per pass it retries `VersionStore.PurgeWriterAsync` for aborted writers whose inline undo failed (the normal unlink happens at rollback, before locks release — a correctness requirement, not a worker courtesy) and prunes reclaimable versions — with one refinement over the design's "prune below the manager's `OldestActive`": the safe bound is the **minimum snapshot floor across open transactions** (anchored above the recovered sequence namespace after reopen), because a live snapshot can hold a lower minimum than the oldest active sequence and must keep seeing versions whose deleters are below `OldestActive` (the pinned-snapshot proof in the Sql suite). The stub and its inventory slot were kept precisely so this landed without touching the worker seam — and it did.
 
-**Migration path (page-grain → row-grain), as built:** storage transactions were not replaced — they remain the physical WAL bracket (since storage format 3, #1253: a full page image once per checkpoint interval, byte-range deltas + commit record, ordered redo), and the MVCC layer sits **above** them; `BTreeIndexManagerOptions.TransactionSource` (an interface, `IStorageTransactionSource`, until #1258) is the seam that pairs a `TransactionContext` with its bracket — since step 3, its *current statement bracket* (the migration path's per-statement-bracket option, taken). Each step shipped independently in order: binding first (semantics unchanged, level carried for real), stamps + visibility next (dirty reads closed), row locks after (disjoint-row concurrency), purge last (space amplification bounded). Recovery gained the step-2 obligation as designed: `TransactionRecovery.Analyze` results drive the version store's aborted-writer purge for every sequence the journal cannot prove committed — at open, in bulk (one record-space pass), since the in-memory ledger dies with the process.
+**Migration path (page-grain → row-grain), as built:** storage transactions were not replaced — they remain the physical WAL bracket (#1253, a full page image once per checkpoint interval, byte-range deltas + commit record, ordered redo), and the MVCC layer sits **above** them; `BTreeIndexManagerOptions.TransactionSource` (an interface, `IStorageTransactionSource`, until #1258) is the seam that pairs a `TransactionContext` with its bracket — since step 3, its *current statement bracket* (the migration path's per-statement-bracket option, taken). Each step shipped independently in order: binding first (semantics unchanged, level carried for real), stamps + visibility next (dirty reads closed), row locks after (disjoint-row concurrency), purge last (space amplification bounded). Recovery gained the step-2 obligation as designed: `TransactionRecovery.Analyze` results drive the version store's aborted-writer purge for every sequence the journal cannot prove committed — at open, in bulk (one record-space pass), since the in-memory ledger dies with the process.
 
 ### 3.9 Operational root seams
 

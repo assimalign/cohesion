@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Database.Storage.Internal;
@@ -31,8 +32,9 @@ using PageRecord = (JournalRecordType Type, StorageJournalLocation Location);
 /// <item><description>
 /// On a page with a record since the redo point (it has a shadow): when the next transaction
 /// touches the page without imaging it, its pre-image must equal the shadow; after every commit
-/// and rollback the page must equal its replayed shadow; a checkpoint compares every shadow with
-/// its page before the truncation discards the records they were built from.
+/// and rollback the page must equal its replayed shadow. Before retiring a chain, the checkpoint
+/// compares its last shadow with the page in both the pool and the file. A later first touch can
+/// take over the comparison before installing its new full image.
 /// </description></item>
 /// <item><description>
 /// On a page with no record since the redo point (its LSN is at or below it): only a transaction's
@@ -46,7 +48,7 @@ using PageRecord = (JournalRecordType Type, StorageJournalLocation Location);
 /// <para>
 /// Pages the storage writes outside the journal on purpose — allocation's clear (an allocating
 /// transaction images the page at its touch; this also covers a new file set's first page and
-/// the page manager's raw <c>AllocatePage</c>), the checkpoint anchor pages, the page manager's raw
+/// the page manager's raw <c>AllocatePage</c>), the page manager's raw
 /// <c>FreePage</c> — are reported through <see cref="Forget"/> and exempt from the second audit
 /// until the next checkpoint has written them. A change never marked dirty to a page that is
 /// neither touched nor written back again escapes both audits: neither the data file nor the
@@ -86,15 +88,19 @@ internal sealed class StorageConsistencyCheck
     private byte[]? _scratch;
     private int _shadowLimit = 128;
 
-    // Keys are the checkpoint's comparison set. Index short chains so streaming a
-    // file does not scan the entire journal once per page. A null value requires
-    // the general replay, including when the image predates this check.
+    // The checkpoint enumerates candidates without holding _sync across the walk.
+    // Recheck each under _sync. A new full image starts a different chain even
+    // when the short index overflowed and replay must scan the journal.
     private const int maximumIndexedRecords = 8;
-    private readonly Dictionary<long, List<PageRecord>?> _records = new();
+    private readonly ConcurrentDictionary<long, (long ImageLsn, List<PageRecord>? Chain)> _records = new();
 
-    // The pages written outside the journal on purpose since every page was last written back
-    // (see Forget): exempt from the audits of pages at or below the redo point.
-    private readonly HashSet<long> _unjournaled = new();
+    // When the next full image replaces a chain during WRITE, the stored
+    // page must still reach at least the base just compared with that chain.
+    private readonly ConcurrentDictionary<long, (long Lsn, uint Checksum)> _reimaged = new();
+
+    // Remember when each exception was made. A checkpoint may retire only
+    // exceptions from before its redo point.
+    private readonly ConcurrentDictionary<long, long> _unjournaled = new();
     private readonly StorageJournal _journal;
     private long _checks;
 
@@ -172,7 +178,7 @@ internal sealed class StorageConsistencyCheck
         {
             byte[] shadow = Remove(pageId) ?? TakeBuffer();
             Apply(pageId, location.Lsn, JournalRecordType.FullPageImage, runs, shadow);
-            _records[pageId] = new List<PageRecord>(3) { (JournalRecordType.FullPageImage, location) };
+            _records[pageId] = (location.Lsn, new List<PageRecord>(3) { (JournalRecordType.FullPageImage, location) });
             Cache(pageId, shadow);
         }
     }
@@ -189,9 +195,8 @@ internal sealed class StorageConsistencyCheck
     }
 
     /// <summary>
-    /// The audit of a touch that images a page at or below the redo point: the image carries the
-    /// page as the pool holds it, and nothing but a storage transaction's touch may have changed
-    /// it since the last checkpoint wrote it, so the pool's copy must equal the data file's.
+    /// Check the first touch after BEGIN against the previous journal chain while
+    /// WRITE may still owe that page. Once that chain retires the file is the base.
     /// </summary>
     /// <param name="pageId">The page.</param>
     /// <param name="page">The page as the transaction found it.</param>
@@ -200,10 +205,13 @@ internal sealed class StorageConsistencyCheck
     {
         lock (_sync)
         {
-            if (_unjournaled.Contains(pageId))
+            if (_records.ContainsKey(pageId))
             {
+                Compare(pageId, GetOrRebuild(pageId, page), page, compareLsn: true, ErrorMessages.ConsistencyTouchDifference);
+                _reimaged[pageId] = (BinaryPrimitives.ReadInt64LittleEndian(page[Page.LsnFieldOffset..]), PageChecksum.Compute(page));
                 return;
             }
+            if (_unjournaled.ContainsKey(pageId)) { return; }
         }
 
         var stored = new byte[Page.Size];
@@ -228,7 +236,7 @@ internal sealed class StorageConsistencyCheck
     /// </summary>
     /// <param name="pageId">The page being written back.</param>
     /// <param name="pageLsn">The LSN of the copy being written.</param>
-    /// <param name="redoLsn">The storage's redo point.</param>
+    /// <param name="redoLsn">The durable header's redo point. A later BEGIN still owes dirty pages.</param>
     internal void CheckWriteBack(long pageId, long pageLsn, long redoLsn)
     {
         if (pageLsn > redoLsn)
@@ -239,7 +247,7 @@ internal sealed class StorageConsistencyCheck
         lock (_sync)
         {
             _checks++;
-            if (_unjournaled.Contains(pageId))
+            if (_unjournaled.ContainsKey(pageId))
             {
                 return;
             }
@@ -312,9 +320,10 @@ internal sealed class StorageConsistencyCheck
             if (!_pending.Remove(sequence, out var pages)) { return; }
             foreach (var (pageId, record, shadow) in pages)
             {
-                if (_records[pageId] is { } chain)
+                var history = _records[pageId];
+                if (history.Chain is { } chain)
                 {
-                    if (chain.Count == maximumIndexedRecords) { _records[pageId] = null; }
+                    if (chain.Count == maximumIndexedRecords) { _records[pageId] = (history.ImageLsn, null); }
                     else { chain.Add(record); }
                 }
 
@@ -358,8 +367,8 @@ internal sealed class StorageConsistencyCheck
     }
 
     /// <summary>
-    /// The storage wrote the page outside the journal on purpose — allocation's clear, a checkpoint
-    /// anchor page (which recovery never replays onto), the page manager's raw free: its shadow no
+    /// The storage wrote the page outside the journal on purpose (allocation's clear
+    /// or the page manager's raw free). Its shadow no
     /// longer describes it, and it is exempt from the audits of pages at or below the redo point
     /// until the next checkpoint writes it. An allocating transaction images the page at its touch;
     /// any other transaction to touch it later finds it allocated afresh, with LSN zero, and images it.
@@ -369,47 +378,64 @@ internal sealed class StorageConsistencyCheck
         lock (_sync)
         {
             Remove(pageId);
-            _records.Remove(pageId);
-            _unjournaled.Add(pageId);
+            _records.TryRemove(pageId, out _);
+            _reimaged.TryRemove(pageId, out _);
+            _unjournaled[pageId] = _journal.LastLsn;
         }
     }
 
     /// <summary>
-    /// A checkpoint wrote every page back and is about to truncate the journal: every shadow is
-    /// compared with its page, then all are dropped, since every page is imaged again after the
-    /// checkpoint, and the pages written outside the journal leave the exemption, since the data
-    /// file now holds them.
+    /// Verify each chain that END will retire. A page imaged again after BEGIN was
+    /// already compared at its first touch and recovery will rebuild it from that
+    /// image. Its new shadow and any pending changes must survive this checkpoint.
     /// </summary>
-    /// <param name="readPage">Reads a page as the storage holds it now: from the buffer pool, or the data file.</param>
-    internal void Checkpointing(Action<long, byte[]> readPage)
+    internal void Checkpointing(Action<long, byte[]> readPage, Func<long, byte[], bool> readStored, long redoLsn)
     {
-        // The storage excludes brackets through truncation. Read from the pool
-        // without holding the check's lock, just as on an imaging touch.
-        long[] pages;
-        lock (_sync)
+        var page = new byte[Page.Size];
+        var stored = new byte[Page.Size];
+        foreach (var (pageId, candidate) in _records)
         {
-            pages = [.. _records.Keys];
-        }
+            if (candidate.ImageLsn > redoLsn) { continue; }
 
-        try
-        {
-            var page = new byte[Page.Size];
-            foreach (long pageId in pages)
-            {
-                readPage(pageId, page);
-                CompareShadow(pageId, page, compareLsn: false, ErrorMessages.ConsistencyCheckpointDifference);
-            }
-        }
-        finally
-        {
+            // Physical reads take an I/O stripe, which write-back may hold when
+            // entering this check. Read without _sync, then validate the chain.
+            // Every bracket must publish its new image here before mutating bytes.
+            readPage(pageId, page);
+            if (!readStored(pageId, stored)) { Array.Clear(stored); }
             lock (_sync)
             {
-                _records.Clear();
-                _shadows.Clear();
-                _lru.Clear();
-                _scratch = null;
-                _unjournaled.Clear();
+                if (!_records.TryGetValue(pageId, out var current) || current.ImageLsn > redoLsn) { continue; }
+                // A full image may be appended but still waiting to enter
+                // ImageJournaled. General replay must stop before that image.
+                var shadow = GetOrRebuild(pageId, page, redoLsn);
+                Compare(pageId, shadow, page, compareLsn: true, ErrorMessages.ConsistencyCheckpointDifference);
+                Compare(pageId, shadow, stored, compareLsn: true, ErrorMessages.ConsistencyCheckpointDifference);
+                _records.TryRemove(pageId, out _);
+                Remove(pageId);
             }
+        }
+
+        // An image appended after WRITE passed a page can still be buffered.
+        // The next chain alone is no proof that WRITE reached the file.
+        foreach (var item in _reimaged)
+        {
+            long pageId = item.Key;
+            if (!readStored(pageId, stored)) { Array.Clear(stored); }
+            long lsn = BinaryPrimitives.ReadInt64LittleEndian(stored.AsSpan(Page.LsnFieldOffset));
+            lock (_sync)
+            {
+                if (!_reimaged.TryRemove(item)) { continue; }
+                _checks++;
+                if (lsn < item.Value.Lsn || lsn == item.Value.Lsn && PageChecksum.Compute(stored) != item.Value.Checksum)
+                {
+                    throw Inconsistent(pageId, ErrorMessages.ConsistencyCheckpointDifference);
+                }
+            }
+        }
+
+        foreach (var (pageId, since) in _unjournaled)
+        {
+            if (since < redoLsn) { _unjournaled.TryRemove(new KeyValuePair<long, long>(pageId, since)); }
         }
     }
 
@@ -422,7 +448,7 @@ internal sealed class StorageConsistencyCheck
     }
 
     // All uses of a cache buffer, including the comparison, hold _sync.
-    private byte[] GetOrRebuild(long pageId, ReadOnlySpan<byte> page)
+    private byte[] GetOrRebuild(long pageId, ReadOnlySpan<byte> page, long throughLsn = long.MaxValue)
     {
         if (_shadows.TryGetValue(pageId, out var node))
         {
@@ -433,7 +459,7 @@ internal sealed class StorageConsistencyCheck
 
         Rebuilding?.Invoke(pageId);
         byte[] shadow = TakeBuffer();
-        if (_records.TryGetValue(pageId, out var chain) && chain is not null)
+        if (_records.TryGetValue(pageId, out var history) && history.Chain is { } chain)
         {
             try
             {
@@ -446,8 +472,8 @@ internal sealed class StorageConsistencyCheck
         }
         else
         {
-            Rebuild(pageId, BinaryPrimitives.ReadInt64LittleEndian(page[Page.LsnFieldOffset..]), shadow);
-            _records.TryAdd(pageId, null);
+            Rebuild(pageId, BinaryPrimitives.ReadInt64LittleEndian(page[Page.LsnFieldOffset..]), shadow, throughLsn);
+            _records.TryAdd(pageId, (0, null));
         }
 
         Rebuilds++;
@@ -500,11 +526,12 @@ internal sealed class StorageConsistencyCheck
     /// Replays the page's records from the journal, as recovery does: its images, and the deltas
     /// and committed images of committed transactions, each on its base LSN.
     /// </summary>
-    private void Rebuild(long pageId, long pageLsn, byte[] shadow)
+    private void Rebuild(long pageId, long pageLsn, byte[] shadow, long throughLsn)
     {
         var committed = new HashSet<long>();
         foreach (var record in _journal.ReadConsistencyRecords())
         {
+            if (record.Lsn > throughLsn) { break; }
             if (record.Type == JournalRecordType.CommitTransaction)
             {
                 committed.Add(record.TransactionSequence);
@@ -514,6 +541,7 @@ internal sealed class StorageConsistencyCheck
         bool imaged = false;
         foreach (var record in _journal.ReadConsistencyRecords())
         {
+            if (record.Lsn > throughLsn) { break; }
             if ((long)record.PageId != pageId || !StorageRecovery.IsPageRecord(record.Type)
                 || !StorageRecovery.ShouldApply(record, committed))
             {

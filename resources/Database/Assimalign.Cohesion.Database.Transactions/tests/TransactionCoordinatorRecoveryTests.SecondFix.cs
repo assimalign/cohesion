@@ -38,6 +38,8 @@ public partial class TransactionCoordinatorRecoveryTests
         {
             using (gate.Enter("Statement"))
             { using var bracket = storage.BeginTransaction(); bracket.Commit(awaitDurability: false); }
+            storage.JournalBytesSinceCheckpoint.ShouldBe(0);
+            coordinator.TryCheckpoint(TimeSpan.Zero, CancellationToken.None).ShouldBeTrue();
         }
         // Assert: each new size crossing can checkpoint, with no stale captured blocker.
         attempts.ShouldBe(1001);
@@ -53,7 +55,7 @@ public partial class TransactionCoordinatorRecoveryTests
         using var storage = CoordinatorStorage.Create();
         var gate = TransactionCheckpointInterlock.ForStorage(storage);
         object binding = new();
-        if (coordinated) { gate.ConfigureCheckpoint(binding, storage.Checkpoint, () => true); }
+        if (coordinated) { gate.ConfigureCheckpoint(binding, () => storage.BeginCheckpoint([]), () => true); }
         TransactionCheckpointInterlock.Lease lease = gate.Enter("Catalog");
         if (coordinated) { gate.UnconfigureCheckpoint(binding); }
         else { lease.Dispose(); }

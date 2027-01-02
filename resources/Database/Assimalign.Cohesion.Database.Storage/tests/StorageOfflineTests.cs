@@ -126,7 +126,7 @@ public sealed class StorageOfflineTests
         retry.InnerException.ShouldBeSameAs(error.InnerException);
         storage.DataFaults.FailedFlushes.ShouldBe(1);
         point.Writes.ShouldBe(writesAtTheFailure);
-        storage.JournalLength.ShouldBe(journalLength);
+        storage.JournalLength.ShouldBe(journalLength + 38); // Unpublished BEGIN.
         reopened.CountRecords(7).ShouldBe(2);
     }
 

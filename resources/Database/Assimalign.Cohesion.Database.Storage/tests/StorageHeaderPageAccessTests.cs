@@ -142,6 +142,6 @@ public sealed class StorageHeaderPageAccessTests
 
         // Assert
         afterRecovery.AsSpan(0, Page.Size).SequenceEqual(page0).ShouldBeTrue();
-        again.CheckpointActiveTransactions.ShouldBe([3L]);
+        again.CheckpointWriters.ShouldBe([3L]);
     }
 }

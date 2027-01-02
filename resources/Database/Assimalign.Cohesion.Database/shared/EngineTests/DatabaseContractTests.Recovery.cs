@@ -30,7 +30,7 @@ public sealed partial class DatabaseContractTests
             byte[] image = File.ReadAllBytes(journal);
             // The scrub preserves every verified byte. It must discard spare capacity
             // before extending the interrupted cycle.
-            byte[] evidence = image[..checked((int)JournalFrames.UsedLength(image))];
+            byte[] evidence = image[..JournalFrames.PhysicalEnd(image)];
             Exception injected = kind switch
             {
                 nameof(InvalidOperationException) => new InvalidOperationException(),

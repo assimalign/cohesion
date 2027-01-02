@@ -138,6 +138,7 @@ public class DocumentStorageTests
     public void Open_ShouldReopenAndReadPersistedData()
     {
         var dataStream = new MemoryStream();
+        var journal = new MemoryStream();
         PageId savedPageId;
         int savedSlot;
         byte[] original = CreateTuplePayload(42, "Persisted");
@@ -145,7 +146,7 @@ public class DocumentStorageTests
         // Create, write, and dispose
         using (var storage = DocumentStorage.Create(
             new StorageStream(dataStream),
-            StorageStream.FromInMemory(),
+            new StorageStream(journal),
             StorageStream.FromInMemory(),
             "persist-test"))
         {
@@ -154,10 +155,13 @@ public class DocumentStorageTests
 
         // Reopen from a copy of the data (MemoryStream.ToArray works after dispose)
         var dataBuffer = dataStream.ToArray();
+        var log = new MemoryStream();
+        log.Write(journal.ToArray());
+        log.Position = 0;
 
         using (var storage = DocumentStorage.Open(
             new StorageStream(new MemoryStream(dataBuffer)),
-            StorageStream.FromInMemory(),
+            new StorageStream(log),
             StorageStream.FromInMemory()))
         {
             var result = storage.ReadEntry(savedPageId, savedSlot);
@@ -169,13 +173,14 @@ public class DocumentStorageTests
     public void Open_ShouldReopenFromRawStream()
     {
         var dataStream = new MemoryStream();
+        var journal = new MemoryStream();
         byte[] original = CreateTuplePayload(7, "RawStream");
         PageId savedPageId;
         int savedSlot;
 
         using (var storage = DocumentStorage.Create(
             new StorageStream(dataStream),
-            StorageStream.FromInMemory(),
+            new StorageStream(journal),
             StorageStream.FromInMemory(),
             "raw-test"))
         {
@@ -183,10 +188,13 @@ public class DocumentStorageTests
         }
 
         var dataBuffer = dataStream.ToArray();
+        var log = new MemoryStream();
+        log.Write(journal.ToArray());
+        log.Position = 0;
 
         using (var storage = DocumentStorage.Open(
             new MemoryStream(dataBuffer),
-            new MemoryStream(),
+            log,
             new MemoryStream()))
         {
             var result = storage.ReadEntry(savedPageId, savedSlot);

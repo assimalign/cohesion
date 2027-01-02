@@ -25,6 +25,15 @@
   </data>
   <data name="CheckpointInterlockNestedWrite" xml:space="preserve"><value>An independent write cannot start inside another operation on this storage. Complete the outer operation first.</value></data>
   <data name="CheckpointInterlockRecursiveWait" xml:space="preserve"><value>An operation cannot wait for the checkpoint interlock held by its own scope. Complete the outer operation first.</value></data>
+  <data name="PageCommitNotSupported" xml:space="preserve">
+    <value>The journal cannot provide the durable flush required to commit the page changes.</value>
+  </data>
+  <data name="PageConfirmationFailed" xml:space="preserve">
+    <value>The page commit record was appended but confirmation could not finish.</value>
+  </data>
+  <data name="PagePublicationFailed" xml:space="preserve">
+    <value>The transaction committed but its page changes could not be published. Reopen the database.</value>
+  </data>
   <data name="CommitAbortedByDisposal" xml:space="preserve"><value>Transaction {0} aborted: manager disposal began while commit drained a failed statement compensation.</value></data>
   <data name="TransactionManagerCommitAsyncFailure" xml:space="preserve"><value>Transaction {0} aborted: the commit record could not be written.</value></data>
   <data name="TransactionManagerEnterApplyFailure" xml:space="preserve"><value>Transaction {0} ended while its statement was running; the statement was not applied.</value></data>

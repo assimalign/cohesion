@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading;
 
 using Shouldly;
 using Xunit;
@@ -42,7 +43,7 @@ public sealed class StorageConsistencyCheckTests
         check.PeakShadowCount.ShouldBe(limit);
         check.ShadowCount.ShouldBe(0);
         comparisons.ShouldBeGreaterThanOrEqualTo(48);
-        (check.Checks - comparisons).ShouldBe(48);
+        (check.Checks - comparisons).ShouldBe(2 * 48); // The live page and the stored page each match replay.
         (check.Rebuilds - rebuilds).ShouldBeGreaterThanOrEqualTo(48 - limit);
         rebuilds.ShouldBeGreaterThan(0);
     }
@@ -314,6 +315,83 @@ public sealed class StorageConsistencyCheckTests
         // Assert
         failure.Message.ShouldContain($"page {(long)pageId}");
         failure.Message.ShouldContain("at the checkpoint");
+        using var repaired = storage.PageManager.GetPage(pageId);
+        repaired.Page.Pointer[Page.HeaderSize + 1] ^= 0xFF;
+        repaired.MarkDirty();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Consistency check compares replay with both the live and the stored page")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public unsafe void ConsistencyCheck_MissingWriteOrUnmarkedChange_ShouldFailBeforePublishing(bool missingWrite)
+    {
+        // Arrange
+        using var storage = TornStorage.Create(consistencyChecks: true);
+        var (pageId, _) = storage.Insert("row");
+        if (!missingWrite) { storage.PageManager.FlushAll(); }
+        using var pin = storage.PageManager.GetPage(pageId);
+        if (missingWrite) { pin.Entry.MarkClean(pin.Entry.Version); }
+        else { pin.Page.Pointer[Page.Size - 100] ^= 0xFF; }
+        var header = storage.HeaderState;
+
+        // Act
+        var failure = Should.Throw<InvalidOperationException>(() => storage.Checkpoint());
+
+        // Assert
+        failure.Message.ShouldContain($"page {(long)pageId}");
+        failure.Message.ShouldContain("at the checkpoint");
+        storage.HeaderState.ShouldBe(header);
+        if (!missingWrite) { pin.Page.Pointer[Page.Size - 100] ^= 0xFF; }
+        pin.MarkDirty();
+        storage.Checkpoint();
+        storage.ConsistencyCheck!.ShadowCount.ShouldBe(0);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - A fresh full image cannot hide a page missed by WRITE")]
+    public void ConsistencyCheck_NewImageAfterMissingWrite_ShouldFailBeforePublishing()
+    {
+        // Arrange. Simulate a missed write followed by a new, still buffered image.
+        using var storage = TornStorage.Create(consistencyChecks: true);
+        var (pageId, slot) = storage.Insert("old");
+        var header = storage.HeaderState;
+        var finish = storage.BeginCheckpoint([]);
+        using (var pin = storage.PageManager.GetPage(pageId)) { pin.Entry.MarkClean(pin.Entry.Version); }
+        using var transaction = storage.BeginTransaction();
+        storage.Update(transaction, pageId, slot, "new");
+
+        // Act
+        var error = Should.Throw<InvalidOperationException>(() => finish(default));
+
+        // Assert
+        error.Message.ShouldContain("at the checkpoint");
+        storage.HeaderState.ShouldBe(header);
+        transaction.Rollback();
+        storage.Checkpoint();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Consistency check carries an active bracket's new image across END")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ConsistencyCheck_FirstTouchBeforeWrite_ShouldPreserveTheNewShadow(bool commit)
+    {
+        // Arrange. The stored page still holds its initial bytes.
+        using var storage = TornStorage.Create(consistencyChecks: true);
+        var (pageId, slot) = storage.Insert("old");
+        var finish = storage.BeginCheckpoint([]);
+        using var transaction = storage.BeginTransaction();
+
+        // Act. The first touch uses the previous chain. Its own chain must survive END.
+        storage.Update(transaction, pageId, slot, "new");
+        finish(CancellationToken.None);
+
+        // Assert
+        storage.ConsistencyCheck!.IsCached((long)pageId).ShouldBeTrue();
+        if (commit) { transaction.Commit(); }
+        else { transaction.Rollback(); }
+        storage.Checkpoint();
+        storage.ConsistencyCheck!.ShadowCount.ShouldBe(0);
+        using var reopened = TornStorage.Open(storage.CaptureDurable());
+        reopened.Read(pageId, slot).ShouldBe(commit ? "new" : "old");
     }
 
     /// <summary>
@@ -329,6 +407,7 @@ public sealed class StorageConsistencyCheckTests
         var storage = TornStorage.Create(consistencyChecks: true); // abandoned: its close would checkpoint the changed page
         var (pageId, _) = storage.Insert("row");
         storage.Checkpoint();
+        long durableRedo = storage.RedoLsn;
         using (var handle = storage.PageManager.GetPage(pageId))
         {
             handle.Page.Pointer[Page.Size - 100] ^= 0xFF;
@@ -340,7 +419,7 @@ public sealed class StorageConsistencyCheckTests
 
         // Assert
         failure.Message.ShouldContain($"page {(long)pageId}");
-        failure.Message.ShouldContain($"at or below the redo point {storage.RedoLsn}");
+        failure.Message.ShouldContain($"at or below the redo point {durableRedo}");
         failure.Message.ShouldContain("changed outside a storage transaction since the last checkpoint");
     }
 
@@ -385,25 +464,23 @@ public sealed class StorageConsistencyCheckTests
     }
 
     /// <summary>
-    /// The pages the storage writes outside the journal on purpose — a new file set's first page,
-    /// checkpoint anchor pages as their chains grow and shrink, the page manager's raw allocation
-    /// and free, and a bracket's allocation of a page an anchor chain freed — are exempt from the
-    /// audit of pages at or below the redo point.
+    /// The first page of a new file set and the page manager's raw allocation
+    /// and free are exempt from the audit of pages at or below the redo point.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Storage] - Consistency check: pages the storage writes outside the journal on purpose are not reported")]
     public void ConsistencyCheck_PagesWrittenOutsideTheJournalOnPurpose_ShouldNotBeReported()
     {
-        // Arrange: an anchor long enough to need a chain of pages in each header slot.
+        // Arrange a checkpoint record spanning multiple sectors.
         var storage = TornStorage.Create(consistencyChecks: true);
-        long[] anchor = [.. Enumerable.Range(1, 1_500).Select(i => (long)i)];
+        long[] writers = [.. Enumerable.Range(1, 1_500).Select(i => (long)i)];
         storage.Insert("row");
 
         // Act
-        storage.Checkpoint(anchor);
+        storage.Checkpoint(writers);
         storage.FlushHeader();
-        storage.Checkpoint(anchor);
-        storage.Checkpoint(anchor.AsSpan(0, 10));
-        storage.Checkpoint(anchor.AsSpan(0, 10));
+        storage.Checkpoint(writers);
+        storage.Checkpoint(writers.AsSpan(0, 10));
+        storage.Checkpoint(writers.AsSpan(0, 10));
         long raw;
         using (var handle = storage.PageManager.AllocatePage(PageType.Data))
         {
