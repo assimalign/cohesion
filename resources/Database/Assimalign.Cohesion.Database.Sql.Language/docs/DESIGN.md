@@ -1507,6 +1507,12 @@ specifies the accepted forms and diagnostics.
 Function parameter and return type text retains identifier delimiters until the engine resolves
 it, so a quoted type name's punctuation cannot be mistaken for type arguments.
 
+The engine and Database SDK compile the stateless `shared/Scripts` module
+to split a script before parsing each statement. The splitter returns ranges
+in the original text so diagnostics can point into the file. It splits on
+every semicolon token, including one inside a `BEGIN ATOMIC` body. The
+single-statement parser can accept that form on its own.
+
 ## Declaration modifiers (#1438)
 
 CAST and ParseDefinitionType apply SqlTypeModifiers before producing an executable statement.

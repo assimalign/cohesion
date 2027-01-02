@@ -6819,6 +6819,12 @@ configuration time with `Script` or compute it after open with `Scripts`. The
 Each statement commits independently. Recovery resumes the same script after its
 committed prefix. An earlier statement can remain visible if a later one fails.
 
+`SqlDeclaredScript` and the Database SDK use the same
+[statement splitter](../../Assimalign.Cohesion.Database.Sql.Language/shared/Scripts/SqlScriptSplitter.cs).
+Only a semicolon token ends a statement. Comments and quoted strings can
+contain semicolons. The engine still hashes the entire script as supplied,
+including line endings, and applies its own rules for allowed statements.
+
 The optional [schema add-on](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/DESIGN.md)
 registers one supplier at the first schema, domain or destructive policy call on
 a database. All named schemas and the default `dbo` namespace contribute to

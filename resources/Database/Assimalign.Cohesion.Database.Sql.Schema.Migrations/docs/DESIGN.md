@@ -171,11 +171,23 @@ digest. There is no reflection-based discovery or dynamic compilation.
 ## Change log (scaffold)
 
 > The declaration works. The run side throws `NotImplementedException` when the engine builds, before
-> the database changes. The rules below wait for the owner's approval.
+> the database changes. The rules below are approved (2027-01-02) and are built step by step.
 
-`ChangeLog(...)` adds authored change sets to a database. A change set is SQL with a permanent ID. It
-runs once, in order, and the database keeps a readable row about it. The model is Liquibase's, and
-the rules differ where a program provisions its own database at startup.
+`ChangeLog(...)` adds authored change sets to a database. A change set is SQL with a permanent ID.
+The proposed runner would apply each change once, in order, and record it in the database.
+The model follows Liquibase, with different rules for a program that provisions its own database
+at startup.
+
+In a Database SDK project, put the statements for the second change in `Changes/FullName.csql`.
+
+```sql
+ALTER TABLE Users ADD COLUMN FullName VARCHAR(100);
+UPDATE Users SET FullName = First || ' ' || Last;
+ALTER TABLE Users DROP COLUMN First;
+ALTER TABLE Users DROP COLUMN Last;
+```
+
+Pass the generated constant to `Sql`. The ID stays the same if you move the file.
 
 ```csharp
 builder.AddDatabase("shop", database =>
@@ -187,12 +199,7 @@ builder.AddDatabase("shop", database =>
             .Rollback("DROP TABLE Users;");
         log.ChangeSet("2027-02-full-name")
             .Comment("One name column instead of two.")
-            .Sql("""
-                ALTER TABLE Users ADD COLUMN FullName VARCHAR(100);
-                UPDATE Users SET FullName = First || ' ' || Last;
-                ALTER TABLE Users DROP COLUMN First;
-                ALTER TABLE Users DROP COLUMN Last;
-                """);
+            .Sql(SqlFiles.Changes.FullName);
     });
 });
 ```
@@ -211,6 +218,9 @@ names.
 
 ### Build sequence
 
+After the project compiles, the proposed startup sequence puts planning in the supplier
+and execution in the engine. The supplier checks the plan before the first script runs.
+
 ```mermaid
 flowchart TD
     Read["Read dbo.__cohesion_changes and the cl1 receipts"] --> Adopt{"Tables, but no change log?"}
@@ -224,9 +234,9 @@ flowchart TD
     Check --> Render["Return one script per pending change set"]
 ```
 
-The supplier plans and the engine runs, as for a schema transition. Every refusal happens before the
-first script runs.
-
+- **SQL files.** At project build time the [Database SDK](../../../../sdks/Assimalign.Cohesion.Sdk.Database/Tasks/docs/OVERVIEW.md#sql-files)
+  checks each `.csql` file for syntax errors and generates a string constant. Both `Sql` and
+  `Rollback` accept that constant. This step works today. The remaining steps are planned.
 - **Rehearsal.** The engine runs the complete log on an empty in-memory database that has the same
   registered types, functions and default collation. It finds a mistake that does not depend on data
   while the real database is still untouched. The log therefore has to create every object it uses.

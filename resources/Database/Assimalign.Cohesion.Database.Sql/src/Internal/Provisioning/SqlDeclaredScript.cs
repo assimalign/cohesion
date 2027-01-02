@@ -4,9 +4,8 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 
-using Assimalign.Cohesion.Database.Language;
-using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -19,25 +18,12 @@ internal sealed class SqlDeclaredScript
         Name = name;
         ContentHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sql)));
         var statements = new List<SqlQueryRequest>();
-        var lexer = new TokenLexer(sql, SqlLanguageProfile.Instance.ToLexerOptions());
-        int start = 0;
-        bool content = false;
-        while (lexer.MoveNext())
-        {
-            var token = lexer.Current;
-            if (token.Type == TokenType.Semicolon)
-            {
-                if (content) { Add(sql[start..token.Position]); }
-                start = token.Position + 1;
-                content = false;
-            }
-            else if (token.Type != TokenType.Comment) { content = true; }
-        }
-        if (content) { Add(sql[start..]); }
+        SqlScriptSplitter.Split(sql, Add);
         Statements = statements.AsReadOnly();
-        void Add(string text)
+
+        void Add(Range range)
         {
-            var request = SqlQueryRequest.FromSql(text, null, options);
+            var request = SqlQueryRequest.FromSql(sql[range], null, options);
             if (request.Statement.SqlExpression is SqlTransactionExpression transaction)
             {
                 throw new SqlScriptException("CS03203", ErrorMessages.SqlDeclaredScriptDatabase, transaction.Location);
