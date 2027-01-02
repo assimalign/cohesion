@@ -35,7 +35,7 @@ public sealed class StorageProbeSecondPassTests
         using var medium = new CountingStream(bytes);
         using var journal = StorageJournal.OpenReadOnly(new StorageStream(medium));
         using var probe = new StorageRecoveredStream(new StorageStream(new MemoryStream(new byte[Page.Size], writable: false)));
-        probe.Initialize(journal, new HashSet<long>(), CancellationToken.None);
+        probe.Initialize(journal, CancellationToken.None);
         var page = new byte[Page.Size];
         long totalBytes = 0, totalCalls = 0, maximumBytes = 0;
         bool bounded = true;
@@ -51,13 +51,15 @@ public sealed class StorageProbeSecondPassTests
             maximumBytes = Math.Max(maximumBytes, medium.BytesRead);
             long frameBytes = frames[id].Sum(frame => (long)frame.Length);
             bounded &= medium.BytesRead <= frameBytes + 4096L * (frames[id].Length - 1);
-            bounded &= medium.ReadCalls <= frames[id].Length;
+            int crossings = frames[id].Count(frame =>
+                frame.Offset / StorageJournalPieces.Size != (frame.Offset + frame.Length - 1) / StorageJournalPieces.Size);
+            bounded &= medium.ReadCalls <= frames[id].Length + crossings;
             medium.LengthReads.ShouldBe(0);
         }
 
         // Assert: clustered frames also retain the existing chunked-call ceiling.
         _output.WriteLine($"{pages} pages x {deltas} deltas: {probe.IndexedRecordCount} records; {bytes.Length} journal bytes; {frames.Values.Sum(pageFrames => pageFrames.Sum(frame => (long)frame.Length))} page-frame bytes; {totalBytes} replay bytes; {totalCalls} replay calls; {maximumBytes} maximum bytes per page; {probe.RetainedIndexBytes} retained index bytes.");
-        bounded.ShouldBeTrue("each page must stay within its own frame bytes plus at most 4 KiB per gap, and one read per record");
+        bounded.ShouldBeTrue("each page must stay within its own frame bytes plus at most 4 KiB per gap, and one read per contiguous part of a record");
         probe.RetainedIndexBytes.ShouldBeLessThanOrEqualTo(8 * probe.IndexedRecordCount + (72L + Page.HeaderSize) * pages + 256);
         if (pages == 1) { totalCalls.ShouldBeLessThanOrEqualTo(2 + bytes.Length / (128 * 1024)); }
     }
@@ -72,7 +74,7 @@ public sealed class StorageProbeSecondPassTests
         using var medium = new CountingStream(bytes);
         using var journal = StorageJournal.OpenReadOnly(new StorageStream(medium));
         using var probe = new StorageRecoveredStream(new StorageStream(new MemoryStream(new byte[Page.Size], writable: false)));
-        probe.Initialize(journal, new HashSet<long>(), CancellationToken.None);
+        probe.Initialize(journal, CancellationToken.None);
         medium.Reset();
 
         // Act.
@@ -91,13 +93,22 @@ public sealed class StorageProbeSecondPassTests
     {
         // Arrange: change only the second scan, simulating a violated immutable-source contract.
         byte[] original = Images(1, 2);
-        byte[] changed = extra ? Images(1, 1, 2) : Images(2);
+        // Preserve the length and piece identity across the two scans.
+        byte[] changed = (byte[])original.Clone();
+        var frame = Frames(original)[extra ? 1 : 0];
+        var bytes = changed.AsSpan(frame.Offset, frame.Length);
+        if (extra) { BinaryPrimitives.WriteInt64LittleEndian(bytes[(8 + 18)..], 1); }
+        else { bytes[8 + 17] = (byte)JournalRecordType.Operation; }
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes[^4..], Crc32C.Compute(bytes[..^4]));
         using var medium = new SwapOnFillStream(original, changed);
         using var journal = StorageJournal.OpenReadOnly(new StorageStream(medium));
+        // As on a real storage open, the data header supplies the origin.
+        // A standalone journal would run its own discovery scan first.
+        journal.EnsureInitialized(redoOffset: 0, checkpointSelected: false);
         using var probe = new StorageRecoveredStream(new StorageStream(new MemoryStream(new byte[3 * Page.Size], writable: false)));
 
         // Act.
-        var failure = Should.Throw<StorageCorruptionException>(() => probe.Initialize(journal, new HashSet<long>(), CancellationToken.None));
+        var failure = Should.Throw<StorageCorruptionException>(() => probe.Initialize(journal, CancellationToken.None));
 
         // Assert.
         failure.Code.ShouldBe("CK06003");
@@ -117,7 +128,7 @@ public sealed class StorageProbeSecondPassTests
         int offset = Frames(bytes).Single(frame => frame.Page == 2).Offset;
         using var journal = StorageJournal.OpenReadOnly(new StorageStream(new MemoryStream(bytes, writable: false)));
         using var probe = new StorageRecoveredStream(new StorageStream(new MemoryStream(new byte[3 * Page.Size], writable: false)));
-        probe.Initialize(journal, new HashSet<long>(), CancellationToken.None);
+        probe.Initialize(journal, CancellationToken.None);
         if (damage == "magic") { BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset + 4), 0); }
         else if (damage == "short") { BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), 1); }
         else if (damage == "long") { BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), int.MaxValue); }
@@ -139,7 +150,7 @@ public sealed class StorageProbeSecondPassTests
         int offset = Frames(bytes).Single(frame => frame.Page == 2).Offset;
         using var journal = StorageJournal.OpenReadOnly(new StorageStream(new MemoryStream(bytes, writable: false)));
         using var probe = new StorageRecoveredStream(new StorageStream(new MemoryStream(new byte[3 * Page.Size], writable: false)));
-        probe.Initialize(journal, new HashSet<long>(), CancellationToken.None);
+        probe.Initialize(journal, CancellationToken.None);
         bytes[offset + 8] = 0;
 
         // Act.
@@ -148,7 +159,7 @@ public sealed class StorageProbeSecondPassTests
 
         // Assert.
         failure.Message.ShouldContain("Page 2", Case.Sensitive);
-        failure.Message.ShouldContain($"byte offset {offset}", Case.Sensitive);
+        failure.Message.ShouldContain($"byte offset {offset - StorageJournalPieces.HeaderSize}", Case.Sensitive);
         failure.FoundVersion.ShouldBe(0);
         failure.SupportedVersion.ShouldBe(StorageRecoveryJournal.currentVersion);
         failure.Message.ShouldNotContain("newer", Case.Insensitive);
@@ -167,7 +178,7 @@ public sealed class StorageProbeSecondPassTests
         using var probe = new StorageRecoveredStream(new StorageStream(new MemoryStream(new byte[2 * Page.Size], writable: false)));
 
         // Act.
-        var failure = Should.Throw<StorageCorruptionException>(() => probe.Initialize(journal, new HashSet<long>(), CancellationToken.None));
+        var failure = Should.Throw<StorageCorruptionException>(() => probe.Initialize(journal, CancellationToken.None));
 
         // Assert.
         failure.PageId.ShouldBe((PageId)1L);
@@ -247,14 +258,7 @@ public sealed class StorageProbeSecondPassTests
 
     private static List<(int Offset, int Length, long Page)> Frames(byte[] bytes)
     {
-        var frames = new List<(int, int, long)>();
-        for (int offset = 0; offset < bytes.Length;)
-        {
-            int length = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(offset)) + 12;
-            frames.Add((offset, length, BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(offset + 8 + 18))));
-            offset += length;
-        }
-        return frames;
+        return [.. TestObjects.JournalImage.Frames(bytes).Select(frame => (frame.Offset, frame.Length, frame.PageId))];
     }
 
     private sealed class CountingStream : MemoryStream
@@ -286,20 +290,14 @@ public sealed class StorageProbeSecondPassTests
             Position = 0;
             _changed = changed;
         }
-        public override long Length
+        public override int Read(Span<byte> buffer)
         {
-            get
+            if (Position == StorageJournalPieces.HeaderSize && ++_scans == 2)
             {
-                if (++_scans == 2)
-                {
-                    base.SetLength(0);
-                    base.Position = 0;
-                    base.Write(_changed);
-                    base.Position = 0;
-                    Swapped = true;
-                }
-                return base.Length;
+                _changed.CopyTo(GetBuffer(), 0);
+                Swapped = true;
             }
+            return base.Read(buffer);
         }
     }
 }

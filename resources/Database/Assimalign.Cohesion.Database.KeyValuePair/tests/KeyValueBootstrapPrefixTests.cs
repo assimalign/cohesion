@@ -53,7 +53,8 @@ public sealed class KeyValueBootstrapPrefixTests : IDisposable
         };
         try { await engine.CreateDatabaseAsync("source", TestTimeout.Token()); }
         finally { strategy.JournalWritten = null; }
-        var image = strategy.Capture("cut");
+        // The fifth drain writes BEGIN. The completed storage has also published slot one.
+        var image = strategy.Capture(drains == 5 ? "source" : "cut");
         using var view = OpenImage(image);
         var catalog = KeyValueCatalog.Open(view);
         var faults = new DeviceFaults { UnreadableHeaderBlock = block };
@@ -88,24 +89,24 @@ public sealed class KeyValueBootstrapPrefixTests : IDisposable
     [InlineData("committed", 2, StorageCommitDurability.Synchronous)]
     [InlineData("marker", 3, StorageCommitDurability.Synchronous)]
     [InlineData("registered", 4, StorageCommitDurability.Synchronous)]
-    [InlineData("torn", 4, StorageCommitDurability.Synchronous)]
-    [InlineData("header", 4, StorageCommitDurability.Synchronous)]
+    [InlineData("torn", 5, StorageCommitDurability.Synchronous)]
+    [InlineData("begin", 5, StorageCommitDurability.Synchronous)]
     [InlineData("checkpoint", 5, StorageCommitDurability.Synchronous)]
     [InlineData("empty", 0, StorageCommitDurability.Grouped)]
     [InlineData("root", 1, StorageCommitDurability.Grouped)]
     [InlineData("committed", 2, StorageCommitDurability.Grouped)]
     [InlineData("marker", 3, StorageCommitDurability.Grouped)]
     [InlineData("registered", 4, StorageCommitDurability.Grouped)]
-    [InlineData("torn", 4, StorageCommitDurability.Grouped)]
-    [InlineData("header", 4, StorageCommitDurability.Grouped)]
+    [InlineData("torn", 5, StorageCommitDurability.Grouped)]
+    [InlineData("begin", 5, StorageCommitDurability.Grouped)]
     [InlineData("checkpoint", 5, StorageCommitDurability.Grouped)]
     [InlineData("empty", 0, StorageCommitDurability.None)]
     [InlineData("root", 1, StorageCommitDurability.None)]
     [InlineData("committed", 2, StorageCommitDurability.None)]
     [InlineData("marker", 3, StorageCommitDurability.None)]
     [InlineData("registered", 4, StorageCommitDurability.None)]
-    [InlineData("torn", 4, StorageCommitDurability.None)]
-    [InlineData("header", 4, StorageCommitDurability.None)]
+    [InlineData("torn", 5, StorageCommitDurability.None)]
+    [InlineData("begin", 5, StorageCommitDurability.None)]
     [InlineData("checkpoint", 5, StorageCommitDurability.None)]
     public async Task OpenDatabaseAsync_FirstPrimaryBootstrapPrefix_ShouldRecoverOneUsablePrimaryAsync(string cut, int flushes, StorageCommitDurability durability)
     {
@@ -125,14 +126,14 @@ public sealed class KeyValueBootstrapPrefixTests : IDisposable
         // Capture the actual drain, including worker-thread and non-durable writes.
         // These bytes survive this cut even if the policy requires no fsync.
         int drains = 0;
-        int fills = 0;
+        int allocationWrites = 0;
         strategy.StorageCreated = () =>
         {
             if (flushes == 0) { strategy.CopyDatabase("source", cut); }
         };
         strategy.JournalWritten = frames =>
         {
-            if (!frames) { fills++; return; }
+            if (!frames) { allocationWrites++; return; }
             if (++drains == flushes) { strategy.CopyDatabase("source", cut); }
         };
         KeyValueDatabase source;
@@ -143,17 +144,29 @@ public sealed class KeyValueBootstrapPrefixTests : IDisposable
             strategy.StorageCreated = null;
         }
         drains.ShouldBe(5);
-        fills.ShouldBe(durability == StorageCommitDurability.None ? 0 : 1);
+        // One piece header and, in durable modes, its zero fill.
+        allocationWrites.ShouldBe(durability == StorageCommitDurability.None ? 1 : 2);
         var original = source.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
 
         // Check the input before recovery can reclaim or rebuild the tree. The first
         // data commit persists the root while the logical writer is still unproven.
+        // Keep the fifth drain alone for BEGIN. Pair it with a whole or torn
+        // published slot to cover the other two cuts.
         var image = strategy.Capture(cut);
+        if (cut is "checkpoint" or "torn")
+        {
+            image.Data = strategy.Capture("source").Data;
+            if (cut == "torn")
+            {
+                image.Data.AsSpan(StorageHeaderSlotFormat.Slot1Offset, StorageHeaderSlotFormat.SlotSize)
+                    [StorageHeaderSlotFormat.LsnFloorOffset..].Clear();
+            }
+        }
         using (var data = OpenImage(image))
         {
             var plan = TransactionRecovery.Analyze(data.WriteAheadJournal, token);
             plan.Aborted.Count.ShouldBe(cut == "root" ? 1 : 0);
-            plan.Committed.Count.ShouldBe(cut == "checkpoint" ? 0 : flushes);
+            plan.Committed.Count.ShouldBe(cut == "checkpoint" ? 0 : Math.Min(flushes, 4));
             if (cut == "empty")
             {
                 data.GetIndexOwners(0).ShouldBeEmpty();
@@ -172,19 +185,7 @@ public sealed class KeyValueBootstrapPrefixTests : IDisposable
             else { catalog.GetIndexRegistrations().ShouldBeEmpty(); }
         }
 
-        // The final checkpoint flushes pages before writing slot one and only
-        // restarts the bootstrap journal after the header has reached storage.
-        // Pair its materialized pages with the last full bootstrap journal.
-        if (cut is "header" or "torn")
-        {
-            image.Data = strategy.Capture("source").Data;
-            if (cut == "torn")
-            {
-                image.Data.AsSpan(StorageHeaderSlotFormat.Slot1Offset, StorageHeaderSlotFormat.SlotSize)
-                    [StorageHeaderSlotFormat.LsnFloorOffset..].Clear();
-            }
-        }
-        bool published = cut is "header" or "checkpoint";
+        bool published = cut == "checkpoint";
         using (var data = new StorageStream(new MemoryStream(image.Data, writable: false)))
         {
             DatabaseCreation.IsComplete(data).ShouldBe(published);

@@ -12,7 +12,9 @@ using Assimalign.Cohesion.Database.Transactions.Internal;
 
 namespace Assimalign.Cohesion.Database.Transactions;
 
-/// <summary>Provides engine plumbing to serialize physical write brackets and sharp checkpoints on one storage.</summary>
+/// <summary>
+/// Provides engine plumbing to serialize physical write brackets and checkpoint starts on one storage.
+/// </summary>
 /// <remarks>
 /// Coordinated statements, catalog writes and reclamation share the same per-storage gate.
 /// Acquire model locks before entering; no operation inside the gate may wait for model locks.
@@ -30,7 +32,15 @@ public sealed class TransactionCheckpointInterlock
     // blocking gate wait under _state. State never spans checkpoint/storage/model
     // work; synchronous event observers must not reenter engine operations.
     private readonly object _state = new();
-    private Action _checkpoint;
+    private Func<Action<CancellationToken>> _beginCheckpoint;
+    // _begun belongs to the gate holder. Publish its continuation with the gate release.
+    // _write survives until the worker finishes, so later holders cannot start another.
+    private Action<CancellationToken>? _begun;
+    private Action<CancellationToken>? _write;
+    private TaskCompletionSource? _claimOnRelease;
+    private TaskCompletionSource? _writing;
+    private CancellationTokenSource _stopCheckpoint = new();
+    private int _explicitCheckpoints;
     private object? _binding;
     private Func<bool>? _insideCoordinatedApply;
     private readonly AsyncLocal<Ownership?> _flow = new();
@@ -41,7 +51,6 @@ public sealed class TransactionCheckpointInterlock
     private int _rawDepth;
     private int _pending;
     private bool _busy;
-    private bool _checkpointSucceeded;
     private bool _retryRequested;
     private readonly HashSet<long> _leases = new();
     private long _nextLease;
@@ -146,6 +155,11 @@ public sealed class TransactionCheckpointInterlock
         if (!owns) { await WaitAsync(bracketClass: "Close", drain: true).ConfigureAwait(false); }
         lock (_state) { Volatile.Write(ref _closed, finished); }
         if (!owns) { Release(allowCheckpoint: false); }
+
+        // A pass can have left a deferred BEGIN for a worker that has already
+        // stopped. Cancel that continuation here, or join its current owner.
+        if (ClaimWrite(out var running)) { CompleteCheckpoint(default); }
+        else if (running is not null) { await running.ConfigureAwait(false); }
     }
 
     // The offline fence wakes every parked writer. A shutdown disables the limit first,
@@ -160,6 +174,7 @@ public sealed class TransactionCheckpointInterlock
             cancellation = _pauseCancellation;
             offline = _offlineCancellation;
         }
+        _stopCheckpoint.Cancel();
         cancellation?.Cancel();
         offline?.Cancel();
         EndPause("Closing");
@@ -168,8 +183,10 @@ public sealed class TransactionCheckpointInterlock
     private TransactionCheckpointInterlock(PhysicalStorage storage)
     {
         _storage = storage;
-        _checkpoint = storage.Checkpoint;
+        _beginCheckpoint = BeginWithoutCoordinator;
     }
+
+    private Action<CancellationToken> BeginWithoutCoordinator() => _storage.BeginCheckpoint([]);
 
     private void AttachOfflineHook()
     {
@@ -346,13 +363,27 @@ public sealed class TransactionCheckpointInterlock
     }
 
     /// <summary>
-    /// Runs a checkpoint, or transfers it to the scope currently holding the gate.
+    /// Checks the time and size triggers, admission pressure and outstanding checkpoint work.
+    /// </summary>
+    /// <param name="interval">The time backstop for a storage with new journal records.</param>
+    /// <returns>Whether the engine should dispatch a checkpoint lane for this storage.</returns>
+    public bool IsCheckpointDue(TimeSpan interval)
+    {
+        if (Volatile.Read(ref _closed) != 0 || _storage.IsOffline) { return false; }
+        if (ObservePause() is not null || _storage.IsCheckpointDue(interval)) { return true; }
+        // BEGIN reset the storage triggers. A queued WRITE and a failed WRITE
+        // must remain visible until a lane collects or retries them.
+        lock (_state) { return _write is not null || _pending != 0 || _failure is not null; }
+    }
+
+    /// <summary>
+    /// Finishes a queued checkpoint, starts one, or defers BEGIN to the gate holder.
     /// </summary>
     /// <param name="gateTimeout">The maximum gate wait, or zero for an immediate attempt.</param>
-    /// <param name="cancellationToken">Cancels the gate wait.</param>
-    /// <returns>True when this call completed the checkpoint; false when a holder will run it.</returns>
+    /// <param name="cancellationToken">Cancels the gate wait or checkpoint work before publication.</param>
+    /// <returns>True when this call completed the checkpoint, false when another operation took it.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="gateTimeout"/> is invalid.</exception>
-    /// <exception cref="OperationCanceledException">The wait was canceled.</exception>
+    /// <exception cref="OperationCanceledException">The wait or checkpoint was canceled.</exception>
     /// <exception cref="StorageTransactionException">The calling thread holds the raw scope, the flow is inside a coordinated apply or carries an active marker, or a raw bracket is active.</exception>
     /// <exception cref="StorageOfflineException">The storage is offline or a durable checkpoint fails.</exception>
     /// <exception cref="Exception">The current checkpoint, or an earlier deferred checkpoint, failed.</exception>
@@ -368,6 +399,13 @@ public sealed class TransactionCheckpointInterlock
             if (failure is not null) { _failure = null; _suppressForeground = false; }
         }
         failure?.Throw();
+        ArgumentOutOfRangeException.ThrowIfLessThan(gateTimeout, Timeout.InfiniteTimeSpan);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(gateTimeout, TimeSpan.FromMilliseconds(int.MaxValue));
+        cancellationToken.ThrowIfCancellationRequested();
+        ThrowIfClosed();
+        // Collect a deferred BEGIN even while the next statement holds the gate.
+        if (ClaimWrite(out var running)) { return CompleteCheckpoint(cancellationToken); }
+        if (running is not null) { return false; }
         if (!_gate.Wait(gateTimeout, cancellationToken))
         {
             // Gate release and this second look share _state: a holder that just ended
@@ -380,6 +418,7 @@ public sealed class TransactionCheckpointInterlock
                 TransactionEventSource.Keywords.Checkpoints);
             lock (_state)
             {
+                if (_write is not null) { return false; }
                 deferred = !_gate.TryEnter();
                 holder = _holder;
                 owner = _owner;
@@ -399,34 +438,61 @@ public sealed class TransactionCheckpointInterlock
         }
         try
         {
+            ThrowIfClosed();
             SetHolder("Checkpoint", 0);
-            Interlocked.Exchange(ref _pending, 0);
-            RunCheckpoint();
-            return true;
+            if (!ClaimWrite(out running))
+            {
+                if (running is not null) { return false; }
+                BeginCheckpoint(claim: true);
+            }
         }
         finally { Release(allowCheckpoint: false); }
+        return CompleteCheckpoint(cancellationToken);
     }
 
     internal void Checkpoint(CancellationToken cancellationToken)
     {
-        ObservePause();
-        Wait(cancellationToken, "Checkpoint", drain: true);
+        // An explicit call must cover everything that preceded it. Drain an
+        // earlier checkpoint first, without holding the apply gate while waiting.
+        ThrowIfRecursiveWait();
+        Interlocked.Increment(ref _explicitCheckpoints);
         try
         {
-            Interlocked.Exchange(ref _pending, 0);
-            RunCheckpoint();
+            ObservePause();
+            while (true)
+            {
+                Wait(cancellationToken, "Checkpoint", drain: true);
+                bool started = false;
+                Task? running;
+                try
+                {
+                    ThrowIfClosed();
+                    if (!ClaimWrite(out running) && running is null)
+                    {
+                        BeginCheckpoint(claim: true);
+                        started = true;
+                    }
+                }
+                finally { Release(allowCheckpoint: false); }
+                if (running is not null) { running.Wait(cancellationToken); }
+                else
+                {
+                    if (!CompleteCheckpoint(cancellationToken)) { ThrowIfClosed(); }
+                    if (started) { return; }
+                }
+            }
         }
-        finally { Release(allowCheckpoint: false); }
+        finally { Interlocked.Decrement(ref _explicitCheckpoints); }
     }
 
-    internal void ConfigureCheckpoint(object binding, Action checkpoint, Func<bool> insideCoordinatedApply)
+    internal void ConfigureCheckpoint(object binding, Func<Action<CancellationToken>> beginCheckpoint, Func<bool> insideCoordinatedApply)
     {
         lock (_state)
         {
             if (_binding is not null)
             { throw new InvalidOperationException(ErrorMessages.CheckpointInterlockAlreadyBound); }
             _binding = binding;
-            _checkpoint = checkpoint;
+            _beginCheckpoint = beginCheckpoint;
             _insideCoordinatedApply = insideCoordinatedApply;
             // The coordinator before this one closed the admission. Offline is for good, and
             // a fence that comes later closes it again under this lock.
@@ -434,6 +500,7 @@ public sealed class TransactionCheckpointInterlock
             {
                 _pauseCancellation = null;
                 _offlineCancellation = null;
+                _stopCheckpoint = new CancellationTokenSource();
                 Volatile.Write(ref _closed, 0);
             }
         }
@@ -445,7 +512,7 @@ public sealed class TransactionCheckpointInterlock
         {
             if (!ReferenceEquals(_binding, binding)) { return; }
             _binding = null;
-            _checkpoint = _storage.Checkpoint;
+            _beginCheckpoint = BeginWithoutCoordinator;
             _insideCoordinatedApply = null;
             _failure = null;
             _suppressForeground = false;
@@ -453,17 +520,22 @@ public sealed class TransactionCheckpointInterlock
             _pending = 0;
             _busy = false;
             _retryRequested = false;
-            _checkpointSucceeded = false;
             Volatile.Write(ref _journalSizeLimit, 0);
         }
         EndPause("Unconfigured");
     }
 
-    private void RunCheckpoint()
+    private void BeginCheckpoint(bool claim)
     {
         lock (_state) { _pending = 0; _retryRequested = false; }
         var ownership = MarkOwnership();
-        try { _checkpoint(); }
+        try
+        {
+            // Allocate before appending. Release must be able to publish even if
+            // a subsequent allocation would fail.
+            _claimOnRelease = claim ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+            _begun = _beginCheckpoint();
+        }
         catch (StorageTransactionException exception) when (exception.Code != StorageTransactionErrorCode.ForeignStorage)
         {
             lock (_state) { _pending = 1; _busy = true; }
@@ -476,9 +548,63 @@ public sealed class TransactionCheckpointInterlock
             throw;
         }
         finally { ClearOwnership(ownership); }
-        // This sharp checkpoint covered requests received while it ran too.
-        lock (_state) { _pending = 0; _busy = false; _retryRequested = false; _checkpointSucceeded = true; _suppressForeground = false; _checkpointFailed = false; }
-        EndPause("CheckpointCompleted");
+    }
+
+    private bool ClaimWrite(out Task? running)
+    {
+        lock (_state)
+        {
+            running = _writing?.Task;
+            if (_write is null || running is not null) { return false; }
+            _writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            return true;
+        }
+    }
+
+    // Only the caller that claimed _write can run or retire it. Neither gate
+    // nor _state is held across a single byte of checkpoint I/O.
+    private bool CompleteCheckpoint(CancellationToken cancellationToken)
+    {
+        var ownership = MarkOwnership();
+        bool success = false;
+        try
+        {
+            using var linked = cancellationToken.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stopCheckpoint.Token)
+                : null;
+            _write!(linked?.Token ?? _stopCheckpoint.Token);
+            success = true;
+            EndPause("CheckpointCompleted");
+            return true;
+        }
+        catch (OperationCanceledException) when (_stopCheckpoint.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (OperationCanceledException error) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(error.Message, error, cancellationToken);
+        }
+        finally
+        {
+            ClearOwnership(ownership);
+            lock (_state)
+            {
+                _write = null;
+                _writing!.SetResult();
+                _writing = null;
+                _pending = success ? 0 : 1;
+                _checkpointFailed = !success;
+                _suppressForeground = !success;
+            }
+            if (Volatile.Read(ref _closed) == 0)
+            {
+                // A size crossing can occur during WRITE. The worker may have
+                // consumed its signal while this lane was still running.
+                if (ObservePause() is not null || _storage.IsCheckpointDue(TimeSpan.MaxValue))
+                { _storage.OnCheckpointNeeded?.Invoke(); }
+            }
+        }
     }
 
     internal void Wait(CancellationToken cancellationToken = default, string bracketClass = "Maintenance", long owner = 0, bool drain = false,
@@ -676,9 +802,9 @@ public sealed class TransactionCheckpointInterlock
             return existing;
         }
         long limit = JournalSizeLimit;
-        // No new lock on the healthy fast path. The checkpoint's own record is
-        // excluded, just as it is for EN-C1's size-due predicate.
-        if (!AdmissionPauseEnabled || limit == 0 || _storage.JournalBytesSinceCheckpoint < limit / 2 + limit % 2) { return null; }
+        // Count from the durable redo point, even while a newer BEGIN has
+        // reset the size trigger. The durable checkpoint itself cannot repause admission.
+        if (!AdmissionPauseEnabled || limit == 0 || _storage.JournalBytesRetained < limit / 2 + limit % 2) { return null; }
         string holder;
         string reason;
         long owner;
@@ -689,7 +815,7 @@ public sealed class TransactionCheckpointInterlock
         {
             if (_pause is not null) { return _pause; }
             // A checkpoint may have completed between the advisory read and this monitor.
-            journalBytes = _storage.JournalBytesSinceCheckpoint;
+            journalBytes = _storage.JournalBytesRetained;
             if (_closed != 0 || !AdmissionPauseEnabled || JournalSizeLimit != limit ||
                 journalBytes < limit / 2 + limit % 2) { return null; }
             existing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -853,7 +979,8 @@ public sealed class TransactionCheckpointInterlock
         {
             // Claim the request or release atomically with TryCheckpoint's second
             // look. No deferral can land after the final check but before release.
-            if (!allowCheckpoint || _suppressForeground || (_busy && !_retryRequested && stillBlocked) || (_pending == 0 && !due))
+            if (!allowCheckpoint || _closed != 0 || (_pending == 0 && !due) || _write is not null ||
+                Volatile.Read(ref _explicitCheckpoints) != 0 || _suppressForeground || (_busy && !_retryRequested && stillBlocked))
             {
                 ReleaseUnderState();
                 return;
@@ -864,21 +991,26 @@ public sealed class TransactionCheckpointInterlock
             _holder = "Checkpoint";
             _owner = 0;
         }
-        try { RunDeferred(); }
+        bool wake;
+        try { RunDeferred(); wake = _begun is not null; }
         finally
         {
             lock (_state) { ReleaseUnderState(); }
         }
+        if (wake) { _storage.OnCheckpointNeeded?.Invoke(); }
     }
 
     private void ReleaseUnderState()
     {
-        if (_checkpointSucceeded)
+        if (_begun is not null)
         {
+            _write = _begun;
+            _writing = _claimOnRelease;
+            _claimOnRelease = null;
+            _begun = null;
             _pending = 0;
             _busy = false;
             _retryRequested = false;
-            _checkpointSucceeded = false;
         }
         _holder = "Admission";
         _owner = 0;
@@ -887,7 +1019,7 @@ public sealed class TransactionCheckpointInterlock
 
     private void RunDeferred()
     {
-        try { RunCheckpoint(); }
+        try { BeginCheckpoint(claim: false); }
         catch (StorageTransactionException exception) when (exception.Code != StorageTransactionErrorCode.ForeignStorage)
         {
             lock (_state) { _pending = 1; _busy = true; }

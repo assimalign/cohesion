@@ -58,8 +58,13 @@ public sealed partial class DatabaseContractTests
                 data[StorageHeaderSlotFormat.SlotOffset(1 - unreadable)] ^= 1;
                 File.WriteAllBytes(path, data);
             }
-            // Close leaves only its checkpoint. Both slots can have its floor on an empty database.
-            bool covered = block.HasValue && (unreadable == 0 ? second.LsnFloor : first.LsnFloor) == Math.Max(first.LsnFloor, second.LsnFloor);
+            // Close leaves just its checkpoint. On a database without
+            // bootstrap records the very first checkpoint is also the full
+            // journal, so the initial generation can still replay from zero.
+            var available = unreadable == 0 ? second : first;
+            long lastRedo = Math.Max(first.RedoLsn, second.RedoLsn);
+            bool covered = block.HasValue && (available.RedoLsn == lastRedo
+                || available.RedoLsn == 0 && lastRedo == 1);
             var before = Snapshot(directory);
             var strategy = new HeaderReadStrategy(directory, unreadable);
             var builder = CreateBuilder();

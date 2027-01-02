@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Tracing;
 using System.IO;
@@ -38,7 +39,7 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// <see cref="StorageTransaction"/>: the first change of a page since the last checkpoint
 /// journals its full image, commit journals the bytes each page changed (a delta) plus a
 /// commit record and returns once the journal meets the selected durability policy
-/// (storage format 6). Data pages flush lazily: the
+/// (storage format 7). Data pages flush lazily: the
 /// buffer pool may steal (evict) dirty pages early because the write-ahead gate
 /// flushes the journal first, durably when required by that policy, and commit
 /// never forces data pages. Opening a storage file replays the
@@ -52,13 +53,11 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// acknowledged, in every durability mode, and before the write-ahead gate lets a page through.
 /// </para>
 /// <para>
-/// The file-header page (page 0) is deliberately unlogged (storage format 6, see
+/// The file-header page (page 0) is deliberately unlogged (storage format 7, see
 /// <see cref="StorageFileHeader"/>): an identity block written once at creation, and two
 /// alternating header slots carrying recomputable bookkeeping, the LSN and transaction
-/// sequence floors, and the checkpoint anchor (<see cref="CheckpointActiveTransactions"/>).
-/// None of it needs the journal: every checkpoint writes a new header generation into the
-/// slot that does not hold the newest one and makes it durable before it restarts the
-/// journal, and a write torn by a crash leaves the other slot to open from.
+/// sequence floors and the location of the checkpoint record. The old slot and journal
+/// stay valid until the new slot has been flushed.
 /// </para>
 /// </remarks>
 // Deviates from the repo interface-first rule per design decision: Database engines are concrete-first — abstract bases with protected cores and sealed model leaves (owner, 2026-10-04; database-area.md).
@@ -101,7 +100,7 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
 
     // The commit durability (a StorageCommitDurability) and the group-commit window in ticks.
     // Written by their setters only, the durability under _transactionLock (owner decision 26 of
-    // 2026-10-06): a checkpoint holds that lock throughout, so it reads one value, and a commit
+    // 2026-10-06): the durable modes agree on checkpoint I/O. A commit
     // or a separate confirmation reads the field once. Commits read without the lock.
     private int _commitDurability = (int)StorageCommitDurability.Synchronous;
     private long _groupCommitWindowTicks = TimeSpan.FromMilliseconds(5).Ticks;
@@ -115,14 +114,18 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     // compares against it to recognize a storage nothing was written through.
     private (long Lsn, long Sequence)? _openedAt;
 
-    // The checkpoint anchor the newest header generation holds: read at open, replaced by
-    // every checkpoint.
-    private long[] _checkpointActives = [];
+    // A pending completion may move from the gate holder to a worker. Shutdown either
+    // cancels it here or waits for the executing worker to stop between portions.
+    private readonly object _checkpointRun = new();
+    private Action<CancellationToken>? _pendingCheckpoint;
+    private volatile bool _closing;
+    internal bool Closing => _closing;
 
-    // Page 0's alternating header slots (storage format 6). Header writes are serialized by
-    // _headerLock, which a checkpoint takes inside _transactionLock and nothing takes the
-    // other way round. _headerSlot holds the newest durable generation; the next write goes
-    // to the other slot, and only a write that reached durable storage moves _headerSlot.
+    // Only END and explicit flushes publish a new generation. Recovery always uses
+    // the durable point, even if the next BEGIN advanced the imaging threshold.
+    private long _durableRedoLsn;
+    private long _durableRedoOffset;
+    private uint _durableRedoNumber;
     private readonly object _headerLock = new();
     private int _headerSlot;
     private long _headerGeneration;
@@ -141,10 +144,6 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     // the flag records which failure it was (diagnostics and tests).
     private bool _headerFaulted;
 
-    // The checkpoint anchor pages each slot's generation chains, in order. A slot owns its
-    // chain alone, so rewriting one slot never touches the pages the other slot reads.
-    private readonly List<long>[] _anchorChains = [new List<long>(), new List<long>()];
-
     // The offline latch until the journal is attached. From then on every path to offline
     // uses the journal's latch. OfflineError reports the first error, the one OnOffline
     // was raised with, for the life of the instance (#1243, #1252, #1268).
@@ -160,17 +159,15 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     private int _gaugeState;
 
     // The checkpoint size trigger (forwarded to the journal once it exists) and the bookkeeping
-    // IsCheckpointDue reads: when the last checkpoint completed (or the storage was created or
+    // IsCheckpointDue reads: when the last checkpoint began (or the storage was created or
     // opened), and the journal's last LSN at that moment.
     private long _checkpointJournalSize;
     private Action? _onCheckpointNeeded;
     private long _lastCheckpointTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
     private long _lastCheckpointLsn;
 
-    // The redo point (#1253): the LSN of the checkpoint the journal starts at, or the header's LSN
-    // floor when that is higher. A page whose LSN is at or below it has no record in the journal,
-    // so its first change journals a full page image (invariant P). Written only while no storage
-    // transaction is active (open, checkpoint), so a transaction reads one value throughout.
+    // First touches at or below this LSN must log an image. A failed WRITE may
+    // leave this above the durable point. Additional images are safe on retry.
     private long _redoLsn;
 
     // The pre-images of active storage transactions (#1253): the bytes they keep in memory, the
@@ -341,25 +338,31 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Gets the number of bytes the journal holds since its last restart, the records still in
-    /// its append buffer included (#1252): what the next checkpoint discards, and what a recovery
+    /// Gets the logical bytes retained from the durable redo point, including frames in
+    /// the append buffer. This is what a recovery
     /// reads once the buffer has drained. Zero before the storage is initialized.
     /// </summary>
     public long JournalLength => _journal?.Length ?? 0;
 
     /// <summary>
-    /// Gets the journal bytes appended since the last completed checkpoint, excluding its
+    /// Gets the journal bytes appended since the last checkpoint began, excluding its
     /// checkpoint record. Before the first checkpoint, includes the whole journal.
     /// </summary>
     /// <remarks>A concurrent checkpoint can make this advisory count briefly stale.</remarks>
-    public long JournalBytesSinceCheckpoint => _journal?.BytesSinceCheckpoint ?? 0;
+    public long JournalBytesSinceCheckpoint => _journal?.BytesSinceBegin ?? 0;
+
+    /// <summary>
+    /// Gets the logical bytes after the checkpoint in the newest durable header.
+    /// Admission counts this whole interval until the replacement header is safe.
+    /// </summary>
+    public long JournalBytesRetained => _journal?.BytesSinceCheckpoint ?? 0;
 
     /// <summary>
     /// Gets or sets the appended journal bytes at which the storage asks for a checkpoint
     /// (#1254): the first append that takes <see cref="JournalBytesSinceCheckpoint"/> to this size or past it
     /// invokes <see cref="OnCheckpointNeeded"/>, once per checkpoint cycle, and
     /// <see cref="IsCheckpointDue"/> tests <see cref="JournalBytesSinceCheckpoint"/> so the
-    /// completed checkpoint record alone never makes storage due. Zero (the default) disables
+    /// checkpoint record alone never makes storage due. Zero (the default) disables
     /// the size trigger.
     /// </summary>
     /// <remarks>
@@ -383,7 +386,8 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     /// <summary>
     /// Gets or sets the hook invoked when an append takes <see cref="JournalBytesSinceCheckpoint"/> to
     /// <see cref="CheckpointJournalSize"/> or past it, so an engine's checkpoint worker can be
-    /// woken. Invoked outside storage locks, at most once per checkpoint cycle.
+    /// woken. The size trigger signals outside storage locks once per interval.
+    /// The transaction interlock also signals queued work, a pause or a retry.
     /// </summary>
     public Action? OnCheckpointNeeded
     {
@@ -563,46 +567,16 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
         _journal ?? throw new InvalidOperationException(ErrorMessages.StorageFailure);
 
     /// <summary>
-    /// Gets the logical transaction sequences the last checkpoint recorded as in flight,
-    /// as the file header's checkpoint anchor holds them: read when an existing file set
-    /// opens, and replaced by every checkpoint.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A checkpoint retires the begin records of the logical transactions still in flight
-    /// while their row versions stay in the data pages. A torn first frame can leave no
-    /// verifiable journal record naming them. To prevent those versions from being read
-    /// as committed, the checkpoint first writes the same list into a new generation
-    /// of page 0 and makes it durable before restarting the journal.
-    /// </para>
-    /// <para>
-    /// The transaction layer passes only its writers — transactions that can have stamped
-    /// row versions or still owe an undo; a reader stamps nothing and needs no entry — and
-    /// the anchor has no capacity limit: a header slot holds the first sequences itself and
-    /// chains <see cref="PageType.CheckpointAnchor"/> pages for the rest (storage format 6).
-    /// </para>
-    /// <para>
-    /// The transaction layer's recovery treats every sequence listed here exactly like one
-    /// listed in a checkpoint record: aborted, unless the journal holds its commit record
-    /// (<c>TransactionRecovery.Analyze</c> in <c>Database.Transactions</c>). Page 0 is not
-    /// journaled, so the list survives only through that durable write; an open whose
-    /// checkpoint is not deferred replaces it before anyone reads it, as it restarts the
-    /// journal.
-    /// </para>
-    /// </remarks>
-    public IReadOnlyList<long> CheckpointActiveTransactions => Volatile.Read(ref _checkpointActives);
-
-    /// <summary>
     /// Gets the newest durable header generation, the slot of page 0 holding it, the LSN
-    /// floor it persisted and its checkpoint anchor chain (diagnostics and tests).
+    /// floor it persisted and its redo point (diagnostics and tests).
     /// </summary>
-    internal (long Generation, int Slot, long LsnFloor, IReadOnlyList<long> AnchorChain) HeaderState
+    internal (long Generation, int Slot, long LsnFloor, long RedoLsn) HeaderState
     {
         get
         {
             lock (_headerLock)
             {
-                return (_headerGeneration, _headerSlot, _lsnFloor, _anchorChains[_headerSlot].ToArray());
+                return (_headerGeneration, _headerSlot, _lsnFloor, _durableRedoLsn);
             }
         }
     }
@@ -628,7 +602,7 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
 
     /// <summary>
     /// Gets the number of storage-level transactions begun and not yet completed (diagnostics and
-    /// tests): a checkpoint runs only while it is zero.
+    /// tests): a checkpoint begins only while it is zero.
     /// </summary>
     internal int ActiveTransactions
     {
@@ -754,7 +728,7 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     {
         var check = new StorageConsistencyCheck(journal);
         _consistency = check;
-        _bufferPool.WriteBackAudit = (pageId, pageLsn) => check.CheckWriteBack(pageId, pageLsn, Volatile.Read(ref _redoLsn));
+        _bufferPool.WriteBackAudit = (pageId, pageLsn) => check.CheckWriteBack(pageId, pageLsn, Volatile.Read(ref _durableRedoLsn));
     }
 
     /// <summary>
@@ -786,27 +760,16 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     /// called. Both <see cref="EnsureCommitDurable"/> and <see cref="EnsureCommitDurableAsync"/>
     /// do the same for a logical commit record.
     /// Both durable modes flush the data file and the journal alike and differ only in who issues a
-    /// commit's fsync, so a checkpoint is durable under either. The setter takes the lock a
-    /// checkpoint holds throughout, so a change waits for a running checkpoint and a checkpoint
-    /// reads one value from start to end.
+    /// commit's fsync, so a checkpoint is durable under either. The setter may switch between the two during WRITE.
     /// </para>
     /// <para>
     /// <see cref="StorageCommitDurability.None"/> is fixed once the storage is initialized: a change
     /// into it or out of it is refused, and setting the current value stays allowed.
     /// <c>None</c> is PostgreSQL's <c>fsync = off</c>, not <c>synchronous_commit = off</c>
-    /// (<c>config.sgml:3412-3418</c> contrasts the two): a checkpoint under it truncates the
-    /// journal without flushing the data file durably, so the truncation can reach the media ahead
-    /// of the pages it stands for. Entering it would expose every commit acknowledged durable before
-    /// the change to that truncation: a logical commit still waiting under the durable mode would
-    /// make the truncation durable with its own fsync while the pages stay volatile, and a power loss
-    /// would then take that commit and the earlier ones with it. Leaving it, the first durable
-    /// journal flush would do the same to a truncation made under <c>None</c>. PostgreSQL changes <c>fsync</c> only through its configuration file
-    /// (<c>PGC_SIGHUP</c>, <c>guc_parameters.dat:1117</c>; <c>config.sgml:3375-3376</c>), warns that
-    /// turning it off risks "unrecoverable data corruption" (<c>config.sgml:3339-3341</c>), and
-    /// forces all modified buffers to durable storage before it is turned back on
-    /// (<c>config.sgml:3360-3365</c>). The equivalent here is a reopen with the new mode configured
-    /// before the open; a durable open's recovery checkpoint flushes the data file durably before it
-    /// truncates the journal.
+    /// (<c>config.sgml:3412-3418</c>). A checkpoint under it can recycle journal pieces
+    /// while the data pages they cover are volatile. A durable wait that crossed that change
+    /// could then confirm the reuse and lose earlier commits on power loss. A reopen with
+    /// the desired mode restores the required ordering before publication.
     /// </para>
     /// <para>
     /// The setter does not check that the backing store can flush durably; a commit asking for a
@@ -1061,12 +1024,10 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
                 TotalPageCount: 2,
                 FreePageCount: 0,
                 ModifiedAtUtcTicks: DateTime.UtcNow.Ticks,
-                AnchorCount: 0,
-                AnchorInlineCount: 0,
-                AnchorChainHead: 0,
-                AnchorChainPageCount: 0),
-            _identity,
-            ReadOnlySpan<long>.Empty);
+                RedoLsn: 0,
+                RedoOffset: 0,
+                RedoNumber: 0),
+            _identity);
 
         // Allocate first data page (page 1) — the shared (owner-zero) space's
         // initial write page.
@@ -1153,7 +1114,7 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     private void AttachJournal()
     {
         var journal = _recoveredView is null ? StorageJournal.Create(Journal, leaveOpen: true) : StorageJournal.OpenReadOnly(Journal);
-        // None disables reuse even on a capable handle. A non-durable handle
+        // None disables preallocation even on a capable handle. A non-durable handle
         // never offered a durable flush and retains its capability refusal.
         if (!RequiresDurableFlush) { journal.DurableWrites = false; }
         journal.WentOffline = _groupCommitGate.Abandon;
@@ -1185,10 +1146,10 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     /// checkpoints so the journal starts clean.
     /// </summary>
     /// <param name="checkpointOnOpen">
-    /// When true (the default), a journal with records is checkpointed (restarted)
+    /// When true (the default), a journal with records is checkpointed
     /// once recovery completes. An engine that must analyze the recovered journal
     /// first (transaction-recovery classification reads lifecycle records
-    /// a restart would retire) passes false and checkpoints itself afterwards.
+    /// a checkpoint would retire) passes false and checkpoints itself afterwards.
     /// </param>
     /// <exception cref="StorageFormatException">
     /// The file is a Cohesion storage file in another storage format, or its journal holds a
@@ -1196,7 +1157,7 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     /// </exception>
     /// <exception cref="StorageCorruptionException">
     /// Both halves of page 0 were read and neither header slot verifies, or the newest
-    /// slot's identity copy or checkpoint anchor chain does not verify.
+    /// slot's identity or journal checkpoint does not verify.
     /// </exception>
     /// <exception cref="StorageIOException">
     /// The file is not a Cohesion storage file, or a header half ended prematurely and no
@@ -1217,11 +1178,8 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var file = Data;
         bool readOnly = _recoveredView is not null;
-        var header = ReadHeader(out long[] anchor, out _, out var headerReadFailure);
+        var header = ReadHeader(out var headerReadFailure);
         NameComponents();
-        _checkpointActives = anchor;
-        var protectedPages = new HashSet<long>(_anchorChains[0]);
-        protectedPages.UnionWith(_anchorChains[1]);
 
         // Recover before anything reads pages: replay, in order, every page's full image and the
         // committed changes after it, which also overwrites the stolen writes of transactions that
@@ -1229,25 +1187,31 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
         AttachJournal();
         using var staged = !readOnly ? new StorageRecoveryBuffer(_bufferPool.Capacity) : null;
         bool covered = false;
-        _journal!.EnsureInitialized(cancellationToken, headerReadFailure is null ? null
-            : first => covered = JournalCoversHeader(first, header, anchor), staged);
-        if (headerReadFailure is not null)
+        _journal!.EnsureInitialized(cancellationToken, first =>
         {
-            // An unreadable slot may be a durable, newer checkpoint that already discarded
-            // the readable generation's journal. Refuse before replay writes any data (#1270).
-            if (!covered)
-            {
-                ExceptionDispatchInfo.Capture(headerReadFailure).Throw();
-            }
+            covered = header.RedoLsn == 0
+                ? first.Lsn == 1
+                : first.Type == JournalRecordType.Checkpoint && first.Lsn == header.RedoLsn
+                    && first.Payload.Length % sizeof(long) == 0;
+        }, staged, redoOffset: header.RedoOffset, checkpointSelected: header.RedoLsn != 0);
 
-            if (!readOnly) { StorageEventSource.Log.HeaderReadFallback(this, _headerSlot, header.Generation, header.LsnFloor, headerReadFailure); }
+        // An unreadable slot may have freed the readable generation's prefix.
+        // Even with two readable halves, a swapped journal can repeat an LSN.
+        if (header.RedoLsn != 0 && (!covered || _journal.RedoNumber != header.RedoNumber)
+            || _journal.MissingPrefix
+            || headerReadFailure is not null && !covered)
+        {
+            if (headerReadFailure is not null) { ExceptionDispatchInfo.Throw(headerReadFailure); }
+            throw new StorageCorruptionException((PageId)0L, ErrorMessages.JournalCheckpointMissing);
+        }
+        if (headerReadFailure is not null && !readOnly)
+        {
+            StorageEventSource.Log.HeaderReadFallback(this, _headerSlot, header.Generation, header.LsnFloor, headerReadFailure);
         }
         bool journalHadRecords = _journal!.LastLsn > 0;
         long checkpointLsn;
 
-        // LSNs resume above both the journal's last record and the floor the newest header
-        // generation persisted. A torn restart can lose its first frame. The journal
-        // alone would then restart LSNs below the ones data pages already carry (#1242).
+        // A flush without a checkpoint may have advanced the assignment floor.
         _journal.RaiseLsnFloor(header.LsnFloor);
 
         // Zero unless the event source is listening: the recovery's start and stop events then
@@ -1259,7 +1223,7 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
             StorageRecoveryPlan plan;
             if (validate is null && !readOnly)
             {
-                plan = StorageRecovery.GetPlan(_journal, file.Length, protectedPages, cancellationToken);
+                plan = StorageRecovery.GetPlan(_journal, file.Length, cancellationToken);
                 StorageRecovery.Write(file, _journal, plan, RequiresDurableFlush, _bufferPool.Capacity, cancellationToken, staged);
             }
             else
@@ -1271,24 +1235,19 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
                     Data = new StorageStream(_recoveredView);
                     _bufferPool.IsReadOnly = _journal.IsReadOnly = true;
                 }
-                plan = _recoveredView.Initialize(_journal, protectedPages, cancellationToken);
+                plan = _recoveredView.Initialize(_journal, cancellationToken);
             }
             var recovery = plan.ToResult();
 
             // Sequence assignment resumes above both the journal's highest observed
             // sequence and the header floor persisted at the last checkpoint — the
-            // journal alone is insufficient because checkpoints restart it while row
+            // journal alone is insufficient because checkpoints retire prefixes while row
             // version stamps persist in data pages.
             _nextTransactionSequence = Math.Max(recovery.MaxSequence, header.SequenceFloor);
 
-            // The redo point: every LSN a page carries from before the journal's checkpoint is at or
-            // below that checkpoint's record, and below the LSN floor when the record was lost after
-            // the truncation, so a page above it has a full page image in the journal (invariant P;
-            // recovery stamped every page it rebuilt with the LSN of its last record). Without the
-            // floor a lost checkpoint record would leave the redo point at zero, no page would be
-            // imaged again, and the next delta of a page would have no image to chain onto. The page
-            // scan below can raise it further.
-            checkpointLsn = recovery.CheckpointLsn;
+            // The slot selects R. A later checkpoint frame without a published
+            // slot is ordinary history and cannot discard any preceding record.
+            checkpointLsn = header.RedoLsn;
             long redoLsn = Math.Max(header.LsnFloor, checkpointLsn);
 
             // Rebuild the free-space map and the per-owner page directory in one pass
@@ -1320,13 +1279,12 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
                     pageLsn = ((Page.Header*)headerPtr)->Lsn;
                 }
 
-                // Type zero is reserved for wholly zero, never-initialized pages (format 6).
+                // Type zero is reserved for wholly zero, never-initialized pages (format 7).
                 // Validate reclaimable pages before trusting their headers: a zeroed first
                 // sector must not turn a live page into reusable space. Reclaimed pages use a
                 // distinct nonzero type and retain a checksum over their metadata and body.
-                bool leftoverAnchor = type == PageType.CheckpointAnchor && !protectedPages.Contains(i);
-                if (!leftoverAnchor && (type is PageType.Free or PageType.Reclaimed
-                    || !stamped && System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(pageHeader.AsSpan(Page.ChecksumFieldOffset)) == 0))
+                if (type is PageType.Free or PageType.Reclaimed
+                    || !stamped && System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(pageHeader.AsSpan(Page.ChecksumFieldOffset)) == 0)
                 {
                     pageBuffer ??= new byte[Page.Size];
                     Data.ReadPage((PageId)i, pageBuffer);
@@ -1337,9 +1295,7 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
                     }
                 }
 
-                // Only an anchor outside both slots' valid chains can be a torn, unjournaled
-                // leftover. Its bytes are never read again: allocation overwrites without reading.
-                if (type is PageType.Free or PageType.Reclaimed || leftoverAnchor)
+                if (type is PageType.Free or PageType.Reclaimed)
                 {
                     _freeSpaceMap.MarkFree((PageId)i);
                 }
@@ -1474,11 +1430,11 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
         StorageTransaction transaction;
         lock (_transactionLock)
         {
+            ObjectDisposedException.ThrowIf(_closing, this);
             sequence = Interlocked.Increment(ref _nextTransactionSequence);
             transaction = new StorageTransaction(this, sequence);
 
-            // Counted under the same lock the checkpoint holds, so a checkpoint can
-            // never restart the journal between a transaction's begin and its
+            // A checkpoint cannot choose its redo point between a bracket opening and its
             // completion (which would discard the full page images its changes chain onto).
             try
             {
@@ -1526,6 +1482,7 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
         }
 
         ThrowIfOffline();
+        ObjectDisposedException.ThrowIf(_closing, this);
         // Manager begin holds its snapshot/active-table lock while reserving. Taking the
         // checkpoint's transaction lock here would stall every begin and transaction end.
         // All sequence producers use Interlocked, including physical brackets and adoption.
@@ -1559,6 +1516,7 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
         {
             lock (_transactionLock)
             {
+                ObjectDisposedException.ThrowIf(_closing, this);
                 // Adopted sequences normally come from ReserveTransactionSequence, but
                 // keep the counter monotonic even for a caller that minted its own —
                 // a later internally assigned sequence must never collide.
@@ -1754,63 +1712,35 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Checkpoints the storage: flushes all page state to the data stream using the
-    /// storage's durability policy and restarts the journal, so the next open
-    /// recovers instantly. Non-durable storage does not promise crash persistence.
+    /// Checkpoints the storage through publication of the new header slot.
     /// </summary>
-    /// <exception cref="StorageTransactionException">A transaction is still active.</exception>
-    public void Checkpoint() => Checkpoint(ReadOnlySpan<long>.Empty);
+    /// <exception cref="StorageTransactionException">A physical transaction or checkpoint is active.</exception>
+    public void Checkpoint() => Checkpoint([]);
 
     /// <summary>
-    /// Checkpoints the storage while logical (manager-level) transactions are in
-    /// flight above it: the new checkpoint record carries the given
-    /// sequences, so recovery classification still sees them even though their
-    /// begin records were retired. Storage-level transactions must still be
-    /// quiescent — the active-count interlock is unchanged. The sequences are also
-    /// recorded in the file header before the truncation
-    /// (<see cref="CheckpointActiveTransactions"/>), so they stay classified when the
-    /// checkpoint record itself is lost; the header holds any number of them.
+    /// Checkpoints the storage and records the logical writers whose earlier records may retire.
     /// </summary>
-    /// <param name="activeTransactionSequences">
-    /// The logical transactions in flight whose row versions the truncation must leave
-    /// classifiable: the transaction layer passes its writers (transactions that can have
-    /// stamped versions or still owe an undo). A reader stamps nothing and needs no entry.
-    /// </param>
-    /// <remarks>
-    /// <para>
-    /// The order is PostgreSQL's (<c>CreateCheckPoint</c> in
-    /// <c>src/backend/access/transam/xlog.c</c>: the data flush, then the control file, then
-    /// WAL recycling), with the header carrying what the journal is about to lose:
-    /// </para>
-    /// <list type="number">
-    /// <item><description>The checkpoint anchor's overflow pages of the slot being written, then every dirty page, then a durable data flush.</description></item>
-    /// <item><description>A new header generation into the other slot of page 0 — the sequence floor, the LSN floor (the journal's last LSN) and the anchor — then a durable data flush.</description></item>
-    /// <item><description>The journal restart and its checkpoint record.</description></item>
-    /// </list>
-    /// <para>
-    /// So a torn checkpoint record loses nothing: the anchor still
-    /// classifies the transactions it lists (<see cref="CheckpointActiveTransactions"/>), and
-    /// the LSN floor keeps the next LSN above every LSN a data page carries.
-    /// </para>
-    /// </remarks>
-    /// <exception cref="StorageTransactionException">
-    /// A storage-level transaction is still active: the checkpoint changed nothing, and a
-    /// later one can succeed.
-    /// </exception>
-    /// <exception cref="StorageOfflineException">
-    /// The storage is offline, or a durable flush this checkpoint made, or its header slot write,
-    /// failed and took it offline.
-    /// </exception>
+    /// <param name="activeTransactionSequences">Writers still able to leave stamped versions.</param>
+    /// <exception cref="StorageTransactionException">A physical transaction or checkpoint is active.</exception>
+    /// <exception cref="StorageOfflineException">The storage is offline or durability failed.</exception>
     public void Checkpoint(ReadOnlySpan<long> activeTransactionSequences)
+        => BeginCheckpoint(activeTransactionSequences)(CancellationToken.None);
+
+    /// <summary>
+    /// Captures a redo point between physical transactions. The coordinator calls this
+    /// under its apply and writer-list gates and runs the completion after releasing both.
+    /// </summary>
+    /// <param name="activeTransactionSequences">Logical writers as of this journal position.</param>
+    /// <param name="gateEntered">Stopwatch timestamp when the coordinator began capturing writers, or zero for a direct call.</param>
+    /// <returns>The single-use completion. Cancellation abandons this attempt before publication.</returns>
+    /// <exception cref="StorageTransactionException">A physical transaction or checkpoint is active.</exception>
+    /// <exception cref="StorageOfflineException">The storage is offline.</exception>
+    /// <exception cref="ObjectDisposedException">The storage is closing.</exception>
+    public Action<CancellationToken> BeginCheckpoint(ReadOnlySpan<long> activeTransactionSequences, long gateEntered = 0)
+        => StartCheckpoint(activeTransactionSequences, closing: false, gateEntered);
+
+    private Action<CancellationToken> StartCheckpoint(ReadOnlySpan<long> activeTransactionSequences, bool closing, long gateEntered = 0)
     {
-        // The whole checkpoint runs under the transaction lock: BeginTransaction
-        // increments the active count under the same lock, so no transaction can
-        // start (and journal no page image) between the emptiness check and the
-        // journal restart. Lock order is transaction lock → header → pool flush gate.
-        // Mapping snapshots briefly take the pool monitor; I/O then takes its stripe →
-        // journal with the monitor released. Eviction never takes
-        // the flush gate. Page release takes transaction lock → owner lock → free-space
-        // map on commit and rollback. No path takes those in the opposite order.
         (string Class, long Owner, long Sequence)[]? busy = null;
         long busyRefusal = 0;
         try
@@ -1819,6 +1749,11 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
             {
                 ThrowIfOffline();
 
+                ObjectDisposedException.ThrowIf(_closing && !closing, this);
+                if (Volatile.Read(ref _pendingCheckpoint) is not null)
+                {
+                    throw new StorageTransactionException(ErrorMessages.CheckpointInProgress);
+                }
                 if (_activeTransactionCount > 0)
                 {
                     long refusal = ++_checkpointRefusals;
@@ -1833,56 +1768,49 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
                     throw new StorageTransactionException(ErrorMessages.StorageCheckpointFailure);
                 }
 
-                // Zero unless the event source is listening. A refused checkpoint (above) changed
-                // nothing and writes no start; one that starts writes its stop whether or not it
-                // completes, so its activity always closes.
-                StorageEventSource.Log.CheckpointJournalPeak(this, _journal?.PeakLength ?? 0);
-                long checkpointStarted = StorageEventSource.Log.CheckpointStart(this, activeTransactionSequences.Length);
+                var journal = WriteAheadLog;
+                StorageEventSource.Log.CheckpointJournalPeak(this, journal.PeakLength);
+                long started = StorageEventSource.Log.CheckpointStart(this, activeTransactionSequences.Length);
+                if (started != 0 && gateEntered != 0) { started = gateEntered; }
                 try
                 {
-                    // The anchor and both floors reach durable storage before the journal
-                    // restart retires the records they stand in for.
-                    WriteHeader(activeTransactionSequences);
+                    long sequence = Interlocked.Read(ref _nextTransactionSequence);
+                    var point = journal.BeginCheckpoint(activeTransactionSequences, PublishBegin, closing);
+                    double gate = started == 0 ? 0 : Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                    Action<CancellationToken>? completion = null;
+                    completion = Finish;
+                    _pendingCheckpoint = completion;
+                    return completion;
 
-                    // The debug consistency check compares every page it shadows with what recovery would
-                    // rebuild from the records the restart is about to discard.
-                    _consistency?.Checkpointing(ReadPageForAudit);
-
-                    // Read once: a CommitDurability change racing the checkpoint must not make it flush
-                    // without an fsync and then publish that LSN to the gate as durable. The setter takes
-                    // this checkpoint's transaction lock too (owner decision 26 of 2026-10-06), so the
-                    // header write above, its page write-backs and this flush all saw the same value. And
-                    // an initialized storage never enters or leaves None, so a commit waiting durably in
-                    // the gate never meets a truncation this checkpoint made without flushing the data file.
-                    bool durable = RequiresDurableFlush;
-                    long? checkpointLsn = _journal?.Checkpoint(activeTransactionSequences, forceDurable: durable);
-
-                    if (checkpointLsn is not null)
+                    void Finish(CancellationToken cancellationToken)
                     {
-                        // Every page now carries an LSN below the checkpoint record's, and the journal holds
-                        // no record of any page: each one's next change journals a full page image first.
-                        // Under the transaction lock with no transaction active, so no transaction sees the
-                        // redo point move.
-                        Volatile.Write(ref _redoLsn, checkpointLsn.Value);
-
-                        if (durable)
+                        // This monitor belongs only to completions and shutdown. It
+                        // also makes a queued worker harmless after shutdown joined it.
+                        lock (_checkpointRun)
                         {
-                            // Wake any group-commit bookkeeping past the restart point. The journal's own
-                            // durable LSN, not the checkpoint's: the gate publishes only what an fsync confirmed.
-                            _groupCommitGate.PublishDurable(_journal!.DurableLsn);
+                            if (!ReferenceEquals(Volatile.Read(ref _pendingCheckpoint), completion)) { return; }
+                            bool success = false;
+                            try
+                            {
+                                CompleteCheckpoint(point, sequence, closing, cancellationToken);
+                                success = true;
+                                StorageEventSource.Log.CountCheckpoint();
+                            }
+                            finally
+                            {
+                                _bufferPool.EndCheckpoint();
+                                Volatile.Write(ref _pendingCheckpoint, null);
+                                StorageEventSource.Log.CheckpointStop(this, success, success ? point.Lsn : 0, started, gate);
+                            }
                         }
                     }
-
-                    MarkCheckpointed();
-                    StorageEventSource.Log.CountCheckpoint();
-                    StorageEventSource.Log.CheckpointStop(this, succeeded: true, checkpointLsn ?? 0, checkpointStarted);
-                    checkpointStarted = 0;
                 }
-                finally
+                catch
                 {
-                    // A checkpoint that threw: its stop carries Error and checkpoint LSN zero, and the caller's
-                    // exception is the failure. A no-op after the stop above, and while nobody listens.
-                    StorageEventSource.Log.CheckpointStop(this, succeeded: false, 0, checkpointStarted);
+                    _bufferPool.EndCheckpoint();
+                    StorageEventSource.Log.CheckpointStop(this, false, 0, started,
+                        started == 0 ? 0 : Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                    throw;
                 }
             }
         }
@@ -1896,6 +1824,45 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
                 { StorageEventSource.Log.CheckpointBusy(this, bracket.Class, bracket.Owner, bracket.Sequence, busyRefusal); }
             }
         }
+    }
+
+    // Called inside the journal append gate and _transactionLock. No scan or I/O.
+    private void PublishBegin(long lsn)
+    {
+        Volatile.Write(ref _redoLsn, lsn);
+        _bufferPool.BeginCheckpoint();
+        Volatile.Write(ref _lastCheckpointLsn, lsn);
+        Volatile.Write(ref _lastCheckpointTimestamp, Stopwatch.GetTimestamp());
+    }
+
+    private void CompleteCheckpoint((long Lsn, long Offset, uint Number) point, long sequence,
+        bool closing, CancellationToken cancellationToken)
+    {
+        bool StopRequested()
+        {
+            if (cancellationToken.IsCancellationRequested || (_closing && !closing)) { return true; }
+            ThrowIfOffline();
+            return false;
+        }
+
+        // Cover the record even when no dirty page needs a journal flush.
+        // This also confirms every outstanding free and deferred commit before R.
+        if (StopRequested()) { throw new OperationCanceledException(cancellationToken); }
+        FlushWriteAhead(point.Lsn);
+        if (RequiresDurableFlush) { _groupCommitGate.PublishDurable(WriteAheadLog.DurableLsn); }
+        if (!_bufferPool.WriteCheckpoint(Data, StopRequested, RequiresDurableFlush && !closing ? FlushData : null))
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
+
+        // Count only pages covered by this barrier. A concurrent allocation can
+        // extend the file again before the slot is written.
+        long pages = Data.Length / Page.Size;
+        FlushData();
+        _consistency?.Checkpointing(ReadPageForAudit, ReadStoredPage, point.Lsn);
+        if (StopRequested()) { throw new OperationCanceledException(cancellationToken); }
+        WriteHeader(point, sequence, pages);
+        WriteAheadLog.EndCheckpoint(point.Offset);
     }
 
     /// <summary>Gets whether a grouped committer is waiting for journal durability.</summary>
@@ -2459,7 +2426,7 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     protected void Flush()
     {
         ThrowIfOffline();
-        WriteHeader(Volatile.Read(ref _checkpointActives));
+        WriteHeader();
         _journal?.Flush(forceDurable: RequiresDurableFlush);
     }
 
@@ -3411,14 +3378,27 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     /// <remarks>
     /// An opened file set that nothing was written through writes nothing on
     /// shutdown: the files stay byte-identical, and a journal whose open-time
-    /// checkpoint the owner deferred (to analyze it first) is not truncated
-    /// unanalyzed — closing then is equivalent to a crash right after recovery,
+    /// checkpoint the owner deferred (to analyze it first) keeps the
+    /// journal available — closing then is equivalent to a crash right after recovery,
     /// which the next open already handles. That is what lets an engine refuse a
     /// database at open (an unsupported format, say) without writing to it on the
     /// way out; the open's own recovery has still run.
     /// </remarks>
     private void ShutdownFlush()
     {
+        Action<CancellationToken>? pending;
+        lock (_transactionLock)
+        {
+            _closing = true;
+            pending = _pendingCheckpoint;
+        }
+        if (pending is not null)
+        {
+            // Join an executing WRITE, or withdraw BEGIN if it has no worker yet.
+            try { pending(new CancellationToken(canceled: true)); }
+            catch (OperationCanceledException) { }
+        }
+
         if (_recoveredView is not null || _pageManager is null || _journal is null)
         {
             return;
@@ -3448,14 +3428,14 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
 
         if (idle)
         {
-            Checkpoint();
+            // A fresh piece lets the journal move the final record to the front
+            // after its slot is durable. No new writers can follow this BEGIN.
+            _journal.EnsureWritten(_journal.LastLsn);
+            StartCheckpoint([], closing: true)(CancellationToken.None);
         }
         else
         {
-            // Not a checkpoint: the journal keeps its records, and the new header generation
-            // carries the anchor the last checkpoint wrote, so it still matches the journal's
-            // truncation point.
-            WriteHeader(Volatile.Read(ref _checkpointActives));
+            WriteHeader();
             _journal.Flush(forceDurable: RequiresDurableFlush);
         }
     }
@@ -3506,7 +3486,7 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     /// the write-back may have been dropped while the pages left the buffer pool clean, and a
     /// later fsync "might falsely report success" (<c>data_sync_elevel</c>,
     /// <c>src/backend/storage/file/fd.c:3966-3987</c>); a later checkpoint here would then
-    /// truncate the journal over the lost pages.
+    /// release the only journal images of the lost pages.
     /// </summary>
     /// <param name="cause">The failed flush.</param>
     /// <returns>The exception the caller throws.</returns>
@@ -3760,9 +3740,8 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
         // lock across a pin or a wait for _transactionLock. Neither first touch nor
         // bracket completion takes a structure latch under _transactionLock.
         // Completion takes _ownerLock -> free-map lock inside it;
-        // page lookup/allocation releases those locks before it comes here. Checkpoint's
-        // separate, idle-only transaction -> header -> pool -> journal order is documented
-        // at Checkpoint. Lock owners are bracket identities, including their Storage,
+        // page lookup/allocation releases those locks before it comes here. Checkpoint BEGIN
+        // takes the transaction lock before the journal append lock. Lock owners are bracket identities, including their Storage,
         // never per-storage sequence numbers (#1286).
         lock (_transactionLock)
         {
@@ -3981,113 +3960,37 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Writes a new header generation into the slot of page 0 that does not hold the newest
-    /// one: the anchor's overflow pages of that slot first, the journal through its last
-    /// record, every dirty page and a durable data flush, then the slot itself and another
-    /// durable data flush. Only once the slot is durable does it become the newest; a failure
-    /// or a crash before that leaves the other slot as the header open reads, and a torn slot
-    /// write fails its checksum.
+    /// Publishes one durable generation. An explicit flush keeps the current redo
+    /// point. END supplies its own completed data barrier and frozen sequence floor.
     /// </summary>
-    /// <param name="anchor">The checkpoint anchor the generation records.</param>
-    /// <remarks>
-    /// <para>
-    /// <b>The write-ahead rule for unjournaled pages.</b> The anchor's overflow pages are
-    /// written outside the journal, and allocation can hand them a page whose free is still
-    /// in a journal tail that is not durable: a bracket committed with
-    /// <c>awaitDurability: false</c> returns its pages to the allocator as soon as its commit
-    /// record is appended. Overwriting such a page durably before that commit record is
-    /// durable would lose its content with nothing left to restore it. So the journal is made
-    /// durable through its last record once the chain's pages are allocated, and each chain
-    /// page carries that LSN, so the buffer pool's write-ahead gate enforces the same order on
-    /// any write-back of it (an eviction or the page writer) that comes first. PostgreSQL
-    /// flushes WAL up to a buffer's LSN before every data write (<c>FlushBuffer</c>,
-    /// <c>src/backend/storage/buffer/bufmgr.c:4567-4585</c>), and flushes the checkpoint
-    /// record before it updates the control file (<c>CreateCheckPoint</c>,
-    /// <c>src/backend/access/transam/xlog.c:8055</c> and <c>8140</c>).
-    /// </para>
-    /// <para>
-    /// <b>A failed slot write takes the storage offline (#1268).</b> Once the slot write is
-    /// issued, a failure (a failed write or fsync) leaves the slot either the previous generation
-    /// or, on the media already, the newest one pointing at this chain. A retry would rewrite that
-    /// chain in place at the same generation, and a crash during it would leave the newest slot
-    /// pointing at pages that do not verify, so no header write may run again in this process,
-    /// as PostgreSQL stops on a failed control-file write or fsync
-    /// (<c>src/common/controldata_utils.c:245-265</c>). Without header writes no checkpoint can
-    /// truncate the journal, so the storage goes offline exactly as a failed durable flush takes it
-    /// (<see cref="StorageOfflineException"/>): every later write is refused, its close writes
-    /// nothing, and the engines refuse every operation of its database until it is reopened.
-    /// Before #1268 the storage only refused later header writes, and its database kept accepting
-    /// commits while its journal grew without bound.
-    /// </para>
-    /// <para>
-    /// The LSN floor is the journal's last LSN: every LSN a data page carries came from a
-    /// journal record, so the floor bounds them all even after the journal is truncated. The
-    /// sequence floor bounds stamps whose journal witnesses a checkpoint may discard.
-    /// Readers may reserve higher sequences concurrently without stamping pages; a later
-    /// promotion appends fresh begin and page records to the retained journal. Reopen resumes
-    /// above the maximum of the persisted floor and the surviving journal's sequences.
-    /// </para>
-    /// </remarks>
-    /// <exception cref="StorageOfflineException">
-    /// The storage is offline, a durable flush this write made failed, or the slot write or the
-    /// flush after it failed; the last two take the storage offline.
-    /// </exception>
-    private void WriteHeader(ReadOnlySpan<long> anchor)
+    private void WriteHeader((long Lsn, long Offset, uint Number)? checkpoint = null,
+        long sequence = 0, long totalPageCount = 0)
     {
-        if (_pageManager is null || _journal is null || _disposed)
-        {
-            return;
-        }
-
+        if (_pageManager is null || _journal is null || _disposed) { return; }
         lock (_headerLock)
         {
-            // A failed slot write took the storage offline (the catch below), so this refuses
-            // every header write after one too.
             ThrowIfOffline();
-
             int target = 1 - _headerSlot;
             long generation = _headerGeneration + 1;
-            long sequenceFloor = Math.Max(_sequenceFloor, Interlocked.Read(ref _nextTransactionSequence));
-
-            // Checkpoint excludes physical brackets and the coordinator excludes writer
-            // enrollment through truncation. Thus this floor bounds every stamp whose WAL
-            // the checkpoint can discard. A concurrent reservation above it stamps nothing;
-            // promotion after checkpoint appends BEGIN and page records to the retained WAL.
-            // A non-checkpoint header write truncates nothing, so its later stamps likewise
-            // retain their journal witness. Reopen resumes above max(header floor, WAL max).
-
-            int inline = Math.Min(anchor.Length, StorageHeaderPage.InlineAnchorCapacity);
-            var overflow = anchor[inline..];
-            var retired = ResizeAnchorChain(target, (overflow.Length + StorageHeaderPage.AnchorPageCapacity - 1) / StorageHeaderPage.AnchorPageCapacity);
-
-            // Read after allocation to cover the prior free's commit or the
-            // reclaimed image of a rolled-back allocation that supplied the id.
-            long writeAheadLsn = _journal.LastLsn;
-            long chainHead = WriteAnchorChain(target, generation, overflow, writeAheadLsn);
-            long lsnFloor = Math.Max(_lsnFloor, writeAheadLsn);
-
-            // The journal first, then everything the new generation points at, durable before
-            // the generation is. A durable flush that fails here takes the storage offline: the
-            // pages just written back are recorded clean, so a retry's flush could succeed over
-            // write-backs the operating system dropped and truncate the journal that holds them.
-            FlushWriteAhead(writeAheadLsn);
-            _pageManager.FlushAll();
-            // A refused allocation can leave a free id beyond EOF. Count only whole
-            // physical pages covered by the flush that precedes this slot.
-            long totalPageCount = Data.Length / Page.Size;
-            FlushData();
-
+            long lsn = checkpoint?.Lsn ?? _journal.LastLsn;
+            if (checkpoint is null)
+            {
+                sequence = Interlocked.Read(ref _nextTransactionSequence);
+                FlushWriteAhead(lsn);
+                _pageManager.FlushAll();
+                totalPageCount = Data.Length / Page.Size;
+                FlushData();
+            }
             var state = new StorageHeaderSlot(
                 Generation: generation,
-                LsnFloor: lsnFloor,
-                SequenceFloor: sequenceFloor,
+                LsnFloor: Math.Max(_lsnFloor, lsn),
+                SequenceFloor: Math.Max(_sequenceFloor, sequence),
                 TotalPageCount: totalPageCount,
                 FreePageCount: _pageManager.FreePageCount,
                 ModifiedAtUtcTicks: DateTime.UtcNow.Ticks,
-                AnchorCount: anchor.Length,
-                AnchorInlineCount: inline,
-                AnchorChainHead: chainHead,
-                AnchorChainPageCount: _anchorChains[target].Count);
+                RedoLsn: checkpoint?.Lsn ?? _durableRedoLsn,
+                RedoOffset: checkpoint?.Offset ?? _durableRedoOffset,
+                RedoNumber: checkpoint?.Number ?? _durableRedoNumber);
 
             // A write to slot 0 restores page 0's identity block when open had to take the
             // identity from a slot: the block shares slot 0's 4 KiB block, so the whole block
@@ -4100,13 +4003,13 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
             {
                 bytes = new byte[StorageHeaderPage.LeadingBlockSize];
                 StorageHeaderPage.ComposePageStart(bytes, _identity);
-                StorageHeaderPage.WriteSlot(bytes.AsSpan(StorageHeaderPage.Slot0Offset), state, _identity, anchor[..inline]);
+                StorageHeaderPage.WriteSlot(bytes.AsSpan(StorageHeaderPage.Slot0Offset), state, _identity);
                 offset = 0;
             }
             else
             {
                 bytes = new byte[StorageHeaderPage.SlotSize];
-                StorageHeaderPage.WriteSlot(bytes, state, _identity, anchor[..inline]);
+                StorageHeaderPage.WriteSlot(bytes, state, _identity);
                 offset = StorageHeaderPage.SlotOffset(target);
             }
 
@@ -4140,143 +4043,20 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
 
             _headerSlot = target;
             _headerGeneration = generation;
-            _lsnFloor = lsnFloor;
-            _sequenceFloor = sequenceFloor;
+            _lsnFloor = state.LsnFloor;
+            _sequenceFloor = state.SequenceFloor;
             _identityNeedsRepair &= !repair;
-            Volatile.Write(ref _checkpointActives, anchor.ToArray());
-
-            // Until the target slot is durable its old chain still belongs to a valid header.
-            // Flush and non-idle shutdown do not hold the transaction lock: an early free could
-            // be allocated and committed while recovery would still exclude that page as an anchor.
-            // A failed header write deliberately leaves these pages allocated until reopen.
-            if (retired is not null)
-            {
-                foreach (long pageId in retired)
-                {
-                    FreeAnchorPage(pageId);
-                }
-            }
+            _durableRedoOffset = state.RedoOffset;
+            _durableRedoNumber = state.RedoNumber;
+            Volatile.Write(ref _durableRedoLsn, state.RedoLsn);
         }
-    }
-
-    /// <summary>
-    /// Sizes a slot's chain of anchor pages, collecting retired pages for release only after
-    /// the replacement header slot is durable, and growing it from the free-space map.
-    /// </summary>
-    private unsafe List<long>? ResizeAnchorChain(int slot, int pagesNeeded)
-    {
-        var chain = _anchorChains[slot];
-        List<long>? retired = null;
-
-        while (chain.Count > pagesNeeded)
-        {
-            (retired ??= []).Add(chain[^1]);
-            chain.RemoveAt(chain.Count - 1);
-        }
-
-        while (chain.Count < pagesNeeded)
-        {
-            // Keep the page pinned until its repair image is recorded. Only then add it to the
-            // chain: a failed initialization must not leave a retry using an unimaged page.
-            using var allocated = _pageManager!.AllocatePage(PageType.CheckpointAnchor);
-
-            // Publish a recovery image while the initialized page is still pinned, before any
-            // write-back can tear its conversion from Free/Reclaimed. In particular, a write
-            // whose second half lands first still has its old non-anchor header. Recovery must
-            // repair it rather than exempt an arbitrary damaged free page from verification.
-            byte[]? scratch = null;
-            try
-            {
-                scratch = ArrayPool<byte>.Shared.Rent(PageImageCodec.MaximumRunsLength);
-                var page = allocated.Page;
-                int length = PageImageCodec.EncodeImage(new ReadOnlySpan<byte>(page.Pointer, Page.Size), scratch);
-                page.Lsn = _journal!.AppendPageRecord(0, allocated.Id, JournalRecordType.FullPageImage,
-                    scratch.AsSpan(0, length), out _);
-                allocated.MarkDirty();
-                chain.Add((long)allocated.Id);
-            }
-            catch
-            {
-                // The initialized page never joined the chain when its repair image failed.
-                // Leave its anchor bytes intact, as for ordinary retirement, but return the id.
-                FreeAnchorPage((long)allocated.Id);
-                throw;
-            }
-            finally
-            {
-                if (scratch is not null)
-                {
-                    ArrayPool<byte>.Shared.Return(scratch);
-                }
-            }
-        }
-
-        return retired;
-    }
-
-    /// <summary>
-    /// Writes the anchor sequences a slot cannot hold onto that slot's chain of anchor pages,
-    /// which <see cref="ResizeAnchorChain"/> sized. The pages are written through the buffer
-    /// pool, where the caller's flush makes them durable.
-    /// </summary>
-    /// <param name="slot">The header slot that owns the chain.</param>
-    /// <param name="generation">The generation being written.</param>
-    /// <param name="overflow">The anchor sequences the slot does not hold.</param>
-    /// <param name="lsn">The page LSN each chain page carries (see <see cref="WriteHeader"/>).</param>
-    /// <returns>The first page of the chain, or zero when the slot holds the whole anchor.</returns>
-    private long WriteAnchorChain(int slot, long generation, ReadOnlySpan<long> overflow, long lsn)
-    {
-        var chain = _anchorChains[slot];
-        int pagesNeeded = chain.Count;
-
-        for (int index = 0; index < pagesNeeded; index++)
-        {
-            int start = index * StorageHeaderPage.AnchorPageCapacity;
-            int count = Math.Min(StorageHeaderPage.AnchorPageCapacity, overflow.Length - start);
-            long next = index + 1 < pagesNeeded ? chain[index + 1] : 0L;
-
-            // Written outside the journal, on purpose: recovery never replays onto the live chain.
-            _consistency?.Forget(chain[index]);
-            using var handle = _pageManager!.PinForOverwrite((PageId)chain[index]);
-            unsafe
-            {
-                StorageHeaderPage.WriteAnchorPage(
-                    new Span<byte>(handle.Page.Pointer, Page.Size),
-                    chain[index],
-                    lsn,
-                    generation,
-                    slot,
-                    index,
-                    overflow.Slice(start, count),
-                    next);
-            }
-
-            handle.MarkDirty();
-        }
-
-        return pagesNeeded > 0 ? chain[0] : 0L;
-    }
-
-    /// <summary>
-    /// Returns a retired anchor to the in-memory allocator without changing its on-disk type.
-    /// Open reclaims anchors outside both slots' valid chains, including torn leftovers (#1251).
-    /// Retyping here without a journal image could turn a harmless torn write into an ordinary
-    /// damaged Reclaimed page, which open must refuse (#1160).
-    /// </summary>
-    private void FreeAnchorPage(long pageId)
-    {
-        _consistency?.Forget(pageId);
-        _freeSpaceMap.Free((PageId)pageId);
     }
 
     /// <summary>
     /// Reads page 0 of an existing file: the format fence first, from the raw bytes and
     /// before any checksum, then the newest header slot that verifies, the identity block
-    /// (or, when it does not verify, the newest slot's copy of it), and the slot's checkpoint
-    /// anchor chain. Sets the identity and the header state.
+    /// or the slot's copy when the primary identity is damaged.
     /// </summary>
-    /// <param name="anchor">The checkpoint anchor the newest generation records.</param>
-    /// <param name="anchorChain">The anchor pages of that generation, in chain order.</param>
     /// <param name="readFailure">A half-page read failure whose fallback requires journal coverage before replay.</param>
     /// <returns>The newest valid header slot.</returns>
     /// <remarks>
@@ -4288,7 +4068,7 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
     /// error, the unreadable half may contain the only valid slot, so open rethrows the
     /// read failure. A valid fallback still requires journal coverage before replay.
     /// </remarks>
-    private StorageHeaderSlot ReadHeader(out long[] anchor, out List<long> anchorChain, out Exception? readFailure)
+    private StorageHeaderSlot ReadHeader(out Exception? readFailure)
     {
         if (Data.Length < Page.Size)
         {
@@ -4387,119 +4167,13 @@ public abstract partial class Storage : IAsyncDisposable, IDisposable
         _identity = identity.ToArray();
         (_id, _name) = StorageHeaderPage.ReadIdentity(_identity);
 
-        anchor = new long[newest.AnchorCount];
-        StorageHeaderPage.ReadInlineAnchor(
-            page0.AsSpan(StorageHeaderPage.SlotOffset(newestSlot), StorageHeaderPage.SlotSize),
-            anchor.AsSpan(0, newest.AnchorInlineCount));
-        anchorChain = ReadAnchorChain(newest, newestSlot, anchor.AsSpan(newest.AnchorInlineCount));
-        _anchorChains[newestSlot].AddRange(anchorChain);
-
-        // The older slot can still have a complete chain. Keep it allocated and exclude it
-        // from replay too. A chain rewritten before a crashed slot update is no longer live;
-        // only the newest slot's chain is required to verify for open to succeed.
-        int olderSlot = 1 - newestSlot;
-        if (StorageHeaderPage.TryReadSlot(page0, olderSlot, out var older))
-        {
-            try
-            {
-                var entries = new long[older!.AnchorCount - older.AnchorInlineCount];
-                _anchorChains[olderSlot].AddRange(ReadAnchorChain(older, olderSlot, entries));
-            }
-            catch (StorageCorruptionException)
-            {
-                // The newest generation remains authoritative; a retired chain may be torn.
-            }
-        }
-
+        _durableRedoLsn = newest.RedoLsn;
+        _durableRedoOffset = newest.RedoOffset;
+        _durableRedoNumber = newest.RedoNumber;
         _headerSlot = newestSlot;
         _headerGeneration = newest.Generation;
         _lsnFloor = newest.LsnFloor;
         _sequenceFloor = newest.SequenceFloor;
         return newest;
-    }
-
-    /// <summary>
-    /// Proves that the retained journal covers a header selected after a page-0 read failure.
-    /// A checkpoint's record immediately follows the LSN floor its header persisted; its anchor
-    /// must match too. An empty or torn prefix proves nothing. Called before replay or appends.
-    /// </summary>
-    private static bool JournalCoversHeader(JournalRecord first, StorageHeaderSlot header, ReadOnlySpan<long> anchor)
-    {
-        // Checkpoints discard their entire prefix, so the first verified record is either
-        // at/below the floor, or must be this generation's checkpoint at floor + 1.
-        if (first.Lsn > 0 && first.Lsn <= header.LsnFloor)
-        {
-            return true;
-        }
-
-        if (first.Type != JournalRecordType.Checkpoint || first.Lsn <= 0 || first.Lsn - 1 != header.LsnFloor
-            || first.Payload.Length % sizeof(long) != 0 || first.Payload.Length / sizeof(long) != anchor.Length)
-        {
-            return false;
-        }
-
-        var payload = first.Payload.Span;
-        for (int index = 0; index < anchor.Length; index++)
-        {
-            if (BinaryPrimitives.ReadInt64LittleEndian(payload[(index * sizeof(long))..]) != anchor[index])
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// Reads a header generation's anchor chain straight from the data stream. Every page was
-    /// durable before the slot that points at it was written, so a page that does not verify
-    /// is damage, not a torn write, and the open fails rather than classify the transactions
-    /// the anchor names from a partial list.
-    /// </summary>
-    private List<long> ReadAnchorChain(StorageHeaderSlot header, int slot, Span<long> destination)
-    {
-        var chain = new List<long>(header.AnchorChainPageCount);
-        long pageCount = Data.Length / Page.Size;
-        long pageId = header.AnchorChainHead;
-        int read = 0;
-        var buffer = new byte[Page.Size];
-
-        for (int index = 0; index < header.AnchorChainPageCount; index++)
-        {
-            if (pageId <= 0 || pageId >= pageCount || chain.Contains(pageId))
-            {
-                throw new StorageCorruptionException(
-                    (PageId)pageId,
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageReadAnchorChainFailure, slot, header.Generation, pageId, index));
-            }
-
-            Data.ReadPage((PageId)pageId, buffer);
-            string? problem = StorageHeaderPage.TryReadAnchorPage(buffer, pageId, header.Generation, slot, index, out int count, out long next);
-            if (problem is null && count > destination.Length - read)
-            {
-                problem = $"it holds {count} entries, more than the {destination.Length - read} the header slot has left";
-            }
-
-            if (problem is not null)
-            {
-                throw new StorageCorruptionException(
-                    (PageId)pageId,
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageReadAnchorChainFailure2, pageId, slot, header.Generation, problem));
-            }
-
-            StorageHeaderPage.ReadAnchorEntries(buffer, destination.Slice(read, count));
-            read += count;
-            chain.Add(pageId);
-            pageId = next;
-        }
-
-        if (read != destination.Length || pageId != 0)
-        {
-            throw new StorageCorruptionException(
-                (PageId)0L,
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageReadAnchorChainFailure3, slot, header.Generation, destination.Length, read));
-        }
-
-        return chain;
     }
 }

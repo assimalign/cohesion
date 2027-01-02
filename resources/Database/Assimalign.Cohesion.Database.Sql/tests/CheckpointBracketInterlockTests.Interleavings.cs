@@ -10,6 +10,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Tests;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -25,6 +26,7 @@ public sealed partial class CheckpointBracketInterlockTests
         using var release = new ManualResetEventSlim();
         await using var engine = SqlDatabaseEngine.Create("nested-catalog", new()
         { CheckpointJournalSize = 0, CheckpointInterval = TimeSpan.FromHours(1) });
+        await using var pump = await PausedPump.CreateAsync(engine.Workers.OfType<SqlCheckpointWorker>().Single(), engine.CheckpointNeededSignal);
         var database = await engine.CreateDatabaseAsync("nested", guard.Token);
         var context = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, guard.Token);
         var applying = Task.Factory.StartNew(() => database.Coordinator.ApplyStatementAsync(context, _ =>
@@ -151,7 +153,10 @@ public sealed partial class CheckpointBracketInterlockTests
         deferrals.ShouldBeGreaterThan(0);
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
         recorder.Events.ShouldContain(e => e.EventId == 21 && Equals(e.Payload![1], "SqlCatalog"));
-        database.Coordinator.TryCheckpoint(TimeSpan.FromSeconds(30), CancellationToken.None).ShouldBeTrue();
+        // Another lane can already be finishing the last handoff. Join it
+        // and complete a fresh checkpoint within the same guard.
+        using var finish = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        database.Coordinator.Checkpoint(finish.Token);
         _output.WriteLine($"free-running writes={string.Join(',', writes)}; schemas={schemas}; retired={retired}; reclaimed={database.TableReclamation.ReclaimedPages}; deferrals={deferrals}");
     }
 }

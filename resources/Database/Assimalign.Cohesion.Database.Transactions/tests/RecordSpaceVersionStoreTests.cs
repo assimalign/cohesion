@@ -336,8 +336,8 @@ public partial class RecordSpaceVersionStoreTests
     /// Reopens a checkpointed writer alongside an uncommitted physical bracket.
     /// </summary>
     /// <returns>The test task.</returns>
-    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Recovery: mixed owners retain zero stamps across a raw abort and an anchored writer")]
-    public async Task AnalyzeAndScrub_AnchoredWriterAndRawAbort_ShouldScrubEveryOwnerAsync()
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Recovery: mixed owners retain zero stamps across a raw abort and a checkpointed writer")]
+    public async Task AnalyzeAndScrub_CheckpointedWriterAndRawAbort_ShouldScrubEveryOwnerAsync()
     {
         // Arrange
         using var storage = new UndoTestStorage();
@@ -364,7 +364,10 @@ public partial class RecordSpaceVersionStoreTests
         storage.FlushDurable();
         using var reopened = new UndoTestStorage(image: storage.Capture());
         await using var recovered = new TransactionCoordinator(reopened, reopened.Log, reopened.Records);
-        reopened.CheckpointActiveTransactions.ShouldBe([(long)writer.Sequence.Value]);
+        var checkpoint = reopened.Log.ReadSequential().First();
+        checkpoint.Type.ShouldBe(JournalRecordType.Checkpoint);
+        checkpoint.Payload.Length.ShouldBe(sizeof(long));
+        BinaryPrimitives.ReadInt64LittleEndian(checkpoint.Payload.Span).ShouldBe((long)writer.Sequence.Value);
 
         // Act
         var plan = recovered.AnalyzeAndScrub(CancellationToken.None);

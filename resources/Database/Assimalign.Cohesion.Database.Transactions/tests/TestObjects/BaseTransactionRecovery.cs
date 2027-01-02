@@ -7,47 +7,28 @@ using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Transactions.Tests.TestObjects;
 
-// Independent oracle for the original public-reader classification, including checkpoint payloads.
+// Independent oracle for the public-reader classification, including checkpoint payloads.
 internal static class BaseTransactionRecovery
 {
-    internal static TransactionRecoveryPlan Analyze(StorageJournal journal, IEnumerable<long> checkpointActiveTransactions,
+    internal static TransactionRecoveryPlan Analyze(StorageJournal journal,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(journal);
-        ArgumentNullException.ThrowIfNull(checkpointActiveTransactions);
         cancellationToken.ThrowIfCancellationRequested();
 
         var committed = new HashSet<TransactionSequence>();
         var seen = new HashSet<TransactionSequence>();
         ulong maxSequence = 0;
 
-        foreach (long anchored in checkpointActiveTransactions)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (anchored <= 0)
-            {
-                continue;
-            }
-
-            var anchoredSequence = new TransactionSequence((ulong)anchored);
-            seen.Add(anchoredSequence);
-
-            if (anchoredSequence.Value > maxSequence)
-            {
-                maxSequence = anchoredSequence.Value;
-            }
-        }
-
+        bool first = true;
         foreach (var record in journal.ReadSequential())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // A checkpoint record's payload lists the writers that were still in
-            // flight when the journal was truncated — their begin records were
-            // dropped by the truncation, so the checkpoint is their classification
-            // anchor: a listed sequence with no later commit record is aborted,
-            // exactly as if its begin record survived.
+            bool atRedo = first;
+            first = false;
             if (record.Type == JournalRecordType.Checkpoint)
             {
+                if (!atRedo) { continue; }
                 var payload = record.Payload.Span;
 
                 for (int offset = 0; offset + sizeof(long) <= payload.Length; offset += sizeof(long))

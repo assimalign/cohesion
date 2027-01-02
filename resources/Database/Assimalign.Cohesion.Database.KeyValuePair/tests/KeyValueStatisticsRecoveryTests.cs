@@ -8,6 +8,7 @@ using Xunit;
 using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
 
@@ -81,7 +82,7 @@ public sealed class KeyValueStatisticsRecoveryTests
         await database.PutAsync(writer, second, value, cancellationToken: token);
         database.Coordinator.Checkpoint(token);
         database.DataStorage.WriteAheadJournal.Flush();
-        int start = checked((int)database.DataStorage.WriteAheadJournal.Length);
+        int start = JournalFrames.PhysicalEnd(strategy.Capture("source").Journal);
 
         await using var transaction = await writer.BeginTransactionAsync(token);
         await database.PutAsync(writer, first, second, cancellationToken: token);
@@ -93,10 +94,10 @@ public sealed class KeyValueStatisticsRecoveryTests
         else { await transaction.RollbackAsync(token); }
         database.DataStorage.WriteAheadJournal.Flush();
 
-        // WAL frames carry an Int32 body length, cycle, body and checksum. Preserve
+        // WAL frames carry an Int32 body length, piece number, body and checksum. Preserve
         // the checkpoint data and cut the live journal before cleanup can repair it.
-        int used = checked((int)database.DataStorage.WriteAheadJournal.Length);
-        byte[] journal = strategy.Capture("source").Journal[..used];
+        byte[] snapshot = strategy.Capture("source").Journal;
+        byte[] journal = snapshot[..JournalFrames.PhysicalEnd(snapshot)];
         int frames = 0;
         for (int end = start; end < journal.Length;)
         {

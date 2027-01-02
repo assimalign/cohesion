@@ -205,7 +205,9 @@ public sealed class GraphIndexReclamationReviewTests
                 finally { faults.PageWriteFailures.ShouldBe(1); }
                 return;
             }
-            using var refusal = FaultInjectingJournalStorageStrategy.FailJournalWrites(1);
+            // The first batch committed without a flush. Fail its drain even
+            // when a reservation for more journal space precedes that write.
+            using var refusal = FaultInjectingJournalStorageStrategy.FailJournalWritesContaining(JournalRecordType.BeginTransaction);
             try { database.DataStorage.WriteBackDirtyPages(int.MaxValue); }
             finally { refusal.Remaining.ShouldBe(0); }
         };

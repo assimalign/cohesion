@@ -9,16 +9,16 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 /// The engine checkpoints a database when its journal reaches
 /// <see cref="KeyValueDatabaseEngineOptions.CheckpointJournalSize"/>, or when
 /// <see cref="KeyValueDatabaseEngineOptions.CheckpointInterval"/> has passed since its last checkpoint
-/// and its journal received records since (#1254). A checkpoint durably flushes all page state
-/// and truncates the journal with continued LSNs (LSNs never restart across truncation).
+/// and its journal received records since (#1254). A checkpoint writes the dirty pages beside
+/// writers and retires the journal prefix after publishing the new redo point.
 /// </summary>
 /// <remarks>
 /// The pass, its lanes and its failure handling are the engines' shared checkpointer
 /// (<see cref="DatabaseCheckpointWorker{TDatabase}"/>): each database's checkpoint runs on a lane of
 /// its own, so a checkpoint that hangs or crawls in its device holds back its own database only,
 /// and a failed checkpoint is that database's failure (#1268). The transaction coordinator
-/// records all in-flight writers before the journal is truncated. If a statement or catalog
-/// writer holds the gate, it takes over the checkpoint on release. Checkpointing requires
+/// records all in-flight writers at BEGIN. If a statement or catalog
+/// writer holds the gate, it runs BEGIN on release and wakes the lane. Checkpointing requires
 /// no catalog lock because the primary registration already names its fixed root (#1159).
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("KeyValueCheckpointWorker {Name,nq}")]
@@ -35,7 +35,7 @@ internal sealed class KeyValueCheckpointWorker : DatabaseCheckpointWorker<KeyVal
 
     /// <inheritdoc />
     protected override long GetJournalLength(KeyValueDatabase database)
-        => database.DataStorage.JournalLength;
+        => database.DataStorage.JournalBytesRetained;
 
     /// <inheritdoc />
     protected override ManualResetEventSlim CheckpointNeededSignal => _engine.CheckpointNeededSignal;
@@ -65,8 +65,7 @@ internal sealed class KeyValueCheckpointWorker : DatabaseCheckpointWorker<KeyVal
     {
         bool closed = database.IsClosed;
         var storage = database.DataStorage;
-        bool due = !closed && (storage.IsCheckpointDue(interval)
-            || TransactionCheckpointInterlock.ForStorage(storage).ObserveAdmissionPause());
+        bool due = !closed && TransactionCheckpointInterlock.ForStorage(storage).IsCheckpointDue(interval);
         if (visit is not null)
         {
             visit.Due = new DatabaseWorkerPass.DueState(closed, due,

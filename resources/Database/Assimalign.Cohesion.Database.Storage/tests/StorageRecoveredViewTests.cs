@@ -65,7 +65,7 @@ public sealed class StorageRecoveredViewTests
         using var probe = new StorageRecoveredStream(data);
 
         // Act.
-        probe.Initialize(reader, new HashSet<long>(), CancellationToken.None);
+        probe.Initialize(reader, CancellationToken.None);
         probe.Position = Page.Size;
         probe.ReadExactly(new byte[Page.Size]);
 
@@ -82,25 +82,28 @@ public sealed class StorageRecoveredViewTests
     public void Probe_MixedCommittedAndUncommittedHistories_ShouldEqualPhysicalReplay(int replayMode)
     {
         // Arrange: include repeated images, deltas, committed images, reused sequences,
-        // backwards LSNs, a protected anchor and pages whose on-disk bytes are torn.
+        // backwards LSNs, pages whose on-disk bytes are torn.
         int headers = 0;
         for (int seed = 0; seed < 32; seed++)
         {
             byte[] journalBytes = RecoveryJournalScenario.Create(seed, replayMode);
             if (replayMode == 2) { journalBytes.Length.ShouldBeGreaterThan(256 * 1024); }
             byte[] dataBytes = Enumerable.Repeat((byte)0x5a, 10 * Page.Size).ToArray();
-            var anchors = new HashSet<long> { 9 };
             using var source = new StorageStream(new MemoryStream(dataBytes, writable: false));
             using var probeJournalStream = new StorageStream(new MemoryStream(journalBytes, writable: false));
             using var probeJournal = StorageJournal.OpenReadOnly(probeJournalStream);
             using var probe = new StorageRecoveredStream(source);
-            probe.Initialize(probeJournal, anchors, CancellationToken.None);
+            probeJournal.EnsureInitialized(redoOffset: 0);
+            probe.Initialize(probeJournal, CancellationToken.None);
             using var real = new StorageStream(new MemoryStream());
             real.Write(dataBytes);
             using var realJournal = StorageJournal.Create(new MemoryStream(journalBytes));
 
             // Act.
-            StorageRecovery.Run(real, realJournal, forceDurable: false, anchors, cacheCapacity: 2);
+            realJournal.EnsureInitialized(redoOffset: 0);
+            int pieces = (journalBytes.Length + StorageJournalPieces.Size - 1) / StorageJournalPieces.Size;
+            realJournal.Length.ShouldBe(journalBytes.Length - pieces * StorageJournalPieces.HeaderSize);
+            StorageRecovery.Run(real, realJournal, forceDurable: false, cacheCapacity: 2);
 
             // Assert: compare every page a gate could read, including unchanged pages.
             probe.Length.ShouldBe(real.Length);
@@ -183,7 +186,7 @@ public sealed class StorageRecoveredViewTests
         using var probe = new StorageRecoveredStream(source);
 
         // Act.
-        probe.Initialize(journal, new HashSet<long>(), CancellationToken.None);
+        probe.Initialize(journal, CancellationToken.None);
 
         // Assert: charge allocated capacity, including slack, not just used entries.
         long records = (long)pageCount * (deltasPerPage + 1);
@@ -200,7 +203,7 @@ public sealed class StorageRecoveredViewTests
         using var medium = new ReadCountingStream(bytes);
         using var journal = StorageJournal.OpenReadOnly(new StorageStream(medium));
         using var probe = new StorageRecoveredStream(new StorageStream(new MemoryStream(new byte[Page.Size], writable: false)));
-        probe.Initialize(journal, new HashSet<long>(), CancellationToken.None);
+        probe.Initialize(journal, CancellationToken.None);
         medium.ReadCalls = 0;
         medium.LengthReads = 0;
 

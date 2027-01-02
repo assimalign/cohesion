@@ -22,7 +22,7 @@ public sealed class StorageHeaderReadTests
     [InlineData(1, true)]
     public void Open_UnreadableHeaderHalf_ShouldRecoverFromOtherSlot(int block, bool incompleteRead)
     {
-        // Arrange: both slots carry the same anchor, with durable rows in the journal.
+        // Arrange: both slots carry the same redo point, with durable rows in the journal.
         var source = TornStorage.Create(name: "read-half");
         source.Checkpoint([17, 19]);
         source.FlushHeader();
@@ -44,10 +44,10 @@ public sealed class StorageHeaderReadTests
         opened.FlushHeader();
         opened.FlushHeader();
 
-        // Assert: identity, checkpoint anchor and journal replay all survived the read error.
+        // Assert: identity, checkpoint and journal replay all survived the read error.
         faults.HeaderReadFailures.ShouldBe(1);
         ((string)opened.Name).ShouldBe("read-half");
-        opened.CheckpointActiveTransactions.ShouldBe([17L, 19L]);
+        opened.CheckpointWriters.ShouldBe([17L, 19L]);
         opened.ScanText().ShouldBe(["durable row"]);
         repairPending.ShouldBe(block == 0);
         opened.IdentityRepairPending.ShouldBeFalse();
@@ -112,7 +112,11 @@ public sealed class StorageHeaderReadTests
         source.Checkpoint([17, 19]);
         var older = source.HeaderState;
         source.Insert("newer row");
+        // Force retirement of the entire older piece. A same-piece checkpoint
+        // would leave the old generation fully covered.
+        source.Log.AppendOperation(0, new byte[StorageJournalPieces.Size]);
         source.Checkpoint([23, 29]);
+        source.Log.EnsureDurable(source.Log.AppendOperation(0, new byte[StorageJournalPieces.Size]));
         var newer = source.HeaderState;
         var images = source.CaptureDurable();
         StorageHeaderPage.TryReadSlot(images.Data, newer.Slot, out var newest).ShouldBeTrue();
@@ -163,10 +167,10 @@ public sealed class StorageHeaderReadTests
         journal.CaptureLive().ShouldBe(images.Journal);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Storage] - Header read: a checkpoint with the expected LSN but a different anchor proves no coverage")]
+    [Theory(DisplayName = "Cohesion Test [Storage] - Header read: a checkpoint with the expected LSN but a different redo point proves no coverage")]
     [InlineData(0)]
     [InlineData(1)]
-    public void Open_CheckpointWithDifferentAnchor_ShouldRefuseIoWithoutWriting(int block)
+    public void Open_CheckpointWithDifferentPiece_ShouldRefuseIoWithoutWriting(int block)
     {
         // Arrange
         var source = TornStorage.Create();
@@ -180,8 +184,8 @@ public sealed class StorageHeaderReadTests
         using (var replacement = new MemoryStream())
         {
             using var log = StorageJournal.Create(replacement, leaveOpen: true);
-            log.RaiseLsnFloor(olderFloor);
-            log.Checkpoint([17, 23], forceDurable: false).ShouldBe(olderFloor + 1);
+            log.RaiseLsnFloor(olderFloor - 1);
+            log.Checkpoint([17, 23], forceDurable: false).ShouldBe(olderFloor);
             images.Journal = replacement.ToArray();
         }
         using var data = new CrashSimulationStream(images.Data, writeThrough: true);
@@ -234,7 +238,7 @@ public sealed class StorageHeaderReadTests
             // Assert
             opened.HeaderState.Generation.ShouldBe(older.Generation);
             opened.ScanText().ShouldBe(["older row", "newer row"]);
-            opened.CheckpointActiveTransactions.ShouldBe(checkpointProof ? [17L, 19L] : []);
+            opened.CheckpointWriters.ShouldBe(checkpointProof ? [17L, 19L] : []);
             using var next = opened.BeginTransaction();
             next.Sequence.ShouldBeGreaterThan(newest!.SequenceFloor);
             next.Rollback();

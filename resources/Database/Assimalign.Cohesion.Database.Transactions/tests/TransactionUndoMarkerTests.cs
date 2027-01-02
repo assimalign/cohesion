@@ -400,7 +400,7 @@ public sealed class TransactionUndoMarkerTests
 
         // Act
         await coordinator.RollbackToUndoMarkerAsync(writer, marker);
-        coordinator.Checkpoint(); // anchors the still-open root writer across truncation
+        coordinator.Checkpoint(); // the new redo record names the still-open root writer
         if (commit) { await coordinator.CommitAsync(writer); }
         storage.FlushDurable();
         var image = storage.Capture();

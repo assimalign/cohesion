@@ -991,12 +991,12 @@ public sealed class TransactionEventSourceTests
         recorder.For(name).ShouldNotContain(e => e.EventName == "DeferredCheckpointFailed");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - TransactionEventSource: Should report a deferred checkpoint an offline storage dropped, once")]
-    public async Task TryCheckpoint_GateHeldAndTheDeferredCheckpointTakesTheStorageOffline_ShouldReportTheSkipOnce()
+    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - TransactionEventSource: Only an offline refusal during deferred BEGIN emits a skip")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TryCheckpoint_GateHeldAndTheDeferredCheckpointTakesTheStorageOffline_ShouldReportTheSkipOnce(bool failOnLane)
     {
-        // Arrange: a writer's statement holds the apply gate over a dirty page, and the journal
-        // device fails the next write, so the deferred checkpoint's drain takes the storage
-        // offline (#1243).
+        // Arrange
         string name = UniqueName();
         using var storage = EventStorage.Create(name);
         await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
@@ -1005,17 +1005,36 @@ public sealed class TransactionEventSourceTests
         var statement = await HoldApplyGateAsync(coordinator, writer, release.Task);
         using var recorder = new TransactionEventRecorder(EventLevel.Verbose);
 
-        // Act: the checkpoint defers to the statement, which runs it as it ends.
+        // Act
         bool ran = coordinator.TryCheckpoint(TimeSpan.Zero, CancellationToken.None);
         storage.Log.Flush();
-        storage.JournalStream.FailWrites = 1;
+        if (failOnLane) { storage.JournalStream.FailWrites = 1; }
+        else
+        {
+            coordinator.BeforeCheckpoint = _ => storage.TakeOffline(StorageOfflineCause.CheckpointFailures,
+                checkpointFailure, new IOException(checkpointFailure));
+        }
         release.TrySetResult();
         await statement.WaitAsync(_timeout);
+        if (failOnLane)
+        {
+            // BEGIN performs no journal write. Its caller keeps the statement
+            // outcome and the lane gets the device failure directly.
+            storage.IsOffline.ShouldBeFalse();
+            Should.Throw<StorageOfflineException>(() => coordinator.TryCheckpoint(TimeSpan.Zero, CancellationToken.None))
+                .ShouldBeSameAs(storage.OfflineError);
+        }
 
-        // Assert: a skip, not a failure held for the next TryCheckpoint to throw.
+        // Assert
         recorder.ShouldHaveNoInstrumentationError();
         ran.ShouldBeFalse();
+        storage.IsOffline.ShouldBeTrue();
         var events = recorder.For(name).Where(e => e.EventName is "CheckpointDeferred" or "DeferredCheckpointSkipped" or "DeferredCheckpointFailed").ToArray();
+        if (failOnLane)
+        {
+            events.Select(e => e.EventName).ShouldBe(["CheckpointDeferred"]);
+            return;
+        }
         events.Select(e => e.EventName).ShouldBe(["CheckpointDeferred", "DeferredCheckpointSkipped"]);
 
         var skipped = events[1];

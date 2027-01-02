@@ -78,6 +78,12 @@ internal static class RecoveryJournalScenario
             .Select(record => record.TransactionSequence).ToHashSet();
         var pages = new Dictionary<long, byte[]>();
         using var encoded = new MemoryStream();
+        var frames = new List<(long Start, long End, uint Checksum)>();
+        void Write(byte[] frame)
+        {
+            frames.Add((encoded.Length, encoded.Length + frame.Length, BinaryPrimitives.ReadUInt32LittleEndian(frame.AsSpan(frame.Length - sizeof(uint)))));
+            encoded.Write(frame);
+        }
         foreach (var record in records)
         {
             byte[] payload = [];
@@ -129,7 +135,7 @@ internal static class RecoveryJournalScenario
             BinaryPrimitives.WriteInt64LittleEndian(body[18..], pageId);
             payload.CopyTo(body[26..]);
             BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(frame.Length - sizeof(uint)), Crc32C.Compute(frame.AsSpan(0, frame.Length - sizeof(uint))));
-            encoded.Write(frame);
+            Write(frame);
             if (replayMode == 1)
             {
                 // More than 4 KiB between relevant frames forces exact single-frame reads.
@@ -141,9 +147,38 @@ internal static class RecoveryJournalScenario
                 gap[25] = (byte)JournalRecordType.Operation;
                 BinaryPrimitives.WriteInt64LittleEndian(gap.AsSpan(26), 0);
                 BinaryPrimitives.WriteUInt32LittleEndian(gap.AsSpan(gap.Length - 4), Crc32C.Compute(gap.AsSpan(0, gap.Length - 4)));
-                encoded.Write(gap);
+                Write(gap);
             }
         }
-        return encoded.ToArray();
+        // Keep the model's frame encoding independent of the journal writer.
+        using var file = new MemoryStream();
+        ReadOnlySpan<byte> stream = encoded.ToArray();
+        int ordinal = 0;
+        while (!stream.IsEmpty)
+        {
+            var header = new byte[StorageJournalPieces.HeaderSize];
+            BinaryPrimitives.WriteUInt32LittleEndian(header, StorageJournalPieces.Mark);
+            BinaryPrimitives.WriteInt64LittleEndian(header.AsSpan(4), ordinal);
+            BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(12), seed);
+            if (ordinal > 0)
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(16), seed);
+                // A frame that crosses the boundary names its rest and its checksum here.
+                long boundary = (long)ordinal * StorageJournalPieces.Capacity;
+                var crossing = frames.Find(frame => frame.Start < boundary && frame.End > boundary);
+                if (crossing.End != 0)
+                {
+                    BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(20), (int)Math.Min(StorageJournalPieces.Capacity, crossing.End - boundary));
+                    BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(24), crossing.Checksum);
+                }
+            }
+            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(508), Crc32C.Compute(header.AsSpan(0, 508)));
+            file.Write(header);
+            int length = Math.Min(StorageJournalPieces.Capacity, stream.Length);
+            file.Write(stream[..length]);
+            stream = stream[length..];
+            ordinal++;
+        }
+        return file.ToArray();
     }
 }

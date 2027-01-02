@@ -69,40 +69,40 @@ public sealed partial class SqlCreateRecoveryTests
     [InlineData("dbo", false, StorageCommitDurability.Synchronous)]
     [InlineData("marker", false, StorageCommitDurability.Synchronous)]
     [InlineData("torn", false, StorageCommitDurability.Synchronous)]
-    [InlineData("header", false, StorageCommitDurability.Synchronous)]
+    [InlineData("begin", false, StorageCommitDurability.Synchronous)]
     [InlineData("checkpoint", false, StorageCommitDurability.Synchronous)]
     [InlineData("empty", true, StorageCommitDurability.Synchronous)]
     [InlineData("collation", true, StorageCommitDurability.Synchronous)]
     [InlineData("dbo", true, StorageCommitDurability.Synchronous)]
     [InlineData("marker", true, StorageCommitDurability.Synchronous)]
     [InlineData("torn", true, StorageCommitDurability.Synchronous)]
-    [InlineData("header", true, StorageCommitDurability.Synchronous)]
+    [InlineData("begin", true, StorageCommitDurability.Synchronous)]
     [InlineData("checkpoint", true, StorageCommitDurability.Synchronous)]
     [InlineData("empty", false, StorageCommitDurability.Grouped)]
     [InlineData("dbo", false, StorageCommitDurability.Grouped)]
     [InlineData("marker", false, StorageCommitDurability.Grouped)]
     [InlineData("torn", false, StorageCommitDurability.Grouped)]
-    [InlineData("header", false, StorageCommitDurability.Grouped)]
+    [InlineData("begin", false, StorageCommitDurability.Grouped)]
     [InlineData("checkpoint", false, StorageCommitDurability.Grouped)]
     [InlineData("empty", true, StorageCommitDurability.Grouped)]
     [InlineData("collation", true, StorageCommitDurability.Grouped)]
     [InlineData("dbo", true, StorageCommitDurability.Grouped)]
     [InlineData("marker", true, StorageCommitDurability.Grouped)]
     [InlineData("torn", true, StorageCommitDurability.Grouped)]
-    [InlineData("header", true, StorageCommitDurability.Grouped)]
+    [InlineData("begin", true, StorageCommitDurability.Grouped)]
     [InlineData("checkpoint", true, StorageCommitDurability.Grouped)]
     [InlineData("empty", false, StorageCommitDurability.None)]
     [InlineData("dbo", false, StorageCommitDurability.None)]
     [InlineData("marker", false, StorageCommitDurability.None)]
     [InlineData("torn", false, StorageCommitDurability.None)]
-    [InlineData("header", false, StorageCommitDurability.None)]
+    [InlineData("begin", false, StorageCommitDurability.None)]
     [InlineData("checkpoint", false, StorageCommitDurability.None)]
     [InlineData("empty", true, StorageCommitDurability.None)]
     [InlineData("collation", true, StorageCommitDurability.None)]
     [InlineData("dbo", true, StorageCommitDurability.None)]
     [InlineData("marker", true, StorageCommitDurability.None)]
     [InlineData("torn", true, StorageCommitDurability.None)]
-    [InlineData("header", true, StorageCommitDurability.None)]
+    [InlineData("begin", true, StorageCommitDurability.None)]
     [InlineData("checkpoint", true, StorageCommitDurability.None)]
     public async Task OpenDatabaseAsync_BootstrapPrefix_ShouldPublishOnlyAfterCompletionHeaderAsync(
         string cut, bool insensitive, StorageCommitDurability durability)
@@ -112,7 +112,7 @@ public sealed partial class SqlCreateRecoveryTests
         var token = timeout.Token;
         var collation = insensitive ? Collation.CaseInsensitive : Collation.Binary;
         var image = await CaptureCreationAsync(cut, collation, durability, token);
-        bool complete = cut is "header" or "checkpoint";
+        bool complete = cut == "checkpoint";
         StorageHeaderSlotFormat.TryReadSlot(image.Data, 0, out var first).ShouldBeTrue();
         first.Generation.ShouldBe(1L);
         StorageHeaderSlotFormat.TryReadSlot(image.Data, 1, out var second).ShouldBe(complete);
@@ -129,6 +129,8 @@ public sealed partial class SqlCreateRecoveryTests
             if (cut == "checkpoint") { journal.ShouldHaveSingleItem().Type.ShouldBe(JournalRecordType.Checkpoint); }
             else
             {
+                journal.Count(record => record.Type == JournalRecordType.Checkpoint)
+                    .ShouldBe(cut is "begin" or "torn" ? 1 : 0);
                 journal.Count(record => record.Type == JournalRecordType.CommitTransaction)
                     .ShouldBe(cut == "empty" ? 0 : (insensitive ? 1 : 0) + (cut == "collation" ? 0 : cut == "dbo" ? 1 : 2));
             }

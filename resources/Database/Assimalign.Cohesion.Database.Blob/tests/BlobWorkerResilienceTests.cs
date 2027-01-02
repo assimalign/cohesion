@@ -461,6 +461,7 @@ public sealed class BlobWorkerResilienceTests
         var holderFiles = await holder.GetContainerAsync("files");
         await WriteAsync(holderFiles, "held", "held");
         var holderContext = transaction.Context;
+        strategy.Capture(failingDatabaseName).Journal.Length.ShouldBe(64 * 1024);
         faults.SwitchOn(DeviceFault.JournalWrite);
 
         var waiting = WriteAsync(queuedFiles, "held", "queued");
@@ -502,7 +503,10 @@ public sealed class BlobWorkerResilienceTests
         queuedWithoutADrain.ShouldBeTrue(queuedState);
         holderRefusal.ShouldBeOfType<DatabaseOfflineException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB06002");
         StorageOfflineException.Find(holderRefusal)!.Cause.ShouldBe(StorageOfflineCause.JournalFlush);
-        faults.JournalWriteFailures.ShouldBe(1);
+        // The upload exceeds the first 64 KiB reservation. The optional
+        // zero fill fails, then the first frame write fails and fences the
+        // storage. Neither the aborted upload nor the waiter can retry it.
+        faults.JournalWriteFailures.ShouldBe(2);
         holderState.ShouldBe(TransactionState.Faulted);
         ended.ShouldBeTrue("the queued writer was still waiting five seconds after the database went offline");
         queuedRefusal.ShouldBeOfType<DatabaseOfflineException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB06002");
@@ -813,7 +817,9 @@ public sealed class BlobWorkerResilienceTests
             bracket.Commit();
         }
         gate.ObserveAdmissionPause().ShouldBeTrue();
-        long held = failing.DataStorage.JournalLength;
+        var journal = failing.DataStorage.WriteAheadJournal;
+        long held = journal.Length;
+        long heldLsn = journal.LastLsn;
         var source = EventSource.GetSources().Single(s => s.Name == "Assimalign.Cohesion.Database.Transactions");
         using var admissionEvents = new EventSourceRecorder(source, EventLevel.Verbose);
         var parked = Enumerable.Range(0, 4).Select(index => Task.Factory.StartNew(() =>
@@ -834,7 +840,7 @@ public sealed class BlobWorkerResilienceTests
             if (recover) { failing.GetWorkerFailureRefusal().ShouldNotBeNull().ShouldContain("background work keeps failing"); }
             healthy.GetWorkerFailureRefusal().ShouldBeNull();
             held.ShouldBeLessThan(options.JournalSizeLimit);
-            failing.DataStorage.JournalLength.ShouldBe(held);
+            CheckpointLoad.AssertOnlyCheckpointRetries(journal, held, heldLsn);
             parked.ShouldAllBe(task => !task.IsCompleted);
             if (recover)
             {
@@ -905,12 +911,10 @@ public sealed class BlobWorkerResilienceTests
         }
 
 
-        // Act: the size trigger is armed and the first checkpoint fails; the fault clears before
-        // the worker retries the database a backoff later.
-        faults.FailPageWrites = true;
+        // Act: the worker encounters exactly one failed page write. Setting
+        // FailPageWrites here could mask the one-shot failure until the retry.
         database.DataStorage.CheckpointJournalSize = paceJournalSize;
         bool failed = await Eventually(() => worker.FailureCount >= 1);
-        faults.FailPageWrites = false;
         bool truncated = await Eventually(() => worker.Fault is null && database.DataStorage.JournalLength < grown);
 
         // Assert
@@ -918,6 +922,7 @@ public sealed class BlobWorkerResilienceTests
         grown.ShouldBeLessThanOrEqualTo(options.JournalSizeLimit + 2 * 8192);
         failed.ShouldBeTrue();
         truncated.ShouldBeTrue();
+        faults.PageWriteFailures.ShouldBe(1);
         worker.FailureCount.ShouldBe(1);
         database.IsOffline.ShouldBeFalse();
         engine.OfflineDatabases.ShouldBeEmpty();

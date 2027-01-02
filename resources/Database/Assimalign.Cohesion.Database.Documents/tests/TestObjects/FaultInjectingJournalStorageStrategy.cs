@@ -147,7 +147,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : DocumentStorageStra
             var files = _databases[source];
             _databases[target] = new Files(
                 Copy(files.Data, new MemoryStream()),
-                Copy(files.Journal, new FaultInjectingStream { ConfirmedLength = files.Journal.ConfirmedLength }),
+                files.Journal.CopyJournal(new FaultInjectingStream()),
                 Copy(files.Backup, new MemoryStream()));
         }
     }
@@ -194,13 +194,8 @@ internal sealed class FaultInjectingJournalStorageStrategy : DocumentStorageStra
                 throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", $"Database '{databaseName}' does not exist.");
             }
 
-            var journal = Copy(closed.Journal, new FaultInjectingStream());
-            if (LoseUnconfirmedJournalOnReopen)
-            {
-                journal.SetLength(closed.Journal.ConfirmedLength);
-            }
-
-            journal.ConfirmedLength = journal.Length;
+            var journal = closed.Journal.CopyJournal(new FaultInjectingStream(), LoseUnconfirmedJournalOnReopen);
+            journal.Confirm();
             files = new Files(Copy(closed.Data, new MemoryStream()), journal, Copy(closed.Backup, new MemoryStream()));
             _databases[databaseName.ToString()] = files;
         }
@@ -359,9 +354,6 @@ internal sealed class FaultInjectingJournalStorageStrategy : DocumentStorageStra
     // MemoryStream subclass's span overload would otherwise call back into the array overload.
     private sealed class FaultInjectingStream : JournalTrackingStream
     {
-        /// <summary>Gets or sets the length the last successful durable flush confirmed.</summary>
-        public long ConfirmedLength { get; set; }
-
         public override void Write(byte[] buffer, int offset, int count)
         {
             if (Spend(_failures) || SpendCarrying(buffer.AsSpan(offset, count)))
@@ -380,7 +372,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : DocumentStorageStra
     /// <summary>
     /// A positional handle over a memory stream that claims durable flushes: explicit simulated
     /// durability for the engine's recovery tests, never a claim that memory survives power loss.
-    /// A journal's durable flush can fail on demand, and a successful one records the length it
+    /// A journal's durable flush can fail on demand, and a successful one records the bytes it
     /// confirmed.
     /// </summary>
     private sealed class DurableMemoryHandle : IFileSystemFileHandle
@@ -456,7 +448,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : DocumentStorageStra
 
             lock (_gate)
             {
-                _journal.ConfirmedLength = _journal.UsedLength;
+                _journal.Confirm();
             }
         }
 

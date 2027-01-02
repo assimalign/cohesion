@@ -164,6 +164,15 @@ internal sealed class SqlTableReclamation
                         SqlDatabaseEventSource.Log.TableReclamationYielded(_database, pending.ObjectId);
                         return;
                     }
+                    if (pending.PagesDrained)
+                    {
+                        // The previous batch committed, but admission closed
+                        // before we could remove the catalog intent. An empty
+                        // bracket would cross a tiny trigger again on every
+                        // retry. The fence and intent were rechecked above.
+                        Complete(pending, token);
+                        continue;
+                    }
                     int reclaimed;
                     long commitLsn;
                     // Lock/latch order: reclamation run lock -> data checkpoint interlock ->
@@ -219,17 +228,23 @@ internal sealed class SqlTableReclamation
                     {
                         // The journal orders intent removal after the last batch. A crash
                         // between them leaves an empty owner directory to visit again.
-                        token.ThrowIfCancellationRequested();
-                        _database.Catalog.CompleteTableReclamationAsync(pending.ObjectId, pending.Intent, token).GetAwaiter().GetResult();
-                        _pending.Remove(pending.ObjectId);
-                        Volatile.Write(ref _pendingCount, _pending.Count);
-                        SqlDatabaseEventSource.Log.TableReclamationCompleted(_database, pending.ObjectId, pending.Pages);
+                        pending.PagesDrained = true;
+                        Complete(pending, token);
                     }
                 }
             }
             catch (TransactionAdmissionCanceledException) when (!token.IsCancellationRequested) { /* Retry on the next maintenance pass. */ }
             finally { Volatile.Write(ref _running, 0); }
         }
+    }
+
+    private void Complete(Pending pending, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        _database.Catalog.CompleteTableReclamationAsync(pending.ObjectId, pending.Intent, token).GetAwaiter().GetResult();
+        _pending.Remove(pending.ObjectId);
+        Volatile.Write(ref _pendingCount, _pending.Count);
+        SqlDatabaseEventSource.Log.TableReclamationCompleted(_database, pending.ObjectId, pending.Pages);
     }
 
     private void Discover(CancellationToken cancellationToken)
@@ -304,6 +319,7 @@ internal sealed class SqlTableReclamation
         internal TransactionSequence Fence { get; }
         internal long Epoch { get; }
         internal bool Started { get; set; }
+        internal bool PagesDrained { get; set; }
         internal long Pages { get; set; }
 
         private sealed class DebugView

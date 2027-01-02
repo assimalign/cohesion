@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Linq;
 using System.Threading;
 
@@ -7,7 +6,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Tests;
 using Assimalign.Cohesion.Database.Transactions.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Transactions.Tests;
@@ -18,20 +16,16 @@ public sealed class TransactionRecoverySummaryTests
     public void Analyze_SeededCrashJournals_ShouldMatchOriginalPlan()
     {
         // Arrange
-        using var source = new UndoTestStorage();
-        source.Checkpoint([7, 31, 79]);
-        var data = source.Capture().Data;
         for (int seed = 0; seed < 1_000; seed++)
         {
-            byte[] bytes = CreateJournal(seed);
-            using var oracle = StorageJournal.Create(new MemoryStream(bytes));
+            var (data, bytes) = CreateJournal(seed);
+            using var oracle = new RecoveryTestStorage(data, bytes, readOnly: true);
             using var storage = new RecoveryTestStorage(data, bytes, readOnly: seed % 2 == 0);
-            var anchor = storage.CheckpointActiveTransactions;
             int reads = storage.JournalReads;
 
             // Act
-            var expected = BaseTransactionRecovery.Analyze(oracle, anchor);
-            var actual = TransactionRecovery.Analyze(storage.Log, anchor);
+            var expected = BaseTransactionRecovery.Analyze(oracle.Log);
+            var actual = TransactionRecovery.Analyze(storage.Log);
 
             // Assert
             actual.Committed.OrderBy(item => item.Value).ShouldBe(expected.Committed.OrderBy(item => item.Value), $"seed {seed}");
@@ -62,11 +56,11 @@ public sealed class TransactionRecoverySummaryTests
         int reads = storage.JournalReads;
 
         // Act
-        var first = TransactionRecovery.Analyze(storage.Log, storage.CheckpointActiveTransactions);
-        var second = TransactionRecovery.Analyze(storage.Log, storage.CheckpointActiveTransactions);
+        var first = TransactionRecovery.Analyze(storage.Log);
+        var second = TransactionRecovery.Analyze(storage.Log);
 
         // Assert
-        if (!readOnly) { reads.ShouldBe(1); }
+        if (!readOnly) { reads.ShouldBe(2); } // One piece header and one scan of its frames.
         storage.JournalReads.ShouldBe(reads);
         first.Committed.ShouldContain(new TransactionSequence(41));
         first.Aborted.ShouldBe(second.Aborted);
@@ -86,7 +80,7 @@ public sealed class TransactionRecoverySummaryTests
         using var storage = new RecoveryTestStorage(image.Data, image.Journal, readOnly: false, checkpointOnOpen: true);
 
         // Act
-        var actual = TransactionRecovery.Analyze(storage.Log, storage.CheckpointActiveTransactions);
+        var actual = TransactionRecovery.Analyze(storage.Log);
 
         // Assert
         actual.Aborted.ShouldBeEmpty();
@@ -101,7 +95,7 @@ public sealed class TransactionRecoverySummaryTests
         using var source = new UndoTestStorage();
         source.Log.AppendBegin(17);
         source.Log.AppendCommit(17);
-        int lastChecksumByte = checked((int)source.Log.Length - 1);
+        int lastChecksumByte = checked(512 + (int)source.Log.Length - 1);
         source.Log.AppendCommit(99);
         source.Log.Flush();
         var image = source.Capture();
@@ -121,66 +115,56 @@ public sealed class TransactionRecoverySummaryTests
         actual.MaxSequence.ShouldBe(new TransactionSequence(23));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Analyze: cancellation is checked on a cached summary and while enumerating anchors")]
-    public void Analyze_CanceledDuringAnchorRead_ShouldThrowBeforeReturningCachedPlan()
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Analyze: cancellation is checked on a cached summary including checkpoint writers")]
+    public void Analyze_CanceledBeforeClassification_ShouldThrowBeforeReturningCachedPlan()
     {
         // Arrange
-        using var journal = StorageJournal.Create(new MemoryStream());
+        using var storage = new UndoTestStorage();
+        storage.Checkpoint([1, 2]);
+        var journal = storage.Log;
         using var cancellation = new CancellationTokenSource();
-        _ = journal.GetRecoverySummary();
-        var anchor = new long[] { 1, 2 }.Select(sequence =>
-        {
-            cancellation.Cancel();
-            return sequence;
-        });
+        journal.GetRecoverySummary().Sequences.Order().ShouldBe([1L, 2L]);
 
         // Act and assert
-        Should.Throw<OperationCanceledException>(() => TransactionRecovery.Analyze(journal, anchor, cancellation.Token));
+        cancellation.Cancel();
+        Should.Throw<OperationCanceledException>(() => TransactionRecovery.Analyze(journal, cancellation.Token));
         Should.Throw<OperationCanceledException>(() => journal.GetRecoverySummary(cancellation.Token));
     }
 
-    private static byte[] CreateJournal(int seed)
+    private static (byte[] Data, byte[] Journal) CreateJournal(int seed)
     {
-        if (seed % 17 == 0) { return []; }
+        using var source = new UndoTestStorage();
+        if (seed % 17 == 0) { return source.Capture(); }
         var random = new Random(seed);
-        using var stream = new MemoryStream();
-        using (var writer = StorageJournal.Create(new SimulatedDurableFileHandle(stream), leaveOpen: true))
+        source.Checkpoint([5, 7, 83, 0, -9, 5]);
+        var writer = source.Log;
+        writer.AppendCommit(7);
+        writer.AppendBegin(11);
+        writer.AppendRollback(11);
+        writer.AppendOperation(53, [1, 2, 3]);
+        writer.AppendPageImage(55, default, JournalRecordType.FullPageImage, new byte[8192]);
+        for (int i = 0; i < 30; i++)
         {
-            writer.Checkpoint([5, 7, 83, 0, -9, 5]);
-            writer.AppendCommit(7);
-            writer.AppendBegin(11);
-            writer.AppendRollback(11);
-            writer.AppendOperation(53, [1, 2, 3]);
-            writer.AppendPageImage(55, default, JournalRecordType.FullPageImage, new byte[8192]);
-            for (int i = 0; i < 30; i++)
+            long sequence = random.Next(-2, 41);
+            switch (random.Next(4))
             {
-                long sequence = random.Next(-2, 41);
-                switch (random.Next(4))
-                {
-                    case 0: writer.AppendBegin(sequence); break;
-                    case 1: writer.AppendCommit(sequence); break;
-                    case 2: writer.AppendRollback(sequence); break;
-                    default: writer.AppendOperation(sequence, [9]); break;
-                }
+                case 0: writer.AppendBegin(sequence); break;
+                case 1: writer.AppendCommit(sequence); break;
+                case 2: writer.AppendRollback(sequence); break;
+                default: writer.AppendOperation(sequence, [9]); break;
             }
-            writer.AppendBegin(61);
-            writer.AppendBegin(62);
-            writer.AppendCommit(62);
-            writer.Flush();
         }
-        var bytes = stream.ToArray();
-        if (seed % 5 == 0)
-        {
-            // A second checkpoint list in the verified prefix must not displace the first.
-            using var earlier = new MemoryStream();
-            using (var writer = StorageJournal.Create(new SimulatedDurableFileHandle(earlier), leaveOpen: true))
-            {
-                writer.Checkpoint([7, 101]);
-            }
-            bytes = [.. earlier.ToArray(), .. bytes];
-        }
-        if (seed % 3 == 1) { Array.Resize(ref bytes, bytes.Length - random.Next(1, 39)); }
-        if (seed % 3 == 2) { bytes[^1] ^= 1; }
-        return bytes;
+        // An unpublished BEGIN in the verified prefix cannot replace the
+        // original writer list. Only the header knows which checkpoint ended.
+        if (seed % 5 == 0) { _ = source.BeginCheckpoint([7, 101]); }
+        writer.AppendBegin(61);
+        writer.AppendBegin(62);
+        writer.AppendCommit(62);
+        writer.Flush();
+        var (data, bytes) = source.Capture();
+        int end = checked(512 + (int)writer.Length);
+        if (seed % 3 == 1) { Array.Resize(ref bytes, end - random.Next(1, 39)); }
+        if (seed % 3 == 2) { bytes[end - 1] ^= 1; }
+        return (data, bytes);
     }
 }

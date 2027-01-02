@@ -1211,13 +1211,9 @@ public sealed class DocumentTransactionFailureTests
     }
 
     /// <summary>
-    /// A checkpoint truncates the journal before it appends the record that lists the transactions
-    /// still in flight. When that record's write fails while a rolled-back transaction's undo is
-    /// deferred, the journal no longer names the transaction, and its document sits in the flushed
-    /// data pages. The storage's checkpoint anchor, written before the truncation, still names it,
-    /// so the next open scrubs it (#1226 integration review; before the anchor the rolled-back
-    /// document came back as committed). Since #1252 the failed write also takes the database
-    /// offline, so the close writes nothing and cannot retry the undo.
+    /// A lost checkpoint record leaves the previous redo point in force. Its journal still names
+    /// a rolled-back writer whose undo was deferred, so the next open scrubs the document.
+    /// The failed write takes the database offline, so close cannot retry the undo.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Documents] - Rollback: a checkpoint record lost while the undo is deferred does not resurrect the document")]
     public async Task Checkpoint_RecordLostWhileTheUndoIsDeferred_ShouldLeaveNothingOfTheRolledBackTransactionAfterReopen()
@@ -1241,9 +1237,8 @@ public sealed class DocumentTransactionFailureTests
             transaction.State.ShouldBe(TransactionState.RolledBack);
         }
 
-        // Act: the journal holds every record, so the checkpoint's first journal write is its own
-        // record after the truncation, which fails and takes the database offline; the close then
-        // writes nothing.
+        // Act: drain all earlier records so BEGIN is the next write. Fail it before
+        // the new header slot can be published.
         database.DataStorage.WriteAheadJournal.Flush();
         int checkpointFailuresLeft;
         using (var failures = FaultInjectingJournalStorageStrategy.FailJournalWrites(1))

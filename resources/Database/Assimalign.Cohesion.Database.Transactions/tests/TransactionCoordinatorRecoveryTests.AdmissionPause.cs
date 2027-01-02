@@ -404,7 +404,8 @@ public partial class TransactionCoordinatorRecoveryTests
 
         // Act: reaching half the limit requests a checkpoint with the size trigger off.
         gate.JournalSizeLimit = 2;
-        gate.ObserveAdmissionPause().ShouldBeTrue();
+        gate.IsCheckpointDue(TimeSpan.MaxValue).ShouldBeTrue();
+        gate.IsAdmissionPaused.ShouldBeTrue();
         var waiting = gate.WaitAsync(guard.Token, "Statement", 42).AsTask();
         waiting.IsCompleted.ShouldBeFalse();
         coordinator.Checkpoint(guard.Token);
@@ -460,6 +461,9 @@ public partial class TransactionCoordinatorRecoveryTests
             if (exit == 1) { (await Should.ThrowAsync<IOException>(() => holder)).ShouldBeSameAs(expected); }
             else if (exit == 2) { await Should.ThrowAsync<OperationCanceledException>(() => holder); }
             else { await holder.WaitAsync(guard.Token); }
+            gate.IsAdmissionPaused.ShouldBeTrue();
+            waiting.IsCompleted.ShouldBeFalse();
+            coordinator.TryCheckpoint(TimeSpan.Zero, guard.Token).ShouldBeTrue();
             await waiting.WaitAsync(guard.Token);
             gate.Release();
             // Assert
@@ -544,8 +548,12 @@ public partial class TransactionCoordinatorRecoveryTests
         await waiting.WaitAsync(guard.Token); gate.Release();
         // Assert: a new due cycle is not suppressed BEFORE the worker collects retained reporting state.
         using (gate.Enter("Next")) { using var bracket = storage.BeginTransaction(); bracket.Commit(); }
+        gate.IsAdmissionPaused.ShouldBeTrue();
+        coordinator.Checkpoint(guard.Token);
         gate.IsAdmissionPaused.ShouldBeFalse();
         storage.JournalBytesSinceCheckpoint.ShouldBe(0);
+        // Only the failure is left. It stays due so that a worker calls and gets it.
+        gate.IsCheckpointDue(TimeSpan.MaxValue).ShouldBeTrue();
         int laterAttempts = 0;
         coordinator.BeforeCheckpoint = _ => { laterAttempts++; throw new IOException("later deferred failure"); };
         using (gate.Enter("LaterFailure")) { using var bracket = storage.BeginTransaction(); bracket.Commit(); }
@@ -553,6 +561,7 @@ public partial class TransactionCoordinatorRecoveryTests
         // A later failure is observable by event but cannot overwrite the older handoff.
         Should.Throw<IOException>(() => coordinator.TryCheckpoint(TimeSpan.Zero, guard.Token)).ShouldBeSameAs(failure);
         coordinator.BeforeCheckpoint = null; coordinator.Checkpoint(guard.Token);
+        gate.IsCheckpointDue(TimeSpan.MaxValue).ShouldBeFalse();
         coordinator.TryCheckpoint(TimeSpan.Zero, guard.Token).ShouldBeTrue();
     }
 
@@ -654,6 +663,8 @@ public partial class TransactionCoordinatorRecoveryTests
         _output.WriteLine($"single bracket: peak={peak}, limit={gate.JournalSizeLimit}, overshoot={peak - gate.JournalSizeLimit}");
         peak.ShouldBeGreaterThan(gate.JournalSizeLimit);
         TransactionEventSource.Log.AdmissionPauses.ShouldBe(pauses + 1);
+        gate.IsAdmissionPaused.ShouldBeTrue();
+        coordinator.TryCheckpoint(TimeSpan.Zero, CancellationToken.None).ShouldBeTrue();
         gate.IsAdmissionPaused.ShouldBeFalse();
     }
 }

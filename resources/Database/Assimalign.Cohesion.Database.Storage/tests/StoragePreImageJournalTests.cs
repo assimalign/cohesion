@@ -39,7 +39,7 @@ public sealed class StoragePreImageJournalTests
         }
         storage.Checkpoint();
         using var bytes = new MemoryStream();
-        bytes.Write(storage.CaptureDurable().Journal.AsSpan(0, (int)storage.JournalLength));
+        bytes.Write(storage.CaptureDurable().Journal);
         using var expected = StorageJournal.Create(bytes, leaveOpen: true);
 
         // Act in reverse page order. First-touch images follow that order, commit records
@@ -104,8 +104,8 @@ public sealed class StoragePreImageJournalTests
         expected.Flush();
         storage.JournalLength.ShouldBe(expected.Length);
         var actual = storage.CaptureDurable().Journal;
-        actual.AsSpan(0, (int)storage.JournalLength).SequenceEqual(
-            bytes.GetBuffer().AsSpan(0, (int)expected.Length)).ShouldBeTrue();
+        actual.AsSpan(0, JournalFrames.PhysicalEnd(actual)).SequenceEqual(
+            bytes.GetBuffer().AsSpan(0, JournalFrames.PhysicalEnd(bytes.ToArray()))).ShouldBeTrue();
     }
 
     private static void AppendChange(StorageJournal journal, long sequence, PageId id, long lsn,

@@ -131,7 +131,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : KeyValueStorageStra
         lock (_sync)
         {
             var files = _storages[DatabaseFileNames.GetStorageName(source)];
-            var journal = Copy(files.Journal, new FaultInjectingStream());
+            var journal = files.Journal.CopyJournal(new FaultInjectingStream());
             if (dataJournalLength is { } length) { journal.SetLength(length); }
             _storages[DatabaseFileNames.GetStorageName(target)] = new Files(Copy(files.Data, new MemoryStream()),
                 journal, Copy(files.Backup, new MemoryStream()));
@@ -177,7 +177,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : KeyValueStorageStra
 
     // Fires on the thread that actually drains a newly created journal, including
     // the grouped flush worker and non-durable writes that have no fsync.
-    // True for a frame drain and false for a speculative zero fill.
+    // True for a frame drain and false for a piece header or speculative zero fill.
     internal Action<bool>? JournalWritten { get; set; }
 
     internal Func<Exception?>? OpenFailure { get; set; }
@@ -200,13 +200,8 @@ internal sealed class FaultInjectingJournalStorageStrategy : KeyValueStorageStra
                 throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", $"Database '{databaseName}' does not exist.");
             }
 
-            var journal = Copy(closed.Journal, new FaultInjectingStream());
-            if (LoseUnconfirmedJournalOnReopen)
-            {
-                journal.SetLength(closed.Journal.ConfirmedLength);
-            }
-
-            journal.ConfirmedLength = journal.Length;
+            var journal = closed.Journal.CopyJournal(new FaultInjectingStream(), LoseUnconfirmedJournalOnReopen);
+            journal.Confirm();
             files = new Files(Copy(closed.Data, new MemoryStream()), journal, Copy(closed.Backup, new MemoryStream()));
             _storages[key] = files;
         }
@@ -370,8 +365,6 @@ internal sealed class FaultInjectingJournalStorageStrategy : KeyValueStorageStra
     // MemoryStream subclass's span overload would otherwise call back into the array overload.
     private sealed class FaultInjectingStream : JournalTrackingStream
     {
-        /// <summary>Gets or sets the length the last successful durable flush confirmed.</summary>
-        public long ConfirmedLength { get; set; }
         internal Action<bool>? Written { get; init; }
 
         public override void Write(byte[] buffer, int offset, int count)
@@ -394,7 +387,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : KeyValueStorageStra
     /// <summary>
     /// A positional handle over a memory stream that claims durable flushes: explicit simulated
     /// durability for the engine's recovery tests, never a claim that memory survives power loss.
-    /// A journal's durable flush can fail on demand, and a successful one records the length it
+    /// A journal's durable flush can fail on demand, and a successful one records the bytes it
     /// confirmed.
     /// </summary>
     private sealed class DurableMemoryHandle : IFileSystemFileHandle
@@ -472,7 +465,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : KeyValueStorageStra
 
             lock (_gate)
             {
-                _journal.ConfirmedLength = _journal.UsedLength;
+                _journal.Confirm();
             }
         }
 

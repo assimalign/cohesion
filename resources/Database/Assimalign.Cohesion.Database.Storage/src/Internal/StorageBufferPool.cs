@@ -24,6 +24,12 @@ internal sealed unsafe class StorageBufferPool : IDisposable
     private readonly LinkedList<long> _accessOrder = new(); // clock hand = First
     private readonly Stack<BufferEntry> _recycled = new();
     private LinkedListNode<long>? _clockHand;
+    // The only checkpoint walks the same list without moving the eviction hand.
+    private LinkedListNode<long>? _checkpointCursor;
+    private long _checkpoint;
+    private bool _checkpointActive;
+    private const int checkpointBatchPages = 32;
+    private const int scanBatchPages = 128;
     private readonly Dictionary<long, LoadOperation?> _loads = new();
     private readonly object _syncRoot = new();
     // Flushes serialize with maintenance. Cold reads/evictions never take this gate.
@@ -430,14 +436,141 @@ internal sealed unsafe class StorageBufferPool : IDisposable
             lock (IoGate(id))
             {
                 WriteGuard?.Invoke();
+                long checkpoint = Volatile.Read(ref _checkpoint);
                 long version = Volatile.Read(ref entry.Version);
                 entry.Buffer.AsSpan().CopyTo(image);
-                long lsn = WriteImage(stream, (PageId)id, entry, image, version);
+                long lsn = WriteImage(stream, (PageId)id, entry, image, version, checkpoint);
                 StorageEventSource.Log.CountForegroundPageWrite();
                 StorageEventSource.Log.DirtyPageEvicted(this, (PageId)id, lsn);
             }
         }
         finally { ArrayPool<byte>.Shared.Return(image); }
+    }
+
+    // Called with no bracket active under the journal append gate. In particular
+    // do not wait for an eviction, a write-back or a mapping change here.
+    internal void BeginCheckpoint()
+    {
+        Interlocked.Increment(ref _checkpoint);
+        Volatile.Write(ref _checkpointActive, true);
+    }
+
+    internal void EndCheckpoint() => Volatile.Write(ref _checkpointActive, false);
+
+    // A mapping that disappears before the hand reaches it has completed its
+    // eviction write. New mappings enter at the tail, clean or dirty since BEGIN.
+    // Bounding the walk by its initial count thus covers every page owed, even if
+    // a busy allocator never stops admitting pages.
+    internal bool WriteCheckpoint(StorageStream stream, Func<bool>? shouldStop = null, Action? flushPortion = null)
+    {
+        long checkpoint = Volatile.Read(ref _checkpoint);
+        int remaining;
+        lock (_syncRoot)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _checkpointCursor = _accessOrder.First;
+            remaining = _accessOrder.Count;
+        }
+
+        if (DirtyPageCount == 0) { return shouldStop?.Invoke() != true; }
+        // Leave victims available to cold readers even in a small pool.
+        int maximum = Math.Clamp(Capacity / 8, 1, checkpointBatchPages);
+        var batch = new (BufferEntry Entry, byte[]? Image, long Version)[maximum];
+        int written = 0;
+        try
+        {
+            while (remaining > 0 && DirtyPageCount != 0)
+            {
+                if (shouldStop?.Invoke() == true) { return false; }
+                lock (_flushGate)
+                {
+                    written += WriteCheckpointBatch(stream, checkpoint, batch, ref remaining);
+                }
+                if (flushPortion is not null && written >= 4 * 1024 * 1024 / Page.Size)
+                {
+                    if (shouldStop?.Invoke() == true) { return false; }
+                    flushPortion();
+                    written = 0;
+                }
+            }
+            return shouldStop?.Invoke() != true;
+        }
+        finally
+        {
+            foreach (var page in batch)
+            {
+                if (page.Image is not null) { ArrayPool<byte>.Shared.Return(page.Image); }
+            }
+        }
+    }
+
+    private int WriteCheckpointBatch(StorageStream stream, long checkpoint,
+        (BufferEntry Entry, byte[]? Image, long Version)[] batch, ref int remaining)
+    {
+        int count = 0;
+        try
+        {
+            lock (_syncRoot)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                int stop = Math.Max(0, remaining - scanBatchPages);
+                while (remaining > stop && count < batch.Length)
+                {
+                    if (_checkpointCursor is not { } node) { remaining = 0; break; }
+                    var entry = _entries[node.Value];
+                    if (entry.DirtyBefore(checkpoint))
+                    {
+                        if (entry.WriteInProgress)
+                        {
+                            // Do not skip an eviction that could still fail. Detach
+                            // advances the cursor on success. On failure retry here.
+                            if (count > 0) { break; }
+                            WaitForIoLocked();
+                            continue;
+                        }
+                        entry.WriteInProgress = true;
+                        batch[count++].Entry = entry;
+                    }
+                    _checkpointCursor = node.Next;
+                    remaining--;
+                }
+            }
+
+            long highest = 0;
+            for (int i = 0; i < count; i++)
+            {
+                ref var page = ref batch[i];
+                byte[] image = page.Image ??= ArrayPool<byte>.Shared.Rent(Page.Size);
+                page.Version = page.Entry.CopyForCheckpoint(image);
+                highest = Math.Max(highest, ImageLsn(image));
+            }
+
+            // No mapping monitor, frame lock or I/O stripe spans the WAL flush.
+            if (highest > 0) { WriteAheadGate?.Invoke(highest); }
+            for (int i = 0; i < count; i++)
+            {
+                ref var page = ref batch[i];
+                long id = page.Entry.ResidentId;
+                lock (IoGate(id))
+                {
+                    WriteImage(stream, (PageId)id, page.Entry, page.Image!, page.Version, checkpoint, journalFlushed: true);
+                }
+            }
+            return count;
+        }
+        finally
+        {
+            if (count > 0)
+            {
+                EnterCleanup(out var interruption);
+                try
+                {
+                    for (int i = 0; i < count; i++) { batch[i].Entry.WriteInProgress = false; }
+                    Monitor.PulseAll(_syncRoot);
+                }
+                finally { ExitCleanup(interruption); }
+            }
+        }
     }
 
     public void FlushAll(StorageStream stream)
@@ -449,7 +582,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
                 int written = FlushSnapshot(stream, SnapshotDirty(int.MaxValue, false), false, confirmReadPins: true);
                 if (DirtyPageCount == 0) { break; }
                 // Retry newer versions after I/O, but refuse if every remaining
-                // image was skipped. A sharp checkpoint must retain their WAL.
+                // image was skipped.
                 if (written == 0) { throw new StorageIOException(ErrorMessages.PinnedDirtyPages); }
             }
             stream.Flush();
@@ -459,21 +592,21 @@ internal sealed unsafe class StorageBufferPool : IDisposable
     private List<KeyValuePair<long, BufferEntry>>? SnapshotDirty(int maximum, bool skipPinned)
     {
         WriteGuard?.Invoke();
-        lock (_syncRoot)
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);
+        int count = DirtyPageCount;
+        if (count == 0) { return null; }
+        // A paced pass must not park all mapping changes for a sparse scan.
+        // The concurrent map supplies candidates. FlushEntry rechecks the binding.
+        List<KeyValuePair<long, BufferEntry>>? dirty = null;
+        foreach (var pair in _entries)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            if (DirtyPageCount == 0) { return null; }
-            List<KeyValuePair<long, BufferEntry>>? dirty = null;
-            foreach (var pair in _entries)
+            if (pair.Value.IsDirty && (!skipPinned || pair.Value.PinCount == 0))
             {
-                if (pair.Value.IsDirty && (!skipPinned || pair.Value.PinCount == 0))
-                {
-                    (dirty ??= new List<KeyValuePair<long, BufferEntry>>(Math.Min(_accessOrder.Count, maximum))).Add(pair);
-                    if (dirty.Count == maximum) { break; }
-                }
+                (dirty ??= new List<KeyValuePair<long, BufferEntry>>(Math.Min(count, maximum))).Add(pair);
+                if (dirty.Count == maximum) { break; }
             }
-            return dirty;
         }
+        return dirty;
     }
 
     private int FlushSnapshot(StorageStream stream, List<KeyValuePair<long, BufferEntry>>? dirty, bool skipPinned, bool confirmReadPins = false)
@@ -498,7 +631,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
 
     private bool FlushEntry(StorageStream stream, long id, BufferEntry expected, byte[] image, bool skipPinned)
     {
-        long version;
+        long version, checkpoint;
         lock (_syncRoot)
         {
             while (true)
@@ -509,6 +642,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
                 if (!entry.TryReserve()) { return false; }
                 try
                 {
+                    checkpoint = Volatile.Read(ref _checkpoint);
                     version = Volatile.Read(ref entry.Version);
                     CopyImage(entry, image);
                     entry.WriteInProgress = true;
@@ -519,7 +653,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
         }
         try
         {
-            lock (IoGate(id)) { WriteImage(stream, (PageId)id, expected, image, version); }
+            lock (IoGate(id)) { WriteImage(stream, (PageId)id, expected, image, version, checkpoint); }
             return true;
         }
         finally
@@ -535,8 +669,8 @@ internal sealed unsafe class StorageBufferPool : IDisposable
         }
     }
 
-    // Full flushes also need stable read-pinned pages before a sharp checkpoint
-    // discards WAL. Keep an extra pin and an I/O lease, and confirm the private
+    // Full flushes also need stable read-pinned pages. Keep an extra pin and
+    // an I/O lease, and confirm the private
     // copy through D1. Mutable bytes qualify only for the serialized owning scope.
     private bool FlushReadPinnedEntry(StorageStream stream, long id, BufferEntry expected, byte[] image)
     {
@@ -551,10 +685,11 @@ internal sealed unsafe class StorageBufferPool : IDisposable
             while (true)
             {
                 if (!expected.TryBeginRead(out long sequence)) { return false; }
+                long checkpoint = Volatile.Read(ref _checkpoint);
                 long version = Volatile.Read(ref expected.Version);
                 CopyImage(expected, image);
                 if (!expected.IsUnchangedSince(sequence) || version != Volatile.Read(ref expected.Version)) { continue; }
-                lock (IoGate(id)) { WriteImage(stream, (PageId)id, expected, image, version); }
+                lock (IoGate(id)) { WriteImage(stream, (PageId)id, expected, image, version, checkpoint); }
                 return true;
             }
         }
@@ -678,6 +813,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
                     _entries.Clear();
                     _accessOrder.Clear();
                     _clockHand = null;
+                    _checkpointCursor = null;
                     _recycled.Clear();
                 }
                 finally
@@ -710,6 +846,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
                 _clockHand = entry.Node.Next ?? _accessOrder.First;
                 if (ReferenceEquals(_clockHand, entry.Node)) { _clockHand = null; }
             }
+            if (ReferenceEquals(_checkpointCursor, entry.Node)) { _checkpointCursor = entry.Node.Next; }
             _accessOrder.Remove(entry.Node);
             entry.Node = null;
         }
@@ -753,19 +890,19 @@ internal sealed unsafe class StorageBufferPool : IDisposable
         }
     }
 
-    private long WriteImage(StorageStream stream, PageId pageId, BufferEntry entry, byte[] imageBytes, long version)
+    private static long ImageLsn(byte[] imageBytes)
+    {
+        fixed (byte* image = imageBytes) { return new Page(image).Lsn; }
+    }
+
+    private long WriteImage(StorageStream stream, PageId pageId, BufferEntry entry, byte[] imageBytes,
+        long version, long checkpoint, bool journalFlushed = false)
     {
         WriteGuard?.Invoke();
-
-        long pageLsn;
-        fixed (byte* image = imageBytes)
-        {
-            pageLsn = new Page(image).Lsn;
-        }
-
+        long pageLsn = ImageLsn(imageBytes);
         WriteBackAudit?.Invoke((long)pageId, pageLsn);
 
-        if (pageLsn > 0)
+        if (!journalFlushed && pageLsn > 0)
         {
             WriteAheadGate?.Invoke(pageLsn);
         }
@@ -773,7 +910,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
         PageChecksum.Stamp(imageBytes.AsSpan(0, Page.Size));
         stream.WritePage(pageId, imageBytes);
         StorageEventSource.Log.CountPageWrite();
-        entry.MarkClean(version);
+        entry.MarkClean(version, checkpoint);
         return pageLsn;
     }
 
@@ -963,11 +1100,18 @@ internal sealed unsafe class StorageBufferPool : IDisposable
         internal readonly LinkedListNode<long> ClockNode = new(0);
         public LinkedListNode<long>? Node;
 
-        // Advanced by every MarkDirty (any thread, no lock); the entry is dirty while it
-        // is ahead of the version the last write-back copied.
+        // MarkDirty advances the version under the frame monitor. The entry
+        // is dirty while it is ahead of the version the last write-back copied.
         public long Version;
         private long _cleanVersion;
-        private readonly object _dirtySync = new();
+        private long _dirtySince;
+        private byte[]? _beforeWrite;
+        private long _beforeWriteVersion;
+        // The clock node belongs to this frame for its entire lifetime, even
+        // while detached. Reuse its stable identity for the frame monitor so
+        // a new frame needs no separate lock allocation. Its links and value
+        // are still accessed only under the pool's mapping monitor.
+        private object DirtySync => ClockNode;
         private readonly StorageBufferPool _pool;
 
         // Even when stable, odd while a mutable handle or rollback can change the
@@ -1008,20 +1152,59 @@ internal sealed unsafe class StorageBufferPool : IDisposable
         {
             if (_pool.IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveredViewReadOnly); }
             // Pool -> entry is the only lock order. Dirtying never enters the pool monitor.
-            lock (_dirtySync)
+            lock (DirtySync)
             {
-                if (!IsDirty) { Interlocked.Increment(ref _pool._dirtyPageCount); }
+                if (!IsDirty)
+                {
+                    Volatile.Write(ref _dirtySince, Volatile.Read(ref _pool._checkpoint));
+                    Interlocked.Increment(ref _pool._dirtyPageCount);
+                }
                 Interlocked.Increment(ref Version);
             }
         }
 
-        public void MarkClean(long version)
+        internal bool DirtyBefore(long checkpoint) => IsDirty && Volatile.Read(ref _dirtySince) < checkpoint;
+
+        // Cached pins can arrive during a checkpoint. Serialize the copy with
+        // mutable scope boundaries, without waiting for the scope to end. While
+        // the writer owns the bytes, only the pre-scope copy is safe to read.
+        internal long CopyForCheckpoint(byte[] image)
         {
-            lock (_dirtySync)
+            lock (DirtySync)
+            {
+                RetireCompletedWriter();
+                if (_beforeWrite is not null)
+                {
+                    _beforeWrite.AsSpan(0, Page.Size).CopyTo(image);
+                    return _beforeWriteVersion;
+                }
+                if (_writer is not null && !CanReadOwnWrite())
+                {
+                    // A mutable scope already open at BEGIN cannot be a bracket.
+                    // Refuse an untracked raw mutation instead of guessing its state.
+                    throw new StorageIOException(ErrorMessages.PinnedDirtyPages);
+                }
+                Buffer.AsSpan().CopyTo(image);
+                return Version;
+            }
+        }
+
+        public void MarkClean(long version, long checkpoint = 0)
+        {
+            lock (DirtySync)
             {
                 bool dirty = IsDirty;
                 Volatile.Write(ref _cleanVersion, version);
-                if (dirty && !IsDirty) { Interlocked.Decrement(ref _pool._dirtyPageCount); }
+                if (!IsDirty)
+                {
+                    if (dirty) { Interlocked.Decrement(ref _pool._dirtyPageCount); }
+                }
+                else
+                {
+                    // The copy covered the page at the BEGIN preceding the copy.
+                    // A flush that straddles BEGIN can still owe that checkpoint.
+                    Volatile.Write(ref _dirtySince, checkpoint);
+                }
             }
         }
 
@@ -1042,7 +1225,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
         {
             sequence = Volatile.Read(ref _restoreSequence);
             if ((sequence & 1) == 0) { return true; }
-            lock (_dirtySync)
+            lock (DirtySync)
             {
                 RetireCompletedWriter();
                 sequence = Volatile.Read(ref _restoreSequence);
@@ -1067,7 +1250,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
 
         internal StoragePageHandle.MutableScopeOwner RegisterMutableScope(StoragePageHandle handle)
         {
-            lock (_dirtySync)
+            lock (DirtySync)
             {
                 var owner = new StoragePageHandle.MutableScopeOwner(handle, _mutableScopes);
                 Volatile.Write(ref _mutableScopes, owner);
@@ -1077,7 +1260,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
 
         internal StoragePageHandle.MutableScopeOwner? FindMutableScope(StoragePageHandle handle)
         {
-            lock (_dirtySync)
+            lock (DirtySync)
             {
                 for (var owner = _mutableScopes; owner is not null; owner = owner.Next)
                 {
@@ -1105,17 +1288,27 @@ internal sealed unsafe class StorageBufferPool : IDisposable
 
         private int BeginWriteCore(object owner, bool restoring)
         {
-            lock (_dirtySync)
+            lock (DirtySync)
             {
                 RetireCompletedWriter();
                 while (_writer is not null && !ReferenceEquals(_writer, owner))
                 {
-                    Monitor.Wait(_dirtySync);
+                    Monitor.Wait(DirtySync);
                     RetireCompletedWriter();
                 }
                 if (!restoring && _writer is not null && _writerThread != Environment.CurrentManagedThreadId)
                 {
                     throw new StorageTransactionException(ErrorMessages.MixedThreadMutableScopes);
+                }
+                // No bracket crosses BEGIN. An old dirty page can therefore be
+                // captured at this boundary, even for a long-lived writable pin
+                // or a new allocation about to clear a previously freed frame.
+                if (_writer is null && Volatile.Read(ref _pool._checkpointActive)
+                    && DirtyBefore(Volatile.Read(ref _pool._checkpoint)))
+                {
+                    _beforeWrite = ArrayPool<byte>.Shared.Rent(Page.Size);
+                    Buffer.AsSpan().CopyTo(_beforeWrite);
+                    _beforeWriteVersion = Version;
                 }
                 // Exclude own-thread reads before publishing the restore boundary.
                 if (restoring) { Volatile.Write(ref _restoring, 1); }
@@ -1140,7 +1333,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
 
         internal void AdoptWriter(int epoch, object previousOwner, object owner)
         {
-            lock (_dirtySync)
+            lock (DirtySync)
             {
                 if (_writeEpoch == epoch && ReferenceEquals(_writer, previousOwner)) { _writer = owner; }
             }
@@ -1153,7 +1346,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
         {
             int thread = Environment.CurrentManagedThreadId;
             if (Volatile.Read(ref _writerThread) == thread) { return; }
-            lock (_dirtySync)
+            lock (DirtySync)
             {
                 if (_writer is null || epoch != _writeEpoch) { return; }
                 if (_writeDepth != 1 || _restoring != 0)
@@ -1167,7 +1360,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
 
         internal void EndWrite(int epoch, StoragePageHandle? handle = null)
         {
-            lock (_dirtySync)
+            lock (DirtySync)
             {
                 // Registration belongs to this handle's release, under the same
                 // monitor acquisition. Read-pin disposal adds no writer lock.
@@ -1192,7 +1385,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
 
         public void EndRestore()
         {
-            lock (_dirtySync)
+            lock (DirtySync)
             {
                 Volatile.Write(ref _restoring, 0);
                 EndWrite(_restoreEpoch);
@@ -1210,11 +1403,16 @@ internal sealed unsafe class StorageBufferPool : IDisposable
 
         private void FinishWriter()
         {
+            if (_beforeWrite is not null)
+            {
+                ArrayPool<byte>.Shared.Return(_beforeWrite);
+                _beforeWrite = null;
+            }
             _writeDepth = 0;
             _writer = null;
             Volatile.Write(ref _writerThread, 0);
             Interlocked.Increment(ref _restoreSequence);
-            Monitor.PulseAll(_dirtySync);
+            Monitor.PulseAll(DirtySync);
         }
 
         private long WaitForWriter()
@@ -1223,7 +1421,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
             bool observed = false;
             while (true)
             {
-                lock (_dirtySync) { RetireCompletedWriter(); }
+                lock (DirtySync) { RetireCompletedWriter(); }
                 // Capture before permission: a restore starting after the check
                 // must invalidate this copy, never supply it with a newer token.
                 long sequence = Volatile.Read(ref _restoreSequence);
@@ -1247,7 +1445,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
             // Raw handle permission belongs to its current scope, never to a
             // physical thread that a suspended or transferred handle used earlier.
             bool rawScope = false;
-            lock (_dirtySync)
+            lock (DirtySync)
             {
                 for (var owner = _mutableScopes; owner is not null; owner = owner.Next)
                 {

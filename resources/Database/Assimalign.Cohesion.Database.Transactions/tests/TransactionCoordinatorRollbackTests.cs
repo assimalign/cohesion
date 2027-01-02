@@ -644,12 +644,8 @@ public partial class TransactionCoordinatorRollbackTests
     }
 
     /// <summary>
-    /// A checkpoint truncates the journal before it appends its own record, which lists the
-    /// transactions whose begin records the truncation destroyed. When that append fails, the
-    /// journal no longer names a rolled-back writer whose undo is deferred, while its version sits
-    /// in the flushed data pages. The storage's checkpoint anchor, written into the file header
-    /// before the truncation, still names it, so recovery scrubs it after a crash and after a clean
-    /// close alike (#1226 integration review).
+    /// A failed drain of the checkpoint record leaves all earlier records
+    /// available, including the begin of a writer whose undo was deferred.
     /// </summary>
     [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Coordinator checkpoint: a lost checkpoint record does not resurrect a writer whose undo is deferred")]
     [InlineData(false)]
@@ -664,7 +660,7 @@ public partial class TransactionCoordinatorRollbackTests
         await coordinator.RollbackAsync(writer);
         writer.State.ShouldBe(TransactionState.RolledBack);
 
-        // Act: tear the first frame of the new cycle, leaving no verifiable journal.
+        // Act: tear the checkpoint append after the writer reached the journal.
         // The journal holds every record first, so the checkpoint's first journal write is its own
         // record (#1252: appends are buffered); the failed write takes the storage offline.
         storage.Log.Flush();
@@ -687,17 +683,18 @@ public partial class TransactionCoordinatorRollbackTests
         }
 
         using var reopened = RollbackStorage.Open(images.Data, images.Journal);
-        var anchored = reopened.CheckpointActiveTransactions;
+        var prefix = reopened.Log.ReadAll();
         await using var recovered = new TransactionCoordinator(reopened, reopened.Log, reopened.Records);
         var plan = recovered.AnalyzeAndScrub();
         recovered.CompleteRecovery();
         var reader = await recovered.BeginAsync(IsolationLevel.Snapshot);
 
-        // Assert: the journal lost the writer, the anchor did not, and nothing of it survives;
-        // the open's own checkpoint then replaced the anchor.
-        journalNamesTheWriter.ShouldBeFalse();
-        anchored.ShouldBe([(long)writer.Sequence.Value]);
-        reopened.CheckpointActiveTransactions.ShouldBeEmpty();
+        // Assert: the failed append could not retire the original begin.
+        journalNamesTheWriter.ShouldBeTrue();
+        prefix.ShouldContain(record => record.Type == JournalRecordType.BeginTransaction &&
+            record.TransactionSequence == (long)writer.Sequence.Value);
+        prefix.ShouldNotContain(record => record.Type == JournalRecordType.Checkpoint);
+        reopened.Log.GetRecoverySummary().Sequences.ShouldBeEmpty();
         plan.Committed.ShouldNotContain(writer.Sequence);
         plan.Aborted.ShouldContain(writer.Sequence);
         RecordCount(reopened).ShouldBe(0);
@@ -710,14 +707,10 @@ public partial class TransactionCoordinatorRollbackTests
         }
     }
 
-    /// <summary>
-    /// The anchor used to hold 980 sequences, readers included, and above that the checkpoint was
-    /// refused as busy while the journal kept growing (#1242). Now it lists writers only and a
-    /// header slot chains anchor pages for what it cannot hold: 1,000 writers in flight are all
-    /// classified after a checkpoint whose own record was lost, and all of their versions scrubbed.
-    /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Coordinator checkpoint: more writers than a header slot holds are anchored on a chain and scrubbed after a lost checkpoint record")]
-    public async Task Checkpoint_ThousandWritersAndLostRecord_ShouldClassifyEveryWriterThroughTheChainedAnchor()
+    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Coordinator checkpoint: a thousand writers are scrubbed after a complete or torn checkpoint")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Checkpoint_ThousandWriters_ShouldClassifyEveryWriter(bool tear)
     {
         // Arrange
         const int writers = 1_000;
@@ -730,27 +723,40 @@ public partial class TransactionCoordinatorRollbackTests
             await InsertAsync(coordinator, storage, contexts[i]);
         }
 
-        // Act: allow the new anchor's initialization image to drain, then fail the
-        // checkpoint record after its first sector; the process stops with only the header anchor.
+        // Act: make the writers' original begins durable before the checkpoint.
         storage.Log.Flush();
-        storage.JournalStream.SkipWrites = 2;
-        storage.JournalStream.TearWrites = 1;
-        Should.Throw<StorageOfflineException>(() => coordinator.Checkpoint()).InnerException.ShouldBeOfType<IOException>();
+        if (tear)
+        {
+            storage.JournalStream.TearWrites = 1;
+            Should.Throw<StorageOfflineException>(() => coordinator.Checkpoint()).InnerException.ShouldBeOfType<IOException>();
+        }
+        else { coordinator.Checkpoint(); }
         var images = storage.CaptureClosedImages();
         using var reopened = RollbackStorage.Open(images.Data, images.Journal);
         await using var recovered = new TransactionCoordinator(reopened, reopened.Log, reopened.Records);
-        var anchored = reopened.CheckpointActiveTransactions;
+        var prefix = reopened.Log.ReadAll();
         var plan = recovered.AnalyzeAndScrub();
         recovered.CompleteRecovery();
 
-        // Assert
-        reopened.Log.ReadAll().ShouldAllBe(record => record.Type == JournalRecordType.Checkpoint);
-        storage.JournalStream.SkipWrites.ShouldBe(0);
+        // Assert: either the single writer list or every original begin is present.
+        reopened.Log.ReadAll().ShouldHaveSingleItem().Type.ShouldBe(JournalRecordType.Checkpoint);
         storage.JournalStream.TearWrites.ShouldBe(0);
-        using var lost = StorageJournal.Create(new MemoryStream(images.Journal));
-        lost.ReadAll().ShouldBeEmpty();
-        anchored.Count.ShouldBe(writers);
-        anchored.ShouldBe(contexts.Select(context => (long)context.Sequence.Value).Order(), ignoreOrder: false);
+        if (tear)
+        {
+            prefix.ShouldNotContain(record => record.Type == JournalRecordType.Checkpoint);
+            var begins = prefix.Where(record => record.Type == JournalRecordType.BeginTransaction)
+                .Select(record => record.TransactionSequence).ToHashSet();
+            contexts.ShouldAllBe(context => begins.Contains((long)context.Sequence.Value));
+        }
+        else
+        {
+            var record = prefix.ShouldHaveSingleItem();
+            record.Type.ShouldBe(JournalRecordType.Checkpoint);
+            record.Payload.Length.ShouldBe(writers * sizeof(long));
+            var listed = Enumerable.Range(0, writers).Select(index =>
+                BinaryPrimitives.ReadInt64LittleEndian(record.Payload.Span[(index * sizeof(long))..]));
+            listed.ShouldBe(contexts.Select(context => (long)context.Sequence.Value).Order(), ignoreOrder: false);
+        }
         contexts.ShouldAllBe(context => plan.Aborted.Contains(context.Sequence));
         RecordCount(reopened).ShouldBe(0);
     }
@@ -768,7 +774,7 @@ public partial class TransactionCoordinatorRollbackTests
         storage.Log.Flush();
         storage.JournalStream.TearWrites = 1;
         Should.Throw<StorageOfflineException>(() => coordinator.Checkpoint()).InnerException.ShouldBeOfType<IOException>();
-        storage.CheckpointActiveTransactions.ShouldBe([(long)writer.Sequence.Value]);
+        storage.JournalStream.TearWrites.ShouldBe(0);
         var images = storage.CaptureClosedImages();
         using var reopened = RollbackStorage.Open(images.Data, images.Journal);
         await using var recovered = new TransactionCoordinator(reopened, reopened.Log, reopened.Records);
@@ -776,10 +782,11 @@ public partial class TransactionCoordinatorRollbackTests
         recovered.CompleteRecovery();
         var reader = await recovered.BeginAsync(IsolationLevel.Snapshot);
 
-        // Assert: the crash left no verifiable frames, the anchor survived, and the uncommitted
-        // version is scrubbed.
+        // Assert: the crash left the previous prefix intact and the uncommitted version is scrubbed.
         using var lost = StorageJournal.Create(new MemoryStream(images.Journal));
-        lost.ReadAll().ShouldBeEmpty();
+        lost.ReadAll().ShouldContain(record => record.Type == JournalRecordType.BeginTransaction &&
+            record.TransactionSequence == (long)writer.Sequence.Value);
+        lost.ReadAll().ShouldNotContain(record => record.Type == JournalRecordType.Checkpoint);
         plan.Aborted.ShouldContain(writer.Sequence);
         RecordCount(reopened).ShouldBe(0);
         (await recovered.VersionStore.GetVisibleVersionAsync(0, location, reader.Snapshot)).ShouldBeNull();
@@ -809,7 +816,7 @@ public partial class TransactionCoordinatorRollbackTests
         var durable = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         await InsertAsync(coordinator, storage, durable);
         await coordinator.CommitAsync(durable);
-        long confirmedJournal = storage.JournalStream.FlushedLength;
+        var confirmedJournal = storage.CaptureClosedImages().Journal;
         var writer = await BeginWriterAsync(coordinator, storage, new FailingIndex(failures: int.MaxValue));
         var other = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         await InsertAsync(coordinator, storage, other);
@@ -830,7 +837,7 @@ public partial class TransactionCoordinatorRollbackTests
         await coordinator.DisposeAsync();
         storage.Dispose();
         var images = storage.CaptureClosedImages();
-        var journal = recordSurvives ? images.Journal : images.Journal[..(int)confirmedJournal];
+        var journal = recordSurvives ? images.Journal : confirmedJournal;
         using var reopened = RollbackStorage.Open(images.Data, journal);
         await using var recovered = new TransactionCoordinator(reopened, reopened.Log, reopened.Records);
         var plan = recovered.AnalyzeAndScrub();

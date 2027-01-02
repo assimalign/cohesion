@@ -224,7 +224,7 @@ public sealed partial class BlobCatalogTests
             if (batch == 2) { plateau = database.Data.Length; }
             _output.WriteLine($"Batch {batch + 1}: data bytes={database.Data.Length}, cached versions={database.Catalog.CachedVersions.Count()}");
 
-            // Assert: allow one batch of pages for rotating checkpoint anchors and partially filled pages.
+            // Assert: allow one batch of pages for partially filled pages.
             if (batch > 2) { database.Data.Length.ShouldBeLessThanOrEqualTo(plateau + 128 * Page.Size); }
             var reader = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
             database.Catalog.FindBlob(containerId, "item", reader.Snapshot).ShouldBe(previous);

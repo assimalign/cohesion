@@ -585,9 +585,9 @@ public sealed class SqlStorageOperationsTests
     /// <summary>
     /// One database's statement holds its apply gate while another database of the engine is
     /// written well past its checkpoint size. The checkpoint worker does not wait for the busy
-    /// gate: it defers that database's checkpoint to the statement's end and keeps checkpointing
-    /// the other, whose journal stays near its size. When the statement ends, its database is
-    /// checkpointed at once (#1254, probe P7). The bounds are ratios to the size and to
+    /// gate. It defers BEGIN to the statement's end and keeps checkpointing the other database,
+    /// whose journal stays near its size. When the statement ends, the worker can publish the
+    /// captured redo point (#1254, probe P7). The bounds are ratios to the size and to
     /// what was written.
     /// </summary>
     /// <remarks>
@@ -665,6 +665,10 @@ public sealed class SqlStorageOperationsTests
 
         release.SetResult();
         await statement.WaitAsync(_timeout);
+        // The statement must capture its redo point before returning. The lane
+        // must publish it without another client append to wake the worker.
+        busy.DataStorage.JournalBytesSinceCheckpoint.ShouldBe(0);
+        (await Eventually(() => busy.DataStorage.JournalBytesRetained == 0)).ShouldBeTrue();
         long busyJournalAfterTheStatement = busy.DataStorage.JournalLength;
         await busy.Coordinator.CommitAsync(context);
 
@@ -675,8 +679,7 @@ public sealed class SqlStorageOperationsTests
         journal.Written.ShouldBeGreaterThanOrEqualTo(40 * size, measured);
         journal.WrittenPerTruncation(size).ShouldBeLessThan(4.0, measured);
 
-        // Assert: the busy database's statement ran the deferred checkpoint as it ended: its
-        // journal holds the checkpoint record alone.
+        // Assert: the busy database now retains only its checkpoint record.
         busyJournalAfterTheStatement.ShouldBeLessThan(busyJournalWhileHeld / 10, $"journal of {busyJournalWhileHeld} bytes while the gate was held");
         engine.State.ShouldBe(EngineState.Running);
     }

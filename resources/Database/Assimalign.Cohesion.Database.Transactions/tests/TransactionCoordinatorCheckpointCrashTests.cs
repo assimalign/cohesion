@@ -97,11 +97,12 @@ public sealed class TransactionCoordinatorCheckpointCrashTests
         int before = dryPoint.Writes;
         dry.Coordinator.Checkpoint();
         int checkpointWrites = dryPoint.Writes - before;
-        dryPoint.Log.Skip(before).ShouldContain(entry => entry.StartsWith("journal Write 0 ", StringComparison.Ordinal));
+        // BEGIN appends after the already drained frames in this first piece.
+        dryPoint.Log.Skip(before).ShouldContain(entry => entry.StartsWith($"journal Write {512 + dry.PreviousLength} ", StringComparison.Ordinal));
 
         for (int write = 1; write <= checkpointWrites; write++)
         {
-            foreach (int sectors in new[] { 0, 3 })
+            foreach (int sectors in new[] { 0, 1, 3, 7, 15 })
             {
                 var point = new CrashPoint();
                 var scenario = await ArrangeAsync(point); // abandoned after its simulated power loss
@@ -145,7 +146,7 @@ public sealed class TransactionCoordinatorCheckpointCrashTests
     [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Coordinator checkpoint: a crash in the drain that leads a checkpoint loses only records no data page depends on")]
     public async Task Checkpoint_CrashInTheLeadingDrain_ShouldLoseNothingTheDataFileDependsOn()
     {
-        foreach (int sectors in new[] { 0, 3 })
+        foreach (int sectors in new[] { 0, 1, 3, 7, 15 })
         {
             // Arrange: the writers' records are still buffered.
             var point = new CrashPoint();
@@ -203,7 +204,7 @@ public sealed class TransactionCoordinatorCheckpointCrashTests
             storage.Log.Flush();
         }
 
-        return new Scenario(storage, coordinator, writers, location, storage.Log.LastLsn);
+        return new Scenario(storage, coordinator, writers, location, storage.Log.LastLsn, storage.Log.Length);
     }
 
     private static ValueTask<ulong> InsertAsync(TransactionCoordinator coordinator, CrashStorage storage, TransactionContext context)
@@ -234,7 +235,8 @@ public sealed class TransactionCoordinatorCheckpointCrashTests
         TransactionCoordinator Coordinator,
         List<TransactionSequence> Writers,
         ulong Committed,
-        long LastLsn);
+        long LastLsn,
+        long PreviousLength);
 
     /// <summary>
     /// A record space over write-through crash-simulation streams sharing one crash point.

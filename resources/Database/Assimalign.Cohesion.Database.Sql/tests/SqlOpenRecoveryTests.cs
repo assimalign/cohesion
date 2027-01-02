@@ -227,12 +227,30 @@ public sealed class SqlOpenRecoveryTests
     private static void ChangeRecordFormat(byte[] journal)
     {
         const int prefixSize = 2 * sizeof(int);
-        int offset = 0;
-        long middle = JournalFrames.UsedLength(journal) / 2;
-        while (offset < middle)
+        // Locate a complete frame by its LSN, including when the first
+        // recovered byte lies partway through a reused piece.
+        using var reader = StorageJournal.Create(new MemoryStream(journal));
+        long middle = reader.Length / 2;
+        long logical = 0;
+        int offset = -1;
+        foreach (var record in reader.ReadSequential())
         {
-            offset += prefixSize + BinaryPrimitives.ReadInt32LittleEndian(journal.AsSpan(offset)) + sizeof(uint);
+            if (logical >= middle)
+            {
+                int length = 26 + record.Payload.Length;
+                for (int at = JournalFrames.PieceHeader; at <= journal.Length - prefixSize - length - sizeof(uint); at++)
+                {
+                    if (BinaryPrimitives.ReadInt32LittleEndian(journal.AsSpan(at)) != length
+                        || BinaryPrimitives.ReadInt64LittleEndian(journal.AsSpan(at + prefixSize + 1)) != record.Lsn
+                        || Crc32C.Compute(journal.AsSpan(at, prefixSize + length)) != BinaryPrimitives.ReadUInt32LittleEndian(journal.AsSpan(at + prefixSize + length))) { continue; }
+                    offset = at;
+                    break;
+                }
+                if (offset >= 0) { break; }
+            }
+            logical += 38 + record.Payload.Length;
         }
+        offset.ShouldBeGreaterThanOrEqualTo(JournalFrames.PieceHeader);
         var body = journal.AsSpan(offset + prefixSize, BinaryPrimitives.ReadInt32LittleEndian(journal.AsSpan(offset)));
         body[0]++;
         BinaryPrimitives.WriteUInt32LittleEndian(journal.AsSpan(offset + prefixSize + body.Length), Crc32C.Compute(journal.AsSpan(offset, prefixSize + body.Length)));

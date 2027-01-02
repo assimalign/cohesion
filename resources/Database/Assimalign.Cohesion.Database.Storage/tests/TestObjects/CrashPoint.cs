@@ -22,6 +22,8 @@ public sealed class CrashPoint
     // In sector mode each stream draws independent choices at write time. A
     // successful durable flush supersedes all the choices for that stream.
     internal int? SectorSeed { get; init; }
+    // Include flush boundaries even with a deterministic torn-sector count.
+    internal bool CountFlushes { get; init; }
     private Random? _random;
 
     internal bool Keep()
@@ -37,7 +39,7 @@ public sealed class CrashPoint
     public Func<string, string, long, int, bool>? CrashWhen { get; set; }
 
     /// <summary>
-    /// Observes successful flushes, counted as crash points only in seeded sector mode.
+    /// Observes successful flushes. Seeded sector mode always counts flushes as crash points.
     /// </summary>
     internal Action<string, bool>? Flushed { get; init; }
 
