@@ -5341,7 +5341,10 @@ the original alias spelling. For example, `INT`/`INTEGER` report `INTEGER`,
 `TIME`, `TIMESTAMP`, `TIMESTAMP WITH TIME ZONE`, `INTERVAL`, `UUID`, `JSON`, and
 `JSONB`. Geography table columns with a subtype include the subtype and SRID
 in `DATA_TYPE`. Other type parameters appear separately where catalog metadata retains them.
-Unknown or inapplicable values are null; `CHARACTER_OCTET_LENGTH` is null because
+In `COLUMNS` and `ELEMENT_TYPES`, `CHARACTER_MAXIMUM_LENGTH` gives the declared
+limit in characters for text and in bytes for binary strings. It is null for
+types without a limit, such as `BLOB` and `VARBINARY(MAX)`.
+Unknown or inapplicable values are null. `CHARACTER_OCTET_LENGTH` is null because
 the catalog stores no character-set byte bound. `COLUMN_DEFAULT` is the persisted
 canonical expression as declared, including escaped quotes for string defaults (`DEFAULT
 'it''s'` reports `'it''s'`, `DEFAULT +5` reports `5`), or null when absent.

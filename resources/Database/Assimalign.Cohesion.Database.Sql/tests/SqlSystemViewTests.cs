@@ -247,6 +247,41 @@ public sealed class SqlSystemViewTests
         result.Columns.Skip(2).Select(column => column.Type).ShouldAllBe(type => type == DatabaseType.String);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - System views: Binary columns and array elements report their declared byte limits")]
+    public async Task ExecuteAsync_BinaryLengths_ShouldReportDeclaredLimitsForTablesAndViews()
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        await using var engine = CreateEngine();
+        var database = await engine.CreateDatabaseAsync("app", token);
+        await using var session = await database.CreateSessionAsync(token);
+        await session.ExecuteAsync("CREATE TABLE t (a VARBINARY(16), b BLOB, c VARBINARY(32)[], d VARBINARY[])",
+            cancellationToken: token);
+        await session.ExecuteAsync("CREATE VIEW v AS SELECT * FROM t", cancellationToken: token);
+
+        // Act
+        var columns = await RowsAsync(session, """
+            SELECT TABLE_NAME, COLUMN_NAME, CHARACTER_MAXIMUM_LENGTH
+            FROM INFORMATION_SCHEMA.COLUMNS ORDER BY TABLE_NAME, ORDINAL_POSITION
+            """);
+        var elements = await RowsAsync(session, """
+            SELECT OBJECT_NAME, COLLECTION_TYPE_IDENTIFIER, CHARACTER_MAXIMUM_LENGTH
+            FROM INFORMATION_SCHEMA.ELEMENT_TYPES ORDER BY OBJECT_NAME, COLLECTION_TYPE_IDENTIFIER
+            """);
+
+        // Assert
+        columns.ShouldBe(new object?[][]
+        {
+            ["t", "a", 16L], ["t", "b", null], ["t", "c", null], ["t", "d", null],
+            ["v", "a", 16L], ["v", "b", null], ["v", "c", null], ["v", "d", null],
+        });
+        elements.ShouldBe(new object?[][]
+        {
+            ["t", "3", 32L], ["t", "4", null],
+            ["v", "3", 32L], ["v", "4", null],
+        });
+    }
+
     /// <summary>Virtual relations use the ordinary predicate, expression, ordering, and pagination semantics.</summary>
     /// <returns>The asynchronous test operation.</returns>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - System views: SELECT shares ordinary filtering, projection, ordering, and pagination")]

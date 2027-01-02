@@ -21,8 +21,17 @@
   <data name="ChangeSetAuthorInvalid" xml:space="preserve"><value>A change set author has at most {0} characters.</value></data>
   <data name="ChangeSetEmpty" xml:space="preserve"><value>Change set '{0}' has no SQL. Call Sql(...) on it.</value></data>
   <data name="ChangeLogFailure" xml:space="preserve"><value>SQL engine '{0}', database '{1}', change log. {2}</value></data>
-  <data name="ChangeSchemaUnavailable" xml:space="preserve"><value>Database '{0}' cannot declare both Schema and ChangeLog. The schema check is not built yet. Choose one declaration.</value></data>
-  <data name="ChangeAdoptionUnavailable" xml:space="preserve"><value>Table '{0}.{1}' already exists. Taking over an existing database is not built yet. Start the change log on a new database.</value></data>
+  <data name="SchemaLogRequired" xml:space="preserve"><value>This database uses a change log. Declare ChangeLog as well as Schema to check the declaration.</value></data>
+  <data name="AutomaticChangeInterrupted" xml:space="preserve"><value>Automatic migration '{0}' was interrupted. Start the program that made it once more in Apply mode before declaring a change log.</value></data>
+  <data name="DeclarationFailed" xml:space="preserve"><value>The schema declaration failed in the rehearsed database. {0}</value></data>
+  <data name="AdoptionFailed" xml:space="preserve"><value>The database matches no point in the change log. Closest after change set '{0}'.&#10;{1}</value></data>
+  <data name="AdoptionFailedAtStart" xml:space="preserve"><value>The database matches no point in the change log. Closest before the first change set.&#10;{0}</value></data>
+  <data name="LogOnly" xml:space="preserve"><value>{0}: only the change log produces it.</value></data>
+  <data name="SchemaOnly" xml:space="preserve"><value>{0}: only the schema declares it.</value></data>
+  <data name="DatabaseOnly" xml:space="preserve"><value>{0}: only the database has it.</value></data>
+  <data name="SchemaDifference" xml:space="preserve"><value>{0}: the change log produces {1}, the schema declares {2}.</value></data>
+  <data name="DatabaseDifference" xml:space="preserve"><value>{0}: the change log produces {1}, the database has {2}.</value></data>
+  <data name="MoreDifferences" xml:space="preserve"><value>{0} more differences.</value></data>
   <data name="ChangeRollbackUnavailable" xml:space="preserve"><value>Rollback of change set '{0}' is not built yet. Omit AllowRollback to leave newer changes in place.</value></data>
   <data name="ChangeHistoryInvalid" xml:space="preserve"><value>Invalid change history for '{0}'. Check the run and ID in dbo.__cohesion_changes and the matching script receipt.</value></data>
   <data name="ChangeSetChanged" xml:space="preserve"><value>Change set '{0}' has changed. Restore its original SQL and add a new change set, or mark it RunOnChange.</value></data>
@@ -35,5 +44,6 @@
   <data name="ChangeRehearsalFailed" xml:space="preserve"><value>The change log failed on an empty database before anything was changed. Check the SQL and its prerequisites. {0}</value></data>
   <data name="ChangeRepeatFailed" xml:space="preserve"><value>Change set '{0}' must be able to run again because RunOnChange() repeats it. For example, use CREATE OR REPLACE VIEW. {1}</value></data>
   <data name="ChangeTableReserved" xml:space="preserve"><value>Table 'dbo.__cohesion_changes' is reserved for the change log. Choose another table name.</value></data>
+  <data name="ChangeTableUnowned" xml:space="preserve"><value>This library did not create table 'dbo.__cohesion_changes'. Rename or drop the table before starting again.</value></data>
   <data name="ChangeRunExhausted" xml:space="preserve"><value>Cannot assign a new run to change set '{0}'. Check the run numbers in dbo.__cohesion_changes and the script receipts.</value></data>
 </root>

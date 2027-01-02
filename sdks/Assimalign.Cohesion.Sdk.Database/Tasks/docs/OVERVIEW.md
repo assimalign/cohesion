@@ -102,7 +102,7 @@ the tables. Moving a table between schemas drops the source and loses its rows.
 
 Surviving columns keep their physical positions and new columns append. Use explicit
 column lists in SELECT and INSERT. A pure reorder yields no migration or baseline
-(`COHDBSDK204`). The add-on still records that revision. Only runtime provisioning
+(`COHDBSDK204`). Automatic migration still records that revision. Only runtime provisioning
 manages `dbo.__cohesion_schema` and resumes from statement receipts.
 
 Both `database.Script(name, sql)` and `database.Scripts(supply)` depend on runtime receipts.
@@ -133,7 +133,7 @@ log.ChangeSet("2027-02-full-name")
 ```
 
 The [change log](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md#change-log)
-runs each new change set once when the program starts. You can also pass a file
+can adopt existing objects and runs pending changes when the program starts. You can also pass a file
 such as `Seed/Countries.csql` to an existing script registration.
 
 ```csharp

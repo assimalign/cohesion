@@ -186,9 +186,19 @@ internal static class Program
         {
             var builder = SqlDatabaseEngine.CreateBuilder("aot-changelog");
             builder.Options.RootPath = root;
-            return builder.AddDatabase("store", database => database.ChangeLog(log =>
+            builder.AddDatabase("legacy", database =>
             {
-                log.ChangeSet("items").Sql("CREATE TABLE items (id INT PRIMARY KEY)");
+                const string create = "CREATE TABLE products (id INT)";
+                if (!upgraded) { database.Script("products", create); }
+                else { database.ChangeLog(log => log.ChangeSet("products").Sql(create)); }
+            });
+            return builder.AddDatabase("store", database => database.Schema(schema => schema.Table("items", table =>
+            {
+                table.Column("id").IntType().NotNull();
+                table.Constraint("PK_items").PrimaryKey("id");
+            })).ChangeLog(log =>
+            {
+                log.ChangeSet("items").Sql("CREATE TABLE items (id INT, CONSTRAINT PK_items PRIMARY KEY (id))");
                 log.ChangeSet("seed").Sql("INSERT INTO items VALUES (1)");
                 if (upgraded) { log.ChangeSet("more").Sql("INSERT INTO items VALUES (2)"); }
             }));
@@ -201,7 +211,11 @@ internal static class Program
             await using var session = await database.CreateSessionAsync(cancellationToken);
             Check("change log after restart", await RowsAsync(session,
                 "SELECT id, run FROM dbo.__cohesion_changes ORDER BY position", cancellationToken),
-                [["items", 1L], ["seed", 1L], ["more", 2L]]);
+                [["items", 1L], ["seed", 1L], ["schema", 1L], ["more", 2L], ["schema", 2L]]);
+            var legacy = await restarted.OpenDatabaseAsync("legacy", cancellationToken);
+            await using var adopted = await legacy.CreateSessionAsync(cancellationToken);
+            Check("adopt an existing table", await RowsAsync(adopted,
+                "SELECT id, outcome FROM dbo.__cohesion_changes", cancellationToken), [["products", "Adopted"]]);
         }
         finally { Directory.Delete(root, recursive: true); }
     }

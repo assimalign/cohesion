@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.Tracing;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -52,8 +51,8 @@ public sealed class SqlLargeScriptTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Q8 and Q8C publish fifty tables as one verified transition")]
-    [InlineData(false, 151)]
-    [InlineData(true, 201)]
+    [InlineData(false, 152)]
+    [InlineData(true, 202)]
     public async Task BuildAsync_BenchmarkSchema_ShouldVerifyOneTransition(bool checks, int statements)
     {
         // Arrange
@@ -70,7 +69,7 @@ public sealed class SqlLargeScriptTests
 
         // Assert
         var database = await verified.OpenDatabaseAsync("q8");
-        var receipt = database.Catalog.Scripts.ShouldHaveSingleItem();
+        var receipt = Transition(database);
         receipt.StatementCount.ShouldBe(statements);
         receipt.CompletedStatements.ShouldBe(statements);
         SqlCatalog.ScriptReceiptCodec.Encode(receipt).Sum(record => record.Length).ShouldBeGreaterThan(SqlTestCatalog.PayloadLimit);
@@ -81,53 +80,63 @@ public sealed class SqlLargeScriptTests
     public async Task BuildAsync_EachLargeSchemaPrefix_ShouldResumeOneTransition()
     {
         // Arrange. Keep just the next crash image while the current recovery runs to completion.
-        // Event 12 fires synchronously after each committed DDL, outside the catalog transaction.
         var schema = Q8Schema.CreateSchema(false);
         string digest = schema.Compile().Hash;
         var storage = new CrashCaptureSqlStorageStrategy();
-        SqlCatalogScript original;
+        SqlCatalogScript bootstrap, original;
         await using (var reference = await Builder(new()).AddDatabase(schema).BuildAsync())
         {
-            original = (await reference.OpenDatabaseAsync("q8")).Catalog.Scripts.ShouldHaveSingleItem();
+            var database = await reference.OpenDatabaseAsync("q8");
+            original = Transition(database);
+            bootstrap = database.Catalog.Scripts.Single(script => script.Name == "cl1.log");
         }
-        original.StatementCount.ShouldBe(151);
+        original.StatementCount.ShouldBe(152);
         await using (var seed = await Builder(storage).AddDatabase("q8").BuildAsync())
         {
             var database = await seed.OpenDatabaseAsync("q8");
-            await database.Catalog.BeginScriptAsync(original.Name, original.ContentHash, original.StatementCount);
+            await database.Catalog.BeginScriptAsync(bootstrap.Name, bootstrap.ContentHash, bootstrap.StatementCount);
         }
         storage = storage.CaptureDurableImages();
 
         // Act
-        for (int prefix = 0; prefix < original.StatementCount; prefix++)
+        var prefixes = new[] { (bootstrap, 0), (bootstrap, 1) }
+            .Concat(Enumerable.Range(0, original.StatementCount).Select(prefix => (original, prefix)));
+        foreach (var (script, prefix) in prefixes)
         {
             int observed = -1;
             CrashCaptureSqlStorageStrategy? next = null;
-            using var listener = new EventSourceRecorder(SqlDatabaseEventSource.Log, EventLevel.Verbose);
-            listener.EventWritten += (_, entry) =>
-            {
-                if (entry.EventId == 12 && entry.Payload?[0] is "q8" && next is null)
-                {
-                    next = storage.CaptureDurableImages();
-                }
-            };
             var builder = Builder(storage).AddDatabase("q8", db =>
             {
                 db.Scripts((session, _, _) =>
                 {
-                    var previous = session.Database.Catalog.Scripts.ShouldHaveSingleItem();
+                    var catalog = session.Database.Catalog;
+                    var previous = script == bootstrap ? catalog.Scripts.ShouldHaveSingleItem() : Transition(session.Database);
+                    previous.Name.ShouldBe(script.Name);
+                    previous.ContentHash.ShouldBe(script.ContentHash);
                     observed = previous.CompletedStatements;
-                    previous.StatementObjects.ShouldBe(original.StatementObjects.Take(observed));
+                    previous.StatementObjects.ShouldBe(script.StatementObjects.Take(observed));
+
+                    // Capture before the first write after a receipt advances. This also
+                    // visits the empty cs1 prefix and the gap between the two INSERTs.
+                    storage.WriteStarting = () =>
+                    {
+                        var current = catalog.Scripts;
+                        if (current.Count == (script == bootstrap ? 1 : 2) &&
+                            current.Single(item => item.Name == script.Name).CompletedStatements == prefix) { return; }
+                        storage.WriteStarting = null;
+                        next = storage.CaptureDurableImages();
+                    };
                     return ValueTask.FromResult<IReadOnlyList<SqlScript>>([]);
                 });
                 db.Schema(schema);
             });
             await using var recovered = await builder.BuildAsync();
+            storage.WriteStarting = null;
 
             // Assert
             observed.ShouldBe(prefix);
             var database = await recovered.OpenDatabaseAsync("q8");
-            var receipt = database.Catalog.Scripts.ShouldHaveSingleItem();
+            var receipt = Transition(database);
             receipt.Name.ShouldBe(original.Name);
             receipt.ContentHash.ShouldBe(original.ContentHash);
             receipt.CompletedStatements.ShouldBe(original.StatementCount);
@@ -138,10 +147,33 @@ public sealed class SqlLargeScriptTests
         }
     }
 
+    private static SqlCatalogScript Transition(SqlDatabase database)
+    {
+        var scripts = database.Catalog.Scripts;
+        scripts.Count.ShouldBe(2);
+        var bootstrap = scripts.Single(script => script.Name == "cl1.log");
+        bootstrap.StatementCount.ShouldBe(1);
+        bootstrap.CompletedStatements.ShouldBe(1);
+        return scripts.Single(script => script.Name.StartsWith("cs1.0.", StringComparison.Ordinal));
+    }
+
     private static async Task AssertRevisionAsync(SqlDatabase database, string digest)
     {
-        database.Catalog.Tables.Count.ShouldBe(51);
+        database.Catalog.Tables.Count.ShouldBe(52);
         await using var session = await database.CreateSessionAsync();
+        await using (var changes = (DatabaseResultSet)await session.ExecuteAsync(
+            "SELECT id, outcome, schema_digest FROM dbo.__cohesion_changes"))
+        {
+            int rows = 0;
+            await foreach (var change in changes.GetRowsAsync())
+            {
+                change.GetValue(0).ShouldBe("schema:1");
+                change.GetValue(1).ShouldBe("Migrated");
+                change.GetValue(2).ShouldBe(digest);
+                rows++;
+            }
+            rows.ShouldBe(1);
+        }
         await using var result = (DatabaseResultSet)await session.ExecuteAsync(
             "SELECT revision, part, parts, digest FROM dbo.__cohesion_schema ORDER BY part");
         int count = 0, parts = 0;

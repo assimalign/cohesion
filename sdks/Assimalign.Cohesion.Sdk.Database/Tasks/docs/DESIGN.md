@@ -253,7 +253,8 @@ dependency closure.
 
 ## E4 script artifact decision
 
-The add-on wraps the shared DDL in history management. It creates
+For automatic migration the add-on wraps the shared DDL in history management.
+It records nonempty plans in `dbo.__cohesion_changes`. It creates
 `dbo.__cohesion_schema` on the first transition and inserts the new revision last,
 even for a declaration-only reorder. The SDK file contains only the header and DDL.
 Applying it directly cannot establish the add-on's history or script receipts.

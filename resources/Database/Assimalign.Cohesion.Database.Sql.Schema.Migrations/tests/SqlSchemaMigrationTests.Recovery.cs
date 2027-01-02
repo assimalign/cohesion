@@ -123,7 +123,7 @@ public sealed partial class SqlSchemaMigrationTests
         (await ValuesAsync(reopened, tables)).ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - An initial script includes a single deterministic history INSERT")]
+    [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - An initial script ends with deterministic change and document inserts")]
     public void Compile_Initial_ShouldMatchCanonicalScriptBytes()
     {
         // Arrange
@@ -135,6 +135,7 @@ public sealed partial class SqlSchemaMigrationTests
         var bytes = Encoding.UTF8.GetBytes(document.CanonicalDocument);
         string encoded = Convert.ToBase64String(bytes);
         string identity = Convert.ToBase64String(Convert.FromHexString(document.Hash)).TrimEnd('=').Replace('/', '_').Replace('+', '-');
+        const string create = "CREATE TABLE dbo.items (Id INT NOT NULL, CONSTRAINT PK_items PRIMARY KEY (Id));\n";
 
         // Act
         var script = SqlSchemaSupplier.Compile(new(0, null, document.Hash), null, document, CancellationToken.None, out _);
@@ -144,7 +145,11 @@ public sealed partial class SqlSchemaMigrationTests
         script.Sql.ShouldBe(
             "CREATE TABLE dbo.__cohesion_schema (revision BIGINT NOT NULL, part INT NOT NULL, parts INT NOT NULL, " +
             "digest VARCHAR(64) NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (revision, part));\n" +
-            "CREATE TABLE dbo.items (Id INT NOT NULL, CONSTRAINT PK_items PRIMARY KEY (Id));\n" +
+            create +
+            "INSERT INTO dbo.__cohesion_changes (position, run, id, checksum, outcome, applied_at, schema_digest, body)\n" +
+            "SELECT COALESCE(MAX(position), 0) + 1, COALESCE(MAX(run), 0) + 1, 'schema:1', " +
+            $"'{SqlChangeChecksum.Compute(create)}', 'Migrated', CURRENT_TIMESTAMP, '{document.Hash}', '{create}'\n" +
+            "FROM dbo.__cohesion_changes;\n" +
             "INSERT INTO dbo.__cohesion_schema (revision, part, parts, digest, payload)\n" +
             $"SELECT h.rev, v.part, 1, '{document.Hash}', v.payload\n" +
             "FROM (SELECT COALESCE(MAX(revision), 0) + 1 AS rev FROM dbo.__cohesion_schema) h\n" +

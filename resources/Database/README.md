@@ -62,14 +62,13 @@ serializer and migration planner without referencing the SQL engine or transport
 
 [Database.Sql.Schema.Migrations](Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md)
 adds the `Schema`, `Domain` and `AllowDestructiveChanges` builder extensions.
-Its supplier reads `dbo.__cohesion_schema` and
-returns one script for a changed declaration. The last statement records the new
-document. The SQL engine runs declared scripts in order during Build. Each statement
+Automatic migrations read `dbo.__cohesion_schema` and record the new document
+last. They also log the SQL in `dbo.__cohesion_changes` when the plan has work. The SQL engine runs declared scripts in order during Build. Each statement
 commits independently. After interruption, supply the same declaration to resume
 after the committed prefix. Verify checks the recorded state without executing scripts.
 For authored SQL, choose a [change log](Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md#change-log)
-instead of a schema declaration. It rehearses the log in memory before applying pending
-changes and records each execution in `dbo.__cohesion_changes`.
+to adopt existing objects and run pending changes. A schema alongside the log
+checks its result in memory. Both use `dbo.__cohesion_changes` for history.
 
 [Database.Graph.Schema](Assimalign.Cohesion.Database.Graph.Schema/docs/OVERVIEW.md)
 turns named nodes, edges, properties and indexes into GQL statements. Choose each

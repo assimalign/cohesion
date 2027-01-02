@@ -88,7 +88,7 @@ public sealed partial class SqlChangeLogTests
             if (receiptOnly) { db.Script("cl1.log", "SELECT 1").Script("cl1.1.apply.stray", "SELECT 2"); }
             else
             {
-                db.Script("manual", SqlChangeLogHistory.CreateTable)
+                db.Script(SqlChangeLogHistory.CreateTableScript, SqlChangeLogHistory.CreateTable)
                     .Script("row", SqlChangeLogHistory.Render(new SqlChangeStep(1, SqlChangeOutcome.Applied,
                         new SqlChangeSet("stray", null, null, "SELECT 1", null, false))).Sql);
             }
@@ -126,5 +126,26 @@ public sealed partial class SqlChangeLogTests
                 "', 'Applied', CURRENT_TIMESTAMP, 'SELECT 1', NULL\nFROM dbo.__cohesion_changes;\n");
         }
         finally { CultureInfo.CurrentCulture = original; }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - Parse: Should round trip only canonical numbered script names")]
+    [InlineData("cl1.1.apply.a.b", true)]
+    [InlineData("cl1.32.adopt.12", true)]
+    [InlineData("cl1.32.adopt.0", false)]
+    [InlineData("cl1.32.adopt.01", false)]
+    [InlineData("cl1.32.adopt.2147483648", false)]
+    [InlineData("cl1.01.check.a", false)]
+    [InlineData("cl1.2.check.a", false)]
+    [InlineData("cl1.2.check.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", true)]
+    [InlineData("cl1.2.check.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeG", false)]
+    public void Parse_NumberedScript_ShouldRequireCanonicalName(string name, bool valid)
+    {
+        // Act and assert
+        if (valid) { SqlChangeScriptName.Parse(name).Name.ShouldBe(name); }
+        else
+        {
+            Should.Throw<SqlSchemaMigrationException>(() => SqlChangeScriptName.Parse(name))
+                .Diagnostics[0].Code.ShouldBe("CS03201");
+        }
     }
 }

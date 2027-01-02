@@ -145,59 +145,6 @@ public sealed partial class SqlChangeLogTests
         (await ValuesAsync(verified, tables)).ShouldNotContain("extras");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - ChangeLog: Should refuse combining Schema and ChangeLog in either order")]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    [InlineData(false, true)]
-    public void ChangeLog_WithSchema_ShouldRefuseTheSecondCall(bool logFirst, bool compiled)
-    {
-        // Arrange
-        var schema = SqlSchema.Create("app", _ => { });
-        Builder().AddDatabase("app", db =>
-        {
-            void DeclareSchema()
-            {
-                if (compiled) { db.Schema(schema); }
-                else { db.Schema(_ => { }); }
-            }
-            void DeclareLog() => db.ChangeLog(log => log.ChangeSet("items").Sql("CREATE TABLE items (Id INT)"));
-            if (logFirst) { DeclareLog(); }
-            else { DeclareSchema(); }
-
-            // Act
-            var failure = Should.Throw<InvalidOperationException>(logFirst ? DeclareSchema : DeclareLog);
-
-            // Assert
-            failure.Message.ShouldContain("schema check");
-            failure.Message.ShouldContain("not built yet");
-        });
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Should refuse takeover of a matching table or schema history")]
-    [InlineData("ITEMS")]
-    [InlineData("__cohesion_schema")]
-    public async Task BuildAsync_TablePredatesLog_ShouldRefuseBeforeAnyScript(string table)
-    {
-        // Arrange
-        await using (var seed = await Builder().AddDatabase("app").BuildAsync())
-        { await ExecuteAsync(seed, $"CREATE TABLE dbo.{table} (Id INT)"); }
-        var builder = Builder().AddDatabase("app", db =>
-        {
-            db.Script("before", "CREATE TABLE earlier (Id INT)");
-            db.ChangeLog(log => log.ChangeSet("items").Sql("CREATE TABLE items (Id INT)"));
-        });
-
-        // Act
-        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await builder.BuildAsync());
-
-        // Assert
-        failure.Message.ShouldContain("taking over an existing database");
-        failure.Message.ShouldContain("not built yet");
-        await using var reopened = await Builder().BuildAsync();
-        (await ValuesAsync(reopened, tables)).ShouldBe([table]);
-    }
-
     [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Should refuse rollback even when the recorded change has rollback SQL")]
     public async Task BuildAsync_RollbackRequested_ShouldRefuseBeforeAnyChange()
     {

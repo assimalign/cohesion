@@ -11,9 +11,10 @@ SqlDatabaseSession.CopyToAsync exports a physical table or query result as snaps
 UTF-8 text or CSV. Remote clients use CopyTo for bounded delivery.
 
 [Sql.Schema.Migrations](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md)
-adds named schema declarations through a script supplier. The supplier compares the desired
-document with the latest revision in `dbo.__cohesion_schema` and emits at most one script.
-The final INSERT records the new revision. Each statement commits independently.
+adds schema declarations and change logs. With a log, a declaration checks the
+rehearsed result. Automatic migration compares the desired document with the latest
+revision in `dbo.__cohesion_schema`. It creates `dbo.__cohesion_changes` if needed
+and records the SQL there for a nonempty plan. The final INSERT records the new revision. Each statement commits independently.
 After interruption, supply the same declaration to resume after the committed prefix.
 Returning to an earlier document goes through the same destructive-change gate.
 
@@ -278,7 +279,8 @@ SqlDatabaseEngine orders = application.Context.GetEngine<SqlDatabaseEngine>("ord
 
 `database.Schema(schema => ...)` declares tables in `dbo`. Each additional schema
 takes one named callback. The first schema, domain or destructive policy call sets
-the position of the single transition among scripts. Moving a table to another
+the position of the automatic transition among scripts. With a change log,
+the first `ChangeLog` call sets the position instead. Moving a table to another
 schema drops the original table and its rows.
 
 Without a host, the same builder provisions while it builds:

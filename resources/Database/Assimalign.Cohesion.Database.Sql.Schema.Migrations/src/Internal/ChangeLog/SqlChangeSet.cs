@@ -10,4 +10,7 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations.Internal;
 /// <param name="RollbackSql">The statements that undo the change, when the log has them.</param>
 /// <param name="RunsOnChange">Whether changed SQL runs again instead of being refused.</param>
 internal sealed record SqlChangeSet(string Id, string? Author, string? Comment, string Sql, string? RollbackSql,
-    bool RunsOnChange);
+    bool RunsOnChange)
+{
+    internal string Checksum { get; } = SqlChangeChecksum.Compute(Sql);
+}

@@ -26,19 +26,23 @@ internal static class SqlSchemaSupplier
         try
         {
             token.ThrowIfCancellationRequested();
+            if (SqlChangeLogHistory.OwnsDatabase(receipts))
+            { throw SqlSchemaTransition.Failure("CS03105", ErrorMessages.SchemaLogRequired); }
             desired = declaration.Compile();
             var tables = await ObjectsAsync(session,
                 "SELECT TABLE_SCHEMA, TABLE_NAME FROM INFORMATION_SCHEMA.TABLES", token).ConfigureAwait(false);
             bool recorded = tables.TryGetValue("dbo", out var dbo) && dbo.Contains(SqlSchemaHistory.Table);
+            // Only a transition's INSERT needs the highest run and position.
+            var log = receipts.FirstOrDefault(receipt => receipt.Name == SqlChangeLogHistory.CreateTableScript);
+            bool hasChangeTable = dbo?.Contains(SqlChangeLogHistory.Table) == true;
+            SqlChangeLogHistory.CheckBootstrap(hasChangeTable, log);
+            if (log is { IsComplete: false } && mode == SqlProvisioningMode.Verify)
+            { throw SqlSchemaTransition.Failure("CS03202", ErrorMessages.ChangeLogTableInterrupted); }
             var history = await SqlSchemaHistory.ReadAsync(session, receipts, recorded, token)
                 .ConfigureAwait(false);
             source = history.Current;
             SqlSchemaHistory.CheckSize(desired);
-            foreach (var table in desired.Tables)
-            {
-                if (table.Schema == "dbo" && string.Equals(table.Name, SqlSchemaHistory.Table, StringComparison.OrdinalIgnoreCase))
-                { throw SqlSchemaTransition.Failure("CS03101", ErrorMessages.SchemaReserved); }
-            }
+            CheckReserved(desired);
             foreach (var domain in desired.Types)
             {
                 if (session.Database.Engine.Types.Find(domain.Name) is not null)
@@ -59,7 +63,8 @@ internal static class SqlSchemaSupplier
             }
             else
             {
-                if (source?.Hash == desired.Hash) { return []; }
+                if (source?.Hash == desired.Hash)
+                { return log is { IsComplete: false } ? [SqlChangeLogHistory.Bootstrap] : []; }
                 if (mode == SqlProvisioningMode.Verify)
                 { throw SqlSchemaTransition.Failure("CS03103", ErrorMessages.SchemaDrift); }
                 step = new SqlSchemaTransition(history.Revision, source?.Hash, desired.Hash);
@@ -72,7 +77,7 @@ internal static class SqlSchemaSupplier
                 // which statements already committed.
                 await CheckNewObjectsAsync(session, tables, source, plan, token).ConfigureAwait(false);
             }
-            return [script];
+            return hasChangeTable ? [script] : [SqlChangeLogHistory.Bootstrap, script];
         }
         catch (DatabaseException error) when (error is SqlSchemaMigrationException or SqlSchemaValidationException or DatabaseParseException ||
             error.Diagnostics is [{ Code: { } code }, ..] && code.StartsWith("CS01", StringComparison.Ordinal))
@@ -83,14 +88,22 @@ internal static class SqlSchemaSupplier
         }
     }
 
+    internal static void CheckReserved(SqlCompiledSchema desired)
+    {
+        foreach (var table in desired.Tables)
+        {
+            if (table.Schema != "dbo") { continue; }
+            if (string.Equals(table.Name, SqlSchemaHistory.Table, StringComparison.OrdinalIgnoreCase))
+            { throw SqlSchemaTransition.Failure("CS03101", ErrorMessages.SchemaReserved); }
+            if (string.Equals(table.Name, SqlChangeLogHistory.Table, StringComparison.OrdinalIgnoreCase))
+            { throw SqlSchemaTransition.Failure("CS03101", ErrorMessages.ChangeTableReserved); }
+        }
+    }
+
     internal static SqlScript Compile(SqlSchemaTransition step, SqlCompiledSchema? source, SqlCompiledSchema desired,
         CancellationToken token, out SqlSchemaMigrationPlan plan)
     {
         var body = new StringBuilder();
-        if (source is null)
-        {
-            body.Append(bootstrap);
-        }
         plan = SqlSchemaMigrationPlanner.PlanForScript(source, desired, (_, statement) =>
         {
             token.ThrowIfCancellationRequested();
@@ -98,6 +111,10 @@ internal static class SqlSchemaSupplier
         });
         string name = step.Name;
         token.ThrowIfCancellationRequested();
+        // Keep only the plan's SQL in the audit row. The document INSERT must remain
+        // last so an interrupted transition can still recover from the previous revision.
+        if (!plan.IsEmpty) { body.Append(SqlChangeLogHistory.Migration(step.Revision + 1, body.ToString(), desired.Hash)); }
+        if (source is null) { body.Insert(0, bootstrap); }
         body.Append(SqlSchemaHistory.Insert(desired));
         string sql = body.ToString();
         if (Encoding.UTF8.GetByteCount(sql) > Array.MaxLength)

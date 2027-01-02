@@ -54,7 +54,7 @@ internal static class SqlChangeLogPlanner
 
             if (record is not null)
             {
-                if (record.Checksum == SqlChangeChecksum.Compute(change.Sql)) { continue; }
+                if (record.Checksum == change.Checksum) { continue; }
                 if (!change.RunsOnChange)
                 { throw SqlSchemaTransition.Failure("CS03201", ErrorMessages.ChangeSetChanged, change.Id); }
                 if (leaveNewerChanges) { continue; }

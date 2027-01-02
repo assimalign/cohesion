@@ -85,6 +85,21 @@ public sealed partial class SqlChangeLogTests
         steps.ShouldBe([new SqlChangeStep(2, SqlChangeOutcome.Reapplied, log.ChangeSets[1])]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - Minimum: Should include the last change with a completed script name")]
+    public void Minimum_CompleteScripts_ShouldSetTheEarliestEligiblePoint()
+    {
+        // Arrange
+        var builder = new SqlChangeLogBuilder();
+        foreach (string id in new[] { "create", "seed", "update", "more" }) { builder.ChangeSet(id).Sql("SELECT 1"); }
+        var log = builder.Build();
+        var complete = new HashSet<string>(StringComparer.Ordinal) { "other", "UPDATE" };
+
+        // Act and assert
+        SqlChangeAdoption.Minimum(log, complete).ShouldBe(0);
+        complete.UnionWith(["seed", "update"]);
+        SqlChangeAdoption.Minimum(log, complete).ShouldBe(3);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - Plan: Should refuse a missing middle change even after a rerun")]
     [InlineData("a")]
     [InlineData("b")]

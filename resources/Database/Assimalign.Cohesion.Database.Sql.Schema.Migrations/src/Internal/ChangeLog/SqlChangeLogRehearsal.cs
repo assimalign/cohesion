@@ -15,12 +15,8 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations.Internal;
 /// </summary>
 internal static class SqlChangeLogRehearsal
 {
-    internal static async ValueTask CheckAsync(SqlDatabase database, SqlChangeLog log, Collation? collation,
-        Dictionary<string, HashSet<string>>? existing, CancellationToken token = default)
+    internal static SqlDatabaseEngineBuilder Builder(SqlDatabase database)
     {
-        if (existing is not null && existing.TryGetValue("dbo", out var dbo) && dbo.Contains(SqlSchemaHistory.Table))
-        { throw Adoption("dbo", SqlSchemaHistory.Table); }
-
         var engine = database.Engine;
         var builder = SqlDatabaseEngine.CreateBuilder("rehearsal");
         // The engine does not expose its nesting limit. Rehearse at the parser's ceiling
@@ -33,6 +29,14 @@ internal static class SqlChangeLogRehearsal
         foreach (var function in engine.Functions.Skip(builder.Functions.Count)) { builder.Functions.Add(function); }
         foreach (var type in engine.Types.Skip(builder.Types.Count)) { builder.Types.Add(type); }
         foreach (var cast in engine.Types.Casts.Skip(builder.Types.Casts.Count)) { builder.Types.AddCast(cast); }
+
+        return builder;
+    }
+
+    internal static async ValueTask CheckAsync(SqlDatabase database, SqlChangeLog log, Collation? collation,
+        SqlCompiledSchema? declaration, CancellationToken token = default)
+    {
+        var builder = Builder(database);
 
         // Reserve every ID, including later ones. Only second runs map back to an ID.
         var scriptNames = log.ChangeSets.ToDictionary(change => change.Id, _ => (string?)null, StringComparer.OrdinalIgnoreCase);
@@ -63,15 +67,31 @@ internal static class SqlChangeLogRehearsal
         var created = await SqlSchemaSupplier.BaseTablesAsync(check, token).ConfigureAwait(false);
         if (created.TryGetValue("dbo", out var defaults) && defaults.Contains(SqlChangeLogHistory.Table))
         { throw SqlSchemaTransition.Failure("CS03101", ErrorMessages.ChangeTableReserved); }
-        if (existing is null) { return; }
-        foreach (var (schema, names) in created)
+        if (defaults?.Contains(SqlSchemaHistory.Table) == true)
+        { throw SqlSchemaTransition.Failure("CS03101", ErrorMessages.SchemaReserved); }
+        if (declaration is null) { return; }
+        var actual = await SqlMigrationCatalog.ReadAsync(check, declaration, token: token).ConfigureAwait(false);
+        var names = new SqlDeclarationNames();
+        try
         {
-            if (!existing.TryGetValue(schema, out var prior)) { continue; }
-            foreach (string table in names)
+            var copy = names.Copy(declaration, token);
+            var statements = new List<string>();
+            SqlSchemaMigrationPlanner.PlanForScript(null, copy, (_, statement) =>
             {
-                if (prior.Contains(table)) { throw Adoption(schema, table); }
-            }
+                token.ThrowIfCancellationRequested();
+                statements.Add(statement);
+            });
+            foreach (string statement in statements)
+            { await check.ExecuteAsync(statement, cancellationToken: token).ConfigureAwait(false); }
         }
+        catch (DatabaseException error)
+        {
+            throw DeclarationFailed(error);
+        }
+        var expected = await SqlMigrationCatalog.ReadAsync(check, declaration, names, token).ConfigureAwait(false);
+        var comparison = SqlCatalogComparison.Compare(actual, expected, token: token);
+        if (comparison.Differences != 0)
+        { throw SqlSchemaTransition.Failure("CS03101", comparison.Message); }
 
         async ValueTask<SqlDatabaseEngine> BuildAsync()
         {
@@ -93,6 +113,9 @@ internal static class SqlChangeLogRehearsal
         }
     }
 
-    private static SqlSchemaMigrationException Adoption(string schema, string table)
-        => SqlSchemaTransition.Failure("CS03204", ErrorMessages.ChangeAdoptionUnavailable, schema, table);
+    internal static SqlSchemaMigrationException DeclarationFailed(DatabaseException error)
+    {
+        var failure = SqlSchemaTransition.Failure("CS03101", ErrorMessages.DeclarationFailed, error.Message);
+        return new SqlSchemaMigrationException(failure.Message, failure.Diagnostics, error);
+    }
 }

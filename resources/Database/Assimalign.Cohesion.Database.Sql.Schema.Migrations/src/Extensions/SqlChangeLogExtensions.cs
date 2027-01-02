@@ -1,5 +1,4 @@
 using System;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Schema.Migrations.Internal;
@@ -25,14 +24,14 @@ public static class SqlChangeLogExtensions
         /// <returns>The database builder.</returns>
         /// <exception cref="ArgumentNullException">The builder or callback is null.</exception>
         /// <exception cref="InvalidOperationException">
-        /// The build has begun, the database already declares a schema, or a change set has no SQL.
+        /// The build has begun or a change set has no SQL.
         /// </exception>
         /// <remarks>
-        /// Use this on a new database. The schema check and takeover of existing tables are not
-        /// built yet. Choose either <c>Schema</c> or <c>ChangeLog</c>. Apply rehearses the whole log
-        /// on an empty database before running pending changes. Verify reports pending or interrupted
-        /// changes without rehearsal. Reserve <c>dbo.__cohesion_changes</c> and script names starting
-        /// with <c>cl1.</c> for the log.
+        /// Apply rehearses pending work on an empty database. On an existing database it
+        /// finds the first matching prefix and records those changes without running them.
+        /// A schema declared in either order checks the result of the whole log in memory.
+        /// Verify refuses pending work and can check a declaration without writing a row.
+        /// Reserve <c>dbo.__cohesion_changes</c> and names starting with <c>cl1.</c>.
         /// </remarks>
         public SqlDatabaseBuilder ChangeLog(Action<SqlChangeLogBuilder> declare)
         {
@@ -52,12 +51,11 @@ public static class SqlChangeLogExtensions
 
     private static SqlChangeLogBuilder Register(SqlDatabaseBuilder builder)
     {
-        if (SqlSchemaExtensions.HasDeclaration(builder))
-        { throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ChangeSchemaUnavailable, builder.Name)); }
         var log = new SqlChangeLogBuilder();
         // Read the log and the provisioning mode at build, even when they were set after this call.
         builder.Scripts((session, receipts, token) =>
-            SqlChangeLogSupplier.SupplyAsync(session, receipts, log.Build(), builder.Provisioning, builder.DefaultCollation, token));
+            SqlChangeLogSupplier.SupplyAsync(session, receipts, log.Build(), builder.Provisioning, builder.DefaultCollation,
+                SqlSchemaExtensions.ForCheck(builder), token));
         _logs.Add(builder, log);
         return log;
     }

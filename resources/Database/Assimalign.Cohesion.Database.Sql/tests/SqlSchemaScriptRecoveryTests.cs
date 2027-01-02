@@ -65,23 +65,29 @@ public sealed class SqlSchemaScriptRecoveryTests
         recording.Count.ShouldBeGreaterThan(10);
         SqlCatalog.ScriptReceiptCodec.Encode(final).Count.ShouldBeGreaterThan(1);
         var prefixes = new HashSet<int>();
-        bool sawPrefix = false, sawLag = false;
-        long expected = upgrade ? 2 : 1;
-        string? name = null;
+        var interruptions = new HashSet<(string Script, int Prefix, bool Migrated, bool Visible)>();
+        int expected = upgrade ? 3 : 2;
 
         // Act
         for (int point = 0; point < recording.Count; point++)
         {
-            bool interrupted = false, visible = false;
+            string? interrupted = null;
+            int prefix = 0;
+            bool migrated = false, visible = false;
             var builder = Builder(recording.Open(point)).AddDatabase("app", database =>
             {
                 database.Scripts(async (session, receipts, token) =>
                 {
                     var catalog = session.Database.Catalog;
+                    var log = catalog.Scripts.SingleOrDefault(receipt => receipt.Name == "cl1.log");
+                    bool changeTable = catalog.TryGetTable("dbo", "__cohesion_changes", out _);
+                    changeTable.ShouldBe(log?.CompletedStatements == 1);
+                    if (log is not null) { log.StatementCount.ShouldBe(1); }
                     var stored = catalog.Scripts.SingleOrDefault(receipt => receipt.Name == final.Name);
-                    int prefix = stored?.CompletedStatements ?? 0;
+                    prefix = stored?.CompletedStatements ?? 0;
                     if (stored is not null)
                     {
+                        changeTable.ShouldBeTrue();
                         prefixes.Add(prefix);
                         stored.ContentHash.ShouldBe(final.ContentHash);
                         stored.StatementCount.ShouldBe(final.StatementCount);
@@ -97,7 +103,16 @@ public sealed class SqlSchemaScriptRecoveryTests
                     {
                         table!.Columns.Any(column => column.Name == "Text").ShouldBe(prefix >= (upgrade ? 1 : 2));
                         catalog.GetIndexes(table.ObjectId).Any(index => !index.IsPrimaryKey)
-                            .ShouldBe(prefix >= final.StatementCount - 1);
+                            .ShouldBe(prefix >= final.StatementCount - 2);
+                    }
+                    // Each INSERT can commit one statement ahead of its catalog receipt.
+                    if (changeTable)
+                    {
+                        var changes = await ValuesAsync(session, "SELECT schema_digest FROM dbo.__cohesion_changes", token);
+                        migrated = changes.Contains(digest);
+                        changes.Count.ShouldBe((upgrade ? 1 : 0) + (migrated ? 1 : 0));
+                        if (prefix >= final.StatementCount - 1) { migrated.ShouldBeTrue(); }
+                        if (migrated) { prefix.ShouldBeGreaterThanOrEqualTo(final.StatementCount - 2); }
                     }
                     bool history = (await ValuesAsync(session,
                         "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = '__cohesion_schema'", token)).Count != 0;
@@ -112,9 +127,8 @@ public sealed class SqlSchemaScriptRecoveryTests
                     }
                     if (receipts.FirstOrDefault(receipt => !receipt.IsComplete) is { } pending)
                     {
-                        name ??= pending.Name;
-                        pending.Name.ShouldBe(name);
-                        interrupted = true;
+                        pending.Name.ShouldBe(stored is null ? "cl1.log" : final.Name);
+                        interrupted = pending.Name;
                         if (visible) { prefix.ShouldBe(final.StatementCount - 1); }
                     }
                     return [];
@@ -132,14 +146,19 @@ public sealed class SqlSchemaScriptRecoveryTests
             (await ValuesAsync(reader, "SELECT revision FROM dbo.__cohesion_schema ORDER BY revision"))
                 .ShouldBe(upgrade ? new List<object?> { 1L, 2L } : new List<object?> { 1L }, $"crash point {point}");
             (await ValuesAsync(reader, "SELECT digest FROM dbo.__cohesion_schema ORDER BY revision"))[^1].ShouldBe(digest);
+            (await ValuesAsync(reader, "SELECT id FROM dbo.__cohesion_changes ORDER BY position"))
+                .ShouldBe(upgrade ? new List<object?> { "schema:1", "schema:2" } : new List<object?> { "schema:1" }, $"crash point {point}");
             if (upgrade) { (await ValuesAsync(reader, "SELECT Id FROM items")).ShouldBe([42]); }
-            if (!interrupted || (visible ? sawLag : sawPrefix)) { continue; }
-            if (visible) { sawLag = true; } else { sawPrefix = true; }
+            if (interrupted is null || !interruptions.Add((interrupted, prefix, migrated, visible))) { continue; }
 
-            var changed = Builder(recording.Open(point)).AddDatabase(initial);
-            var refusal = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await changed.BuildAsync());
-            refusal.Diagnostics[0].Code.ShouldBe("CS03202");
-            refusal.Message.ShouldContain(name!);
+            // Only the transition receipt binds a target document.
+            if (interrupted == final.Name)
+            {
+                var changed = Builder(recording.Open(point)).AddDatabase(initial);
+                var refusal = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await changed.BuildAsync());
+                refusal.Diagnostics[0].Code.ShouldBe("CS03202");
+                refusal.Message.ShouldContain(final.Name);
+            }
             var verify = Builder(recording.Open(point)).AddDatabase("app", db =>
             {
                 db.Schema(desired);
@@ -155,7 +174,7 @@ public sealed class SqlSchemaScriptRecoveryTests
                 db.Provisioning = SqlProvisioningMode.Verify;
                 db.Scripts((_, receipts, _) =>
                 {
-                    receipts.Count.ShouldBe((int)expected);
+                    receipts.Count.ShouldBe(expected);
                     receipts.ShouldAllBe(receipt => receipt.IsComplete);
                     return ValueTask.FromResult<IReadOnlyList<SqlScript>>([]);
                 });
@@ -163,14 +182,16 @@ public sealed class SqlSchemaScriptRecoveryTests
             }).BuildAsync();
         }
         prefixes.Order().ShouldBe(Enumerable.Range(0, final.StatementCount + 1));
-        sawPrefix.ShouldBeTrue();
-        sawLag.ShouldBeTrue();
+        if (!upgrade) { interruptions.ShouldContain(("cl1.log", 0, false, false)); }
+        interruptions.ShouldContain((final.Name, 0, false, false));
+        interruptions.ShouldContain((final.Name, final.StatementCount - 2, true, false));
+        interruptions.ShouldContain((final.Name, final.StatementCount - 1, true, true));
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - A crash during a schema receipt update never exposes uncommitted records")]
     public async Task BuildAsync_CrashBetweenReceiptRecords_ShouldRecoverThePreviousChain()
     {
-        // Arrange. Start a real transition, then stop after the bootstrap DDL.
+        // Arrange. Stop after cl1.log and the first DDL of the schema transition.
         var desired = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
         {
             t.Column("Id").IntType().NotNull();
@@ -179,14 +200,15 @@ public sealed class SqlSchemaScriptRecoveryTests
         var storage = new CrashCaptureSqlStorageStrategy();
         using var listener = new EventSourceRecorder(SqlDatabaseEventSource.Log, EventLevel.Verbose);
         CrashCaptureSqlStorageStrategy? bootstrap = null;
+        int ddl = 0;
         listener.EventWritten += (_, entry) =>
         {
-            if (entry.EventId == 12 && entry.Payload?[0] is "app") { bootstrap ??= storage.CaptureDurableImages(); }
+            if (entry.EventId == 12 && entry.Payload?[0] is "app" && ++ddl == 2) { bootstrap = storage.CaptureDurableImages(); }
         };
         SqlCatalogScript complete;
         await using (var seed = await Builder(storage).AddDatabase(desired).BuildAsync())
         {
-            complete = (await seed.OpenDatabaseAsync("app")).Catalog.Scripts.ShouldHaveSingleItem();
+            complete = FirstTransition((await seed.OpenDatabaseAsync("app")).Catalog);
         }
         listener.DisableEvents(SqlDatabaseEventSource.Log);
         storage = bootstrap.ShouldNotBeNull();
@@ -194,7 +216,7 @@ public sealed class SqlSchemaScriptRecoveryTests
         await using (var open = await Builder(storage).BuildAsync())
         {
             var database = await open.OpenDatabaseAsync("app");
-            var before = database.Catalog.Scripts.ShouldHaveSingleItem();
+            var before = FirstTransition(database.Catalog);
             before.CompletedStatements.ShouldBe(1);
             var catalog = SqlTestCatalog.Storage(database);
             var locations = new Dictionary<(int, int), (PageId Page, int Slot)>();
@@ -204,6 +226,9 @@ public sealed class SqlSchemaScriptRecoveryTests
                 {
                     var unit = iterator.Current;
                     if (unit.Kind != 12) { continue; }
+                    var key = new DatabaseKeyReader(unit.Data.Span);
+                    key.Skip();
+                    if (key.ReadString(out _) != before.Name) { continue; }
                     locations.Add(SqlCatalog.ScriptReceiptCodec.Key(unit.Data.Span), (unit.PageId, unit.SlotIndex));
                 }
             }
@@ -231,21 +256,30 @@ public sealed class SqlSchemaScriptRecoveryTests
                 db.Scripts((session, _, _) =>
                 {
                     var catalog = session.Database.Catalog;
-                    var receipt = catalog.Scripts.ShouldHaveSingleItem();
+                    var receipt = FirstTransition(catalog);
                     receipt.CompletedStatements.ShouldBe(1);
                     receipt.Objects.ShouldBe(complete.Objects.Take(1));
                     receipt.StatementObjects.ShouldBe(complete.StatementObjects.Take(1));
-                    catalog.Tables.ShouldHaveSingleItem().Name.ShouldBe("__cohesion_schema");
+                    catalog.Tables.Select(table => table.Name).Order().ShouldBe(["__cohesion_changes", "__cohesion_schema"]);
                     return ValueTask.FromResult<IReadOnlyList<SqlScript>>([]);
                 });
                 db.Schema(desired);
             });
             await using var recovered = await builder.BuildAsync();
             var database = await recovered.OpenDatabaseAsync("app");
-            database.Catalog.Scripts.ShouldHaveSingleItem().CompletedStatements.ShouldBe(complete.StatementCount);
+            FirstTransition(database.Catalog).CompletedStatements.ShouldBe(complete.StatementCount);
             await using var reader = await database.CreateSessionAsync();
             (await ValuesAsync(reader, "SELECT digest FROM dbo.__cohesion_schema")).ShouldBe([desired.Compile().Hash]);
+            (await ValuesAsync(reader, "SELECT id FROM dbo.__cohesion_changes")).ShouldBe(["schema:1"]);
         }
+    }
+
+    private static SqlCatalogScript FirstTransition(SqlCatalog catalog)
+    {
+        var scripts = catalog.Scripts;
+        scripts.Count.ShouldBe(2);
+        scripts.Single(script => script.Name == "cl1.log").CompletedStatements.ShouldBe(1);
+        return scripts.Single(script => script.Name.StartsWith("cs1.0.", StringComparison.Ordinal));
     }
 
     private static SqlDatabaseEngineBuilder Builder(CrashCaptureSqlStorageStrategy storage)

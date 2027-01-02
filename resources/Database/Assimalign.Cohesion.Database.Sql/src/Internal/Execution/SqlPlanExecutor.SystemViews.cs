@@ -116,7 +116,7 @@ internal sealed partial class SqlPlanExecutor
                         var column = stored.Columns[i];
                         // PostgreSQL view attributes have no NOT NULL constraint (information_schema.sql:674-676).
                         yield return [database, stored.Schema, stored.Name, column.Name, (long)i + 1, null, "YES", SystemColumnDataType(column),
-                            column.Type.Type is DatabaseType.String or DatabaseType.Character ? (long?)column.Type.MaxLength : null,
+                            SystemCharacterMaximumLength(column.Type),
                             null, SystemNumericPrecision(column.Type), SystemNumericRadix(column.Type.Type), SystemNumericScale(column.Type),
                             SystemDateTimePrecision(column.Type.Type), "NO", null, null, null, null, null, null, "NEVER", null, ColumnIdentifier(i)];
                     }
@@ -145,7 +145,7 @@ internal sealed partial class SqlPlanExecutor
                         [
                             database, table.Schema, table.Name, column.Name, (long)ordinal + 1,
                             SystemColumnDefault(column), column.IsNullable ? "YES" : "NO", SystemColumnDataType(column),
-                            column.Type.Type is DatabaseType.String or DatabaseType.Character ? (long?)column.Type.MaxLength : null,
+                            SystemCharacterMaximumLength(column.Type),
                             null, // No character-set byte bound is stored in the catalog.
                             SystemNumericPrecision(column.Type), SystemNumericRadix(column.Type.Type), SystemNumericScale(column.Type),
                             SystemDateTimePrecision(column.Type.Type),
@@ -486,7 +486,7 @@ internal sealed partial class SqlPlanExecutor
             yield return
             [
                 database, schema, name, kind, identifier, SystemDataType(element.Type),
-                element.Type is DatabaseType.String or DatabaseType.Character ? (long?)element.MaxLength : null, null,
+                SystemCharacterMaximumLength(element), null,
                 SystemNumericPrecision(element), SystemNumericRadix(element.Type), SystemNumericScale(element),
                 SystemDateTimePrecision(element.Type), "a" + identifier,
             ];
@@ -531,6 +531,9 @@ internal sealed partial class SqlPlanExecutor
         DatabaseType.Array => "ARRAY",
         _ => "UNKNOWN",
     };
+
+    private static long? SystemCharacterMaximumLength(DatabaseTypeInfo type)
+        => type.Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Binary ? type.MaxLength : null;
 
     private static long? SystemNumericPrecision(DatabaseTypeInfo type) => type.Type switch
     {

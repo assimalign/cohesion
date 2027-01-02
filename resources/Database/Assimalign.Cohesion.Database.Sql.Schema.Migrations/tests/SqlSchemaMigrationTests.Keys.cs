@@ -9,7 +9,8 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations.Tests;
 
 public sealed partial class SqlSchemaMigrationTests
 {
-    private const string keys = "SELECT DISTINCT INDEX_NAME FROM COHESION_SCHEMA.INDEXES WHERE IS_PRIMARY_KEY = 'YES' AND TABLE_NAME <> '__cohesion_schema' ORDER BY INDEX_NAME";
+    private const string keys = "SELECT DISTINCT INDEX_NAME FROM COHESION_SCHEMA.INDEXES WHERE IS_PRIMARY_KEY = 'YES' " +
+        "AND TABLE_NAME <> '__cohesion_schema' AND TABLE_NAME <> '__cohesion_changes' ORDER BY INDEX_NAME";
 
     [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - A key renamed over the same columns is dropped and added again across reopen (#2266)")]
     public async Task BuildAsync_RenameKey_ShouldPublishTheNewName()

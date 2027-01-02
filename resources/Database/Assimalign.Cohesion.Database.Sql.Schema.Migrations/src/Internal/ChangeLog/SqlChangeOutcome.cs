@@ -24,4 +24,14 @@ internal enum SqlChangeOutcome
     /// The recorded rollback SQL ran.
     /// </summary>
     RolledBack,
+
+    /// <summary>
+    /// A declaration matched the rehearsed log.
+    /// </summary>
+    Checked,
+
+    /// <summary>
+    /// An automatic migration ran before the document was recorded.
+    /// </summary>
+    Migrated,
 }
