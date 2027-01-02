@@ -88,7 +88,9 @@ public sealed class StorageEventSourceTests
         peaks.Length.ShouldBe(2);
         peaks.ShouldAllBe(e => e.PayloadNames!.SequenceEqual(new[] { "database", "peakLength" }));
         peaks.ShouldAllBe(e => e.Level == EventLevel.Verbose && SourceKeywords(e) == StorageEventSource.Keywords.Checkpoints);
-        peaks.ShouldAllBe(e => e.Payload!.SequenceEqual(new object[] { name, journalLength }));
+        peaks[0].Payload.ShouldBe([name, journalLength]);
+        // BEGIN is appended before the preceding prefix retires.
+        peaks[1].Payload.ShouldBe([name, journalLength + StorageJournal.RecoveryFrameOverhead]);
         var events = recorder.For(name).Where(e => e.EventId != 20).ToArray();
         events.Select(e => e.EventName).ShouldBe(
         [
@@ -126,9 +128,10 @@ public sealed class StorageEventSourceTests
         var checkpointStop = events[3];
         checkpointStop.EventId.ShouldBe(6);
         checkpointStop.Opcode.ShouldBe(EventOpcode.Stop);
-        checkpointStop.PayloadNames.ShouldBe(["database", "status", "checkpointLsn", "durationMilliseconds"]);
+        checkpointStop.PayloadNames.ShouldBe(["database", "status", "checkpointLsn", "durationMilliseconds", "gateMilliseconds"]);
         checkpointStop.Payload![1].ShouldBe("Success");
         ((long)checkpointStop.Payload![2]!).ShouldBeGreaterThan(0);
+        ((double)checkpointStop.Payload[4]!).ShouldBeInRange(0, (double)checkpointStop.Payload[3]!);
 
         var closed = events[6];
         closed.EventId.ShouldBe(17);
@@ -204,7 +207,7 @@ public sealed class StorageEventSourceTests
         var stop = events[3];
         stop.EventId.ShouldBe(6);
         stop.Opcode.ShouldBe(EventOpcode.Stop);
-        stop.PayloadNames.ShouldBe(["database", "status", "checkpointLsn", "durationMilliseconds"]);
+        stop.PayloadNames.ShouldBe(["database", "status", "checkpointLsn", "durationMilliseconds", "gateMilliseconds"]);
         stop.Payload![1].ShouldBe("Error");
         stop.Payload[2].ShouldBe(0L);
 

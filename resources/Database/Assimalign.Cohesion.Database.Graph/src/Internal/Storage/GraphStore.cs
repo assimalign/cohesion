@@ -116,7 +116,7 @@ internal sealed partial class GraphStore
         // Classify lifecycle records without scrubbing: an abandoned DROP's deleter will
         // be cleared by recovery, so its definition must already protect the receipt here.
         var aborted = retiring is null ? null
-            : TransactionRecovery.Analyze(storage.WriteAheadJournal, storage.CheckpointActiveTransactions).Aborted;
+            : TransactionRecovery.Analyze(storage.WriteAheadJournal).Aborted;
         using var records = storage.GetUnitIterator(DefinitionsOwner);
         while (records.MoveNext())
         {

@@ -53,15 +53,7 @@ public enum PageType : byte
     FreeSpaceMap = 8,
 
     /// <summary>
-    /// An overflow page of the checkpoint anchor: the logical transaction sequences a header
-    /// slot of page 0 cannot hold itself, chained from that slot (storage format 5). Written
-    /// only by checkpoints and other header writes, never journaled, and never touched by a
-    /// transaction.
-    /// </summary>
-    CheckpointAnchor = 9,
-
-    /// <summary>
-    /// A reclaimed page, available for reuse, with checksummed metadata (storage format 5).
+    /// A reclaimed page, available for reuse, with checksummed metadata (storage format 7).
     /// Unlike <see cref="Free"/>, this page may contain nonzero header and body bytes.
     /// </summary>
     Reclaimed = 10,

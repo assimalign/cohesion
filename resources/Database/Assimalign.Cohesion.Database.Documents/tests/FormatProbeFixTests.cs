@@ -104,6 +104,10 @@ public sealed class FormatProbeFixTests
         using var journal = new MemoryStream();
         using var backup = new MemoryStream();
         using (var seed = DocumentStorage.Create(data, journal, backup, "telemetry-unrelated")) { }
-        using var unrelated = DocumentStorage.Open(new MemoryStream(data.ToArray()), new MemoryStream(journal.ToArray()), new MemoryStream(backup.ToArray()));
+        // The second checkpoint appends at a new logical position.
+        using var reopenedJournal = new MemoryStream();
+        reopenedJournal.Write(journal.ToArray());
+        reopenedJournal.Position = 0;
+        using var unrelated = DocumentStorage.Open(new MemoryStream(data.ToArray()), reopenedJournal, new MemoryStream(backup.ToArray()));
     }
 }

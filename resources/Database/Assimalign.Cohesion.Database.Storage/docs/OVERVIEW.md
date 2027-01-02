@@ -41,13 +41,13 @@ representation. Each engine keeps its layout in `src/Internal/Storage/`.
   markers and CRC-32C-protected frames. A page is journaled as a full image once per
   checkpoint interval, on its first change since the checkpoint, and each commit journals only
   the bytes it changed (a page delta, or a committed full image past half a page); recovery is
-  ordered redo from the checkpoint, each delta applied on the LSN it names (storage format 5,
+  ordered redo from the checkpoint, each delta applied on the LSN it names (storage format 7,
   #1253). A debug consistency check (`COHESION_STORAGE_CONSISTENCY_CHECKS=1`) replays every
   record onto a shadow page and compares it with the buffer pool, and refuses any page changed
   outside a storage transaction, imaged since the checkpoint or not. Appends go
   to a user-space buffer, frames built in place, which drains to the operating system in one
   write before every commit is acknowledged (every durability mode), every reader, the
-  write-ahead gate and a checkpoint's truncation (#1252, PostgreSQL's WAL buffers).
+  write-ahead gate and checkpoint publication (#1252, PostgreSQL's WAL buffers).
 - **Offline on a failed journal write, fsync, header write or page restore**: a durable flush of
   the journal or the data file (#1243), a write of the journal's buffer (#1252), a header slot
   write that fails once issued (#1268), or a page of a rolled-back transaction that cannot be
@@ -60,15 +60,20 @@ representation. Each engine keeps its layout in `src/Internal/Storage/`.
   the instance.
   Storage raises `OnOffline` once with that failure so the engine can end the database's
   lock waits immediately. `CommitRecordWritten` marks a commit that may survive.
-- **Checkpoint triggers** — `CheckpointJournalSize` asks for a checkpoint when the journal
-  reaches a size (`OnCheckpointNeeded`), and `IsCheckpointDue(interval)` adds a time backstop
+- **Checkpoint publication** captures the active writers in one journal record.
+  The worker copies dirty pages and forces them while statements run, then writes
+  the alternate header slot. The journal can reuse a piece only after the slot
+  has published a redo point in a later piece. Recovery follows logical offsets
+  from the selected record through each piece in sequence.
+- **Checkpoint triggers** — `CheckpointJournalSize` asks for a checkpoint when appends since BEGIN
+  reach a size (`OnCheckpointNeeded`), and `IsCheckpointDue(interval)` adds a time backstop
   that skips idle journals; engines default to 256 MiB and 5 minutes (#1254).
 - **File header** — page 0: an identity block written at creation and two alternating,
-  separately checksummed header slots (LSN and sequence floors, checkpoint anchor, and a
+  separately checksummed header slots (LSN and sequence floors, redo coordinates, and a
   copy of the identity block), so a torn header write cannot make a file set unopenable.
   After a half-page read error, open uses the other slot and warns only if it verifies
   and the journal covers it. Otherwise open rethrows the read failure.
-  Page 0 is never a data page: the page manager refuses to pin or free it. Storage format 5;
+  Page 0 is never a data page: the page manager refuses to pin or free it. Storage format 7;
   any other format is refused with `StorageFormatException` (`CK06001`), with no upgrade
   path (#1152).
 - **File set** — each storage instance owns three streams: data (`.dat`), journal
@@ -106,7 +111,7 @@ Deadline-dependent peers and busy test drivers use the linked Storage test helpe
 Negative PageId sentinels are never allocated pages. The free map returns false for their
 allocation checks and refuses an attempted free without changing allocator state. This closes
 the negative-free/next-negative-allocation defect found during #1365, without changing valid
-page allocation, public signatures or storage format 5. DESIGN records the reproduction and
+page allocation, public signatures or storage format 7. DESIGN records the reproduction and
 measured check cost.
 
 ## Confirmed unlatched reads (D1, #1365)
@@ -116,7 +121,7 @@ Nested handles keep the frame unstable until the last closes; a synchronous writ
 own changes while other threads wait. Completion ends the mutable lifetime even when a pin
 outlives its transaction, and its eventual disposal cannot release a later writer. Rollback
 still builds a private image before the short live-page copy. The 64-bit frame sequence and
-reserved allocation identities are memory-only: storage format 5, public signatures, error
+reserved allocation identities are memory-only: storage format 7, public signatures, error
 codes and the wire protocol do not change.
 
 ## Automatic record-page compaction (#1161)

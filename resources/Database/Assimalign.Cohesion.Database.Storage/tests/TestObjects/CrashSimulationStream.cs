@@ -117,7 +117,8 @@ public sealed class CrashSimulationStream : IFileSystemFileHandle
     public void Flush(bool durable = false)
     {
         _crashPoint?.ThrowIfCrashed();
-        if (_sectors && _crashPoint!.Next(_name, durable ? "Sync" : "Flush", 0, 0))
+        if ((_sectors || _crashPoint?.CountFlushes == true)
+            && _crashPoint!.Next(_name, durable ? "Sync" : "Flush", 0, 0))
         {
             throw new SimulatedPowerLossException();
         }

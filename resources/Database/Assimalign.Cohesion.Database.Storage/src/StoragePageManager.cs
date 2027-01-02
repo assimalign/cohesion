@@ -14,7 +14,7 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// Every database model uses it, through <see cref="Storage.PageManager"/>, for its page storage.
 /// </summary>
 /// <remarks>
-/// Page 0 is the file header (storage format 5). The storage rewrites its header slots in place
+/// Page 0 is the file header (storage format 7). The storage rewrites its header slots in place
 /// with positional writes that bypass the buffer pool, so a pooled copy of page 0 would be stale
 /// after the next header write, and its page checksum is zero, so a stale or damaged copy would
 /// never be caught. A write-back of one, or a journaled image of it that recovery replays, would
@@ -59,9 +59,7 @@ public sealed class StoragePageManager
     {
         var pageId = _freeSpaceMap.Reserve();
 
-        // Pin the page without reading it: every byte is cleared below, so the free page's
-        // old content is never needed, and a free page whose last write a crash tore (an
-        // unjournaled checkpoint anchor page) must not fail its checksum here (#1251).
+        // Every byte is cleared below. No read of the free page is needed.
         StoragePageHandle handle;
         try
         {
@@ -95,7 +93,7 @@ public sealed class StoragePageManager
             // the pool buffer's fixed size, never a length read from the page's own header.
             // Invariant A. Even reuse within a checkpoint interval starts at LSN zero.
             // A bracket reserves a Reclaimed page and images it before initialization.
-            // Raw callers (bootstrap and checkpoint anchors) supply their own type.
+            // Bootstrap supplies its own type for the shared space's first page.
             var page = handle.Page;
             new Span<byte>(page.Pointer, Page.Size).Clear();
             page.Id = (long)pageId;

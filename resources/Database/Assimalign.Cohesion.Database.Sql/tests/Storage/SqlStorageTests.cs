@@ -211,10 +211,8 @@ public class SqlStorageTests
     [Fact(DisplayName = "Cohesion Test [SqlStorage] - Open: Should reopen and read persisted data")]
     public void Open_ShouldReopenAndReadPersistedData()
     {
-        // Use a shared MemoryStream for data so we can reopen it.
-        // The journal/backup get fresh streams each time because their content
-        // is not needed across close/reopen for basic record reading.
         var dataBytes = new MemoryStream();
+        var journal = new MemoryStream();
         PageId savedPageId;
         int savedSlot;
 
@@ -224,24 +222,21 @@ public class SqlStorageTests
 
         using (var storage = SqlStorage.Create(
             new StorageStream(dataBytes),
-            StorageStream.FromInMemory(),
+            new StorageStream(journal),
             StorageStream.FromInMemory(),
             "persist-test"))
         {
             (savedPageId, savedSlot) = Insert(storage, original);
         }
 
-        // dataBytes is disposed by StorageStream, so capture the buffer before dispose
-        // Instead, use a non-disposing pattern: wrap with leaveOpen-like behavior
-        // Actually, StorageStream disposes the inner stream. Let's use the buffer approach.
-        // We need a different approach: create both streams fresh.
-
-        // Better approach: write to a byte array, then reopen
         var dataBuffer = dataBytes.ToArray();
+        var log = new MemoryStream();
+        log.Write(journal.ToArray());
+        log.Position = 0;
 
         using (var storage = SqlStorage.Open(
             new StorageStream(new MemoryStream(dataBuffer)),
-            StorageStream.FromInMemory(),
+            new StorageStream(log),
             StorageStream.FromInMemory()))
         {
             var result = storage.ReadRow(savedPageId, savedSlot);
@@ -253,6 +248,7 @@ public class SqlStorageTests
     public void Open_ShouldReopenFromRawStream()
     {
         var dataStream = new MemoryStream();
+        var journal = new MemoryStream();
         PageId savedPageId;
         int savedSlot;
 
@@ -261,7 +257,7 @@ public class SqlStorageTests
 
         using (var storage = SqlStorage.Create(
             new StorageStream(dataStream),
-            StorageStream.FromInMemory(),
+            new StorageStream(journal),
             StorageStream.FromInMemory(),
             "raw-test"))
         {
@@ -269,10 +265,13 @@ public class SqlStorageTests
         }
 
         var dataBuffer = dataStream.ToArray();
+        var log = new MemoryStream();
+        log.Write(journal.ToArray());
+        log.Position = 0;
 
         using (var storage = SqlStorage.Open(
             new MemoryStream(dataBuffer),
-            new MemoryStream(),
+            log,
             new MemoryStream()))
         {
             var result = storage.ReadRow(savedPageId, savedSlot);

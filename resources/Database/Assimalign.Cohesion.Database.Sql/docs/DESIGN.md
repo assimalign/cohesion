@@ -1360,11 +1360,12 @@ The existing Sql event source reports each successful tightening exactly once:
 
 ## Journal admission backstop (#1283, EN-C2)
 
-At ceil(JournalSizeLimit / 2), appended bytes request a sharp checkpoint even when the
-ordinary size trigger is disabled. New physical brackets wait while that checkpoint is
-pending. A long holder or a checkpoint that has not run never takes the database offline,
-regardless of the pause's duration. Undo and nested brackets drain; health reports
-Degraded/CK06006 while admission is paused.
+The size trigger counts journal bytes since BEGIN. Admission and the hard limit
+count the bytes after the checkpoint in the durable header, including appends during
+WRITE. At ceil(JournalSizeLimit / 2) admission requests a checkpoint and pauses
+new physical brackets even if the size trigger is disabled. A long holder or a checkpoint that has
+not run never takes the database offline, regardless of the pause's duration. Undo and nested
+brackets drain; health reports Degraded/CK06006 while admission is paused.
 
 Checkpoint and page write-back failures retain owner decisions 25, 41 and 42: every operational
 failure counts while paused too. A persistent failure takes its database offline after the
@@ -1375,11 +1376,13 @@ a reopen recovers an offline database. Blob refuses its failing database while i
 failure is held. Storage safety fences and single-admitted-bracket/mandatory-undo overshoot
 remain. Reads retain ordinary MVCC and model-lock rules while the database remains online.
 
-The free-run four-writer phase asserts zero pauses. Three repeated blocked-checkpoint episodes
-compare the internal switch on/off with the same four writers: each writer records admission
-waits with the switch on and the peak stays at or below J; without the switch the peak passes J.
-Writers' wait counts and total pause duration per episode are diagnostics; no duration decides
-a test. Transactions DESIGN records the lock order, events and exact counters. No format change.
+The four-writer test uses a 64 KiB trigger and a 256 KiB limit. The journal
+must stay within that limit and every pause must end. Disabling admission in
+the test removes the peak bound, so the test checks mean bytes per worker
+completion and requires zero pauses. Each of three blocked episodes must park
+all four writers with admission enabled and exceed the limit with it disabled.
+[Transactions DESIGN](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#bounded-journal-admission-1283-en-c2)
+describes the measurements, lock order and events.
 
 A self-committing statement checks catalog admission before taking its first grant or
 lease. A later pause can still catch a reservation, a root, a copy chunk, publication,
@@ -2205,8 +2208,8 @@ existing object-lock -> apply-gate -> page-latch order is unchanged; temp calls 
 page latch or apply bracket. EN-C2 admission parks a later bracket and resumes that batch
 once, without repeating source evaluation or already committed brackets. Both fitting and
 spilled CTAS retain the shared definition lease while parked, and declared scripts retain
-the apply lease. Checkpoints need neither lease; admission release services pending
-checkpoint work after the physical bracket ends. Other DDL waits for journal admission first,
+the apply lease. Checkpoints need neither lease. Admission release can run
+BEGIN after the physical bracket ends. Other DDL waits for journal admission first,
 then definition DDL waits for the exclusive lease; unrelated table DDL can take a compatible
 lease but still observes the journal admission policy.
 
@@ -2326,14 +2329,13 @@ open. A corrupt page still emits `PageChecksumFailed`.
 
 Catalog brackets, statement applies, reclamation and checkpoints share the storage's
 `TransactionCheckpointInterlock`. Under the [catalog publication protocol](#catalog-publication),
-readers can bind an index even while a writer waits for the gate, services a deferred
-checkpoint or confirms its commit. Gate release checks the size-only due predicate and
-services a sharp checkpoint before another admission even if the worker has not been
-scheduled. This arms the existing deferral
-earlier, with no new admission condition. Busy retries wait for a fresh worker request or
+readers can bind an index even while a writer waits for the gate, runs a deferred
+BEGIN or confirms its commit. Gate release checks the size-only due predicate and
+appends BEGIN before the next admission. The lane can collect it even while the
+next statement owns the gate. Busy retries wait for a fresh worker request or
 until no storage-level transaction is active (`Storage.HasActiveTransactions`), and
 uncollected operational failures suppress foreground retries; the worker retains failure policy.
-Undo and prune releases can checkpoint while the rolled-back writer still holds model locks.
+Undo and prune releases can run BEGIN while the rolled-back writer still holds model locks.
 
 The test-only context snapshot barrier waits at most 30 seconds for the reclamation run monitor
 and copies contexts while excluding the next pass; it does not drain other background contexts.
@@ -2342,7 +2344,7 @@ Reclamation can wait for the gate while holding its run monitor and access the c
 
 [Reclamation](#deferred-table-reclamation-decision-77) takes the gate without model locks,
 commits under the allocation-accounting monitor and releases the gate before any pacing wait.
-A post-admission size-due exit runs the pulled checkpoint at disposal.
+A size crossing during admission runs BEGIN at disposal.
 CheckpointBusy can arise only from ungated brackets (open-time scrubs, dispose-time
 adoption and raw tests). Deterministic checks cover nested-write refusal and confirmation
 outside admission. A non-parallel free-running stress continues for at least a second and until
@@ -2480,7 +2482,8 @@ Incomplete undo is different: CK04009 fences every statement except ROLLBACK TO 
 outer retained scope and whole ROLLBACK; reads cannot observe partially undone own work. The
 root reports Faulted while the kernel remains Active and retryable. Pre-canceled controls change
 no scope; admitted undo ignores later cancellation. Root ends/disposal drain it. No disk or wire
-format changes are needed (storage format 5). Rollback-on-pool-return discards every named scope.
+format changes are needed for savepoints (storage format 7). Rollback-on-pool-return discards every
+named scope.
 
 Named controls dispatch before async frame creation; their translation locals never grow ordinary control frames. Every named control uses the ordinary statement failure translator before reporting CK04009 for an incomplete kernel undo. The translated failure is retained as its cause. Offline, disposed and corruption failures take precedence; corruption aborts the writer (#1364). The server handles a recoverable failure as a statement error followed by Ready E, so retry or whole rollback uses the same connection.
 
@@ -2764,11 +2767,12 @@ write the row again. Undo and prune look the link up under the links monitor whi
 active, and they decode the stamps only when there is one to forget. Without such a writer they skip
 both. To forget a link that does not exist records no undo. Repeated undo retains only live links.
 
-Markers remain memory-only. Storage uses format 5. This requires no model record, catalog, index or wire
-format changes. Named controls and language/session admission are provided by XT-4. The engine tests
-exercise real writes before/after a marker, undo, write-again and copied live crash images with
-and without the root commit. Reader progress is required inside physical undo for pinned Snapshot
-and fresh READ COMMITTED transactions, with deterministic monitor-entry counters for undo/prune.
+Markers remain memory-only. Storage uses format 7. This requires no model record, catalog, index or
+wire format changes. Named controls and language/session admission are provided by XT-4. The engine
+tests exercise real writes before/after a marker, undo, write-again and copied live crash images
+with and without the root commit. Reader progress is required inside physical undo for pinned
+Snapshot and fresh READ COMMITTED transactions, with deterministic monitor-entry counters for
+undo/prune.
 
 ## Partial indexes (#1630, SQ-P1)
 
@@ -6835,7 +6839,7 @@ bracket. The next pass starts after the last owner that opened a bracket, even i
 rolled back, and wraps in discovery order. The worker wakes on a drop, database open,
 or at most 25 ms while pending. The engine waits for the build to finish before it starts
 reclamation. An older snapshot held by a physical rewrite can postpone reclamation.
-A size-due release can run a sharp checkpoint under the gate. Ordinary ownership
+A size-due release runs BEGIN under the gate. Ordinary ownership
 and dependency checks apply to DROP.
 
 Reclamation yields before every owner's bracket when the journal is due for a checkpoint
@@ -6844,15 +6848,19 @@ DROP, TRUNCATE and rewrite cleanup: retired pages wait while the checkpointer ge
 storage bracket boundary. No live object, reader fence or durable retirement intent changes.
 After acquiring the data interlock, reclamation checks the size trigger again. If it is now
 due, the pass returns before opening a storage transaction. Disposing its admission lease
-services the checkpoint while the retired owner's pages and intent are still intact.
+runs BEGIN while the retired owner's pages and intent are still intact.
 Both yield paths keep the owner in the pending set. When the visit ends, the pending count
 keeps the purge worker polling so it can resume without another discovery request.
+After the last short batch proves all owner directories empty, a pause can still refuse
+the catalog admission needed to remove the intent. The pending owner remembers that
+its pages have drained. The next visit checks the reader fence and the identity of the
+intent again, then retries the catalog removal directly. Starting another empty free
+bracket could close admission on every visit with a one-byte checkpoint trigger.
 The run lock serializes reclamation, so only the single bracket already open can cross the
 size threshold; subsequent owners in that pass and all later polls yield. Once that bracket
-finishes, reclamation causes zero refusals and the next due checkpointer poll can truncate.
+finishes, reclamation causes zero refusals and the checkpointer can publish the redo point.
 A stalled open bracket can still refuse multiple attempts, but cannot append another bracket's
 WAL; there is no elapsed-time or absolute attempt-count promise while it remains open.
-The checkpointer, journal truncation, write-back and page allocation paths are unchanged.
 
 DROP's Exclusive object lock excludes writers (IntentExclusive). Cleanup also waits
 for every potentially older reader. After observing committed catalog unpublication, discovery
@@ -7958,9 +7966,9 @@ project reference or InternalsVisibleTo change is required.
   If one slot read fails, the failure reaches the caller unless the other slot proves completion.
   Without proof of completion the first slot must describe two pages, generation 1
   and zero LSN and sequence floors. The second slot must be empty unless the
-  marker is committed. The journal must
-  contain no checkpoint and at least one commit per collation,
-  namespace and marker present.
+  marker is committed. The same rule applies to a checkpoint record, since BEGIN
+  can reach the journal before the slot that publishes it. The journal must
+  contain at least one commit per collation, namespace and marker present.
 
   `SqlCreation` accepts only the two initial pages and the following
   [catalog records](#catalog-record-admission) on allocated page 1. The collation
@@ -8388,9 +8396,8 @@ project reference or InternalsVisibleTo change is required.
   space. That is the open-time bulk form of `VersionStore.PurgeWriterAsync`, one pass
   instead of one scan per writer because the in-memory ledger died with the
   process; the checkpoint worker checkpoints each database *through the
-  coordinator*, so truncating checkpoint records carry in-flight logical
-  sequences. Auto-commit DDL self-commits in catalog brackets and interlocks with
-  row writers through table-grain intent locks (below).
+  coordinator*, so the checkpoint record lists all in-flight writers. Auto-commit DDL self-commits
+  in catalog brackets and interlocks with row writers through table-grain intent locks (below).
 - **Shared record-space composition (#918).** `SqlTransactionRecordSpace`
   supplies row reads, transactional updates/deletes and the row name codec
   to `RecordSpaceVersionStore` in `Database.Transactions`.
@@ -9466,8 +9473,8 @@ the provisional storage snapshot described above:
   database is skipped; any other failure of one database's checkpoint is reported, the
   pass goes on to the next database, and the worker retries after its failure backoff
   (#1268, below). The checkpoint runs through the database's transaction coordinator,
-  which takes the shared write gate. The truncating checkpoint record carries every
-  in-flight logical transaction's sequence so recovery classification survives truncation.
+  which takes the shared write gate for BEGIN. Its checkpoint record lists every
+  in-flight writer so recovery can classify it after earlier journal pieces retire.
 - **`SqlVersionPurgeWorker`** — **live** (#910): per pass, per open database, it
   retries the logical undo of any aborted writer whose rollback-time purge
   failed (`VersionStore.PurgeWriterAsync`) and physically reclaims versions no
@@ -9497,7 +9504,7 @@ flushes and closes every open database — an embedded consumer gets identical
 durability with no host and no composition at all (R10). A worker fault flips
 the engine's observational `State` to `Faulted` without stopping service — a
 faulted worker never compromises correctness (grouped commits self-help within
-the window; a checkpoint that cannot run leaves the journal untruncated), but the
+the window; a checkpoint that cannot run keeps the published redo point), but the
 owner can observe the engine runs degraded. (Previously the fault was thrown from
 `StopAsync`; with lifecycle members gone, `State` is the reporting surface —
 throwing from `DisposeAsync` would be hostile to `await using`.)
@@ -9526,9 +9533,10 @@ Tests require every pass to visit the healthy database with no backoff, and a ba
 to consume no lane waits. They run until
 failure retries, skips and healthy completions have all occurred, after a minimum duration and
 before a diagnostic ceiling. Producer batches are bounded until a new header proves a healthy
-checkpoint, including one a statement completed after deferral. Requested waits make worker-wide backoff, a stall while skipping a
-failed database, and an extra 250 ms pump pause deterministic failures, independent of writer
-throughput or scheduler latency. Lane wait elapsed time remains available for diagnosis.
+checkpoint, including one a statement began after deferral. Requested waits make worker-wide
+backoff, a stall while skipping a failed database, and an extra 250 ms pump pause deterministic
+failures, independent of writer throughput or scheduler latency. Lane wait elapsed time remains
+available for diagnosis.
 
 Unconditional pump delays use one internal wait operation observed through the root's existing
 test grant; a test-only adapter connects it to the model-local record. Model test projects reference
@@ -9724,7 +9732,7 @@ reservation did commit.
 **A failed header slot write takes the database offline too (#1268).** A checkpoint whose
 header slot write fails leaves that slot possibly the newest generation on the media, so its
 storage writes no header again in this process, and with no header write no checkpoint can
-truncate the journal. The storage therefore goes offline exactly as a failed fsync takes it
+retire earlier journal pieces. The storage therefore goes offline exactly as a failed fsync takes it
 (`Database.Storage` DESIGN.md, "A header write that fails after its slot write was issued"), and
 the database with it: every later operation is refused with `CS04004`, whose message names
 "a write of the file header" (`StorageOfflineException.Cause` is `HeaderWrite`). Before #1268 the
@@ -9765,23 +9773,18 @@ lock wait that begins after the database went offline is refused at once.
 | `CheckpointInterval` | 5 minutes (was 30 seconds); a time backstop that skips idle journals | Positive |
 
 The database allocates buffers on first load, up to the configured capacity.
-In-memory databases also retain their file bytes. The journal stream can briefly
-use extra capacity as its buffer grows before checkpoint truncation. The
+In-memory databases also retain their file bytes. The journal stream retains
+both intervals during WRITE. The
 defaults and their reasoning — PostgreSQL's 128 MB `shared_buffers`, 1 GB `max_wal_size` and
 5-minute `checkpoint_timeout` — are in `Database.Storage` DESIGN.md ("Capacity", "Checkpoint
 triggers"). The same options are on `SqlDatabaseEngineBuilder`. The configured capacity applies
 to databases created and reopened.
 
-The checkpoint worker visits the engine's databases in turn and never waits for a statement: when
-one holds a database's apply gate, `TransactionCoordinator.TryCheckpoint` defers that database's
-checkpoint to the statement's end, and the worker moves on. Each database has its own
-checkpoint lane, so a checkpoint that hangs in its device
-holds back that database only (the engines' shared checkpointer, `Database` DESIGN.md). Before the #1254
-review it waited for the gate without a bound, so a long statement in one database (an index
-build, an `INSERT ... SELECT`) stopped every other database's checkpoints, and a probe's second
-database grew its journal to 130 times a 4 MiB size in six seconds. A checkpoint can delay work
-that needs its gate or storage latches ("Checkpoint triggers" in `Database.Storage` DESIGN.md
-has the scale). Catalog image reads remain available during a checkpoint.
+The worker visits the engine's databases in turn. If a statement holds the apply
+gate, `TransactionCoordinator.TryCheckpoint` defers BEGIN to the statement's
+release. Each database's lane collects its completion and runs WRITE and END
+beside the writers. Slow I/O on one lane leaves other databases free to checkpoint.
+Catalog image reads remain available throughout.
 
 Persistent storage refusals (#1277) are reported once through the worker's per-database
 failure path after at least three refused attempts spanning FailureBackoff on the engine clock
@@ -12960,7 +12963,7 @@ that needs the new image takes `_sync` and sees the complete change.
 2. Except for an unpublished table reservation, check that the journal can still
    provide the configured flush before append. Append with `Commit(awaitDurability: false)`,
    capture the LSN, then dispose the bracket and release admission. Any deferred
-   checkpoint runs on release.
+   BEGIN runs on release.
 3. Call `ConfirmCommit()` outside admission. Synchronous and Grouped confirm the
    bracket's own commit record under the storage policy. None drains to the journal
    file for process restart. Readers can still see the complete image from before
@@ -14159,7 +14162,7 @@ write-ahead ordering, recovery, the buffer pool and the page format.
 - **The coordinator shares the storage journal.** Both transaction lifecycle
   records and page images go to `WriteAheadJournal`. The strategy passes
   `checkpointOnOpen: false` so recovery can classify writers before a checkpoint
-  truncates the journal. The coordinator orders journal writes and checkpoints.
+  retires their records. The coordinator orders journal writes and checkpoints.
   Storage owns the journal and disposes it.
 
 #### Storage: Error model
@@ -14217,8 +14220,8 @@ modifier-independent built-in identity, without formatted duplicate-detection ke
 
 The shared checkpointer records the closed flag and the journal due flag used by this model's
 predicate before deciding whether to attempt work. The linked pace helper asserts due attempts,
-worker completions and bounded recorded trigger/lane waits; statement-completed checkpoints do
-not supply its progress count. The observation remains internal and opt-in; see the
+worker completions and bounded recorded trigger and lane waits. Progress requires END
+even for a BEGIN run by a statement. The observation remains internal and opt-in; see the
 [root worker design](../../Assimalign.Cohesion.Database/docs/DESIGN.md#why-this-not-that-decisions)
 for publication scope, callback isolation and the limits of the wait budgets.
 

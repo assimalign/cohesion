@@ -7,8 +7,7 @@ namespace Assimalign.Cohesion.Database.Storage;
 /// An immutable snapshot of transaction identities in a verified journal prefix.
 /// </summary>
 /// <remarks>
-/// The snapshot contains no page data and excludes the storage header's separate checkpoint
-/// anchor. It remains valid after the journal changes or closes.
+/// The snapshot contains no page data. It remains valid after the journal changes or closes.
 /// </remarks>
 public sealed class StorageJournalSummary
 {
@@ -22,7 +21,7 @@ public sealed class StorageJournalSummary
 
     /// <summary>
     /// Gets the distinct positive sequences in non-checkpoint record headers and in the
-    /// active lists of all checkpoint records. A checkpoint's own header contributes no writer.
+    /// active list of the checkpoint at the redo point. A checkpoint's own header contributes no writer.
     /// </summary>
     public IReadOnlySet<long> Sequences { get; }
 

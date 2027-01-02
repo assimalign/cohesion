@@ -75,7 +75,8 @@ public partial class TransactionCoordinatorRecoveryTests
             blocked.Payload.ShouldBe(new object[] { (string)storage.Name, "Catalog", 42L });
             recorder.Events.ShouldNotContain(e => e.EventId == 0);
             coordinator.TryCheckpoint(TimeSpan.Zero, ceiling.Token).ShouldBeTrue();
-            Volatile.Read(ref passes).ShouldBe(2);
+            Volatile.Read(ref passes).ShouldBe(1); // The worker completes the same BEGIN.
+            storage.JournalBytesRetained.ShouldBe(0);
         }
         finally
         {
@@ -384,7 +385,7 @@ public partial class TransactionCoordinatorRecoveryTests
         await coordinator.RollbackAsync(context);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Checkpoint: readers begin, pin and end while the physical checkpoint owns both gates (#1269)")]
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Checkpoint: readers begin, pin and end while checkpoint I/O runs (#1269)")]
     public async Task BeginAsync_CheckpointBlockedInDataIo_ShouldAllowReadersAndPreserveLateWriter()
     {
         // Arrange: stop in real checkpoint I/O, after its sequence floor was captured.
@@ -582,10 +583,10 @@ public partial class TransactionCoordinatorRecoveryTests
         completedCheckpoints.ShouldBe(queuedPromotions);
         coordinator.GetOpenContexts().ShouldBeEmpty();
         coordinator.Checkpoint();
-        storage.CheckpointActiveTransactions.ShouldBeEmpty();
+        storage.Log.GetRecoverySummary().Sequences.ShouldBeEmpty();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Coordinator: lifecycle appends cannot interleave with checkpoint truncation")]
+    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Coordinator: lifecycle appends cannot interleave with checkpoint BEGIN")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Checkpoint_ConcurrentLifecycleAppend_ShouldPreserveClassification(bool commit)
@@ -869,11 +870,10 @@ public partial class TransactionCoordinatorRecoveryTests
 
     /// <summary>
     /// Only a transaction that applied a statement can have stamped a row version, so only
-    /// writers are listed by a checkpoint and its anchor (#1242); readers, however many, cost
-    /// the anchor nothing.
+    /// writers are listed by a checkpoint. Readers do not grow its record.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Coordinator checkpoint: only writers are anchored, not readers")]
-    public async Task Checkpoint_ReadersAndWriters_ShouldAnchorOnlyTheWriters()
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Coordinator checkpoint: only writers enter the checkpoint record")]
+    public async Task Checkpoint_ReadersAndWriters_ShouldListOnlyTheWriters()
     {
         // Arrange
         using var storage = CoordinatorStorage.Create();
@@ -891,7 +891,7 @@ public partial class TransactionCoordinatorRecoveryTests
 
         // Assert
         listed.ShouldBe([(long)writer.Sequence.Value]);
-        storage.CheckpointActiveTransactions.ShouldBe([(long)writer.Sequence.Value]);
+        storage.Log.GetRecoverySummary().Sequences.ShouldBe([(long)writer.Sequence.Value]);
         var checkpointRecord = storage.Log.ReadAll().Single();
         checkpointRecord.Payload.Length.ShouldBe(sizeof(long));
         await coordinator.CommitAsync(writer);
@@ -975,8 +975,8 @@ public partial class TransactionCoordinatorRecoveryTests
         checkpointsWhileHeld.ShouldBe(0);
         checkpointsAtTheStatementsEnd.ShouldBe(1);
         ranWhenFree.ShouldBeTrue();
-        checkpoints.ShouldBe(2);
-        storage.CheckpointActiveTransactions.ShouldBe([(long)writer.Sequence.Value]);
+        checkpoints.ShouldBe(1); // One BEGIN, completed by the second call.
+        storage.Log.GetRecoverySummary().Sequences.ShouldBe([(long)writer.Sequence.Value]);
         await coordinator.CommitAsync(writer);
     }
 

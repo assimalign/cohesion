@@ -12,33 +12,31 @@ namespace Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 /// </summary>
 internal static class JournalImage
 {
-    private const int prefixSize = sizeof(int) + sizeof(int);
-
     /// <summary>
     /// The frames of a journal, in order, up to the first that does not frame.
     /// </summary>
     internal static List<Frame> Frames(byte[] journal)
     {
         var frames = new List<Frame>();
-        int offset = 0;
-        while (journal.Length - offset >= prefixSize)
+        using var reader = StorageJournal.Create(new MemoryStream(journal));
+        var records = reader.ReadAll();
+        var pieces = new Dictionary<long, int>();
+        const int header = Internal.StorageJournalPieces.HeaderSize;
+        const int capacity = Internal.StorageJournalPieces.Capacity;
+        for (int slot = 0; slot + header <= journal.Length; slot += Internal.StorageJournalPieces.Size)
         {
-            int body = BinaryPrimitives.ReadInt32LittleEndian(journal.AsSpan(offset));
-            if (!journal.AsSpan(offset + sizeof(int), sizeof(uint)).SequenceEqual(journal.AsSpan(sizeof(int), sizeof(uint)))
-                || body < 26
-                || journal.Length - offset - prefixSize - sizeof(uint) < body)
+            if (BinaryPrimitives.ReadUInt32LittleEndian(journal.AsSpan(slot)) == Internal.StorageJournalPieces.Mark)
             {
-                break;
+                pieces[BinaryPrimitives.ReadInt64LittleEndian(journal.AsSpan(slot + 4))] = slot;
             }
-
-            var span = journal.AsSpan(offset + prefixSize, body);
-            frames.Add(new Frame(
-                offset,
-                prefixSize + body + sizeof(uint),
-                (JournalRecordType)span[17],
-                BinaryPrimitives.ReadInt64LittleEndian(span[1..]),
-                BinaryPrimitives.ReadInt64LittleEndian(span[18..])));
-            offset += prefixSize + body + sizeof(uint);
+        }
+        long offset = reader.RedoOffset;
+        foreach (var record in records)
+        {
+            int physical = pieces[offset / capacity] + header + (int)(offset % capacity);
+            int length = StorageJournal.RecoveryFrameOverhead + record.Payload.Length;
+            frames.Add(new Frame(physical, length, record.Type, record.Lsn, (long)record.PageId));
+            offset += length;
         }
 
         return frames;

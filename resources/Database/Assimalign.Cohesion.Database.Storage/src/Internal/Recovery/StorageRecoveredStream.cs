@@ -39,11 +39,11 @@ internal sealed class StorageRecoveredStream : Stream
     // per applicable record, and one header per page. Inspection never grows the dictionary.
     internal long RetainedIndexBytes => 160L + 36L * _indexCapacity + sizeof(long) * _offsets.LongLength + _headers.LongLength;
 
-    internal StorageRecoveryPlan Initialize(StorageJournal journal, IReadOnlySet<long> protectedPages, CancellationToken cancellationToken)
+    internal StorageRecoveryPlan Initialize(StorageJournal journal, CancellationToken cancellationToken)
     {
         _journal = journal;
         _cancellationToken = cancellationToken;
-        var plan = StorageRecovery.GetPlan(journal, _sourceLength, protectedPages, cancellationToken);
+        var plan = StorageRecovery.GetPlan(journal, _sourceLength, cancellationToken);
         var (analysis, plans, token) = plan;
         int total = 0;
         _records = new Dictionary<long, PageRecords>(plans.Count);

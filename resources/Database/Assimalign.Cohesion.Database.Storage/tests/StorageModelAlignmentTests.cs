@@ -78,7 +78,7 @@ public class StorageModelAlignmentTests
         bytes[Page.Size + Page.HeaderSize + 1] ^= 0xFF;
 
         // Act / Assert: reopening and reading the corrupted page must fail loudly.
-        var reopened = TestStorage.Open(new MemoryStream(bytes));
+        var reopened = TestStorage.Open(new MemoryStream(bytes), storage.JournalBytes);
         var exception = Should.Throw<StorageCorruptionException>(() => reopened.Read((PageId)1L, 0));
         exception.PageId.HasValue.ShouldBeTrue();
         ((long)exception.PageId!.Value).ShouldBe(1L);
@@ -96,7 +96,7 @@ public class StorageModelAlignmentTests
         storage.Dispose();
 
         // Act
-        var reopened = TestStorage.Open(new MemoryStream(dataStream.ToArray()));
+        var reopened = TestStorage.Open(new MemoryStream(dataStream.ToArray()), storage.JournalBytes);
         var data = reopened.Read(pageId, slotIndex);
 
         // Assert
@@ -150,7 +150,7 @@ public class StorageModelAlignmentTests
         storage.Dispose();
 
         // Act
-        var reopened = TestStorage.Open(new MemoryStream(dataStream.ToArray()));
+        var reopened = TestStorage.Open(new MemoryStream(dataStream.ToArray()), storage.JournalBytes);
 
         // Assert: page 2 is free again and available for recycling.
         reopened.IsPageAllocated((PageId)2L).ShouldBeFalse();
@@ -174,7 +174,7 @@ public class StorageModelAlignmentTests
         storage.Dispose();
 
         // Act
-        var reopened = TestStorage.Open(new MemoryStream(dataStream.ToArray()));
+        var reopened = TestStorage.Open(new MemoryStream(dataStream.ToArray()), storage.JournalBytes);
         int count = 0;
         using (var iterator = reopened.GetUnitIterator())
         {
@@ -211,32 +211,36 @@ public class StorageModelAlignmentTests
     }
 
     /// <summary>
-    /// Minimal concrete storage over caller-owned streams. The data stream is wrapped
-    /// with <c>leaveOpen</c> semantics by copying, so tests can capture flushed bytes.
+    /// Keep both files across a close. The header names a specific checkpoint
+    /// in the journal even when no changes follow it.
     /// </summary>
     private sealed class TestStorage : Storage
     {
-        private TestStorage(StorageStream data, StorageStream journal, StorageStream backup)
-            : base(StorageModel.Custom, data, journal, backup, bufferPoolCapacity: 8)
+        private readonly MemoryStream _journal;
+
+        private TestStorage(Stream data, MemoryStream journal)
+            : base(StorageModel.Custom,
+                new StorageStream(new SimulatedDurableFileHandle(data)),
+                new StorageStream(new SimulatedDurableFileHandle(journal)),
+                new StorageStream(new MemoryStream()), bufferPoolCapacity: 8)
         {
+            _journal = journal;
         }
+
+        public byte[] JournalBytes => _journal.ToArray();
 
         public static TestStorage Create(Stream data)
         {
-            var storage = new TestStorage(
-                new StorageStream(new SimulatedDurableFileHandle(data)),
-                new StorageStream(new SimulatedDurableFileHandle()),
-                new StorageStream(new MemoryStream()));
+            var storage = new TestStorage(data, new MemoryStream());
             storage.InitializeNew((Name)"test");
             return storage;
         }
 
-        public static TestStorage Open(Stream data)
+        public static TestStorage Open(Stream data, byte[] journalBytes)
         {
-            var storage = new TestStorage(
-                new StorageStream(new SimulatedDurableFileHandle(data)),
-                new StorageStream(new SimulatedDurableFileHandle()),
-                new StorageStream(new MemoryStream()));
+            var journal = new MemoryStream();
+            journal.Write(journalBytes);
+            var storage = new TestStorage(data, journal);
             storage.OpenExisting();
             return storage;
         }

@@ -9,9 +9,8 @@ using Assimalign.Cohesion.Database.Storage.Units;
 using SlotFormat = Assimalign.Cohesion.Database.Storage.Internal.StorageHeaderSlotFormat;
 
 /// <summary>
-/// The layout of page 0 (the identity block and the two alternating header slots) and of
-/// the checkpoint anchor's overflow pages, with their composition and validation
-/// (storage format 5). See <see cref="StorageFileHeader"/> for the page diagram.
+/// Composition and validation of the identity block and the two alternating slots on page 0.
+/// See <see cref="StorageFileHeader"/> for the page diagram.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -19,10 +18,8 @@ using SlotFormat = Assimalign.Cohesion.Database.Storage.Internal.StorageHeaderSl
 /// sector with the other slot or the identity block, and each lies inside one 4 KiB block.
 /// A slot write rewrites only its own bytes. Its layout: magic (0), CRC-32C over the slot
 /// with the checksum field zero (4), generation (8), LSN floor (16), sequence floor (24),
-/// page count (32), free page count (40), modified time (48), anchor count (56), inline
-/// anchor count (60), anchor chain head (64), anchor chain page count (72), a copy of the
-/// identity block (80, <see cref="StorageFileHeader.ByteSize"/> bytes), then the inline
-/// anchor sequences as little-endian 64-bit values from offset 336.
+/// page count (32), free page count (40), modified time (48), redo LSN (56),
+/// logical position (64), starting piece number (72) and a copy of the identity (80).
 /// </para>
 /// <para>
 /// <b>Why each slot copies the identity block.</b> Slot 0 shares its 4 KiB block with the
@@ -33,14 +30,6 @@ using SlotFormat = Assimalign.Cohesion.Database.Storage.Internal.StorageHeaderSl
 /// Voron's header files does (<c>src/Voron/Impl/FileHeaders/HeaderAccessor.cs:71-86</c>): when
 /// the identity block fails its checksum or its magic, open takes the identity from the newest
 /// valid slot, and the next write to slot 0 rewrites the whole block.
-/// </para>
-/// <para>
-/// <b>Anchor pages</b> (<see cref="PageType.CheckpointAnchor"/>) carry the anchor sequences
-/// that do not fit the slot. Each slot owns its own chain, so writing one slot never touches
-/// the pages the other slot's generation reads. The body starts with the generation that
-/// wrote the page (96), the slot (104), the entry count (108), the next page or zero (112)
-/// and the page's position on the chain (120); the entries follow from offset 128. The page
-/// carries the ordinary page checksum.
 /// </para>
 /// </remarks>
 internal static class StorageHeaderPage
@@ -91,23 +80,6 @@ internal static class StorageHeaderPage
     /// 0 — which a write to slot 0 rewrites whole when the identity block needs restoring.
     /// </summary>
     internal const int LeadingBlockSize = Slot0Offset + SlotSize;
-
-    /// <summary>
-    /// The most anchor sequences a slot holds itself.
-    /// </summary>
-    internal const int InlineAnchorCapacity = SlotFormat.InlineAnchorCapacity;
-
-    private const int anchorGenerationOffset = Page.HeaderSize;
-    private const int anchorSlotOffset = Page.HeaderSize + 8;
-    private const int anchorCountOffset = Page.HeaderSize + 12;
-    private const int anchorNextOffset = Page.HeaderSize + 16;
-    private const int anchorIndexOffset = Page.HeaderSize + 24;
-    private const int anchorEntriesOffset = SlotFormat.AnchorEntriesOffset;
-
-    /// <summary>
-    /// The most anchor sequences one anchor page holds.
-    /// </summary>
-    internal const int AnchorPageCapacity = SlotFormat.AnchorPageCapacity;
 
     /// <summary>
     /// Gets the offset of a header slot in page 0.
@@ -204,16 +176,10 @@ internal static class StorageHeaderPage
         => slot.Slice(SlotFormat.IdentityOffset, StorageFileHeader.ByteSize);
 
     /// <summary>
-    /// Composes a header slot: its fields, a copy of the identity block, its inline anchor
-    /// sequences, zeros after them, and its checksum.
+    /// Writes the new generation and a copy of the identity, checksummed together.
     /// </summary>
-    internal static void WriteSlot(Span<byte> slot, StorageHeaderSlot state, ReadOnlySpan<byte> identity, ReadOnlySpan<long> inlineAnchor)
+    internal static void WriteSlot(Span<byte> slot, StorageHeaderSlot state, ReadOnlySpan<byte> identity)
     {
-        if (inlineAnchor.Length != state.AnchorInlineCount || inlineAnchor.Length > InlineAnchorCapacity)
-        {
-            throw new ArgumentException(ErrorMessages.StorageHeaderPageWriteSlotArgument, nameof(inlineAnchor));
-        }
-
         if (identity.Length != StorageFileHeader.ByteSize)
         {
             throw new ArgumentException(ErrorMessages.StorageHeaderPageWriteSlotArgument2, nameof(identity));
@@ -228,24 +194,15 @@ internal static class StorageHeaderPage
         BinaryPrimitives.WriteInt64LittleEndian(slot[SlotFormat.TotalPagesOffset..], state.TotalPageCount);
         BinaryPrimitives.WriteInt64LittleEndian(slot[SlotFormat.FreePagesOffset..], state.FreePageCount);
         BinaryPrimitives.WriteInt64LittleEndian(slot[SlotFormat.ModifiedOffset..], state.ModifiedAtUtcTicks);
-        BinaryPrimitives.WriteInt32LittleEndian(slot[SlotFormat.AnchorCountOffset..], state.AnchorCount);
-        BinaryPrimitives.WriteInt32LittleEndian(slot[SlotFormat.AnchorInlineOffset..], state.AnchorInlineCount);
-        BinaryPrimitives.WriteInt64LittleEndian(slot[SlotFormat.AnchorChainHeadOffset..], state.AnchorChainHead);
-        BinaryPrimitives.WriteInt32LittleEndian(slot[SlotFormat.AnchorChainPagesOffset..], state.AnchorChainPageCount);
+        BinaryPrimitives.WriteInt64LittleEndian(slot[SlotFormat.RedoLsnOffset..], state.RedoLsn);
+        BinaryPrimitives.WriteInt64LittleEndian(slot[SlotFormat.RedoPositionOffset..], state.RedoOffset);
+        BinaryPrimitives.WriteUInt32LittleEndian(slot[SlotFormat.RedoNumberOffset..], state.RedoNumber);
         identity.CopyTo(slot[SlotFormat.IdentityOffset..]);
-
-        for (int i = 0; i < inlineAnchor.Length; i++)
-        {
-            BinaryPrimitives.WriteInt64LittleEndian(slot[(SlotFormat.HeaderSize + i * sizeof(long))..], inlineAnchor[i]);
-        }
-
         BinaryPrimitives.WriteUInt32LittleEndian(slot[SlotFormat.ChecksumOffset..], SlotFormat.ComputeSlotChecksum(slot));
     }
 
     /// <summary>
-    /// Validates a header slot: its magic number, its checksum, a positive generation and an
-    /// anchor description that is consistent with the slot's and the pages' capacities. A slot
-    /// that was never written, or whose write a crash tore, fails.
+    /// Verifies the checksum, generation, floors and redo fields.
     /// </summary>
     internal static bool TryReadSlot(ReadOnlySpan<byte> page0, int index, out StorageHeaderSlot? state)
     {
@@ -256,119 +213,9 @@ internal static class StorageHeaderPage
         }
 
         state = new StorageHeaderSlot(fields.Generation, fields.LsnFloor, fields.SequenceFloor,
-            fields.TotalPageCount, fields.FreePageCount, fields.ModifiedAtUtcTicks, fields.AnchorCount,
-            fields.AnchorInlineCount, fields.AnchorChainHead, fields.AnchorChainPageCount);
+            fields.TotalPageCount, fields.FreePageCount, fields.ModifiedAtUtcTicks, fields.RedoLsn,
+            fields.RedoOffset, fields.RedoNumber);
         return true;
-    }
-
-    /// <summary>
-    /// Reads a verified slot's inline anchor sequences.
-    /// </summary>
-    internal static void ReadInlineAnchor(ReadOnlySpan<byte> slot, Span<long> destination)
-    {
-        for (int i = 0; i < destination.Length; i++)
-        {
-            destination[i] = BinaryPrimitives.ReadInt64LittleEndian(slot[(SlotFormat.HeaderSize + i * sizeof(long))..]);
-        }
-    }
-
-    /// <summary>
-    /// Composes an anchor page in a page buffer: the page header (the pool stamps the
-    /// checksum when it writes the page back) and the chain fields and entries.
-    /// </summary>
-    /// <param name="page">The page buffer.</param>
-    /// <param name="pageId">The page's identifier.</param>
-    /// <param name="lsn">
-    /// The page LSN: the journal's last LSN once the chain's pages were allocated. The page
-    /// is written outside the journal, and may reuse a page whose free is still in a journal
-    /// tail that is not durable; the LSN makes the buffer pool's write-ahead gate flush that
-    /// tail before any write-back of the page.
-    /// </param>
-    /// <param name="generation">The header generation the chain belongs to.</param>
-    /// <param name="slot">The header slot that owns the chain.</param>
-    /// <param name="index">The page's position on the chain.</param>
-    /// <param name="entries">The anchor sequences the page holds.</param>
-    /// <param name="next">The next page of the chain, or zero.</param>
-    internal static void WriteAnchorPage(Span<byte> page, long pageId, long lsn, long generation, int slot, int index, ReadOnlySpan<long> entries, long next)
-    {
-        if (entries.Length is 0 or > AnchorPageCapacity)
-        {
-            throw new ArgumentOutOfRangeException(nameof(entries), entries.Length, ErrorMessages.HeaderPageWriteAnchorPageFailure);
-        }
-
-        page = page[..Page.Size];
-        page.Clear();
-        BinaryPrimitives.WriteInt64LittleEndian(page, pageId);
-        BinaryPrimitives.WriteInt64LittleEndian(page[Page.LsnFieldOffset..], lsn);
-        page[Page.TypeFieldOffset] = (byte)PageType.CheckpointAnchor;
-        BinaryPrimitives.WriteInt64LittleEndian(page[anchorGenerationOffset..], generation);
-        BinaryPrimitives.WriteInt32LittleEndian(page[anchorSlotOffset..], slot);
-        BinaryPrimitives.WriteInt32LittleEndian(page[anchorCountOffset..], entries.Length);
-        BinaryPrimitives.WriteInt64LittleEndian(page[anchorNextOffset..], next);
-        BinaryPrimitives.WriteInt32LittleEndian(page[anchorIndexOffset..], index);
-
-        for (int i = 0; i < entries.Length; i++)
-        {
-            BinaryPrimitives.WriteInt64LittleEndian(page[(anchorEntriesOffset + i * sizeof(long))..], entries[i]);
-        }
-    }
-
-    /// <summary>
-    /// Reads one page of a slot's anchor chain from raw page bytes. The page must verify its
-    /// checksum, be an anchor page with the expected identity, belong to the expected slot,
-    /// generation and chain position, and hold at least one entry.
-    /// </summary>
-    /// <returns>Null when the page is valid; otherwise why it is not.</returns>
-    internal static string? TryReadAnchorPage(
-        ReadOnlySpan<byte> page,
-        long pageId,
-        long generation,
-        int slot,
-        int index,
-        out int count,
-        out long next)
-    {
-        count = 0;
-        next = 0;
-
-        if (!PageChecksum.TryVerify(page, out uint stored, out uint computed))
-        {
-            return $"it failed checksum verification (stored 0x{stored:X8}, computed 0x{computed:X8})";
-        }
-
-        if ((PageType)page[Page.TypeFieldOffset] != PageType.CheckpointAnchor || BinaryPrimitives.ReadInt64LittleEndian(page) != pageId)
-        {
-            return $"it is not checkpoint anchor page {pageId} (type {(PageType)page[Page.TypeFieldOffset]})";
-        }
-
-        long pageGeneration = BinaryPrimitives.ReadInt64LittleEndian(page[anchorGenerationOffset..]);
-        int pageSlot = BinaryPrimitives.ReadInt32LittleEndian(page[anchorSlotOffset..]);
-        int pageIndex = BinaryPrimitives.ReadInt32LittleEndian(page[anchorIndexOffset..]);
-        if (pageGeneration != generation || pageSlot != slot || pageIndex != index)
-        {
-            return $"it belongs to generation {pageGeneration}, slot {pageSlot}, position {pageIndex}, " +
-                $"not generation {generation}, slot {slot}, position {index}";
-        }
-
-        count = BinaryPrimitives.ReadInt32LittleEndian(page[anchorCountOffset..]);
-        next = BinaryPrimitives.ReadInt64LittleEndian(page[anchorNextOffset..]);
-        if (count is <= 0 or > AnchorPageCapacity)
-        {
-            return $"it claims {count} entries; an anchor page holds 1 to {AnchorPageCapacity}";
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Reads the entries of an anchor page that <see cref="TryReadAnchorPage"/> accepted.
-    /// </summary>
-    internal static void ReadAnchorEntries(ReadOnlySpan<byte> page, Span<long> destination)
-    {
-        for (int i = 0; i < destination.Length; i++)
-        {
-            destination[i] = BinaryPrimitives.ReadInt64LittleEndian(page[(anchorEntriesOffset + i * sizeof(long))..]);
-        }
     }
 
     private static uint ComputeIdentityChecksum(ReadOnlySpan<byte> identity)

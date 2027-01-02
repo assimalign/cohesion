@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
 /// <summary>Exact journal work observed while the writers run.</summary>
 /// <param name="Written">Bytes appended at the stream's successful write points.</param>
-/// <param name="Truncations">Length reductions performed by checkpoints.</param>
+/// <param name="Truncations">Checkpoint records observed at the stream (cuts for the raw stream control).</param>
 /// <param name="Largest">Largest length observed at a write or length change.</param>
 /// <param name="Elapsed">Elapsed observation time, reported without a performance assertion.</param>
 internal readonly record struct JournalSamples(long Written, int Truncations, long Largest, TimeSpan Elapsed)
@@ -48,18 +48,17 @@ internal readonly record struct JournalSamples(long Written, int Truncations, lo
         });
     }
     /// <summary>
-    /// Gets the journal appended per truncation, in multiples of <paramref name="size"/>: the
-    /// length at which, on average, a checkpoint truncated it. With no truncation it is everything
-    /// appended.
+    /// Gets the journal appended per checkpoint, in multiples of <paramref name="size"/>: the
+    /// length at which, on average, a checkpoint began. Without one it is everything appended.
     /// </summary>
     /// <param name="size">The journal size that triggers a checkpoint.</param>
-    /// <returns>The journal appended per truncation, in sizes.</returns>
+    /// <returns>The journal appended per checkpoint, in sizes.</returns>
     public double WrittenPerTruncation(long size) => (double)Written / Math.Max(Truncations, 1) / size;
 
     /// <summary>Describes the samples for an assertion message.</summary>
     /// <param name="size">The journal size that triggers a checkpoint.</param>
     /// <returns>The description.</returns>
     public string Describe(long size)
-        => $"written {Written} bytes in {Elapsed}, {Truncations} truncations ({WrittenPerTruncation(size):F2} sizes written per truncation), " +
+        => $"written {Written} bytes in {Elapsed}, {Truncations} checkpoints ({WrittenPerTruncation(size):F2} sizes written per checkpoint), " +
            $"largest journal {Largest} bytes ({(double)Largest / size:F2} sizes) for a size of {size}";
 }

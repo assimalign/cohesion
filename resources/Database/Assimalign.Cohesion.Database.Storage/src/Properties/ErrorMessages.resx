@@ -53,9 +53,6 @@
   <data name="StorageReadHeaderFailure" xml:space="preserve"><value>Invalid storage file: the identity block of page 0 failed checksum verification, and neither header slot verifies to restore it from.</value></data>
   <data name="StorageReadHeaderFailure2" xml:space="preserve"><value>Invalid storage file: the identity block of page 0 does not verify, and neither does the copy header slot {0} (generation {1}) carries.</value></data>
   <data name="StorageReadHeaderFailure3" xml:space="preserve"><value>Invalid storage file: neither header slot of page 0 verifies. Each header write leaves the other slot intact, so both failing means page 0 was damaged outside a header write.</value></data>
-  <data name="StorageReadAnchorChainFailure" xml:space="preserve"><value>Invalid storage file: header slot {0} (generation {1}) chains checkpoint anchor page {2} at position {3}, which is not a page of the file or repeats one.</value></data>
-  <data name="StorageReadAnchorChainFailure2" xml:space="preserve"><value>Invalid storage file: checkpoint anchor page {0} of header slot {1} (generation {2}) does not verify: {3}.</value></data>
-  <data name="StorageReadAnchorChainFailure3" xml:space="preserve"><value>Invalid storage file: header slot {0} (generation {1}) records {2} anchor entries on its chain, but the chain holds {3}.</value></data>
   <data name="StorageFreeSpaceMapFreeStorageIO" xml:space="preserve"><value>Cannot free page {0}: the page was never allocated.</value></data>
   <data name="PageManagerThrowIfHeaderPageStorageIO" xml:space="preserve"><value>Page 0 is the file header and is not accessible as a data page: the storage writes its header slots outside the buffer pool.</value></data>
   <data name="StorageStreamFlushNotSupported" xml:space="preserve"><value>The backing handle cannot provide a durable flush.</value></data>
@@ -104,9 +101,7 @@
   <data name="PageChecksumVerifyFailure" xml:space="preserve"><value>Page {0} failed checksum verification (stored 0x{1:X8}, computed 0x{2:X8}).</value></data>
   <data name="PageImageCodecEncodeRunsArgument" xml:space="preserve"><value>A page is {0} bytes.</value></data>
   <data name="PageImageCodecEncodeRunsArgument2" xml:space="preserve"><value>The destination must hold {0} bytes.</value></data>
-  <data name="StorageHeaderPageWriteSlotArgument" xml:space="preserve"><value>The inline anchor does not match the slot state.</value></data>
   <data name="StorageHeaderPageWriteSlotArgument2" xml:space="preserve"><value>The identity block has the wrong size.</value></data>
-  <data name="HeaderPageWriteAnchorPageFailure" xml:space="preserve"><value>An anchor page holds between 1 and its capacity of entries.</value></data>
   <data name="ConsistencyCheckInconsistentFailure" xml:space="preserve"><value>Storage consistency check failed for page {0}: {1}.</value></data>
   <data name="StorageRecoveryRunFailure" xml:space="preserve"><value>Recovery cannot rebuild page {0}: the committed {1} at LSN {2} has no full page image before it in the journal, so the page's chain of records has a gap.</value></data>
   <data name="StorageRecoveryRunFailure2" xml:space="preserve"><value>Recovery cannot rebuild page {0}: the committed {1} at LSN {2} follows LSN {3}, but the page rebuilt so far carries LSN {4}, so the page's chain of records has a gap.</value></data>
@@ -151,4 +146,6 @@
   <data name="TempReaderFailed" xml:space="preserve"><value>The temporary reader cannot continue after a previous read failed.</value></data>
   <data name="TempVariableRecordSizes" xml:space="preserve"><value>Seeking by ordinal requires equally sized temporary records.</value></data>
   <data name="TempSortTemplateRead" xml:space="preserve"><value>This merge owns runs for independent readers and cannot be read directly after forking.</value></data>
+  <data name="JournalCheckpointMissing" xml:space="preserve"><value>The journal does not contain the checkpoint named by the storage header.</value></data>
+  <data name="CheckpointInProgress" xml:space="preserve"><value>A checkpoint is already in progress on this storage.</value></data>
 </root>

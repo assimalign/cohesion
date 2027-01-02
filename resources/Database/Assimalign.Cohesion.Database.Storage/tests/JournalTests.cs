@@ -237,8 +237,8 @@ public sealed class JournalTests
 
     [Theory(DisplayName = "Cohesion Test [Storage] - Journal tail: corrupt lengths stop before overflow or oversized reads")]
     [InlineData(int.MaxValue, 3_000_000_000L)]
-    [InlineData(int.MaxValue - 12, 100L)]
-    [InlineData(-1, 100L)]
+    [InlineData(int.MaxValue - 12, 612L)]
+    [InlineData(-1, 612L)]
     public void ReadSequential_CorruptFrameLength_ShouldStopAtValidPrefix(int bodyLength, long reportedLength)
     {
         // Arrange: a sparse logical file avoids allocating the corrupt length's gigabytes.
@@ -250,7 +250,7 @@ public sealed class JournalTests
         }
         byte[] tail = new byte[8];
         BinaryPrimitives.WriteInt32LittleEndian(tail, bodyLength);
-        seed.GetBuffer().AsSpan(4, 4).CopyTo(tail.AsSpan(4));
+        seed.GetBuffer().AsSpan(JournalFrames.PieceHeader + 4, 4).CopyTo(tail.AsSpan(4));
         seed.Write(tail);
         using var stream = new ReportedLengthStream(seed.ToArray(), reportedLength);
         using var reopened = StorageJournal.Create(stream);
@@ -271,7 +271,7 @@ public sealed class JournalTests
         using var journal = StorageJournal.Create(stream, leaveOpen: true);
         journal.AppendOperation(1, new byte[1024]);
         journal.ReadSequentialBorrowed().Count().ShouldBe(1);
-        Should.Throw<NotSupportedException>(() => journal.Checkpoint([]));
+        journal.Checkpoint([], forceDurable: false);
         stream.GetBuffer()[(int)stream.Length - 1] ^= 0xFF;
 
         // Act / Assert: the replacement checkpoint must not inherit the old prefix's trust.
@@ -548,11 +548,12 @@ public sealed class JournalTests
         long checkpointLsn = journal.LastLsn;
         var records = journal.ReadAll();
 
-        // Assert: only the checkpoint record remains and its LSN continues the sequence.
+        // An unsupported force cannot retire the old prefix. The appended BEGIN remains readable.
         checkpointLsn.ShouldBe(lastBefore + 1);
-        records.Count.ShouldBe(1);
-        records[0].Type.ShouldBe(JournalRecordType.Checkpoint);
-        records[0].Lsn.ShouldBe(checkpointLsn);
+        records.Select(record => record.Type).ShouldBe([JournalRecordType.BeginTransaction,
+            JournalRecordType.CommitTransaction, JournalRecordType.Checkpoint]);
+        records[2].Lsn.ShouldBe(checkpointLsn);
+        journal.RedoOffset.ShouldBe(0);
         journal.DurableLsn.ShouldBe(0L);
     }
 

@@ -38,10 +38,10 @@ namespace Assimalign.Cohesion.Database;
 /// database's journal truncation for as long as it took to answer, or to fail.
 /// </para>
 /// <para>
-/// The checkpoint runs through the database's transaction coordinator, under its statement apply
+/// The checkpoint starts through the database's transaction coordinator, under its statement apply
 /// gate, so a sustained statement load cannot keep it out; it never waits for the gate: when a
-/// statement holds it, the coordinator defers the checkpoint to that statement's end
-/// (<c>TransactionCoordinator.TryCheckpoint</c>), and the database is retried by a later pass. A
+/// statement holds it, the coordinator defers BEGIN to that statement's end
+/// (<c>TransactionCoordinator.TryCheckpoint</c>), and the next pass collects WRITE and END. A
 /// storage still busy (<see cref="StorageTransactionException"/>) is retried at the next poll. An
 /// offline database (#1243) is skipped: nothing may be written to it until it is reopened.
 /// </para>
@@ -154,7 +154,7 @@ internal abstract class DatabaseCheckpointWorker<TDatabase> : DatabaseLaneWorker
     /// limit is compared with when a checkpoint of the database fails.
     /// </summary>
     /// <param name="database">The database.</param>
-    /// <returns>The storage's <c>JournalLength</c>.</returns>
+    /// <returns>The storage's <c>JournalBytesRetained</c>.</returns>
     protected abstract long GetJournalLength(TDatabase database);
 
     /// <summary>
@@ -172,7 +172,7 @@ internal abstract class DatabaseCheckpointWorker<TDatabase> : DatabaseLaneWorker
     /// <param name="database">The database.</param>
     /// <param name="interval">The time backstop.</param>
     /// <param name="cancellationToken">The pass's cancellation.</param>
-    /// <returns>True when the checkpoint finished; false when a statement holding the apply gate took it over.</returns>
+    /// <returns>True when the checkpoint finished; false when a holder will start it or another lane will finish it.</returns>
     protected abstract bool Checkpoint(TDatabase database, TimeSpan interval, CancellationToken cancellationToken);
 
     protected sealed override void RunLanePass(CancellationToken cancellationToken, DatabaseWorkerPass? pass)
@@ -302,7 +302,7 @@ internal abstract class DatabaseCheckpointWorker<TDatabase> : DatabaseLaneWorker
 
             case null:
                 if (visit is not null) { visit.Reason = DatabaseWorkerPass.VisitReason.Deferred; }
-                // Deferred to the statement holding the apply gate, which runs it as it ends.
+                // The gate holder starts the checkpoint and signals a lane to finish it.
                 break;
 
             case StorageTransactionException { Code: not StorageTransactionErrorCode.ForeignStorage }:

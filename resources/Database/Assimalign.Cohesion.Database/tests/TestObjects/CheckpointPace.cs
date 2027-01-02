@@ -488,6 +488,15 @@ internal static class CheckpointLoad
 {
     internal const long JournalSize = 64 * 1024;
 
+    // Each retry that made it into WRITE left its 38-byte empty BEGIN
+    // behind. While admission is paused, no other record can appear here.
+    internal static void AssertOnlyCheckpointRetries(StorageJournal journal, long length, long lsn)
+    {
+        var retries = journal.ReadAll().Where(record => record.Lsn > lsn).ToArray();
+        retries.ShouldAllBe(record => record.Type == JournalRecordType.Checkpoint && record.Payload.IsEmpty);
+        journal.Length.ShouldBe(length + retries.Length * 38L);
+    }
+
     internal static async Task RunAsync(Assimalign.Cohesion.Database.Storage.Storage storage,
         Action<CancellationToken> checkpoint, Func<int, long, CancellationToken, Task> write, Action<string> report,
         bool admissionPause = true, bool releaseModelGrantsWhilePaused = false)
@@ -520,10 +529,24 @@ internal static class CheckpointLoad
                 while (watch.Elapsed < TimeSpan.FromSeconds(2) || counts.Any(count => count < 32) || Interlocked.Read(ref free.Checkpoints) < 4);
             }
             finally { stop.Cancel(); await Task.WhenAll(writers); }
-            // Assert: EN-C1 keeps free-running load below the pause threshold.
-            free.AdmissionPauses.ShouldBe(0);
-            free.Peak.ShouldBeLessThanOrEqualTo(gate.JournalSizeLimit);
-            report($"{storage.Name}: freeRun pauseEnabled={admissionPause}, writes={counts.Sum()}, checkpoints={free.Checkpoints}, peak={free.Peak}, pauses={free.AdmissionPauses}");
+            // Join any WRITE, record the last partial interval and sample the
+            // cumulative high-water mark. Don't credit this explicit completion.
+            checkpoint(ceiling.Token);
+            long completed = free.Checkpoints - 1;
+            report($"{storage.Name}: freeRun pauseEnabled={admissionPause}, writes={counts.Sum()}, checkpoints={completed}, peak={free.Peak}, mean={free.Bytes / (double)completed:F0}, pauses={free.AdmissionPauses}");
+            completed.ShouldBeGreaterThanOrEqualTo(4);
+            free.Errors.ShouldBe(0);
+            free.AdmissionResumes.ShouldBe(free.AdmissionPauses);
+            gate.IsAdmissionPaused.ShouldBeFalse();
+            gate.JournalSizeLimit.ShouldBe(4 * JournalSize);
+            if (admissionPause) { free.Peak.ShouldBeLessThanOrEqualTo(gate.JournalSizeLimit); }
+            else
+            {
+                // The negative control lets writers run even if the worker
+                // is descheduled. Bound the bytes per completion across that run.
+                free.AdmissionPauses.ShouldBe(0);
+                free.Bytes.ShouldBeLessThanOrEqualTo(completed * gate.JournalSizeLimit);
+            }
         }
         // Act: repeat blocked checkpoints while four writers keep trying to append.
         for (int episode = 0; episode < 3; episode++)
@@ -567,7 +590,7 @@ internal static class CheckpointLoad
             try
             {
                 while (admissionPause ? Enumerable.Range(0, 4).Any(index => Interlocked.Read(ref blocked.WriterWaits[index]) == 0 ||
-                    releaseModelGrantsWhilePaused && Volatile.Read(ref retreated[index]) == 0) : blocked.Peak <= gate.JournalSizeLimit)
+                    releaseModelGrantsWhilePaused && Volatile.Read(ref retreated[index]) == 0) : storage.JournalBytesRetained <= gate.JournalSizeLimit)
                 {
                     await Task.Delay(1, ceiling.Token);
                     foreach (var task in writers.Where(t => t.IsCompleted)) { await task; }
@@ -583,7 +606,14 @@ internal static class CheckpointLoad
                     blocked.Peak.ShouldBeLessThanOrEqualTo(gate.JournalSizeLimit);
                     blocked.WriterWaits.ShouldAllBe(count => count > 0);
                 }
-                else { blocked.Peak.ShouldBeGreaterThan(gate.JournalSizeLimit); }
+                else
+                {
+                    // Event 20 includes earlier episodes. Demand proof from this one.
+                    storage.JournalBytesRetained.ShouldBeGreaterThan(gate.JournalSizeLimit);
+                    blocked.Observe(storage.JournalLength);
+                    blocked.Peak.ShouldBeGreaterThan(gate.JournalSizeLimit);
+                    blocked.AdmissionPauses.ShouldBe(0);
+                }
             }
             finally
             {
@@ -656,6 +686,7 @@ internal static class CheckpointLoad
             { EnableEvents(source, EventLevel.Verbose, (EventKeywords)(source.Name.EndsWith(".Storage", StringComparison.Ordinal) ? 1 : 4)); }
         }
         internal long Peak => Interlocked.Read(ref _peak);
+        internal long Bytes;
         internal long Checkpoints;
         internal long Deferred;
         internal long Busy;
@@ -686,7 +717,14 @@ internal static class CheckpointLoad
             if (data.Payload is not { Count: > 0 } payload || !Equals(payload[0], _database)) { return; }
             if (data.EventSource.Name == "Assimalign.Cohesion.Database.Storage")
             {
-                if (data.EventId == 5) { Observe((long)payload[2]!); }
+                if (data.EventId == 5)
+                {
+                    // Each successful BEGIN accounts for bytes from the previous
+                    // redo record up to, but excluding, this new record.
+                    long length = (long)payload[2]!;
+                    Observe(length);
+                    Interlocked.Add(ref Bytes, length);
+                }
                 if (data.EventId == 20) { Observe((long)payload[1]!); }
                 if (data.EventId == 19) { Interlocked.Increment(ref Busy); }
                 if (data.EventId == 6 && Equals(payload[1], "Success")) { Interlocked.Increment(ref Checkpoints); }

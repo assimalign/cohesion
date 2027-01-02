@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Database.Storage.Internal;
 using Assimalign.Cohesion.Database.Storage.Units;
 
 /// <summary>
-/// Startup recovery (storage format 5): ordered, redo-only replay of the journal from the
+/// Startup recovery (storage format 7): ordered, redo-only replay of the journal from the
 /// last checkpoint onto the data stream, so the file reflects exactly the committed transaction
 /// history.
 /// </summary>
@@ -56,16 +56,7 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// not written: its extension never reached the file, so nothing was stolen there.
 /// </para>
 /// <para>
-/// The pages of both complete, verified checkpoint anchor chains are never replayed onto.
-/// Their contents are written outside the journal while no transaction can touch them. A journal
-/// image is their initialization header or from an earlier life of the page, which ended with the free
-/// that returned it to the allocator. A header write makes the journal durable through that free's
-/// commit record before it writes the chain page (the chain page's LSN makes the buffer pool's
-/// write-ahead gate enforce the same order), so the free is committed in the journal recovery reads,
-/// and replaying the page's earlier life would destroy the anchor that open has just read.
-/// </para>
-/// <para>
-/// Page 0 is never replayed onto either: it is the file header, written outside the journal and
+/// Page 0 is never replayed onto: it is the file header, written outside the journal and
 /// never through a transaction, so a page-0 record in the journal can only be damage, and applying
 /// it would roll both header slots back.
 /// </para>
@@ -86,7 +77,6 @@ internal static class StorageRecovery
     /// <param name="data">The data stream to replay onto.</param>
     /// <param name="journal">The journal to replay.</param>
     /// <param name="forceDurable">Whether to sync the journal before replay writes and the data file afterwards.</param>
-    /// <param name="protectedPages">Pages that hold either live checkpoint anchor chain; never replayed onto.</param>
     /// <param name="cacheCapacity">The most pages the replay holds in memory at once.</param>
     /// <param name="cancellationToken">Observed between records and pages.</param>
     /// <param name="staged">Candidate pages built during this journal's initialization, if available.</param>
@@ -97,23 +87,22 @@ internal static class StorageRecovery
         StorageStream data,
         StorageJournal journal,
         bool forceDurable,
-        IReadOnlySet<long>? protectedPages = null,
         int cacheCapacity = Storage.DefaultBufferPoolCapacity,
         CancellationToken cancellationToken = default,
         StorageRecoveryBuffer? staged = null)
     {
-        var plan = GetPlan(journal, data.Length, protectedPages, cancellationToken);
+        var plan = GetPlan(journal, data.Length, cancellationToken);
         Write(data, journal, plan, forceDurable, cacheCapacity, cancellationToken, staged);
         return plan.ToResult();
     }
 
     // Planning was fused into initialization and is consumed here. It copies the page identities before
-    // it applies the recovery-specific exclusions of protected pages and of the file length.
-    internal static StorageRecoveryPlan GetPlan(StorageJournal journal, long dataLength, IReadOnlySet<long>? protectedPages,
+    // it applies the recovery-specific file length check.
+    internal static StorageRecoveryPlan GetPlan(StorageJournal journal, long dataLength,
         CancellationToken cancellationToken)
     {
         var analysis = journal.ReadRecoveryAnalysis(cancellationToken, out var replayToken);
-        return new(analysis, GetPlans(analysis, dataLength, protectedPages, cancellationToken), replayToken);
+        return new(analysis, GetPlans(analysis, dataLength, cancellationToken), replayToken);
     }
 
     // The part of recovery that changes the data file. Nothing before it does.
@@ -121,7 +110,14 @@ internal static class StorageRecovery
         int cacheCapacity, CancellationToken cancellationToken, StorageRecoveryBuffer? staged)
     {
         var (analysis, plans, replayToken) = plan;
-        if (plans.Count == 0) { return; }
+        if (plans.Count == 0)
+        {
+            // A process can die after writing the slot but before forcing it.
+            // A new witness would let the next append reuse the previous
+            // prefix. Even with no replay, first ensure the slot survives.
+            if (forceDurable && journal.NeedsPublication) { data.Flush(durable: true); }
+            return;
+        }
 
         // A process crash may leave verified frames only in the operating system's cache.
         // They must survive a power failure as soon as either replay path writes a page.
@@ -175,20 +171,20 @@ internal static class StorageRecovery
     }
 
     /// <summary>
-    /// Gets whether a record type describes a page (storage format 5).
+    /// Gets whether a record type describes a page (storage format 7).
     /// </summary>
     internal static bool IsPageRecord(JournalRecordType type)
         => StorageRecoveryJournal.IsPageRecord(type);
 
     internal static Dictionary<long, StorageRecoveryPagePlan> GetPlans(
-        StorageRecoveryAnalysis analysis, long originalLength, IReadOnlySet<long>? protectedPages,
+        StorageRecoveryAnalysis analysis, long originalLength,
         CancellationToken cancellationToken)
     {
         var plans = new Dictionary<long, StorageRecoveryPagePlan>();
         foreach (var (pageId, plan) in analysis.Pages)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (protectedPages?.Contains(pageId) != true && (plan.Committed || (pageId + 1) * Page.Size <= originalLength))
+            if (plan.Committed || (pageId + 1) * Page.Size <= originalLength)
             {
                 plans.Add(pageId, plan);
             }

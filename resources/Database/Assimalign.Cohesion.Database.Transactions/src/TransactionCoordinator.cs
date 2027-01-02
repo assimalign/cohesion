@@ -25,7 +25,7 @@ using Assimalign.Cohesion.Database.Transactions.Internal;
 /// pairing seam (<see cref="TryGetStorageTransaction"/> resolves a context's
 /// current statement bracket; each engine wraps it in the index manager's
 /// <c>TransactionSource</c> delegate), and the checkpoint interlock that keeps
-/// truncation classification-safe while logical transactions are in flight.
+/// prefix retirement classification-safe while logical transactions are in flight.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -211,7 +211,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// <remarks>
     /// Null unless a test of this assembly sets it (<c>InternalsVisibleTo</c>). It stands where
     /// a Transactions.Tests storage double used to intercept the checkpoint through the
-    /// removed <c>IStorage</c> contract (#1257): <see cref="Storage.Checkpoint(ReadOnlySpan{long})"/>
+    /// removed <c>IStorage</c> contract (#1257): <see cref="Storage.BeginCheckpoint(ReadOnlySpan{long}, long)"/>
     /// is non-virtual, so the call that makes it carries the hook (<c>database-area.md</c>,
     /// "Test doubles"). A throw fails the checkpoint as a storage failure there would.
     /// </remarks>
@@ -1035,18 +1035,16 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// (<see cref="HasVersionSearchWork"/>). The caller scrubs any structures of its own
     /// (secondary indexes) with the returned plan, then calls
     /// <see cref="CompleteRecovery"/> — the checkpoint must come last because
-    /// the truncation destroys the lifecycle records classification reads.
+    /// advancing the redo point removes the lifecycle records classification reads.
     /// </summary>
-    /// <param name="cancellationToken">Checked between anchor and journal identities during
+    /// <param name="cancellationToken">Checked between journal identities during
     /// classification and before each page, slot and mutation batch during the scrub.</param>
     /// <returns>The recovery classification, for the caller's own scrub passes.</returns>
     /// <exception cref="StorageTransactionException">The flow is already writing on this storage.</exception>
     /// <exception cref="OperationCanceledException">Recovery was interrupted; the caller must retain its classification journal.</exception>
     /// <remarks>
-    /// The classification also covers the sequences the storage's checkpoint anchor names
-    /// (<see cref="Storage.CheckpointActiveTransactions"/>): the writers a checkpoint
-    /// truncated the begin records of, which stay classified when the checkpoint's own
-    /// record was lost.
+    /// The checkpoint record at the redo point names the writers whose begin
+    /// records precede it. Their later commit records still decide the outcome.
     /// </remarks>
     public TransactionRecoveryPlan AnalyzeAndScrub(CancellationToken cancellationToken = default)
     {
@@ -1055,7 +1053,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         var ownership = _applyGate.MarkOwnership();
         try
         {
-            var plan = TransactionRecovery.Analyze(_journal, _storage.CheckpointActiveTransactions, cancellationToken);
+            var plan = TransactionRecovery.Analyze(_journal, cancellationToken);
 
             // Only a writer that did not commit needs every page read here. The versions that
             // committed writers deleted can wait for the purge, which searches for them.
@@ -1092,10 +1090,10 @@ public sealed class TransactionCoordinator : IAsyncDisposable
 
     /// <summary>
     /// Checkpoints the data storage while logical transactions may be in flight:
-    /// the checkpoint record and the storage's checkpoint anchor carry the sequences
+    /// the checkpoint record carries the sequences
     /// of every in-flight <em>writer</em> — a transaction that applied a statement and
     /// so can have stamped row versions, including a rolled-back writer whose undo is
-    /// deferred — captured atomically with the truncation (no lifecycle record can land
+    /// deferred — captured atomically with its append (no lifecycle record can land
     /// in between), so recovery classification stays sound. A reader stamps nothing and
     /// is not listed; if it applies a statement after the checkpoint, its sequence is
     /// first announced again with a begin record, so the journal names it before its
@@ -1113,14 +1111,14 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// statement apply gate, so no statement bracket of this coordinator is open when the
     /// storage counts its active brackets.
     /// </summary>
-    /// <param name="cancellationToken">Cancels the wait for the apply gate.</param>
+    /// <param name="cancellationToken">Cancels the gate wait or checkpoint work before publication.</param>
     /// <exception cref="StorageTransactionException">
     /// A storage-level bracket that does not go through the apply gate is still active, or the
     /// call came from inside a statement apply or synchronous raw scope holding this coordinator's gate.
     /// </exception>
-    /// <exception cref="OperationCanceledException">The wait for the apply gate was canceled.</exception>
+    /// <exception cref="OperationCanceledException">The gate wait or checkpoint was canceled.</exception>
     /// <remarks>
-    /// A checkpoint truncates the journal only while no storage bracket is active. The
+    /// A checkpoint starts only while no storage bracket is active. The
     /// coordinator runs statement, logical undo and prune brackets under the apply gate.
     /// Recovery scrubs run outside the gate during exclusive open, before any session exists.
     /// Without the gate, a checkpoint under sustained writes found a bracket open nearly
@@ -1137,19 +1135,18 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     }
 
     /// <summary>
-    /// Checkpoints the data storage (see <see cref="Checkpoint()"/>) if the statement apply gate
-    /// can be taken within <paramref name="gateTimeout"/>. Otherwise the checkpoint is deferred
-    /// to the operation holding the gate, which runs it before it releases the gate, and the call
-    /// returns false at once: it never waits longer than <paramref name="gateTimeout"/>.
+    /// Finishes a checkpoint handed off by the last gate holder, or starts and
+    /// finishes one if the gate can be taken within <paramref name="gateTimeout"/>.
+    /// A busy gate defers only BEGIN to its holder. A later worker pass collects it.
     /// </summary>
     /// <param name="gateTimeout">
     /// The longest the call waits for the gate; <see cref="TimeSpan.Zero"/> takes it only when it
     /// is free.
     /// </param>
-    /// <param name="cancellationToken">Cancels the wait for the apply gate.</param>
+    /// <param name="cancellationToken">Cancels the gate wait or checkpoint work before publication.</param>
     /// <returns>
-    /// True when the checkpoint ran on this call; false when an operation held the gate, which then
-    /// runs the checkpoint as it ends.
+    /// True when the checkpoint finished on this call. False when a gate holder
+    /// will start it or another worker is finishing it.
     /// </returns>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="gateTimeout"/> is negative (other than <see cref="Timeout.InfiniteTimeSpan"/>) or exceeds
@@ -1159,30 +1156,18 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// A storage-level bracket that does not go through the apply gate is still active, or the
     /// call came from inside a statement apply of this coordinator.
     /// </exception>
-    /// <exception cref="OperationCanceledException">The wait for the apply gate was canceled.</exception>
+    /// <exception cref="OperationCanceledException">The gate wait or checkpoint was canceled.</exception>
     /// <exception cref="Exception">
     /// The failure of a checkpoint an operation ran for an earlier deferred request, thrown once,
     /// before this call does anything else.
     /// </exception>
     /// <remarks>
-    /// <para>
-    /// The engines' checkpoint workers visit every database of an engine in turn on one thread.
-    /// Waiting for the gate without a bound let one database's long statement (a large
-    /// <c>CREATE INDEX</c> or <c>UPDATE</c>) park that thread, and every
-    /// other database's journal grew past its size meanwhile (#1254 review: 130 times a 4 MiB
-    /// size in six seconds). Any bounded wait fixes that, but trades the busy database against
-    /// the others: a short one rarely catches the end of a long statement, a long one lets the
-    /// others overshoot. Deferring needs no trade: the worker moves on at once, and the busy
-    /// database is checkpointed as its gate holder ends, before another operation takes
-    /// the gate. Statements, raw write scopes and maintenance share that interlock.
-    /// </para>
-    /// <para>
-    /// The deferred checkpoint runs in the releasing operation, which waits for it
-    /// as the next statement would have waited at the gate. It preserves that operation's outcome: a
-    /// storage bracket still open outside the gate leaves the request for the next gate holder, an
-    /// offline storage drops it, and any other failure is thrown by the next call of this method,
-    /// so the engine's worker records it.
-    /// </para>
+    /// Each engine dispatches checkpoint work to a separate lane per database.
+    /// A statement, raw scope or maintenance pass that holds the apply gate
+    /// captures the writer list and starts the checkpoint as it releases that gate.
+    /// The lane writes the pages and publishes the header outside both gates.
+    /// A storage bracket still open outside the gate leaves the request pending.
+    /// A failure during the handoff reaches the next worker attempt.
     /// </remarks>
     public bool TryCheckpoint(TimeSpan gateTimeout, CancellationToken cancellationToken)
     {
@@ -1414,17 +1399,15 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// A rolled-back writer whose undo still fails at disposal is rethrown after every
     /// other transaction was aborted. Its versions are still in the record space, and
     /// only the next open's recovery scrub can remove them, which it does only if the
-    /// journal still classifies the writer at that open. The storage's clean close would
-    /// not keep it so: an idle storage closes with a checkpoint that truncates the journal
-    /// and lists no active transaction, which erases the writer's begin record and the
-    /// checkpoint entries carrying it.
+    /// journal still classifies the writer at that open. An idle storage closes with
+    /// an empty writer list, retiring the records that identify this writer.
     /// </para>
     /// <para>
     /// So, before rethrowing, the coordinator begins one storage bracket per such writer,
     /// adopting the writer's own sequence (<see cref="Storage.BeginTransaction(long)"/>,
     /// which writes nothing). The writer is then in flight at the physical layer too, and
-    /// the storage's close takes its non-idle path: it flushes pages and journal and does
-    /// not truncate. The next open finds the writer without a commit record, classifies it
+    /// the storage's non-idle close flushes pages and journal while preserving the
+    /// published redo point. The next open finds the writer without a commit record, classifies it
     /// as aborted and scrubs its versions, exactly as after a crash. The owner closes the
     /// storage as usual, whether or not this method throws.
     /// </para>
@@ -1445,7 +1428,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
             // The storage went offline after a failed durable flush (#1243): it refuses every
             // write, so the aborts' undo could not run, and none is needed. The storage closes
             // without writing, and the next open's recovery classifies every writer without a
-            // commit record, from the journal and the checkpoint anchor, as aborted and scrubs it.
+            // commit record, from the journal, as aborted and scrubs it.
         }
         catch
         {
@@ -1512,29 +1495,15 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     }
 
     /// <summary>
-    /// The manager's journal-bound transaction log, gated so lifecycle appends
-    /// and checkpoint truncation are mutually exclusive: the checkpoint captures
-    /// the writer list and restarts the file under the same gate no append can
-    /// interleave with, which is what makes recovery classification sound across
-    /// a restart. Durability: commit appends the record under the gate and
-    /// flushes outside it. If a checkpoint restarted past the record first, the
-    /// checkpoint's own durable flush already covered the outcome.
+    /// Serializes lifecycle appends with the checkpoint's writer snapshot and append.
+    /// A commit before the snapshot is no longer in the list and the checkpoint's
+    /// journal flush covers its outcome. A commit after the snapshot follows the
+    /// record that lists its writer. No durability wait holds this gate.
     /// </summary>
     /// <remarks>
-    /// <para>
-    /// <b>Only writers are anchored (#1242).</b> Recovery must classify every transaction
-    /// whose row versions can be in the data pages, and only a transaction that applied a
-    /// statement can have stamped one; readers append no lifecycle records (#1280).
-    /// So a checkpoint lists the active writers alone, which keeps the storage's checkpoint
-    /// anchor small under read-heavy load.
-    /// </para>
-    /// <para>
-    /// A transaction that was a reader at a checkpoint and applies a statement afterwards is
-    /// named by neither the journal nor that checkpoint. Before its first statement bracket
-    /// begins, <see cref="EnterWriter"/> appends its begin record under the gate, so a crash
-    /// before its commit still finds it unproven and scrubs its versions. Later applies need
-    /// no second begin: the journal or the checkpoint anchor keeps naming the writer.
-    /// </para>
+    /// A reader stamps nothing. If it writes later, <see cref="EnterWriter"/> appends
+    /// its begin record before the first statement bracket. Later statements need
+    /// no second begin because the journal still names the writer.
     /// </remarks>
     [global::System.Diagnostics.DebuggerDisplay("GatedJournalLog")]
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Transactions.TransactionCoordinator.GatedJournalLog.DebugView))]
@@ -1548,7 +1517,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         private readonly ConcurrentDictionary<long, byte> _writers = new();
 
         // Lock order: apply admission/checkpoint holds _applyGate before this gate;
-        // checkpoint then takes Storage's transaction/header locks and pool flush gate.
+        // BEGIN then takes Storage's transaction lock and the journal monitor.
         // Pool I/O releases its monitor before taking journal/stream locks.
         // Enrollment and lifecycle appends take this gate before the journal's monitor.
         // No manager/context lock is held here, and durability waits run outside this gate.
@@ -1616,12 +1585,8 @@ public sealed class TransactionCoordinator : IAsyncDisposable
                 Forget((long)sequence.Value);
             }
 
-            // Durability outside the gate: if a checkpoint restarted past the
-            // record under a durable mode it already flushed everything durably,
-            // and EnsureDurable on an already-durable LSN is a no-op. A storage
-            // under None claims no durability here, and an initialized storage
-            // never enters or leaves None (owner decision 26 of 2026-10-06), so a
-            // durable wait never meets a truncation made without a data fsync.
+            // If a checkpoint already retired this record, its journal flush
+            // has covered it and the wait below completes immediately.
             // By journal ordering this flush also covers every statement bracket
             // the transaction committed non-durably.
             try
@@ -1682,11 +1647,12 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         }
 
         /// <summary>
-        /// Checkpoints the storage with the writer list captured under the append gate,
-        /// so no lifecycle record can land between the capture and the truncation.
+        /// Captures the writer list and appends it under the lifecycle gate.
+        /// The returned WRITE and END continuation runs outside both gates.
         /// </summary>
-        internal void CheckpointUnderGate(Storage storage)
+        internal Action<CancellationToken> CheckpointUnderGate(Storage storage)
         {
+            long gateEntered = Stopwatch.GetTimestamp();
             lock (_gate)
             {
                 Span<long> writers = _writers.Count <= 64
@@ -1702,7 +1668,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
                 writers.Sort();
 
                 _coordinator.BeforeCheckpoint?.Invoke(writers.ToArray());
-                storage.Checkpoint(writers);
+                return storage.BeginCheckpoint(writers, gateEntered);
             }
         }
 

@@ -1,4 +1,6 @@
 using System;
+using System.Buffers.Binary;
+using System.Linq;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -47,8 +49,23 @@ internal sealed class TornStorage : Storage
     /// <summary>Gets the journal, for appending lifecycle records and reading it back.</summary>
     public StorageJournal Log => WriteAheadLog;
 
-    /// <summary>Gets the anchor pages the newest header generation chains.</summary>
-    public IReadOnlyList<long> AnchorChainPages => HeaderState.AnchorChain;
+    /// <summary>
+    /// Reads the writer list from the record named by the durable slot.
+    /// </summary>
+    public long[] CheckpointWriters
+    {
+        get
+        {
+            if (HeaderState.RedoLsn == 0) { return []; }
+            var record = Log.ReadAll().First();
+            var writers = new long[record.Payload.Length / sizeof(long)];
+            for (int i = 0; i < writers.Length; i++)
+            {
+                writers[i] = BinaryPrimitives.ReadInt64LittleEndian(record.Payload.Span[(i * sizeof(long))..]);
+            }
+            return writers;
+        }
+    }
 
     /// <summary>Gets the data handle, which can fail a flush after a chosen write.</summary>
     public FlushFaultingHandle DataFaults { get; }
@@ -103,7 +120,7 @@ internal sealed class TornStorage : Storage
 
     /// <summary>
     /// Opens the durable images a crash left. The open-time checkpoint is deferred by default,
-    /// so the recovered journal and anchor can be inspected.
+    /// so the recovered journal and checkpoint can be inspected.
     /// </summary>
     public static TornStorage Open((byte[] Data, byte[] Journal) images, CrashPoint? point = null, bool checkpointOnOpen = false, int poolCapacity = 8)
         => Open(

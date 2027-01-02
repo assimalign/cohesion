@@ -55,11 +55,12 @@ The existing Blob event source reports each successful tightening exactly once:
 
 ## Journal admission backstop (#1283, EN-C2)
 
-At ceil(JournalSizeLimit / 2), appended bytes request a sharp checkpoint even when the
-ordinary size trigger is disabled. New physical brackets wait while that checkpoint is
-pending. A long holder or a checkpoint that has not run never takes the database offline,
-regardless of the pause's duration. Undo and nested brackets drain; health reports
-Degraded/CK06006 while admission is paused.
+The size trigger counts journal bytes since BEGIN. Admission and the hard limit
+count the bytes after the checkpoint in the durable header, including appends during
+WRITE. At ceil(JournalSizeLimit / 2) admission requests a checkpoint and pauses
+new physical brackets even if the size trigger is disabled. A long holder or a checkpoint that has
+not run never takes the database offline, regardless of the pause's duration. Undo and nested
+brackets drain; health reports Degraded/CK06006 while admission is paused.
 
 Checkpoint and page write-back failures retain owner decisions 25, 41 and 42: every operational
 failure counts while paused too. A persistent failure takes its database offline after the
@@ -70,11 +71,13 @@ a reopen recovers an offline database. Blob refuses its failing database while i
 failure is held. Storage safety fences and single-admitted-bracket/mandatory-undo overshoot
 remain. Reads retain ordinary MVCC and model-lock rules while the database remains online.
 
-The free-run four-writer phase asserts zero pauses. Three repeated blocked-checkpoint episodes
-compare the internal switch on/off with the same four writers: each writer records admission
-waits with the switch on and the peak stays at or below J; without the switch the peak passes J.
-Writers' wait counts and total pause duration per episode are diagnostics; no duration decides
-a test. Transactions DESIGN records the lock order, events and exact counters. No format change. Stream chunk admission retains upload lifetime
+The four-writer test uses a 64 KiB trigger and a 256 KiB limit. The journal
+must stay within that limit and every pause must end. Disabling admission in
+the test removes the peak bound, so the test checks mean bytes per worker
+completion and requires zero pauses. Each of three blocked episodes must park
+all four writers with admission enabled and exceed the limit with it disabled.
+[Transactions DESIGN](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#bounded-journal-admission-1283-en-c2)
+describes the measurements, lock order and events. Stream chunk admission retains upload lifetime
 cancellation through final Flush/Dispose; only two distinct cancellable tokens allocate a link.
 
 The four writers of the blocked probe write different blobs, so all four wait for admission at the
@@ -102,8 +105,8 @@ scrub. Cache stores no format that an open could check.
 
 Chunk and metadata write brackets already route through ApplyStatementAsync; the raw-path audit
 found no additional normal-operation Blob bracket. They now share the extracted per-storage
-TransactionCheckpointInterlock with undo and pruning, so every releasing holder can service a
-deferred checkpoint. The four-writer load asserts the exact journal high-water mark and complete
+TransactionCheckpointInterlock with undo and pruning, so every releasing holder can
+run a deferred BEGIN. The four-writer load asserts the exact journal high-water mark and complete
 deferral attribution. No streaming, crash, format or durability contract changes.
 
 ## Named savepoint integration (#1726, XT-4)
@@ -116,7 +119,8 @@ Incomplete undo is different: CK04009 fences every statement except ROLLBACK TO 
 outer retained scope and whole ROLLBACK; reads cannot observe partially undone own work. The
 root reports Faulted while the kernel remains Active and retryable. Pre-canceled controls change
 no scope; admitted undo ignores later cancellation. Root ends/disposal drain it. No disk or wire
-format changes are needed (storage format 5). Rollback-on-pool-return discards every named scope.
+format changes are needed for savepoints (storage format 7). Rollback-on-pool-return discards every
+named scope.
 
 A direct transaction refusal or commit probes disposal/offline state outside root state before
 reporting a live partial-undo fence. Memory-only create/release allocation faults retain the
@@ -149,7 +153,7 @@ including READ COMMITTED during a concurrent replacement. EOF releases the opera
 TransferComplete is written, so immediate host COMMIT cannot encounter the read hold. Protocol
 acknowledgement failures abort the borrowed read operation before disposal and retain their cause.
 Only an automatically created envelope is committed/disposed by the server. No monitor spans a
-transport await; the XT-4 admission and end ordering, public API and storage format 5 are unchanged.
+transport await; the XT-4 admission and end ordering also apply to storage format 7.
 Deterministic tests cover both transports, stale host COMMIT/ROLLBACK, wrong-length completion
 while the lifetime is live, pre-operation failure, failed downloads, immediate commit, and replacement
 of a 20,000-byte version by a 30,000-byte version while the original download remains pinned.
@@ -172,10 +176,10 @@ CK04010 because buffered data and in-place chunk links cannot be bisected. Compl
 cancellation and repeated disposal settle registration exactly once. Completed multi-chunk uploads
 and old-chain tombstones use the shared reverse ledger. Chunks are not reported to the catalog.
 
-Markers remain memory-only. Storage uses format 5. This requires no model record, catalog, index or wire
-format changes. Named controls and language/session admission are provided by XT-4. The engine tests
-exercise real writes before/after a marker, undo, write-again and copied live crash images with
-and without the root commit. Live-catalog tests cover full rollback and rollback-to followed by
+Markers remain memory-only. Storage uses format 7. This requires no model record, catalog, index or
+wire format changes. Named controls and language/session admission are provided by XT-4. The engine
+tests exercise real writes before/after a marker, undo, write-again and copied live crash images
+with and without the root commit. Live-catalog tests cover full rollback and rollback-to followed by
 full rollback. Pinned Snapshot and fresh READ COMMITTED readers must progress within physical undo.
 
 | Code | Condition |
@@ -395,8 +399,8 @@ second, PostgreSQL's error sleep, `src/backend/postmaster/checkpointer.c:286-346
 `bgwriter.c:154-205`) while every other database keeps the worker's full pace (#1268 review); the
 first pass that finishes that database's work clears its record. A failure that took a database offline — a
 failed durable flush (#1243) or drain of the journal's append buffer (#1252), or a header slot
-write that failed (#1268), after which no checkpoint could truncate its journal — is not the
-worker's: every later operation is refused
+write that failed (#1268), after which no checkpoint could retire earlier journal records — is not
+the worker's: every later operation is refused
 with `CB06002`, the workers skip the database, and the engine lists it in `OfflineDatabases`.
 The root engine base's pump runs a worker again after the backoff if its loop ever ends early,
 and the engine then reports Faulted until disposal; a `DatabaseEngineWorker`, the only kind the
@@ -596,7 +600,7 @@ The storage stream hands its abort callback the failure it throws to its caller,
 transaction can report what aborted it. On restart the shared page recovery
 replays physical brackets, then the coordinator classifies logical transactions and scrubs
 uncommitted writer stamps before catalog loading. Checkpoints go through the coordinator so
-the checkpoint record preserves every active logical sequence across WAL truncation. A crash
+the checkpoint record preserves every active writer when earlier pieces retire. A crash
 after some chunk brackets commit therefore leaves no visible partial blob. The metadata directory
 is rebuilt from metadata pages after recovery and listing never scans content pages.
 
@@ -793,7 +797,7 @@ records the reference-engine evidence (PostgreSQL, Neo4j, RavenDB) both engines 
    transaction (Transactions [DESIGN.md](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#ending-a-transaction-under-a-running-statement)),
    so the running operation fails with `DatabaseTransactionAbortedException` and writes nothing
    that outlives the rollback. Before that rule, the operation went on stamping chunks with the
-   rolled-back sequence after the undo; once a checkpoint truncated the abort record, recovery
+   rolled-back sequence after the undo; once a checkpoint retired the abort record, recovery
    read those tombstones as committed and the purge reclaimed the content of a blob that was never
    deleted. An operation still waiting for a lock fails at once.
 4. `CommitAsync` fails with `CB04001`, commits nothing, and ends the transaction (`RolledBack`).
@@ -1309,22 +1313,21 @@ bytes; the open transaction and the download are readers.
 **Buffer pool and checkpoint options (#1254).** `BlobDatabaseEngineOptions` (and
 `BlobDatabaseEngineBuilder`) carry `BufferPoolCapacity` (32 MiB; whole 8 KiB pages, at least
 1 MiB), `CheckpointJournalSize` (256 MiB; zero for time only; not negative) and
-`CheckpointInterval` (5 minutes, was 30 seconds), all validated by `Create`. The checkpoint worker
-checkpoints a database when its journal reaches the size (its storage wakes the worker at once)
-or when the interval passed and its journal received records, looking at most once a second
-otherwise, through the transaction coordinator's apply gate. The worker never waits for the gate:
-a statement that holds it runs the checkpoint as it ends (`TransactionCoordinator.TryCheckpoint`),
-so a long upload bracket in one database cannot stop the other databases' checkpoints. An upload
-of one large object is a
-single transaction whose chunk brackets journal at least twice the object's size (the 128 MiB
-streaming fixture's upload reached the 256 MiB default), so a size-triggered checkpoint can run
-in the middle of it (a sharp checkpoint keeps the in-flight writer in its
-anchor); the streaming fixture, whose recovery image must keep a 128 MiB object's whole journal,
-sets `CheckpointJournalSize = 0`. An open database costs up to about 33 MiB of pool memory once it
-touched that many pages, plus, in memory, its data and its journal (up to the checkpoint size,
-briefly twice that while the buffer doubles past it, released by the checkpoint); the
-constrained-heap wire round trip (a 256 MiB object through a 64 MiB heap) passes with the default
-pool. The reasoning is in `Database.Storage` DESIGN.md ("Capacity", "Checkpoint triggers").
+`CheckpointInterval` (5 minutes), all validated by `Create`. The worker wakes at
+the size threshold and checks the interval at least once a second while idle.
+Both count from BEGIN. The interval requires new journal records. A busy apply
+gate defers BEGIN to the holder's release (`TransactionCoordinator.TryCheckpoint`).
+Each database's lane writes pages and publishes the header beside the writers. A
+long statement in one database leaves the other databases free to checkpoint.
+An open database uses about 33 MiB for a full default pool. An in-memory database
+also holds its data and journal, including both intervals while WRITE runs. See
+`Database.Storage` DESIGN.md, "Capacity" and "Checkpoint triggers".
+
+A single upload transaction can cross the size trigger. The 128 MiB streaming
+fixture reaches the 256 MiB default because its chunk brackets journal at least
+twice the object's size. The checkpoint record lists the in-flight writer.
+The fixture sets `CheckpointJournalSize = 0` to keep the object's full journal
+for its recovery image.
 
 Persistent storage refusals (#1277) are reported once through the worker's per-database
 failure path after at least three refused attempts spanning FailureBackoff on the engine clock
@@ -1488,7 +1491,7 @@ The engine, database, session and transaction are sealed leaves of the root base
   version-purge worker failed on the closed database's disposed coordinator every pass, which left
   the engine `Faulted` for good and its server refusing every start, connection and handshake;
   option B made that reachable from a session's own property. The checkpointer's skip came with
-  #1289: a close that was not idle leaves the journal untruncated (when its retry of a deferred
+  #1289: a close that was not idle keeps the published redo point (when its retry of a deferred
   undo still fails, the close keeps that writer in flight, #1226), so the closed storage stayed due
   for a checkpoint it refuses with `StorageTransactionException`, and a checkpoint failure recorded
   for the database before the close never ended, which kept the engine `Faulted`.
@@ -2046,16 +2049,16 @@ outside this component.
 
 ## Checkpoint progress observations (#1284)
 
-The checkpoint lane rechecks the storage's due predicate after dispatch. A foreground holder
-that already serviced the size crossing leaves no redundant sharp checkpoint for the lane;
-one crossing produces one checkpoint. The deterministic lane-handoff regression counts the
-completed storage checkpoints.
+The lane rechecks the interlock after dispatch. A foreground holder that already
+ran BEGIN leaves its completion for the lane. The lane collects it even after the
+ordinary size trigger has cleared. One crossing produces one checkpoint. The deterministic
+lane-handoff regression counts the completed storage checkpoints.
 
 
 The shared checkpointer records the closed flag and storage due flags used by this model's
 predicate before deciding whether to attempt work. The linked pace helper asserts due attempts,
-worker completions and bounded recorded trigger/lane waits; statement-completed checkpoints do
-not supply its progress count. The observation remains internal and opt-in; see the
+worker completions and bounded recorded trigger and lane waits. Progress requires END
+even for a BEGIN run by a statement. The observation remains internal and opt-in; see the
 [root worker design](../../Assimalign.Cohesion.Database/docs/DESIGN.md#why-this-not-that-decisions)
 for publication scope, callback isolation and the limits of the wait budgets.
 

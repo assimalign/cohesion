@@ -446,9 +446,8 @@ public class StorageBufferPoolTests
     }
 
     /// <summary>
-    /// Allocation clears the page, so it must not read the free page first: a free page whose
-    /// last write a crash tore (an unjournaled checkpoint anchor page has no journal image to
-    /// repair it) used to fail its checksum and refuse the allocation (#1251).
+    /// Allocation clears the page, so it does not read the free page first. Bytes that fail their
+    /// checksum there cannot refuse the allocation (#1251).
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Storage] - PageManager: allocating a free page whose bytes do not verify succeeds")]
     public void AllocatePage_FreePageWithTornBytes_ShouldNotReadIt()
