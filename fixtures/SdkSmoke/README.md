@@ -38,7 +38,11 @@ repository's .NET SDK settings and the three Cohesion SDKs pinned to the supplie
 workspace parent. The checked-in NuGet source resolves to `_out/release/packages` in this repo.
 
 All five consumers build in Release, publish self-contained for the host RID, and run with exact
-stdout assertions. The Analyzer consumer must produce exactly one `*.MapperProfile.g.cs`
+stdout assertions. The Database consumer builds `Queries/FindUser.csql`, `.coql` and `.cgql`
+with the SDK's three parsers. It prints the constants `SqlFiles.Queries.FindUser`,
+`OqlFiles.Queries.FindUser` and `GqlFiles.Queries.FindUser` on one line. The Database
+reference pack supplies the generator. No database engine starts.
+The Analyzer consumer must produce exactly one `*.MapperProfile.g.cs`
 containing `TryConfigureGenerated`. `sdk-smoke.yml` runs this harness on Windows, Linux, and macOS;
 `release.yml` validates consumers against the release artifact using the same harness.
 

@@ -9,12 +9,12 @@ registration methods by symbol and assembly, including extension blocks and
 explicit static calls. A database name must satisfy the shared database file
 name rule and be unique across engines in the project, ignoring case.
 
-The SDK is a build-time layer. Its tasks may run under the JIT-based MSBuild host and reference
-the AOT-compatible `Database.Sql.Schema` package, but the task and Roslyn assemblies never enter the
-consumer's runtime closure. The task references `Database.Sql.Schema` and `Database.Sql.Language`
-(per the `COHLIB001` same-area rule). The schema package renders the migration and the
-language package parses the emitted statements. The task can do both without loading
-the SQL engine, the migrations add-on or the engine's storage implementation into MSBuild.
+MSBuild runs the tasks. The task and Roslyn assemblies stay out of the
+application's runtime dependencies. The SDK ships `Database.Sql.Schema`,
+`Database.Sql.Language`, `Database.Documents.Language` and `Database.Graph.Language`
+beside the task assembly under the `COHLIB001` same-area rule. The schema
+package renders SQL migrations. The language packages parse statements
+without loading an engine, a migrations add-on or storage into MSBuild.
 
 ## Model selection
 
@@ -96,7 +96,7 @@ uniqueness, included columns, predicate and full-text configuration.
 
 | Code | Meaning |
 | --- | --- |
-| `COHDBSDK100` | A source or reference could not be read, or the language version is unknown. |
+| `COHDBSDK100` | A source, query file or reference could not be read, or the language version is unknown. |
 | `COHDBSDK101` | No schema declaration was found, or a database name (compared ignoring case, across every engine of the project) has more than one. |
 | `COHDBSDK102` | A name must be a non-empty constant. An inline registration needs a direct chain from the parameter of a constant-named `AddDatabase` call. Database names and nonblank migration selectors must satisfy the shared `DatabaseFileNames` rule. An invalid selector names `CohesionDatabaseName`, quotes its trimmed value and gives the rule and reason. |
 | `COHDBSDK103` | A declaration callback needs an inline lambda. |
@@ -105,7 +105,10 @@ uniqueness, included columns, predicate and full-text configuration.
 | `COHDBSDK106` | Invalid compiled schema, including missing types, invalid modifiers, wrong defaults and dangling references, or unavailable model compilation. |
 | `COHDBSDK108` | A schema builder leaves its direct chain, is captured or is used in a loop. A database registration occurs in a loop or nested function. A method outside the project, engine or migrations add-on receives the database builder. |
 | `COHDBSDK109` | Default requires a C# constant. Use DefaultSql for a SQL literal. |
-| `COHDBSDK110` | The project declares a runtime script or script supplier. |
+| `COHDBSDK110` | The project declares a runtime SQL script or script supplier during schema compilation. |
+| `COHDBSDK111` | A statement in a query file has a syntax error. The message includes the language and parser diagnostic code. |
+| `COHDBSDK112` | A query file contains invalid UTF-8 without a UTF-16 or UTF-32 byte order mark. |
+| `COHDBSDK113` | A `CohesionQueryFile` has an extension other than `.csql`, `.coql` or `.cgql`. |
 
 ### Outputs
 
@@ -133,6 +136,56 @@ pointing `CohesionDatabaseSchemaOutputDirectory` somewhere new invalidates it; a
 `_CohesionDatabaseCheckSchemaArtifacts`, which runs before the model target, deletes the manifest
 when an artifact it lists is gone, so a hand-deleted artifact is written again instead of the build
 reading a partial set. The artifacts and the manifest are `FileWrites`, and `Clean` removes them.
+
+## Query files
+
+One application can host several engines. Query files work with any
+`CohesionDatabaseModel` and with or without schema compilation.
+`Sdk.Database.props` declares the `CohesionQueryFile` glob early so a project
+can remove or update a file. The glob respects `EnableDefaultItems` and the
+.NET SDK's default exclusions. The SDK always imports `Sdk.Database.QueryFiles.targets`.
+It copies the final items to hidden `AdditionalFiles` and exposes their logical
+paths to Roslyn as `CohesionQueryFilePath`. The normal `None` item keeps each
+file visible in editors.
+
+The [Database generator](../../../../analyzers/Assimalign.Cohesion.SourceGeneration.Database/docs/DESIGN.md)
+turns each path into a C# constant. The physical extension selects `SqlFiles`,
+`OqlFiles` or `GqlFiles`, ignoring case. A `Link` changes the name inside that
+class. Each language has its own source and its own name checks. A misspelled
+name fails at compile time. Constants need no runtime file access or resource
+lookup. They share the program's string literal budget.
+
+The SQL engine hashes the exact script text. A switch between CRLF and LF on
+checkout would otherwise change the receipt hash and give `CS03201`. The
+generator converts CRLF and lone CR to LF and leaves all other text intact.
+The task requires UTF-8 unless a byte order mark selects UTF-16 or UTF-32.
+This avoids a machine-dependent fallback when the compiler reads the file.
+
+Before `CoreCompile`, `CheckQueryFilesTask` creates each parser on first use.
+It checks each statement and ignores warnings and notes. Only a semicolon
+token ends a statement. Quoted text and comments can contain semicolons.
+The task adds the statement's start to each diagnostic offset to locate
+the error in the original file.
+
+The task and `SqlDeclaredScript` share the SQL splitter in
+`Database.Sql.Language/shared/Scripts`. It omits the terminator and keeps
+leading whitespace. A bare semicolon in `BEGIN ATOMIC ... END` splits the body
+just as it does in `Script`. The task uses the maximum SQL expression nesting
+limit. The engine applies script permissions and execution rules.
+
+OQL and GQL follow the editors. The task keeps the terminator and trims
+surrounding whitespace. It uses each language's lexer options. The GQL
+profile recognizes `<-` so the dashes in `<--` cannot start a comment.
+Both parsers allow calls to functions that the application can register at
+run time. The SDK never executes these queries or registers them as scripts.
+
+The check skips design-time builds. The SDK records the input paths in
+`$(IntermediateOutputPath)cohesion/queries.inputs` and rewrites the list only
+when it changes. The list, the files and the task assembly are inputs.
+Adding a file with an old timestamp therefore triggers a check too.
+The target deletes `queries.checked` before checking and creates it only on
+success. A failed check runs again next time. MSBuild tracks both files
+for cleanup.
 
 ## Migrations
 

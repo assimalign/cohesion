@@ -14,6 +14,10 @@
 		TaskName="Assimalign.Cohesion.Sdk.Database.Tasks.CreateDatabaseMigrationTask"
 		AssemblyFile="$(_CohesionDatabaseTaskAssembly)"
 		Runtime="NET" />
+	<UsingTask
+		TaskName="Assimalign.Cohesion.Sdk.Database.Tasks.CheckQueryFilesTask"
+		AssemblyFile="$(_CohesionDatabaseTaskAssembly)"
+		Runtime="NET" />
 
 	<PropertyGroup>
 		<!-- Consumer applications opt in to build-time compilation of their retained C# schema. -->
@@ -30,4 +34,10 @@
 		<CohesionDatabaseMigrationsRoot Condition="'$(CohesionDatabaseMigrationsRoot)' == ''">Migrations</CohesionDatabaseMigrationsRoot>
 
 	</PropertyGroup>
+
+	<!-- Like the .NET default items, declare the glob before the project can Remove or
+		 Update its items. Item evaluation sees the final property values. None stays visible. -->
+	<ItemGroup Condition="'$(EnableDefaultItems)' == 'true'">
+		<CohesionQueryFile Include="**/*.csql;**/*.coql;**/*.cgql" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Visible="false" />
+	</ItemGroup>
 </Project>

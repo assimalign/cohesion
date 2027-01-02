@@ -3265,6 +3265,10 @@
 	<Folder Name="/cohesion/analyzers/Assimalign.Cohesion.CodeFixes.Web/tests/">
 		<Project Path="analyzers/Assimalign.Cohesion.CodeFixes.Web/tests/Assimalign.Cohesion.CodeFixes.Web.Tests.csproj" />
 	</Folder>
+	<Folder Name="/cohesion/analyzers/Assimalign.Cohesion.SourceGeneration.Database/docs/">
+		<File Path="analyzers/Assimalign.Cohesion.SourceGeneration.Database/docs/DESIGN.md" />
+		<File Path="analyzers/Assimalign.Cohesion.SourceGeneration.Database/docs/OVERVIEW.md" />
+	</Folder>
 	<Folder Name="/cohesion/analyzers/Assimalign.Cohesion.SourceGeneration.Database/src/">
 		<Project Path="analyzers/Assimalign.Cohesion.SourceGeneration.Database/src/Assimalign.Cohesion.SourceGeneration.Database.csproj" />
 	</Folder>

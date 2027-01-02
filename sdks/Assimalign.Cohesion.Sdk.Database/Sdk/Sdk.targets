@@ -1,5 +1,5 @@
 <Project ToolsVersion="14.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <Import Sdk="Assimalign.Cohesion.Sdk" Project="Sdk.targets" />
-    <!-- Database-project build tooling: schema compile + migration targets. -->
+    <Import Project="..\Targets\Sdk.Database.QueryFiles.targets" />
     <Import Project="..\Targets\Assimalign.Cohesion.Sdk.Database.Migration.targets" />
 </Project>
