@@ -2226,27 +2226,19 @@ refusal of a device cause.
 
 ### The physical/logical bracket interplay (MVCC layering rules)
 
-Logical readers reserve storage-counter sequences but open no physical bracket and append no
-lifecycle records (#1280). The coordinator appends a logical begin only at first apply, before
-the physical bracket can stamp versions, and only enrolled writers append logical commit/abort
-records or wait for commit durability. A reader promoted after a checkpoint enrolls at that same
-point, so recovery can classify its stamps even if it began after R.
-Physical bracket durability and the rules below are unchanged.
+Logical readers reserve storage-counter sequences and append no lifecycle records (#1280).
+The coordinator enrolls a potential row writer at its first statement apply. Its logical
+begin precedes the separately numbered physical statement bracket, so recovery can classify
+stamps even when a reader starts writing after a checkpoint.
 
-The MVCC session binding (area DESIGN.md §3.8, first delivered by the SQL
-engine) added three storage-side rules that keep the logical layer sound:
-
-- **One sequence namespace.** `Storage.ReserveTransactionSequence()` +
-  `Storage.BeginTransaction(long sequence)` let an engine's transaction manager
-  allocate from the storage's own counter and pair each logical transaction with
-  a bracket that *adopts the same sequence*. The bracket's commit record then
-  proves the logical transaction at recovery — there is no window in which page
-  images are committed under one sequence while the logical outcome hangs on
-  another, and internally sequenced brackets (catalog self-commits, auto-commit
-  record operations) can never collide with manager-assigned sequences. An
-  adopted bracket appends **no begin record** — the reserving caller's
-  transaction log owns lifecycle records; the bracket contributes page images
-  and its commit/rollback record.
+- **One sequence namespace.** The manager reserves transaction numbers with
+  `Storage.ReserveTransactionSequence()`. Internally numbered brackets use that same counter.
+  For a commit that carries pages, `TransactionCoordinator.CommitAsync` opens a final bracket
+  with `Storage.BeginTransaction(long sequence)` under the reserved number. It appends no
+  begin record. Its single commit record proves both the bracket's page changes and the
+  transaction's row stamps. With pages alone the transaction needs no logical begin or
+  writer-list entry. The coordinator defers confirmation until it has removed any enrolled
+  writer and released the checkpoint interlock.
 - **The sequence floor.** Every header generation persists the storage's high-water
   transaction sequence (the slot's sequence floor, written with every header
   write). On open, sequence assignment resumes above `max(journal-max, floor)`:
