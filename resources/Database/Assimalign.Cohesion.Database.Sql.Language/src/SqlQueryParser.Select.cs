@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -221,18 +222,28 @@ public sealed partial class SqlQueryParser
 
     private void RejectNaturalDmlSources(SqlSyntaxList<SqlFromItem> sources)
     {
-        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         foreach (var item in sources)
         {
-            if (item.Table is SqlJoinedTableReference left) { RejectNaturalDmlSources([left.Item]); }
+            CheckGroup(item.Table);
             foreach (var join in item.Joins)
             {
-                if (join.IsNatural)
-                {
-                    AddUnsupportedSurfaceDiagnostic(join.KeywordLocation!.Start, join.KeywordLocation.End,
-                        ErrorMessages.NaturalDmlSource);
-                }
-                if (join.Table is SqlJoinedTableReference right) { RejectNaturalDmlSources([right.Item]); }
+                Check(join);
+                CheckGroup(join.Table);
+            }
+        }
+
+        void CheckGroup(SqlRelationReference table)
+        {
+            if (table is not SqlJoinedTableReference group) { return; }
+            foreach (var member in group.Members()) { Check(member.Join); }
+        }
+
+        void Check(SqlJoinClause? join)
+        {
+            if (join is { IsNatural: true })
+            {
+                AddUnsupportedSurfaceDiagnostic(join.KeywordLocation!.Start, join.KeywordLocation.End,
+                    ErrorMessages.NaturalDmlSource);
             }
         }
     }
@@ -368,127 +379,190 @@ public sealed partial class SqlQueryParser
     {
         var joins = new SqlSyntaxList<SqlJoinClause>.Builder();
 
-        while (!IsAtEnd(ref lexer))
+        while (TryParseJoinHeader(ref lexer, out var header))
         {
-            if (!IsKeyword(ref lexer, "JOIN") && !IsKeyword(ref lexer, "INNER") &&
-                !IsKeyword(ref lexer, "LEFT") && !IsKeyword(ref lexer, "RIGHT") &&
-                !IsKeyword(ref lexer, "FULL") && !IsKeyword(ref lexer, "CROSS") &&
-                !IsKeyword(ref lexer, "NATURAL"))
-            {
-                break;
-            }
-
-            int joinStart = lexer.Current.Position;
-            var joinLexer = lexer;
-            int joinEnd = joinStart + lexer.Current.Value.Length;
-            while (!IsAtEnd(ref joinLexer) && !IsKeyword(ref joinLexer, "JOIN"))
-            {
-                if (!joinLexer.MoveNext())
-                {
-                    break;
-                }
-            }
-            if (IsKeyword(ref joinLexer, "JOIN"))
-            {
-                joinEnd = joinLexer.Current.Position + joinLexer.Current.Value.Length;
-            }
-
-            bool natural = IsKeyword(ref lexer, "NATURAL");
-            if (natural) { Advance(ref lexer); }
-            SqlJoinType? joinType = TryParseJoinType(ref lexer);
-            if (!joinType.HasValue)
-            {
-                if (natural) { AddExpectedDiagnostic(ref lexer, "a join type after NATURAL"); }
-                break;
-            }
-            if (natural && joinType == SqlJoinType.Cross)
-            {
-                AddSyntaxDiagnostic(joinStart, joinEnd, ErrorMessages.NaturalCrossJoin);
-            }
-
-            // Expect table reference after JOIN keyword
             var table = ParseRelationReference(ref lexer, dmlSource);
+            joins.Add(ParseJoinCondition(ref lexer, header, table, mergeSource));
+        }
+        return joins.Build();
+    }
 
-            // ON condition
-            SqlExpression? condition = null;
-            // A top-level source CROSS JOIN has no condition; the next ON belongs to MERGE.
-            bool hasOn = !natural && !(mergeSource && joinType == SqlJoinType.Cross) &&
-                !IsAtEnd(ref lexer) && IsKeyword(ref lexer, "ON");
-            if (hasOn)
-            {
-                Advance(ref lexer);
-                if (IsAtEnd(ref lexer) || lexer.Current.Type == TokenType.Semicolon ||
-                    IsStatementBoundaryKeyword(ref lexer))
-                {
-                    AddSyntaxDiagnostic(ref lexer, ErrorMessages.SqlQueryParserParseJoinClausesVoid);
-                }
-                else
-                {
-                    condition = ParseExpression(ref lexer);
-                }
-            }
+    private readonly record struct JoinHeader(int Start, int End, SqlJoinType Kind, bool Natural);
 
-            var usingColumns = new SqlSyntaxList<string>.Builder();
-            bool hasUsing = IsKeyword(ref lexer, "USING");
-            if (hasUsing)
-            {
-                Advance(ref lexer);
-                if (lexer.Current.Type != TokenType.LeftParen)
-                {
-                    AddSyntaxDiagnostic(ref lexer, ErrorMessages.SqlQueryParserParseJoinClausesVoid2);
-                }
-                else
-                {
-                    Advance(ref lexer);
-                    while (true)
-                    {
-                        if (!IsIdentifierOrKeyword(ref lexer) || IsStatementBoundaryKeyword(ref lexer))
-                        {
-                            AddSyntaxDiagnostic(ref lexer, ErrorMessages.SqlQueryParserParseJoinClausesVoid3);
-                            break;
-                        }
-                        usingColumns.Add(CurrentIdentifierText(ref lexer));
-                        Advance(ref lexer);
-                        if (lexer.Current.Type != TokenType.Comma) { break; }
-                        Advance(ref lexer);
-                    }
-                    if (lexer.Current.Type == TokenType.RightParen) { Advance(ref lexer); }
-                    else { AddSyntaxDiagnostic(ref lexer, ErrorMessages.SqlQueryParserParseJoinClausesVoid4); }
-                }
-            }
-            if (!SqlLanguageProfile.SupportsJoin(joinType.Value))
-            {
-                AddUnsupportedSurfaceDiagnostic(joinStart, joinEnd,
-                    ErrorMessages.SqlQueryParserParseJoinClausesVoid5);
-            }
-            else if (joinType == SqlJoinType.Cross && (hasOn || hasUsing))
-            {
-                AddSyntaxDiagnostic(joinStart, joinEnd, ErrorMessages.SqlQueryParserParseJoinClausesVoid6);
-            }
-            else if (joinType != SqlJoinType.Cross && !natural && !hasOn && !hasUsing)
-            {
-                AddUnsupportedSurfaceDiagnostic(joinStart, joinEnd, ErrorMessages.SqlQueryParserParseJoinClausesVoid7);
-            }
-            if (natural && hasUsing)
-            {
-                AddSyntaxDiagnostic(joinStart, joinEnd, ErrorMessages.NaturalJoinCondition);
-            }
-            if (hasOn && hasUsing)
-            {
-                AddSyntaxDiagnostic(joinStart, joinEnd, ErrorMessages.SqlQueryParserParseJoinClausesVoid8);
-            }
-
-            int end = IsAtEnd(ref lexer) ? _sourceText.Length : lexer.Current.Position;
-            while (end > joinEnd && char.IsWhiteSpace(_sourceText[end - 1])) { end--; }
-            joins.Add(new SqlJoinClause(joinType.Value, table, condition, usingColumns.Build(), natural,
-                Location.Create(1, 1, joinStart, end), Location.Create(1, 1, joinStart, joinEnd)));
+    private bool TryParseJoinHeader(ref TokenLexer lexer, out JoinHeader header)
+    {
+        header = default;
+        if (IsAtEnd(ref lexer)) { return false; }
+        if (!IsKeyword(ref lexer, "JOIN") && !IsKeyword(ref lexer, "INNER") &&
+            !IsKeyword(ref lexer, "LEFT") && !IsKeyword(ref lexer, "RIGHT") &&
+            !IsKeyword(ref lexer, "FULL") && !IsKeyword(ref lexer, "CROSS") &&
+            !IsKeyword(ref lexer, "NATURAL"))
+        {
+            return false;
         }
 
-        return joins.Build();
+        int joinStart = lexer.Current.Position;
+        var joinLexer = lexer;
+        int joinEnd = joinStart + lexer.Current.Value.Length;
+        while (!IsAtEnd(ref joinLexer) && !IsKeyword(ref joinLexer, "JOIN"))
+        {
+            if (!joinLexer.MoveNext())
+            {
+                break;
+            }
+        }
+        if (IsKeyword(ref joinLexer, "JOIN"))
+        {
+            joinEnd = joinLexer.Current.Position + joinLexer.Current.Value.Length;
+        }
+
+        bool natural = IsKeyword(ref lexer, "NATURAL");
+        if (natural) { Advance(ref lexer); }
+        SqlJoinType? joinType = TryParseJoinType(ref lexer);
+        if (!joinType.HasValue)
+        {
+            if (natural) { AddExpectedDiagnostic(ref lexer, "a join type after NATURAL"); }
+            return false;
+        }
+        if (natural && joinType == SqlJoinType.Cross)
+        {
+            AddSyntaxDiagnostic(joinStart, joinEnd, ErrorMessages.NaturalCrossJoin);
+        }
+
+        header = new(joinStart, joinEnd, joinType.Value, natural);
+        return true;
+    }
+
+    private SqlJoinClause ParseJoinCondition(ref TokenLexer lexer, JoinHeader header,
+        SqlRelationReference table, bool mergeSource)
+    {
+        var (joinStart, joinEnd, joinType, natural) = header;
+        // ON condition
+        SqlExpression? condition = null;
+        // A top-level source CROSS JOIN has no condition; the next ON belongs to MERGE.
+        bool hasOn = !natural && !(mergeSource && joinType == SqlJoinType.Cross) &&
+            !IsAtEnd(ref lexer) && IsKeyword(ref lexer, "ON");
+        if (hasOn)
+        {
+            Advance(ref lexer);
+            if (IsAtEnd(ref lexer) || lexer.Current.Type == TokenType.Semicolon ||
+                IsStatementBoundaryKeyword(ref lexer))
+            {
+                AddSyntaxDiagnostic(ref lexer, ErrorMessages.SqlQueryParserParseJoinClausesVoid);
+            }
+            else
+            {
+                condition = ParseExpression(ref lexer);
+            }
+        }
+
+        var usingColumns = new SqlSyntaxList<string>.Builder();
+        bool hasUsing = IsKeyword(ref lexer, "USING");
+        if (hasUsing)
+        {
+            Advance(ref lexer);
+            if (lexer.Current.Type != TokenType.LeftParen)
+            {
+                AddSyntaxDiagnostic(ref lexer, ErrorMessages.SqlQueryParserParseJoinClausesVoid2);
+            }
+            else
+            {
+                Advance(ref lexer);
+                while (true)
+                {
+                    if (!IsIdentifierOrKeyword(ref lexer) || IsStatementBoundaryKeyword(ref lexer))
+                    {
+                        AddSyntaxDiagnostic(ref lexer, ErrorMessages.SqlQueryParserParseJoinClausesVoid3);
+                        break;
+                    }
+                    usingColumns.Add(CurrentIdentifierText(ref lexer));
+                    Advance(ref lexer);
+                    if (lexer.Current.Type != TokenType.Comma) { break; }
+                    Advance(ref lexer);
+                }
+                if (lexer.Current.Type == TokenType.RightParen) { Advance(ref lexer); }
+                else { AddSyntaxDiagnostic(ref lexer, ErrorMessages.SqlQueryParserParseJoinClausesVoid4); }
+            }
+        }
+        if (!SqlLanguageProfile.SupportsJoin(joinType))
+        {
+            AddUnsupportedSurfaceDiagnostic(joinStart, joinEnd,
+                ErrorMessages.SqlQueryParserParseJoinClausesVoid5);
+        }
+        else if (joinType == SqlJoinType.Cross && (hasOn || hasUsing))
+        {
+            AddSyntaxDiagnostic(joinStart, joinEnd, ErrorMessages.SqlQueryParserParseJoinClausesVoid6);
+        }
+        else if (joinType != SqlJoinType.Cross && !natural && !hasOn && !hasUsing)
+        {
+            AddUnsupportedSurfaceDiagnostic(joinStart, joinEnd, ErrorMessages.SqlQueryParserParseJoinClausesVoid7);
+        }
+        if (natural && hasUsing)
+        {
+            AddSyntaxDiagnostic(joinStart, joinEnd, ErrorMessages.NaturalJoinCondition);
+        }
+        if (hasOn && hasUsing)
+        {
+            AddSyntaxDiagnostic(joinStart, joinEnd, ErrorMessages.SqlQueryParserParseJoinClausesVoid8);
+        }
+
+        int end = IsAtEnd(ref lexer) ? _sourceText.Length : lexer.Current.Position;
+        while (end > joinEnd && char.IsWhiteSpace(_sourceText[end - 1])) { end--; }
+        return new SqlJoinClause(joinType, table, condition, usingColumns.Build(), natural,
+            Location.Create(1, 1, joinStart, end), Location.Create(1, 1, joinStart, joinEnd));
     }
 
     private SqlRelationReference ParseRelationReference(ref TokenLexer lexer, bool dmlSource)
     {
+        var table = ParseRelationStart(ref lexer, dmlSource, out int open);
+        if (table is not null) { return table; }
+
+        // An open group waits for its first table or the right input of a JOIN.
+        // Complete each ON in its own group before resuming the enclosing clause.
+        int depth = _parenthesisDepth;
+        var groups = new Stack<(int Open, SqlRelationReference? First,
+            SqlSyntaxList<SqlJoinClause>.Builder Joins, JoinHeader Pending)>();
+        try
+        {
+            while (true)
+            {
+                if (table is null)
+                {
+                    if (!TryEnterParenthesis(ref lexer, open))
+                    {
+                        return new SqlTableReference("?", null, null);
+                    }
+                    groups.Push((open, null, default, default));
+                }
+                else
+                {
+                    if (!groups.TryPop(out var group)) { return table; }
+                    if (group.First is null) { group.First = table; }
+                    else
+                    {
+                        group.Joins.Add(ParseJoinCondition(ref lexer, group.Pending, table,
+                            mergeSource: false));
+                    }
+                    if (!TryParseJoinHeader(ref lexer, out group.Pending))
+                    {
+                        _parenthesisDepth--;
+                        var item = new SqlFromItem(group.First, group.Joins.Build());
+                        table = CloseJoinGroup(ref lexer, group.Open, item);
+                        continue;
+                    }
+                    groups.Push(group);
+                }
+                table = ParseRelationStart(ref lexer, dmlSource, out open);
+            }
+        }
+        finally { _parenthesisDepth = depth; }
+    }
+
+    // A null result leaves the cursor just inside a parenthesized join.
+    private SqlRelationReference? ParseRelationStart(ref TokenLexer lexer, bool dmlSource,
+        out int groupStart)
+    {
+        groupStart = 0;
         bool lateral = StartsLateralReference(lexer);
         if (lateral)
         {
@@ -521,41 +595,38 @@ public sealed partial class SqlQueryParser
             return ParseRequiredTableReference(ref lexer);
         }
 
-        int groupStart = lexer.Current.Position;
+        groupStart = lexer.Current.Position;
         Advance(ref lexer);
         if (!dmlSource && IsKeyword(ref lexer, "VALUES")) { return ParseValuesReference(ref lexer, lateral); }
-        SqlQueryBodyExpression query;
         // A leading parenthesized SELECT can be the first relation of a joined group.
         // Check its closing continuation, including the derived alias (PostgreSQL gram.y:13938-14022).
-        if (!StartsQuery(lexer))
+        if (!StartsQuery(lexer)) { return null; }
+        var query = ParseSubquery(ref lexer);
+        if (lexer.Current.Type == TokenType.RightParen) { Advance(ref lexer); }
+        else { AddSyntaxDiagnostic(ref lexer, ErrorMessages.QueryParserParseRelationReferenceVoid2); }
+        return ParseDerivedAlias(ref lexer, query, lateral);
+    }
+
+    private SqlRelationReference CloseJoinGroup(ref TokenLexer lexer, int groupStart, SqlFromItem item)
+    {
+        if (lexer.Current.Type == TokenType.RightParen) { Advance(ref lexer); }
+        else { AddSyntaxDiagnostic(ref lexer, ErrorMessages.QueryParserParseRelationReferenceVoid2); }
+        if (!IsKeyword(ref lexer, "AS") && (!IsIdentifierOrKeyword(ref lexer) ||
+            IsStatementBoundaryKeyword(ref lexer) || TryReadSelectLockingStrength(lexer, out _)))
         {
-            if (!TryEnterParenthesis(ref lexer, groupStart)) { return new SqlTableReference("?", null, null); }
-            SqlFromItem item;
-            try
-            {
-                var left = ParseRelationReference(ref lexer, dmlSource);
-                item = new SqlFromItem(left, ParseJoinClauses(ref lexer, dmlSource));
-            }
-            finally { _parenthesisDepth--; }
-            if (lexer.Current.Type == TokenType.RightParen) { Advance(ref lexer); }
-            else { AddSyntaxDiagnostic(ref lexer, ErrorMessages.QueryParserParseRelationReferenceVoid2); }
-            if (!IsKeyword(ref lexer, "AS") && (!IsIdentifierOrKeyword(ref lexer) ||
-                IsStatementBoundaryKeyword(ref lexer) || TryReadSelectLockingStrength(lexer, out _)))
-            {
-                return new SqlJoinedTableReference(item);
-            }
-            // The implicit SELECT * hides member aliases. Only marked members can
-            // read relations preceding the group, even when the group itself has an alias.
-            lateral = HasLateralMember(item);
-            query = new SqlSelectExpression([new SqlSelectColumn(new SqlStarExpression(null), null)], [item],
-                null, [], null, [], null, null, false, null, Location.Create(1, 1, groupStart, _lastTokenEnd));
+            return new SqlJoinedTableReference(item);
         }
-        else
-        {
-            query = ParseSubquery(ref lexer);
-            if (lexer.Current.Type == TokenType.RightParen) { Advance(ref lexer); }
-            else { AddSyntaxDiagnostic(ref lexer, ErrorMessages.QueryParserParseRelationReferenceVoid2); }
-        }
+        // The implicit SELECT * hides member aliases. Only marked members can
+        // read relations preceding the group, even when the group itself has an alias.
+        bool lateral = HasLateralMember(item);
+        var query = new SqlSelectExpression([new SqlSelectColumn(new SqlStarExpression(null), null)], [item],
+            null, [], null, [], null, null, false, null, Location.Create(1, 1, groupStart, _lastTokenEnd));
+        return ParseDerivedAlias(ref lexer, query, lateral);
+    }
+
+    private SqlDerivedTableReference ParseDerivedAlias(ref TokenLexer lexer,
+        SqlQueryBodyExpression query, bool lateral)
+    {
         if (IsKeyword(ref lexer, "AS")) { Advance(ref lexer); }
         string alias = "?";
         if (IsIdentifierOrKeyword(ref lexer) && !IsStatementBoundaryKeyword(ref lexer))
@@ -621,7 +692,6 @@ public sealed partial class SqlQueryParser
 
     private static bool HasLateralMember(SqlFromItem item)
     {
-        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         if (IsLateralMember(item.Table)) { return true; }
         foreach (var join in item.Joins)
         {
@@ -629,9 +699,18 @@ public sealed partial class SqlQueryParser
         }
         return false;
 
-        static bool IsLateralMember(SqlRelationReference reference) =>
-            reference is SqlTableFunctionReference or SqlValuesReference { IsLateral: true } or SqlDerivedTableReference { IsLateral: true } ||
-            reference is SqlJoinedTableReference group && HasLateralMember(group.Item);
+        static bool IsLateralMember(SqlRelationReference reference)
+        {
+            if (reference is not SqlJoinedTableReference group) { return IsLateral(reference); }
+            foreach (var member in group.Members())
+            {
+                if (IsLateral(member.Table)) { return true; }
+            }
+            return false;
+        }
+
+        static bool IsLateral(SqlRelationReference table) => table is SqlTableFunctionReference
+            or SqlValuesReference { IsLateral: true } or SqlDerivedTableReference { IsLateral: true };
     }
 
     private void AddUnsupportedSurfaceDiagnostic(int start, int end, string message)

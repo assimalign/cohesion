@@ -9,6 +9,16 @@ internal sealed partial class SqlPlanExecutor
     private static readonly List<object?[]> _largeInner = [];
     private static readonly List<object?[]> _unkeptInner = [];
 
+    // Only the final retry uses this plan. A fitting list can otherwise
+    // leave no room for the reader of a subsequent non-fitting list.
+    private sealed record SpoolJoinInners : SqlJoinPlan
+    {
+        internal SpoolJoinInners(SqlJoinPlan plan, SqlExecutionException refusal) : base(plan)
+        { Refusal = refusal; }
+
+        internal SqlExecutionException Refusal { get; }
+    }
+
     private bool CanSpillNestedLoopRows(SqlJoinPlan plan, SqlDatabaseSession? owner)
         => CanSpillKeptRows(plan, owner) && plan.Steps.Exists(static step => step.Hash is null && step.Access is null);
 
@@ -73,6 +83,12 @@ internal sealed partial class SqlPlanExecutor
         SqlJoinPlan plan, SqlDatabaseSession? owner, CancellationToken token)
     {
         if (memory.Spool is SqlJoinInnerSpool spool) { spool.Append(row, token); return; }
+        if (plan is SpoolJoinInners retry && owner is not null)
+        {
+            SqlJoinInnerSpool.Add(rows, row, ref memory, _metrics!, _definitions.StatementMemoryBudget,
+                owner, retry.Refusal, token);
+            return;
+        }
         try { RetainSelectRow(ref memory, row); rows.Add(row); }
         catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
             && CanSpillNestedLoopRows(plan, owner))

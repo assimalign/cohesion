@@ -134,16 +134,16 @@ public sealed class SqlWhereJoinMemoryTests
         => CheckAsync(memory, false, sql, plan, expected);
 
     /// <summary>
-    /// Joins a table through WHERE to an outer join, which keeps its written order. No hash fits, neither in the memory nor in parts from a file.
+    /// The WHERE requires a partner of the RIGHT join. The search orders all three inputs.
     /// </summary>
     /// <param name="sql">The statement.</param>
-    /// <param name="pairs">The number of pairs that loops compare at both steps.</param>
+    /// <param name="pairs">The number of candidate pairs at both steps.</param>
     /// <param name="expected">The rows, those of PostgreSQL 16.</param>
     /// <returns>A task representing the test.</returns>
-    [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join memory: an outer join that WHERE joins to a table reads its hashes as loops")]
-    [InlineData("SELECT COUNT(*), SUM(w.id) FROM mark m, wide w RIGHT JOIN wide v ON v.k = w.k WHERE w.id = m.id", 412000, "640,44720")]
-    [InlineData("SELECT COUNT(*), SUM(a.id) FROM kind m, big a RIGHT JOIN big b ON b.x = a.x WHERE a.v = m.id", 1464000, "960,574080")]
-    public Task Execute_OuterJoinWhoseHashesDoNotFit_ShouldCompareThePairs(string sql, long pairs, string expected)
+    [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join memory: a required RIGHT partner participates in the search")]
+    [InlineData("SELECT COUNT(*), SUM(w.id) FROM mark m, wide w RIGHT JOIN wide v ON v.k = w.k WHERE w.id = m.id", 780, "640,44720")]
+    [InlineData("SELECT COUNT(*), SUM(a.id) FROM kind m, big a RIGHT JOIN big b ON b.x = a.x WHERE a.v = m.id", 1920, "960,574080")]
+    public Task Execute_RequiredPartner_ShouldSearchAllThreeInputs(string sql, long pairs, string expected)
         => RunAsync(262144, hasFiles: true, async session =>
         {
             // Arrange
@@ -155,7 +155,7 @@ public sealed class SqlWhereJoinMemoryTests
 
             // Assert
             rows.ShouldBe(expected, sql);
-            compared.ShouldBeGreaterThanOrEqualTo(pairs, sql);
+            compared.ShouldBe(pairs, sql);
         });
 
     /// <summary>

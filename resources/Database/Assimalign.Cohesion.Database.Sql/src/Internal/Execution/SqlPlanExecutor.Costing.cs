@@ -243,6 +243,7 @@ internal sealed partial class SqlPlanExecutor
         {
             Bindings = join.Bindings.MapToArray(binding => binding.Source.Derived is { } derived
                 ? binding with { Source = new SqlRelationSource(RewriteRelation(derived)) } : binding),
+            Groups = join.Groups is { } groups ? groups.With(NameJoinRelations(groups.Plan)) : null,
         };
 
         SqlDerivedRelation RewriteRelation(SqlDerivedRelation relation)
@@ -569,9 +570,24 @@ internal sealed partial class SqlPlanExecutor
             return SearchFlatJoin(join, ChooseInput, Probe, cost, canSpill, cancellationToken, grouping, order, statement);
         }
 
+        // The flat form finds the rows of a group by the keys of the rows before it. The other form computes each group once.
+        // Sizes are estimates, and a table that no key reaches is certain. So a group that the flat form would read again and
+        // again is computed once, unless the flat form takes less than half. Any other group has to save a fifth.
+        SqlJoinPlan ChooseJoinForm(SqlJoinPlan join, SqlJoinGroups groups, SqlGroupPlan? grouping, bool lockedRead)
+        {
+            var flat = CostJoin(join with { Groups = null }, grouping, lockedRead);
+            var (flatCost, flatFits) = FormCost(flat);
+            bool areReadAgain = groups.AreReadAgain(flat);
+            if (flatCost <= comparedFormCost || double.IsNaN(flatCost) && !areReadAgain) { return flat; }
+            var whole = CostJoin(groups.Apply(join), grouping, lockedRead);
+            var (wholeCost, wholeFits) = FormCost(whole);
+            return (areReadAgain ? !(flatFits < wholeFits / 2) : wholeCost < flatCost * 0.8) ? whole : flat;
+        }
+
         SqlJoinPlan CostJoin(SqlJoinPlan join, SqlGroupPlan? grouping = null, bool lockedRead = false)
         {
             if (join.IsEmpty) { return join; }
+            if (join.Groups is { } groups) { return ChooseJoinForm(join, groups, grouping, lockedRead); }
             // A search baseline supplies already-chosen inputs and observed counts. The
             // ordinary path, including its closure layout, remains the original coster.
             if (join.InputEstimates is null && relations is not null) { join = NameJoinRelations(join); }
@@ -778,6 +794,25 @@ internal sealed partial class SqlPlanExecutor
             bool UniqueInput(int binding) => inputs[binding].Access is SqlIndexSeekPath seek &&
                 seek.IsUniqueEquality;
         }
+    }
+
+    // The price of a join that is cheaper than a look at its other form.
+    private const double comparedFormCost = 1000;
+
+    // The price of a join with the prices of the groups that it computes, the second one with memory for all of their rows.
+    // NaN without a search.
+    private static (double Cost, double Fitting) FormCost(SqlJoinPlan plan)
+    {
+        if (plan is not SqlSearchedJoinPlan searched) { return (double.NaN, double.NaN); }
+        double cost = searched.SearchCost, fitting = searched.FittingCost;
+        foreach (var binding in plan.Bindings)
+        {
+            if (binding.Source.Derived is not SqlJoinOperand { Query: SqlJoinPlan group }) { continue; }
+            var (groupCost, groupFitting) = FormCost(group);
+            cost += groupCost;
+            fitting += groupFitting;
+        }
+        return (cost, fitting);
     }
 
     private static int Sample(int i, int count) => count <= 16 ? i : (int)((long)i * (count - 1) / 15);

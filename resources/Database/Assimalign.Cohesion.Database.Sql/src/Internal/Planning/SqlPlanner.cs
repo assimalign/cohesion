@@ -347,7 +347,7 @@ internal sealed partial class SqlPlanner
             return PushJoinPredicates(new SqlJoinPlan(bindings, columns, steps, projections,
                 where, ordering, limit,
                 BindCount(select.Offset, "OFFSET"), distinct,
-                orderByProjections) { Tree = tree });
+                orderByProjections) { Tree = tree }, locking: select.Locking is not null);
         }
 
         if (systemView is not null)
@@ -385,8 +385,9 @@ internal sealed partial class SqlPlanner
     {
         if (reference is SqlJoinedTableReference group)
         {
-            RuntimeHelpers.EnsureSufficientExecutionStack();
-            return ResolveRelation(group.Item.Table, owner);
+            var first = group.Item.Table;
+            while (first is SqlJoinedTableReference nested) { first = nested.Item.Table; }
+            return ResolveRelation(first, owner);
         }
         if (reference is SqlDerivedTableReference derived)
         {

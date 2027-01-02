@@ -122,7 +122,7 @@ public sealed class SqlPartialIndexImplicationTests
     [InlineData("SELECT t.id,u.id FROM u LEFT JOIN t ON t.k=u.k AND t.b ORDER BY t.id,u.id", true)]
     [InlineData("SELECT t.id,u.id FROM u LEFT JOIN t ON t.k=u.k WHERE t.b ORDER BY t.id,u.id", true)]
     [InlineData("SELECT t.id,u.id FROM t LEFT JOIN u ON t.k=u.k WHERE t.b ORDER BY t.id,u.id", true)]
-    [InlineData("SELECT t.id,u.id FROM t RIGHT JOIN u ON t.k=u.k AND t.b ORDER BY t.id,u.id", false)]
+    [InlineData("SELECT t.id,u.id FROM t RIGHT JOIN u ON t.k=u.k AND t.b ORDER BY t.id,u.id", true)]
     [InlineData("SELECT t.id,u.id FROM t FULL JOIN u ON t.k=u.k AND t.b ORDER BY t.id,u.id", false)]
     [InlineData("SELECT t.id,u.id FROM (u JOIN t ON t.k=u.k AND t.b) ORDER BY t.id,u.id", true)]
     [InlineData("SELECT t.id,u.id FROM u JOIN (t JOIN u v ON t.k=v.k) ON t.k=u.k AND t.b ORDER BY t.id,u.id", true)]

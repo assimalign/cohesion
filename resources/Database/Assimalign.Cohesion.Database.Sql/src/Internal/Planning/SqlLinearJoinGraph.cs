@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -9,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <param name="Classes">The columns that equalities between tables connect.</param>
 /// <param name="Conditions">The other conditions on two and more tables.</param>
 /// <param name="Limit">The rows that the statement reads from the join, or infinity.</param>
-internal sealed record SqlLinearJoinGraph(SqlLinearJoinInput[] Inputs, SqlLinearJoinClass[] Classes, SqlLinearJoinCondition[] Conditions, double Limit)
+internal record SqlLinearJoinGraph(SqlLinearJoinInput[] Inputs, SqlLinearJoinClass[] Classes, SqlLinearJoinCondition[] Conditions, double Limit)
 {
     // Only the group is permuted. Its bits retain the binding ordinals of the statement.
     internal ulong Group { get; init; } = ulong.MaxValue >> (64 - Inputs.Length);
@@ -166,3 +167,27 @@ internal readonly record struct SqlLinearJoinStep(int Input, int Method);
 /// <param name="States">The sets of tables that the search looked at.</param>
 /// <param name="Evaluations">The steps whose cost the search compared.</param>
 internal readonly record struct SqlLinearJoinResult(SqlLinearJoinStep[] Steps, double Cost, int States, int Evaluations);
+
+/// <summary>
+/// The search prices the fixed suffix after choosing the leading group. Each
+/// opening saves the incoming estimate. A block preserves at least that many
+/// rows when it closes, even when an interior join has no matches.
+/// </summary>
+internal sealed record SqlBlockJoinGraph : SqlLinearJoinGraph
+{
+    internal SqlBlockJoinGraph(SqlLinearJoinGraph graph, IReadOnlyList<SqlJoinStep> steps)
+        : base(graph) { Steps = steps; }
+
+    private IReadOnlyList<SqlJoinStep> Steps { get; }
+
+    internal double Extend(int input, double before, double after, Span<double> starts)
+    {
+        if (Steps[input - 1] is not SqlBlockStep step) { return Math.Max(before, after); }
+        if (step.Opens is not null) { starts[input] = before; }
+        if (step.Closes is not null)
+        {
+            foreach (var block in step.Closes) { after = Math.Max(after, starts[block.Start]); }
+        }
+        return after;
+    }
+}

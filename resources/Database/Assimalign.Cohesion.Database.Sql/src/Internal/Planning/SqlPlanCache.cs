@@ -171,7 +171,7 @@ internal sealed class SqlPlanCache
         // doesn't retain. Re-cost those and every other bound template at use.
         string?[]? probes = null;
         if (source is null && costed is SqlSearchedJoinPlan { InputEstimates: not null } searched &&
-            bound is SqlJoinPlan join && AllScans(join))
+            bound is SqlJoinPlan join && searched.Bindings.Count == join.Bindings.Count && AllScans(join))
         {
             relation = searched;
             probes = new string?[join.Bindings.Count];

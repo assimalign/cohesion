@@ -103,7 +103,9 @@ public sealed partial class SqlSortSpillConformanceTests
                 await CopyFix2Rows(session, "jl", table, count);
             }
         }
-        const string sql = "SELECT l.id,l.payload FROM (jl l FULL JOIN jr r ON l.id=r.id) JOIN (jc c JOIN jd d ON c.id=d.id) ON l.id=c.id ORDER BY l.id LIMIT 600";
+        // Either side can supply the key. A join on l.id alone eliminates the FULL build.
+        const string sql = "SELECT l.id,l.payload FROM (jl l FULL JOIN jr r ON l.id=r.id) " +
+            "JOIN (jc c JOIN jd d ON c.id=d.id) ON COALESCE(l.id,r.id)=c.id ORDER BY l.id LIMIT 600";
         await using var expected = (DatabaseResultSet)await a.ExecuteAsync(sql);
         bool ordinary = false, deferred = false, full = false; int sequence = 0, handoff = -1, staged = -1;
         SqlStatementMetrics? active = null;
@@ -114,7 +116,13 @@ public sealed partial class SqlSortSpillConformanceTests
             if (phase == "join-input" && handoff >= 0 && SqlHashSpillMetrics.For(active!)?.FullJoin == true) { full = true; }
         };
         SqlRowCollector.ObserveSpill = phase =>
-        { ordinary |= phase == "handoff"; deferred |= phase == "deferred"; if (phase == "staged-drained" && full) { staged = ++sequence; } };
+        {
+            ordinary |= phase == "handoff";
+            deferred |= phase == "deferred";
+            // The enclosing flat join transfers rows straight to the collector.
+            if (phase == "drained" && full && SqlHashSpillMetrics.For(active!)?.FullJoin == false)
+            { staged = ++sequence; }
+        };
         try
         {
             // Act
@@ -448,9 +456,9 @@ public sealed partial class SqlSortSpillConformanceTests
     {
         foreach (var (count, budget) in new[] { (400, 262144L), (16, 262144L), (400, 2097152L) })
         {
-            // Arrange. At 256 KiB the archive's 787-byte staged row bound
-            // stopped INNER and LEFT. RIGHT and FULL still need more workspace.
-            bool refuses = count == 400 && budget == 262144 && kind is "RIGHT" or "FULL";
+            // Arrange. FULL needs the tracking and probe workspace at 256 KiB.
+            // Both directions of the single-sided outer join can stage this page.
+            bool refuses = count == 400 && budget == 262144 && kind == "FULL";
             var calls = new List<long>();
             await using var engine = await CreateFix2($"staging-{count}-{budget}", budget, calls);
             await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();

@@ -38,7 +38,7 @@ internal static class SqlPredicateImplication
         return proof;
     }
 
-    internal static List<SqlBoundExpression> Conjuncts(SqlBoundExpression? expression)
+    internal static List<SqlBoundExpression> Conjuncts(SqlBoundExpression? expression, bool throughTrue = false)
     {
         var terms = new List<SqlBoundExpression>();
         if (expression is not null) { Add(expression); }
@@ -47,6 +47,10 @@ internal static class SqlPredicateImplication
         void Add(SqlBoundExpression current)
         {
             RuntimeHelpers.EnsureSufficientExecutionStack();
+            // For access proofs, TRUE of a guard proves TRUE of its operand.
+            // Executable predicates keep the guard to short-circuit on UNKNOWN.
+            if (throughTrue && current is SqlBoundBooleanTest { TruthValue: SqlTruthValue.True, IsNegated: false } guard)
+            { Add(guard.Operand); return; }
             if (current is not SqlBoundLogical { IsOr: false } logical) { terms.Add(current); return; }
             foreach (var operand in logical.Operands) { Add(operand); }
         }
@@ -365,7 +369,7 @@ internal static class SqlPredicateImplication
         {
             SqlBoundColumn column => columns[column.Ordinal - offset].Name,
             SqlBoundDomainArgument domain => Render(domain.Operand),
-            SqlBoundLogical logical => "(" + string.Join(" AND ", logical.Operands.MapToArray(Render)) + ")",
+            SqlBoundLogical logical => "(" + string.Join(logical.IsOr ? " OR " : " AND ", logical.Operands.MapToArray(Render)) + ")",
             SqlBoundConstant { FoldedFrom: { } original } => Render(original),
             SqlBoundConstant constant => constant.Value switch
             {

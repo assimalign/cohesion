@@ -1476,6 +1476,14 @@ it. Draining a producer preserves the first error.
 Every failure releases
 its reservations and temporary owner.
 
+Before exporting a build, the executor checks the minimum sorter grant, record buffers
+and decoded rows against the memory available after retiring the build. A dormant FULL
+probe input can drain to a sequential run. In a chain the largest resident hash moves
+first. A suspended probe continues past its last build ordinal when it resumes on file.
+When a resident hash leaves too little room for the reader of a staged input, the hash
+moves to a file before the reader opens. A fallback with several loops can retry with
+all lists on disk if a resident list would prevent another reader from opening.
+
 The rows of one key leave a hash join in the order in which its build side was read, in memory
 and from files. In memory the first probe links all entries at once and begins with the last one,
 so each chain keeps that order. In files the index stands by hash and build ordinal, and a probe
@@ -2652,6 +2660,8 @@ starts the alternative on the same snapshot. Repeated executions of this plan wi
 the statement remember the decision. If the alternative runs out of memory or temporary
 quota, the original read can run to completion without the check. Row errors propagate.
 
+A restart closes the cursor stack, including pending block extensions, index replays and
+hash builds. The new stack starts with no matches. FULL supplies no driver order.
 A try uses the statement's output grant. No row reaches the caller or an INSERT target
 until the page succeeds. A sorted DISTINCT whose duplicates can be separated may need
 a set even when the index supplies ORDER BY. If that set exceeds the grant, the executor
@@ -3825,7 +3835,9 @@ explicit RETURNING source references bind to the combined frame. Bare RETURNING 
 the target, then each source in namespace order (parse_target.c:1301-1321).
 SqlDmlSource retains visible output ordinals separately from physical association slots so USING
 emits its merged keys first and hides duplicate right keys. Source metadata
-preserves type modifiers, collation and LEFT nullability. ON excludes the target/other comma items;
+preserves type modifiers, collation and the nullability of every written outer join.
+UPDATE FROM and DELETE USING accept grouped joins, RIGHT and FULL. MERGE applies its own
+match rules at the boundary between target and source. ON excludes the target and sibling items.
 WHERE children receive the combined correlation scope. CTE reachability, function validation and
 provisioning admission visit sources, and EXPLAIN descends into the association plan.
 
@@ -3881,7 +3893,6 @@ No new interface, visibility grant, reference, persistent format or wire message
 | Code | Condition |
 | --- | --- |
 | CS05068 | An UPDATE target has more than one matching source association; no row is written. |
-| CS05069 | A direct RIGHT, FULL or parenthesized source in UPDATE FROM or DELETE USING requires a join tree. No row is read or written. |
 | CS05070 | FULL JOIN requires a mandatory hash equality with safe residual terms. Binding rejects unsupported conditions before either input is read. |
 
 Namespace rules follow PostgreSQL analyze.c:602-621,2560-2578; the owner's cardinality rule
@@ -4365,21 +4376,91 @@ Unqualified merged columns and qualified physical columns keep separate metadata
 PostgreSQL src/backend/parser/parse_clause.c:1731-1751 supplies the RIGHT representative rule;
 src/backend/optimizer/prep/prepjointree.c:3668-3686 performs the corresponding child swap.
 
-An optional internal tree preserves mixed chains, comma precedence and parenthesized groups.
-Groups of INNER and CROSS joins flatten into steps in binding order. A tree containing
-an outer join keeps its boundaries. Normalized trees use an explicit postorder work stack,
-retain each child only through consumption by
-its parent, and run complete ON/WHERE residuals. They conservatively retain input predicates
-at their written level and never reorder the first pair. A safe WHERE term over several inputs
-goes to the INNER or CROSS node that joins them
-([The order of a join](#the-order-of-a-join)).
-A two-leaf RIGHT may seek into its
-written left input; proven safe mandatory equalities use the existing budgeted hash table,
-including composite inner subtrees. Hash-bound subtree output feeds the table as it is produced, so budget exhaustion stops production before a complete intermediate is retained; nested builds share and unwind the live statement grant. Unsupported hash conditions use buffered nested loops.
-EXPLAIN nests JoinStep nodes by physical association and names RIGHT-to-LEFT normalization.
-Its traversal emits the complete physical outer subtree before a correlated inner IndexSeek,
-in both EXPLAIN and EXPLAIN ANALYZE, including when the outer input is a derived query.
-ON subqueries capture the namespace before later USING merges or null extension can alter it.
+The binder records both children of a grouped, RIGHT or FULL join. ON subqueries capture
+their namespace before a later USING merge or null extension can change it. Physical steps
+can visit the bindings in another order. The offsets in each binding still address the
+original frame. The visible columns of a star and the names eligible for FOR UPDATE come
+from the written join. The plan cache checks the written FROM items for groups and RIGHT
+or FULL joins before it considers the physical plan.
+
+A LEFT JOIN adds a block when its right side needs several steps. For example, the following
+join adds a line only if the line also has a product. The discount is optional.
+
+```sql
+SELECT o.id, l.id, p.id, d.amount
+FROM orders o LEFT JOIN
+    (lines l JOIN products p ON p.id = l.product
+             LEFT JOIN discounts d ON d.product = p.id)
+    ON l.order_id = o.id
+```
+
+The cursor stack for this join has two blocks ending at the discount step.
+
+```mermaid
+flowchart TD
+    O["Read an order"] --> L["Probe lines by order"]
+    L --> P["Find product"]
+    P --> D["Find discounts"]
+    D --> M["Finish discount LEFT JOIN"]
+    M --> A["Finish order LEFT JOIN"]
+    A --> R["Return joined row"]
+    D -->|No match| N["Add NULL discount"]
+    N --> A
+    L -->|No complete match| U["Add NULL line, product and discount"]
+    U --> R
+```
+
+Each block opens on its first step. A safe ON test of the outer row alone can skip the
+whole block. A test on the added inputs runs as soon as they are available, after any
+nested extension it can observe. The last step finishes blocks from inside out. Only a
+row that passes the complete ON marks its block as matched. Exhausting the opening cursor
+without a match sends the saved outer frame past the block once. Its untouched slots are
+NULL. The enclosing block tests that row too. EXPLAIN shows the ON and the steps under
+`JoinBlock`.
+
+**When a group is computed once**
+
+The steps of a block find their rows by keys of the rows before them. This is the fastest way
+while a key reaches every table of the group. In the next join the key of an order reaches
+`shipments` only, the last table of the group.
+
+```sql
+SELECT o.id, p.name, s.city
+FROM orders o LEFT JOIN
+    (products p JOIN lines l ON l.product = p.id
+                JOIN shipments s ON s.line = l.id)
+    ON s.order_id = o.id
+```
+
+A block would compare every order with all products. So the planner keeps a second form beside
+the flat one (`SqlJoinGroups`), in which each group is one input with a query of its own. The
+first probe computes its rows, and the join keeps them. If they do not fit into the memory of
+the statement, it is refused (`CS05067`). Without a row from outside nobody reads the group, so
+a condition inside it cannot fail. The search can also choose the order of the tables in that
+query.
+
+The executor knows the sizes of the tables and picks the form (`ChooseJoinForm`).
+
+1. At a price of up to 100 microseconds the flat form runs. To price the other form would cost
+   more than it can save.
+2. If the flat form compares a table of a group with each row from outside, the group is
+   computed once. The sizes are estimates, and the missing key is certain. The flat form runs
+   all the same if it takes less than half of the time with enough memory for both.
+3. Otherwise a group is computed once if that saves at least a fifth of the time.
+
+These joins have no second form:
+
+- A join that starts with one row of a unique key and reaches all other tables by an index.
+- An INNER group beside an INNER join. The search orders its tables among the others. But no
+  order is searched when an equality of an INNER join can fail, as in `a.x + 1 = b.y`. Then
+  this group has a second form too if the statement also has an outer join. With INNER joins
+  only, it has one form: conditions of the WHERE usually limit these tables, and a group that
+  is computed once gets none of them.
+- A group with a table of FOR UPDATE or with the target of a write. Those rows have to be
+  stored rows.
+- A join with a group and more than 64 tables. It runs in its written order.
+
+EXPLAIN shows a group that is computed once as the input `Join` with its own plan.
 
 Unaliased parenthesized joins retain their component namespaces. An aliased group lowers to
 a derived SELECT * with the same bag and visible columns, hiding its components. Canonical
@@ -4388,18 +4469,15 @@ bridge, interface, project reference, disk format or wire message is introduced.
 Derived-first groups retain their association through canonical rendering, CREATE VIEW and
 database reopen, including when nested aliased groups render as derived SELECTs.
 
-UPDATE FROM and DELETE USING require flat sources. A direct RIGHT or grouped join
-fails with CS05069 before reads or writes. A derived SELECT can materialize a RIGHT join.
-FULL follows the physical and eligibility contract below.
-
 ## FULL physical joins (#1525, SQ-J2)
 
 FULL [OUTER] JOIN uses the normalized tree without swapping its written children. Binding
 requires at least one mandatory hash equality between the children. A SELECT whose
 entire ON is one equality can compute a typed operand on either or both inputs,
-including arithmetic, CAST, CASE, COALESCE and function calls. Each operand must
-depend only on its own input and have a compatible comparison type and fixed
-collation. Compound conditions still require the non-throwing proof. CS05070
+including arithmetic, CAST, CASE, COALESCE, function calls and virtual columns. Each
+operand must depend only on its own input and have a compatible comparison type and fixed
+collation. INNER and LEFT joins hash the same equality. Compound conditions still require
+the non-throwing proof. CS05070
 refuses unsupported forms before reading either input, including inequality-only
 or OR-only conditions and subqueries. Text of a derived input can be a key. FULL
 does not check it first (see "Text of derived inputs" below): the hash of a value
@@ -4438,10 +4516,18 @@ unmatched=both in JoinStep detail; ANALYZE retains candidate-pair counts rather 
 unmatched-row counts. Deterministic 64/640-row fixtures compare 4096/409600 loop candidates
 with 64/640 FULL hash candidates, with identical paired values and 128/1280 stored row reads.
 
-A direct FULL source in UPDATE FROM or DELETE USING fails with CS05069. A derived
-SELECT can materialize a FULL join. In-process, InMemory/TCP, live clause conformance,
-parser round trips and the NativeAOT sample exercise these contracts. No public boundary,
-reference, persisted format, protocol frame or metadata field changes.
+A comparison against a constant or parameter can restrict both reads of a FULL key.
+A composite input to FULL has its own plan. At a boundary between FULL and other joins,
+a projection exposes the child's interval of columns as a derived input. A chain of FULL
+operators shares an explicit postorder stack. Each build remembers individual matched
+entries. A FULL result supplies no order to its parent. An optional FULL over stored
+tables opens at the first probe, and the statement keeps the result for later probes.
+
+For `FULL JOIN ... USING (k) WHERE k = 5`, the merged value is
+`COALESCE(left.k, right.k)`. A match has equal keys. An unmatched row has only its own
+key. Both reads can therefore seek 5 when the types and comparison collation agree with
+the join equality. The final comparison still uses the merged expression. Changing
+collation could discard just one member of a pair and expose an unmatched row.
 
 ## NATURAL joins and qualified wildcards (#1792, SQ-J3)
 
@@ -4574,7 +4660,8 @@ Metrics retain ordered JoinAccessPaths (AccessPath renders them separated by sem
 even when empty inputs skip enumeration. A single backing slot holds a scalar or join paths,
 and stored-only planning creates no join output map or flattened-walker enumerators, preserving
 the existing ReadCommitted allocation budget. EXPLAIN emits a JoinStep child for every step,
-with its scan or correlated seek. Grouping and subqueries use this same input plan. RIGHT and grouped trees follow the normalization contract above.
+with its scan or correlated seek. Grouping and subqueries use this same input plan.
+RIGHT and grouped joins follow the normalization contract above.
 
 Pass-through projections carry source nullability, including all LEFT right columns.
 Delivery transfers the final fresh index inner; every earlier input retained by a later loop
@@ -14579,25 +14666,37 @@ its columns. Only ORDER BY promises an order to the caller.
 
 **Which rows require a partner**
 
-`PushJoinPredicates` visits the steps backwards before distributing WHERE terms. A LEFT step
-becomes INNER when `RequiresPartner` proves that its row of NULLs cannot satisfy WHERE or a
-later INNER condition. The ON of each such step can require an earlier partner in the same
-pass. For example, in `a LEFT JOIN b ON a.k=b.k LEFT JOIN c ON b.k=c.k WHERE c.id=1`,
+`ReduceOuterJoins` considers parents before children. On a list this is a backwards
+pass. A term of an AND requires a partner if it cannot be true when the partner supplies
+only NULLs. It may be a term that can fail, such as `b.k = 1 / a.k`, because a row without
+a partner then never reaches it. WHERE and INNER ON can require either side. A LEFT ON can
+require partners within its added side only. A FULL ON preserves both inputs. A requirement
+on one side of FULL keeps that side as the driver of a LEFT join. Requirements on both sides
+make it INNER.
+
+A comparison with a subquery, such as `b.k IN (SELECT ...)`, requires a partner as well,
+whatever the subquery returns.
+
+A LEFT join becomes INNER if its added side is required. Its ON can then require more
+partners. For example, in `a LEFT JOIN b ON a.k=b.k LEFT JOIN c ON b.k=c.k WHERE c.id=1`
 both joins require matches. With `WHERE c.id IS NULL` either join can supply a missing row.
-MERGE needs its unmatched source rows for its actions. Locking restrictions use the
-nullability of the written inputs.
+The bound columns retain their declared nullability and merged expressions.
 
 **Which tables can change places**
 
-A parenthesized tree of INNER and CROSS joins becomes a list in binding order. A safe
-condition goes to the first step with all its inputs. A condition that can raise an error
-waits for its group of parentheses to be complete. Trees with outer joins or observable
-ON expressions retain their structure. LATERAL loops, recursive reads and execution with
-a fixed order keep their own execution rules.
+INNER and CROSS groups dissolve into steps. A condition that can raise an error waits
+for both of its operands to finish. A group with an observable ON keeps its evaluation
+order and runs as a unit. LATERAL loops and recursive inputs retain their written scope.
 
 The first input starts the group. When it is a stored table, each INNER or CROSS step
 adding a stored table can join the group if its ON reads only that table and the group.
-The other steps follow in their relative order. They include LEFT steps, derived inputs,
+The other steps follow in their relative order. A table whose only key is a WHERE condition
+with a later input is one of them, such as c in
+`a JOIN (SELECT ...) d ON d.id = a.k, c WHERE c.x = d.x`. In the group it would meet every row
+of a. An equality with the group, such as `c.y = a.y`, lets it join. The search prices the steps of
+a block in place and picks a lookup, hash or loop for each. At a block's end the row estimate
+cannot fall below the estimate at its start. Nested blocks each have their own lower
+bound. The fixed steps include LEFT steps, derived inputs,
 views, functions and the steps that depend on them. For example, in
 `a LEFT JOIN b ON a.id=b.id JOIN c ON a.id=c.id`, the group consists of a and c. If the
 first input is derived, it alone forms the group. Its plan supplies the number of its rows,
@@ -14605,6 +14704,13 @@ and it has no index. If it projects a key directly, its values come from the who
 source table. The search uses the size of that key where no index on the other side of the join
 shows how many values there are.
 
+A block stays together behind the group. An INNER pair in it starts with the input that an
+equality with an earlier table reaches. In
+`x LEFT JOIN (y CROSS JOIN z) ON z.y = y.k AND z.q = x.k` that is z, and y follows by its
+own key. The search costs the fixed steps in order,
+including choices of indexes, hashes and loops. A block preserves the incoming order.
+An index, constant or equality inside the block can guide its reads. A NULL extension
+prevents those facts and the uniqueness of member keys from proving order outside it.
 An equality of a LEFT step supplies a key only for that step. It can pass a value to the
 added table. It cannot pass a value back to the preserved side. Each step after the group
 keeps its ON and any applicable WHERE conditions from `AddWhereConditions`, including the
@@ -14621,7 +14727,9 @@ When a WHERE term goes to a step outside the group, the final check remains as w
 
 An INNER conjunct that can fail waits until all tables of its written prefix that can
 discard rows have joined. A preceding INNER step outside the group keeps this step outside
-too. Earlier conjuncts must be TRUE before the executor tries the failing term. A fallible
+too. Earlier conjuncts must be TRUE before the executor tries the failing term. In the list
+that a join in parentheses becomes they stand behind a guard, such as `(l.o = o.id) IS TRUE`.
+The search and the index paths read the terms inside it, so the join keeps its key. A fallible
 equality between tables, a volatile call, a sequence or a subquery in ON keeps the written
 join. A row the result does not need may escape an error. Reordering must never introduce
 an error on a row that could not reach the expression in the written join.
@@ -14680,7 +14788,8 @@ the work when an equality connects all arms of a star to the same ordering colum
 
 **Index loops**
 
-A flat step opens one cursor on the statement snapshot, starting at the first probe
+A step, including one inside a block, opens one cursor on the statement snapshot,
+starting at the first probe
 key. For each outer row it encodes the supplied prefix in reusable space in the index's
 directions. An equal prefix can replay up to 64 retained matches if the run was complete.
 Each replay checks the filter and ON condition for the current outer row. The memory

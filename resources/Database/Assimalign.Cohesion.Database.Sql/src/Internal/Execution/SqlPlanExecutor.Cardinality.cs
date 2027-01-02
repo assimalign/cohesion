@@ -52,6 +52,19 @@ internal sealed partial class SqlPlanExecutor
         return double.IsPositiveInfinity(domain) ? AssumedValues(rows) : Math.Clamp(domain, 1, rows);
     }
 
+    // A join that is computed once can repeat the rows of a table. It has no values that the table does not have.
+    private double GroupValues(SqlJoinPlan group, int ordinal, double domain, Cardinalities known, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            var binding = group.Bindings[SqlPlanner.InputOf(group.Bindings, ordinal)];
+            if (binding.Source.Derived is SqlJoinOperand { Query: SqlJoinPlan inner }) { group = inner; continue; }
+            if (binding.Source.Table is not { } table) { return AssumedValues(DerivedRows(binding.Source, known, cancellationToken).Rows); }
+            return ColumnValues(table, IndexesByName(binding), binding.Source.Columns[ordinal - binding.Offset], TableSize(table, null), domain,
+                known, cancellationToken);
+        }
+    }
+
     // The columns of one table by their place in the rows of a plan. Each one is measured when it is asked for the first time.
     private Func<int, double> ColumnValues(SqlCatalogTable table, int offset, Cardinalities known, CancellationToken cancellationToken)
     {

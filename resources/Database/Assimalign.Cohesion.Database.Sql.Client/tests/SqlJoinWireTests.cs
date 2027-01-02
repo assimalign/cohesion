@@ -249,7 +249,7 @@ public sealed class SqlJoinWireTests
         result.Columns[0].Type.ShouldBe(DatabaseType.Int32);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql.Client] - RIGHT USING retains written slots, merged right values and coded DML refusal (#1525)")]
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - RIGHT preserves written slots, merged values and mutation targets")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task QueryAsync_RightJoin_ShouldPreserveWrittenOutputs(bool tcp)
@@ -286,9 +286,18 @@ public sealed class SqlJoinWireTests
         var refusal = await Should.ThrowAsync<SqlClientException>(async () => await connection.ExecuteAsync(
             "UPDATE a SET id = 9 FROM a x RIGHT JOIN b ON x.id = b.id", cancellationToken: SqlClientTestHarness.Timeout()));
         refusal.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
-        refusal.Diagnostics.ShouldContain(item => item.Code == "CS05069");
-        refusal.Message.ShouldNotContain("CS05069:", Case.Sensitive);
+        refusal.Diagnostics.ShouldContain(item => item.Code == "CS05068");
+        refusal.Message.ShouldNotContain("CS05068:", Case.Sensitive);
         (await connection.QueryAsync("SELECT id FROM a", cancellationToken: SqlClientTestHarness.Timeout())).ShouldHaveSingleItem()[0].ShouldBe(1m);
+        var changed = await connection.QueryAsync(
+            "UPDATE a SET id = b.id FROM a x RIGHT JOIN b ON x.id = b.id WHERE x.id IS NULL " +
+            "RETURNING a.id, x.id, b.name", cancellationToken: SqlClientTestHarness.Timeout());
+        var row = changed.ShouldHaveSingleItem();
+        row[0].ShouldBe(2m);
+        row[1].ShouldBeNull();
+        row[2].ShouldBe("Grace");
+        (await connection.QueryAsync("SELECT id FROM a",
+            cancellationToken: SqlClientTestHarness.Timeout())).ShouldHaveSingleItem()[0].ShouldBe(2m);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - USING: wildcard aliases and ordinals use visible wire outputs")]

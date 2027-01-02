@@ -35,12 +35,18 @@ public sealed partial class SqlQueryParser
 
         static bool MasksReference(SqlRelationReference reference, string name)
         {
-            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
-            // A group alias hides its children; an aliasless group exposes their namespaces.
-            if (reference.Alias is { } alias) { return name.Equals(alias, StringComparison.OrdinalIgnoreCase); }
-            return reference is SqlJoinedTableReference group ? MasksItem(group.Item, name)
-                : reference is SqlTableReference named && name.Equals(named.TableName, StringComparison.OrdinalIgnoreCase);
+            // A group alias hides its children. An aliasless group exposes their namespaces.
+            if (reference is not SqlJoinedTableReference group) { return HasName(reference, name); }
+            foreach (var member in group.Members())
+            {
+                if (HasName(member.Table, name)) { return true; }
+            }
+            return false;
         }
+
+        static bool HasName(SqlRelationReference reference, string name) =>
+            name.Equals(reference.Alias ?? (reference as SqlTableReference)?.TableName,
+                StringComparison.OrdinalIgnoreCase);
 
         // OLD/NEW are contextual pseudo-relations only when a visible relation does not mask them
         // (PostgreSQL src/backend/parser/analyze.c:2773-2786). Keep quoted identifiers ordinary.

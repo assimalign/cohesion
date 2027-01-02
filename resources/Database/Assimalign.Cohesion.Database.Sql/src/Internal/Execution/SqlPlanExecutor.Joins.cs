@@ -133,6 +133,13 @@ internal sealed partial class SqlPlanExecutor
             foreach (var binding in plan.Bindings)
             {
                 if (plan.IsEmpty || binding.Source.Derived is not { } derived || derived is SqlLateralRelation) { continue; }
+                // Without an outer row nobody reads an operand, and an error inside it must not appear.
+                // Other derived sources still validate text before choosing a hash.
+                if (OptionalJoinOperand(plan, binding))
+                {
+                    derivedRows = DeferJoinOperand(derivedRows, derived);
+                    continue;
+                }
                 var materialized = await PrepareJoinRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
                 if (derived.IsCorrelated) { derivedBytes += AdmitSelectRows(materialized, cancellationToken); }
                 (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] = materialized;
@@ -277,6 +284,21 @@ internal sealed partial class SqlPlanExecutor
                         level--;
                         continue;
                     }
+                    if (cursors[level] is null)
+                    {
+                        if (plan.Steps[level] is SqlBlockStep { Opens.Guard: { } guard } &&
+                            !evaluator.Matches(guard, rows[level]))
+                        {
+                            cursors[level] = ((IEnumerable<object?[]>)Array.Empty<object?[]>()).GetEnumerator();
+                            matched[level] = false;
+                            continue;
+                        }
+                        if (derivedRows is Dictionary<SqlDerivedRelation, List<object?[]>> cache &&
+                            plan.Bindings[plan.InnerBinding(level)].Source.Derived is SqlJoinOperand operand &&
+                            !cache.ContainsKey(operand))
+                        { await OpenJoinOperandAsync(operand, cache, statement, cancellationToken).ConfigureAwait(false); }
+                    }
+                    // Keep these locals out of the asynchronous cursor state.
                     int innerBinding = plan.InnerBinding(level);
                     var inner = plan.Bindings[innerBinding];
                     var outer = rows[level];
@@ -291,6 +313,11 @@ internal sealed partial class SqlPlanExecutor
                             {
                                 // Publish before reading: cancellation, decode and budget failures all
                                 // release every reservation in the enclosing finally.
+                                if (level != 0 && _definitions.StatementMemoryBudget >= 262144 &&
+                                    _definitions.StatementMemoryBudget - statement.Metrics.HashMemoryBytes < SqlHashJoinTable.HeaderBytes &&
+                                    statement.Metrics.RemainingHashMemory(_definitions.StatementMemoryBudget, SqlHashJoinTable.HeaderBytes) < SqlHashJoinTable.HeaderBytes &&
+                                    CanSpillMixedJoinBuild(plan, spillOwner))
+                                { SqlHashJoinTable.MoveLargest(hashes, level, spillOwner!, plan, cancellationToken); }
                                 var table = new SqlHashJoinTable(hashKeys, statement.Metrics, _definitions.StatementMemoryBudget,
                                     evaluator: evaluator);
                                 hashes[level] = table;
@@ -307,6 +334,11 @@ internal sealed partial class SqlPlanExecutor
                                     catch (SqlExecutionException error) when (CanSpillJoinBuild(plan, hashKeys, spillOwner, error))
                                     {
                                         if (statement.Metrics.IsStageResult || !CanSpillJoinRows(plan, spillOwner)) { SqlOperatorSpillRefusal.Record(statement.Metrics, error); }
+                                        while (level > 0 && table.NeedsRoom(build, cancellationToken))
+                                        {
+                                            if (!SqlHashJoinTable.MoveLargest(hashes, level, spillOwner!, plan, cancellationToken))
+                                            { break; }
+                                        }
                                         table.Spill(spillOwner!, build, cancellationToken, error);
                                     }
                                 }
@@ -358,18 +390,25 @@ internal sealed partial class SqlPlanExecutor
                     if (cursors[level]!.MoveNext())
                     {
                         statement.Metrics.RecordJoinCandidate();
-                        if (statement.Metrics.Analysis(plan.Steps[level]) is { } work) { work.Candidates++; }
+                        var step = plan.Steps[level];
+                        if (statement.Metrics.Analysis(step) is { } work) { work.Candidates++; }
                         var joined = (object?[])outer.Clone();
-                        if (plan.Steps[level].Hash is { Computed: true })
+                        if (step.Hash is { Computed: true })
                         {
                             Array.Copy(cursors[level]!.Current, inner.Offset, joined, inner.Offset, inner.FrameWidth);
                         }
                         else { cursors[level]!.Current.CopyTo(joined, inner.Offset); }
                         if (inner.TracksPresence) { joined[inner.HiddenOrdinal] = 1L; }
-                        await PrepareSubqueriesAsync(plan.Steps[level].Residual, joined, statement, cancellationToken).ConfigureAwait(false);
-                        if (evaluator.Matches(plan.Steps[level].Residual, joined))
+                        await PrepareSubqueriesAsync(step.Residual, joined, statement, cancellationToken).ConfigureAwait(false);
+                        // The step is read again, so that it takes no room in the state of this method.
+                        step = plan.Steps[level];
+                        if (evaluator.Matches(step.Residual, joined))
                         {
-                            matched[level] = true;
+                            if (step is SqlBlockStep block)
+                            {
+                                if (!CompleteBlocks(block, level, joined, matched, evaluator)) { continue; }
+                            }
+                            else { matched[level] = true; }
                             rows[++level] = joined;
                         }
                     }
@@ -379,7 +418,18 @@ internal sealed partial class SqlPlanExecutor
                         cursors[level] = null;
                         if (!matched[level] && plan.Steps[level].Kind == SqlJoinType.LeftOuter)
                         {
-                            extended[level] = true;
+                            if (plan.Steps[level] is SqlBlockStep block)
+                            {
+                                // Interior steps require a match. The opening cursor alone
+                                // can skip the range, using the frame from before the block.
+                                if (block.Opens is not { } opening) { level--; continue; }
+                                int end = level + opening.Width - 1;
+                                if (!CompleteBlocks((SqlBlockStep)plan.Steps[end], end, outer, matched, evaluator, opening))
+                                { level--; continue; }
+                                Array.Fill(extended, true, level, opening.Width);
+                                level = end;
+                            }
+                            else { extended[level] = true; }
                             rows[++level] = outer;
                         }
                         else { level--; }
@@ -389,6 +439,7 @@ internal sealed partial class SqlPlanExecutor
         }
         finally
         {
+            if (derivedRows is CorrelatedJoinRows cache) { ReleaseSelectMemory(ref cache.Bytes); cache.ClearOperands(); }
             foreach (var cursor in cursors) { cursor?.Dispose(); }
             for (int i = indexes.Length - 1; i >= 0; i--) { (indexes[i] as IndexLoop)?.Close(); }
             foreach (var hash in hashes) { hash?.Dispose(); }
@@ -441,6 +492,75 @@ internal sealed partial class SqlPlanExecutor
                 yield return candidate;
             }
         }
+    }
+
+    // Correlated operands are owned by one open cursor stack. Restarting
+    // the join also releases that frame's charges and forgets its rows.
+    private sealed class CorrelatedJoinRows : Dictionary<SqlDerivedRelation, List<object?[]>>
+    {
+        internal CorrelatedJoinRows() : base(ReferenceEqualityComparer.Instance) { }
+
+        internal long Bytes;
+        internal readonly List<SqlDerivedRelation> Opened = [];
+
+        internal void ClearOperands()
+        {
+            foreach (var operand in Opened) { Remove(operand); }
+            Opened.Clear();
+        }
+    }
+
+    private static Dictionary<SqlDerivedRelation, List<object?[]>> DeferJoinOperand(
+        Dictionary<SqlDerivedRelation, List<object?[]>>? cache, SqlDerivedRelation operand)
+    {
+        if (!operand.IsCorrelated || cache is CorrelatedJoinRows) { return cache ?? new(ReferenceEqualityComparer.Instance); }
+        var result = new CorrelatedJoinRows();
+        if (cache is not null) { foreach (var pair in cache) { result.Add(pair.Key, pair.Value); } }
+        return result;
+    }
+
+    private static bool OptionalJoinOperand(SqlJoinPlan plan, SqlRelationBinding binding)
+        => binding.Source.Derived is SqlJoinOperand { StoredInputs: true } &&
+            plan.Tree is null && plan.AddingStep(SqlPlanner.InputOf(plan.Bindings, binding.Offset))
+                is { Kind: not SqlJoinType.FullOuter };
+
+    private async ValueTask OpenJoinOperandAsync(SqlJoinOperand operand,
+        Dictionary<SqlDerivedRelation, List<object?[]>> cache, SqlStatementContext statement, CancellationToken token)
+    {
+        var paths = statement.Metrics.JoinAccessPaths;
+        var rows = statement.Metrics.JoinedDmlStatement is null
+            ? await MaterializeRelationAsync(operand, statement, token).ConfigureAwait(false)
+            : await MaterializeDmlSourceAsync(operand, statement, token).ConfigureAwait(false);
+        statement.Metrics.JoinAccessPaths = paths;
+        if (operand.IsCorrelated && cache is CorrelatedJoinRows current)
+        {
+            current.Bytes += AdmitSelectRows(rows, token);
+            current.Opened.Add(operand);
+        }
+        cache.Add(operand, rows);
+    }
+
+    // Several blocks can finish on one cursor. A nested extension has already
+    // bypassed its own ON, but still has to satisfy every enclosing condition.
+    private static bool CompleteBlocks(SqlBlockStep step, int level, object?[] row, bool[] matched,
+        SqlExpressionEvaluator evaluator, SqlJoinBlock? extension = null)
+    {
+        if (step.Closes is null) { return true; }
+        foreach (var block in step.Closes)
+        {
+            if (extension is not null)
+            {
+                if (!ReferenceEquals(extension, block)) { continue; }
+                extension = null;
+            }
+            else
+            {
+                if (!evaluator.Matches(block.Check, row)) { return false; }
+                matched[level - block.Width + 1] = true;
+            }
+            if (!evaluator.Matches(block.After, row)) { return false; }
+        }
+        return true;
     }
 
     /// <summary>Reads a bound source without giving virtual rows an object lock or index path.</summary>

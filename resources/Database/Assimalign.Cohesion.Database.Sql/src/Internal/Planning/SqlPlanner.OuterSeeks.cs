@@ -79,8 +79,7 @@ internal sealed partial class SqlPlanner
             {
                 if (term is not SqlBoundBinary { Operator: SqlBinaryOperator.Equal } equality ||
                     (equality.Left as SqlBoundColumn ?? equality.Right as SqlBoundColumn) is not { } column) { continue; }
-                int binding = plan.Bindings.Count - 1;
-                while (column.Ordinal < plan.Bindings[binding].Offset) { binding--; }
+                int binding = InputOf(plan.Bindings, column.Ordinal);
                 if (step?.Kind == SqlJoinType.LeftOuter ? binding == step.Binding : !nullable[binding]) { (terms[binding] ??= []).Add(term); }
             }
         }

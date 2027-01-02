@@ -51,8 +51,8 @@ public sealed partial class SqlSelectMemoryTests
         // Assert
         _output.WriteLine($"TREE_GROUP_REFUSAL|{sql}|{result.Peak}|{result.Records}|{result.Pairs}|{result.Code}");
         result.Code.ShouldBe("CS05067");
-        result.Peak.ShouldBe(sql.Contains("GROUP BY", StringComparison.Ordinal) ? 4040 : 4056);
-        result.Records.ShouldBe(sql.Contains("GROUP BY", StringComparison.Ordinal) ? 10 : 40);
+        result.Peak.ShouldBe(sql.Contains("GROUP BY", StringComparison.Ordinal) ? 4040 : sql.Contains("RIGHT", StringComparison.Ordinal) ? 4032 : 4056);
+        result.Records.ShouldBe(sql.Contains("GROUP BY", StringComparison.Ordinal) ? 10 : sql.Contains("RIGHT", StringComparison.Ordinal) ? 44 : 40);
         result.Pairs.ShouldBe(sql.Contains("GROUP BY", StringComparison.Ordinal) ? 9 : 0);
     }
 

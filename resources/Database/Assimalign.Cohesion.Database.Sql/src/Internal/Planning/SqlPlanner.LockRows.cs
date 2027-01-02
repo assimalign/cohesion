@@ -40,7 +40,7 @@ internal sealed partial class SqlPlanner
             _ => throw new SqlPlanningException("CS01088", ErrorMessages.LockRowsSystem, select.Location),
         };
         var names = new HashSet<string>(clause.Tables, StringComparer.OrdinalIgnoreCase);
-        var targets = new List<(int Binding, SqlCatalogTable Table, string Name)>();
+        var targets = new List<(SqlRelationBinding Binding, SqlCatalogTable Table, string Name)>();
         var nullable = new HashSet<int>();
         if (input is SqlJoinPlan { Tree: { } root })
         {
@@ -71,7 +71,7 @@ internal sealed partial class SqlPlanner
             { throw new SqlPlanningException("CS01090", ErrorMessages.LockRowsDerived, select.Location); }
             if (binding.IsNullExtended || nullable.Contains(i))
             { throw new SqlPlanningException("CS01091", ErrorMessages.LockRowsOuter, select.Location); }
-            targets.Add((i, table, name));
+            targets.Add((binding, table, name));
         }
         if (names.Count != 0 && (targets.Count != names.Count || !names.SetEquals(targets.ConvertAll(t => t.Name))))
         { throw new SqlPlanningException("CS01092", ErrorMessages.LockRowsTarget, select.Location); }

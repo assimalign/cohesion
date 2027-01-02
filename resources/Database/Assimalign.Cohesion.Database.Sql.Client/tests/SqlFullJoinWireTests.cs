@@ -50,11 +50,11 @@ public sealed class SqlFullJoinWireTests
         (await connection.QueryAsync("SELECT id FROM a FULL JOIN b USING(id)", cancellationToken: SqlClientTestHarness.Timeout(30))).Count.ShouldBe(3);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql.Client] - FULL coded physical and direct-DML refusals leave the connection usable (#1525)")]
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - FULL condition and cardinality failures leave the connection usable")]
     [InlineData(false, "SELECT * FROM users a FULL JOIN users b ON a.id < b.id", "CS05070")]
     [InlineData(true, "SELECT * FROM users a FULL JOIN users b ON a.id < b.id", "CS05070")]
-    [InlineData(false, "UPDATE users SET score = 0 FROM users a FULL JOIN users b USING(id)", "CS05069")]
-    [InlineData(true, "DELETE FROM users USING users a FULL JOIN users b USING(id)", "CS05069")]
+    [InlineData(false, "UPDATE users SET score = 0 FROM users a FULL JOIN users b USING(id)", "CS05068")]
+    [InlineData(true, "UPDATE users SET score = 0 FROM users a FULL JOIN users b USING(id)", "CS05068")]
     public async Task QueryAsync_FullRefusal_ShouldPreserveConnection(bool tcp, string query, string code)
     {
         // Arrange
@@ -70,6 +70,31 @@ public sealed class SqlFullJoinWireTests
         (await connection.QueryAsync("SELECT id FROM users ORDER BY id", cancellationToken: SqlClientTestHarness.Timeout(30))).Select(row => row[0]).ShouldBe(new object?[] { 1, 2 });
         await connection.ExecuteAsync("UPDATE users SET score = 9 FROM (SELECT id FROM users a FULL JOIN users b USING(id)) q WHERE users.id = q.id", cancellationToken: SqlClientTestHarness.Timeout(30));
         (await connection.QueryAsync("SELECT score FROM users ORDER BY id", cancellationToken: SqlClientTestHarness.Timeout(30))).Select(row => row[0]).ShouldBe(new object?[] { 9L, 9L });
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - FULL sources update and delete once per target")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_FullSource_ShouldPreserveTargetRows(bool tcp)
+    {
+        // Arrange
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        await using var connection = await harness.Client.ConnectAsync(SqlClientTestHarness.Timeout(30));
+        const string source = "users a FULL JOIN users b USING(id)";
+
+        // Act
+        var rows = await connection.QueryAsync("UPDATE users SET score = 0 FROM " + source +
+            " WHERE users.id = COALESCE(a.id,b.id) RETURNING users.id,users.score",
+            cancellationToken: SqlClientTestHarness.Timeout(30));
+        var deleted = await connection.ExecuteAsync("DELETE FROM users USING " + source,
+            cancellationToken: SqlClientTestHarness.Timeout(30));
+
+        // Assert
+        rows.Select(row => row[0]).Order().ShouldBe(new object?[] { 1, 2 });
+        rows.Select(row => row[1]).ShouldBe(new object?[] { 0L, 0L });
+        deleted.ShouldBe(2);
+        (await connection.QueryAsync("SELECT id FROM users",
+            cancellationToken: SqlClientTestHarness.Timeout(30))).ShouldBeEmpty();
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - FULL NULL-key build budget refusal preserves data and wire reuse (#1525)")]

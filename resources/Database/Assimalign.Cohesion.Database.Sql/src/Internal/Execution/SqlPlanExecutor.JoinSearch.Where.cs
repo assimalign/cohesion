@@ -42,7 +42,9 @@ internal sealed partial class SqlPlanExecutor
             bool joins = stored && step.Kind is SqlJoinType.Inner or SqlJoinType.Cross &&
                 plan.Bindings[step.Binding].Source.Table is not null;
             int start = terms.Count;
-            foreach (var term in SqlPredicateImplication.Conjuncts(step is SqlWhereJoinStep added ? added.Written.Condition : step.Condition))
+            // A guard keeps a term that can fail behind the terms before it. Each step that is built below sets its own.
+            foreach (var term in SqlPredicateImplication.Conjuncts(step is SqlWhereJoinStep added ? added.Written.Condition : step.Condition,
+                throughTrue: true))
             {
                 if (term is SqlBoundConstant { Value: true }) { continue; }
                 if (InputsOf(term) is { } needed)
@@ -61,11 +63,14 @@ internal sealed partial class SqlPlanExecutor
                 if (joins) { (fallible ??= new(ReferenceEqualityComparer.Instance)).Add(term); }
                 terms.Add((term, group | bit));
             }
+            if (joins && step is SqlWhereJoinStep && KeyIsOutside(step.Condition, bit)) { joins = false; }
             if (joins) { group |= bit; }
             else
             {
                 terms.RemoveRange(start, terms.Count - start);
-                earlierInner |= step.Kind != SqlJoinType.LeftOuter;
+                // An ON at the end of a block can reject even the extension.
+                // Keep subsequent fallible tests behind it.
+                earlierInner |= step.Kind != SqlJoinType.LeftOuter || step is SqlBlockStep;
                 if (step is SqlWhereJoinStep)
                 { (joining ??= new(ReferenceEqualityComparer.Instance)).UnionWith(SqlPredicateImplication.Conjuncts(step.Condition)); }
             }
@@ -233,6 +238,8 @@ internal sealed partial class SqlPlanExecutor
             Group = group, Optional = optional, Memory = canSpill ? memory : memory / 2,
             Overflow = canSpill ? SqlLinearJoinSearch.Spills : SqlLinearJoinSearch.Fails,
         };
+        if (optional != 0 && plan.Steps.Exists(static step => step is SqlBlockStep))
+        { graph = new SqlBlockJoinGraph(graph, plan.Steps); }
         int length = BitOperations.PopCount(group);
         bool isGreedy = length > SqlLinearJoinSearch.ExactRelationLimit || PreferGreedyJoinSearchForTest?.Invoke() == true;
         var found = Search(graph);
@@ -432,7 +439,9 @@ internal sealed partial class SqlPlanExecutor
                 inputs[first] = inputs[first] with { Access = driverPath };
             }
         }
-        var selected = Build(accepted ? found.Steps : written);
+        var taken = accepted ? found.Steps : written;
+        double takenCost = accepted ? found.Cost : boundCost;
+        var selected = Build(taken);
         if (outer is not null) { selected = selected with { Steps = CheckOuterRow(selected, outer) }; }
         var order = new StringBuilder().Append('(', count - 1).Append(Name(selected.FirstBinding));
         bool isReordered = selected.FirstBinding != 0;
@@ -444,10 +453,10 @@ internal sealed partial class SqlPlanExecutor
         var searched = isGreedy
             ? new SqlHeuristicJoinPlan(selected, found.States, found.Evaluations, found.Evaluations, boundCost, found.Cost,
                 KeptBytes(written), KeptBytes(found.Steps), order.ToString(), isReordered, accepted)
-            : new SqlSearchedJoinPlan(selected, found.States, found.Evaluations, accepted ? found.Cost : boundCost, order.ToString(), isReordered);
+            : new SqlSearchedJoinPlan(selected, found.States, found.Evaluations, takenCost, order.ToString(), isReordered);
         // A restart needs every WHERE term the caller has left to the searched steps.
         SqlJoinPlan? fallback = null;
-        if (KeptBytes(accepted ? found.Steps : written) != 0)
+        if (KeptBytes(taken) != 0)
         {
             var bound = costBound(boundInputs, estimates);
             if (KeepsFirstInput(bound) && bound.FirstBinding == selected.FirstBinding)
@@ -459,6 +468,8 @@ internal sealed partial class SqlPlanExecutor
         {
             Fallback = fallback, InputSizes = sizes,
             JoinedRows = SqlLinearJoinSearch.JoinedRows(graph) * passed,
+            FittingCost = KeptBytes(taken) <= graph.Memory ? takenCost
+                : SqlLinearJoinSearch.Cost(graph with { Memory = double.PositiveInfinity }, taken, exists),
         };
 
         bool IsLong(int input) => plan.Bindings[input].Source.Table is not { } table || TableSize(table, null) > SqlOuterSeekPath.AssumedRows;
@@ -479,6 +490,8 @@ internal sealed partial class SqlPlanExecutor
             RuntimeHelpers.EnsureSufficientExecutionStack();
             if (expression is null) { return 0; }
             if (expression is SqlBoundColumn column) { return 1ul << InputOf(column.Ordinal); }
+            // The value of a virtual column belongs to its row, even a constant.
+            if (expression is SqlBoundVirtualColumn generated) { return 1ul << InputOf(generated.Ordinal); }
             ulong needed = 0;
             if (expression is SqlBoundCase choice)
             {
@@ -492,6 +505,20 @@ internal sealed partial class SqlPlanExecutor
         }
 
         static bool IsLocal(ulong needed) => (needed & needed - 1) == 0;
+
+        // A condition of the WHERE can join a table with an input that the search does not order, as a derived table.
+        // Without an equality with the group the table stays behind that input, as if its ON held the condition.
+        bool KeyIsOutside(SqlBoundExpression? condition, ulong bit)
+        {
+            bool isOutside = false;
+            foreach (var term in SqlPredicateImplication.Conjuncts(condition))
+            {
+                if (InputsOf(term) is not { } needed || IsLocal(needed)) { continue; }
+                if ((needed & ~(group | bit)) != 0) { isOutside = true; }
+                else if (term is SqlBoundBinary { Operator: SqlBinaryOperator.Equal }) { return false; }
+            }
+            return isOutside;
+        }
 
         // The tables that a condition reads, or null when only the WHERE may check it.
         ulong? InputsOf(SqlBoundExpression term)
@@ -627,6 +654,8 @@ internal sealed partial class SqlPlanExecutor
         double ValuesOf(int ordinal, double domain)
         {
             int input = InputOf(ordinal);
+            if (plan.Bindings[input].Source.Derived is SqlJoinOperand { Query: SqlJoinPlan joined })
+            { return Math.Min(Math.Max(1, sizes[input]), GroupValues(joined, ordinal, domain, known, cancellationToken)); }
             return ColumnValues(plan.Bindings[input].Source.Table!, indexes[input], ColumnOf(input, ordinal), sizes[input], domain,
                 known, cancellationToken);
         }

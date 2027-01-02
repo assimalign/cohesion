@@ -211,8 +211,13 @@ internal sealed partial class SqlPlanExecutor
         foreach (var binding in plan.Bindings)
         {
             if (binding.Source.Derived is not { } derived) { continue; }
-            (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] =
-                await MaterializeDmlSourceAsync(derived, statement, cancellationToken).ConfigureAwait(false);
+            if (OptionalJoinOperand(plan, binding))
+            {
+                derivedRows = DeferJoinOperand(derivedRows, derived);
+                continue;
+            }
+            derivedRows ??= new(ReferenceEqualityComparer.Instance);
+            derivedRows[derived] = await MaterializeDmlSourceAsync(derived, statement, cancellationToken).ConfigureAwait(false);
         }
         if (plan.Bindings.Exists(binding => binding.Source.View is not null)) { _ = statement.RequireCatalogSnapshot(); }
         var shared = new bool[plan.Columns.Count];

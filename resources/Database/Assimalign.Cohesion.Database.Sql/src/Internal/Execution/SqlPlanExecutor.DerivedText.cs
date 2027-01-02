@@ -85,10 +85,20 @@ internal sealed partial class SqlPlanExecutor
                         evaluator = ExecutionEvaluator(null, cancellationToken);
                         if (statement.Metrics.Analysis((plan.Inputs[plan.FirstBinding] as OpenDriver)?.Owner ?? plan) is { } work) { work.WrittenOrderRuns++; }
                     }
-                    if (ReferenceEquals(smaller, plan)) { throw; }
+                    if (ReferenceEquals(smaller, plan))
+                    {
+                        if (plan is SpoolJoinInners or SqlSearchedJoinPlan { Reordered: true } || plan.Tree is not null ||
+                            plan.Steps.Count < 2 || !CanSpillNestedLoopRows(plan, spillOwner) ||
+                            plan.Steps.Exists(static step => RequiresWrittenJoin(step.Condition))) { throw; }
+                        smaller = new SpoolJoinInners(plan, failure);
+                    }
                     plan = smaller;
                 }
                 await rows.DisposeAsync().ConfigureAwait(false);
+                // An operand that waited for an outer row can be the first input of the plan that replaces its own.
+                if (derivedRows is Dictionary<SqlDerivedRelation, List<object?[]>> cache &&
+                    plan.Bindings[plan.FirstBinding].Source.Derived is SqlJoinOperand operand && !cache.ContainsKey(operand))
+                { await OpenJoinOperandAsync(operand, cache, statement, cancellationToken).ConfigureAwait(false); }
                 rows = Start(plan);
             }
             while (found)

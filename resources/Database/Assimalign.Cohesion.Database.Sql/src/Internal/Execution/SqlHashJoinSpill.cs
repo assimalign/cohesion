@@ -26,6 +26,9 @@ internal sealed class SqlHashJoinSpill : IDisposable
     internal static long CachedRecordBytes(object?[] row) => 32 + SqlTempRowCodec.DecodedBytes(row);
     private static bool FitsCache(object?[] row, long budget) => CachedRecordBytes(row) + 152 <= budget / 4;
     internal static long BuildSorterGrant(int bound) => Math.Max(65536, 32768 + 2L * (8192 + bound));
+    internal static long MinimumBuildBytes(int bound, long decoded, int keys)
+        => OperatorBytes + keys + BuildSorterGrant(bound) + 32768 + 2L * bound + 2 * decoded;
+
     internal static long SorterCharge(long grant) => grant;
     private readonly SqlHashJoinPath _keys;
     private readonly SqlStatementMetrics _metrics;
@@ -91,19 +94,34 @@ internal sealed class SqlHashJoinSpill : IDisposable
     internal void AdoptBuild(SqlHashJoinTable owner, CancellationToken token, long probeBytes = 0)
     {
         owner.ExportSpillPrefix(this, token, probing: probeBytes != 0);
+        StartSorter(token, probeBytes);
+    }
+
+    // When a chain has several small builds the biggest one alone may
+    // not fund its own sorter. Close its writer before opening another.
+    internal void ClosePrefix(CancellationToken token) => _prefix!.Seal(token);
+
+    internal bool CanStartSorter()
+    {
+        long required = MinimumBuildBytes(_bound, _maximumDecoded, _families.Length);
+        return required <= _metrics.RemainingHashMemory(_budget, required);
+    }
+
+    internal void StartSorter(CancellationToken token, long probeBytes = 0, bool closed = false)
+    {
         if (probeBytes != 0) { Reserve(probeBytes); }
         _scratch = 32768 + 2L * _bound + 2 * _maximumDecoded;
-        long minimum = OperatorBytes + _families.Length + BuildSorterGrant(_bound) + _scratch;
+        long minimum = MinimumBuildBytes(_bound, _maximumDecoded, _families.Length);
         long available = _metrics.RemainingHashMemory(_budget, minimum);
         if (available < minimum) { Refuse(); }
         _sorterGrant = Math.Max(BuildSorterGrant(_bound), Math.Min(int.MaxValue,
             Math.Min(available / 2, available - OperatorBytes - _families.Length - _scratch)));
         Reserve(OperatorBytes + _families.Length + SorterCharge(_sorterGrant) + _scratch);
         _charged = true;
-        _prefix!.Seal(token);
+        if (!closed) { ClosePrefix(token); }
         _sorter = StorageTempSorter.Create(_statement, _sorterGrant, _bound, maximumOpenBuildRuns);
-        foreach (var record in ReadPrefix(_prefix, token)) { _sorter.Append(record.Key.Span, record.Value.Span, token); }
-        _prefix.Dispose(); _prefix = null;
+        foreach (var record in ReadPrefix(_prefix!, token)) { _sorter.Append(record.Key.Span, record.Value.Span, token); }
+        _prefix!.Dispose(); _prefix = null;
         _buildToken = token;
         if (_sorterGrant > BuildSorterGrant(_bound))
         {
@@ -334,10 +352,10 @@ internal sealed class SqlHashJoinSpill : IDisposable
         _directory[_chunks++] = chunk; _maximumChunk = Math.Max(_maximumChunk, chunk.Decoded);
     }
 
-    internal IEnumerable<int> Probe(object?[] outer, CancellationToken token)
+    internal IEnumerable<int> Probe(object?[] outer, CancellationToken token, int after = -1)
     {
         Seal(token);
-        if (_keys.OuterExpressions is not null)
+        if (after < 0 && _keys.OuterExpressions is not null)
         { SqlHashJoinTable.ReserveProbe(_keys, outer, _metrics, _budget); }
         try
         {
@@ -361,7 +379,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
                     var cached = _directory[chunk].Cached ?? Load(chunk, token);
                     if (!cached.Matches(i, hash)) { continue; }
                     _current = ReadCandidate(cached, i, token);
-                    if (!_keys.Computed || _keys.EqualKeys(outer, _current.Row))
+                    if (_current.Ordinal > after && (!_keys.Computed || _keys.EqualKeys(outer, _current.Row)))
                     {
                         _currentEntry = _directory[chunk].First + i;
                         yield return _currentEntry;
@@ -373,7 +391,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
         finally
         {
             ClearCandidate();
-            if (_keys.OuterExpressions is not null) { SqlHashJoinTable.ReleaseProbe(_keys, outer, _metrics); }
+            if (after < 0 && _keys.OuterExpressions is not null) { SqlHashJoinTable.ReleaseProbe(_keys, outer, _metrics); }
         }
     }
 

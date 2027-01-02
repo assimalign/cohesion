@@ -63,6 +63,9 @@ internal sealed class SqlReadOrder
             int offset = join?.Bindings[input].Offset ?? 0;
             var source = join?.Bindings[input].Source.Table ?? table!;
             var added = input == 0 ? null : join!.Steps[input - 1];
+            // A key of one member cannot determine whether the whole block
+            // matched. Its null extension is shared with all other members.
+            if (added is SqlBlockStep) { continue; }
             foreach (var index in catalog.GetPlanningIndexes(source.ObjectId))
             {
                 if (!index.IsUnique || index.Posting is not null) { continue; }
@@ -194,8 +197,9 @@ internal sealed class SqlReadOrder
             if (term is not SqlBoundBinary { Operator: SqlBinaryOperator.Equal,
                 Left: SqlBoundColumn a, Right: SqlBoundColumn b } eq || !Same(a.Ordinal, b.Ordinal, eq.Collation))
             { continue; }
-            if (a.Ordinal < offset && b.Ordinal >= offset) { given.Add(_class[b.Ordinal]); }
-            if (b.Ordinal < offset && a.Ordinal >= offset) { given.Add(_class[a.Ordinal]); }
+            bool localA = a.Ordinal >= offset && a.Ordinal < offset + count;
+            bool localB = b.Ordinal >= offset && b.Ordinal < offset + count;
+            if (localA != localB) { given.Add(_class[localA ? a.Ordinal : b.Ordinal]); }
         }
         foreach (int column in key) { if (!given.Contains(column)) { return null; } }
         read.RemoveWhere(i => i >= offset && i < offset + count);

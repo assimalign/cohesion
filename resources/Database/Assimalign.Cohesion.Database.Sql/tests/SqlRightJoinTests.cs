@@ -103,9 +103,10 @@ public sealed class SqlRightJoinTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - RIGHT: wildcard slots, metadata, ON and WHERE preserve written inputs (#1525)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Join_RightNamespace_ShouldPreserveOrdinalsAndNullableLeft(bool indexed)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Join_RightNamespace_ShouldPreserveOrdinalsAndNullableLeft(bool indexed, bool counted)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("right-slots", new());
@@ -114,6 +115,7 @@ public sealed class SqlRightJoinTests
         await ExecAsync(session, "CREATE TABLE a (left_value TEXT NOT NULL, id INT NOT NULL); CREATE TABLE b (id INT NOT NULL, right_value TEXT NOT NULL);");
         await ExecAsync(session, "INSERT INTO a VALUES ('left', 1); INSERT INTO b VALUES (1, 'one'), (2, 'two');");
         if (indexed) { await ExecAsync(session, "CREATE INDEX ix_a ON a(id);"); }
+        if (counted) { await ExecAsync(session, "CREATE INDEX ix_b ON b(right_value);"); }
 
         // Act
         await using var result = (await session.ExecuteAsync("SELECT * FROM a RIGHT OUTER JOIN b ON a.id = b.id ORDER BY 3;", cancellationToken: CancellationToken.None)).ShouldBeAssignableTo<DatabaseResultSet>();
@@ -123,7 +125,7 @@ public sealed class SqlRightJoinTests
         Check(rows, [["left", 1, 1, "one"], [null, null, 2, "two"]]);
         result.Columns.Select(column => column.Name).ShouldBe(["left_value", "id", "id", "right_value"]);
         result.Columns.Select(column => column.IsNullable).ShouldBe([true, true, false, false]);
-        session.LastStatementMetrics!.JoinAccessPaths.ShouldBe(indexed ? ["join-seek:ix_a"] : ["join-hash"]);
+        session.LastStatementMetrics!.JoinAccessPaths.ShouldBe(counted ? ["join-seek:ix_a"] : indexed ? ["join-scan"] : ["join-hash"]);
         Check(await RowsAsync(session, "SELECT b.id FROM a RIGHT JOIN b ON a.id = b.id WHERE a.id IS NULL;"), [[2]]);
         Check(await RowsAsync(session, "SELECT a.id, b.id FROM a RIGHT JOIN b ON a.id = b.id AND b.id = 2 ORDER BY b.id;"), [[null, 1], [null, 2]]);
         Check(await RowsAsync(session, "SELECT a.id, b.id FROM a RIGHT JOIN b ON a.id = b.id WHERE b.id = 2;"), [[null, 2]]);
@@ -253,8 +255,8 @@ public sealed class SqlRightJoinTests
     [InlineData("SELECT * FROM a RIGHT JOIN b ON c.id = b.id JOIN a c ON TRUE", "CS01015")]
     [InlineData("SELECT * FROM a, b RIGHT JOIN a c ON a.id = c.id", "CS01015")]
     [InlineData("SELECT * FROM a RIGHT JOIN b a USING(id)", "CS01019")]
-    [InlineData("UPDATE a SET id = b.id FROM b RIGHT JOIN a c ON b.id = c.id", "CS05069")]
-    [InlineData("DELETE FROM a USING b RIGHT JOIN a c ON b.id = c.id", "CS05069")]
+    [InlineData("UPDATE a SET id = b.id FROM b RIGHT JOIN a c ON a.id = c.id", "CS01015")]
+    [InlineData("DELETE FROM a USING b RIGHT JOIN a c ON a.id = c.id", "CS01015")]
     public async Task Join_InvalidNamespace_ShouldRefuseBeforeReads(string sql, string code)
     {
         // Arrange
@@ -269,6 +271,35 @@ public sealed class SqlRightJoinTests
         // Assert
         failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == code);
         session.LastStatementMetrics!.RecordsExamined.ShouldBe(0);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - RIGHT and grouped mutation sources return the SELECT associations")]
+    [InlineData("a RIGHT JOIN b USING(id)", "1|1|1", "2|<NULL>|2")]
+    [InlineData("a LEFT JOIN (b JOIN c ON b.id = c.z) USING(id)", "1|1|1", "3|3|<NULL>")]
+    [InlineData("a LEFT JOIN (b JOIN c ON EXISTS(SELECT 1 WHERE b.id = c.z)) USING(id)",
+        "1|1|1", "3|3|<NULL>")]
+    public async Task Execute_JoinedDmlSource_ShouldMatchSelect(string source, string first, string second)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("joined-dml", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await ExecAsync(session, "CREATE TABLE t(k INT PRIMARY KEY,v INT); CREATE TABLE a(id INT); " +
+            "CREATE TABLE b(id INT); CREATE TABLE c(z INT); INSERT INTO t VALUES(1,0),(2,0),(3,0); " +
+            "INSERT INTO a VALUES(1),(3); INSERT INTO b VALUES(1),(2); INSERT INTO c VALUES(1);");
+        var expected = await RowsAsync(session, "SELECT id,a.id,b.id FROM " + source);
+        const string match = " WHERE t.k = id RETURNING t.v,a.id,b.id";
+
+        // Act
+        var updated = await RowsAsync(session, "UPDATE t SET v = id FROM " + source + match);
+        var deleted = await RowsAsync(session, "DELETE FROM t USING " + source + match);
+
+        // Assert
+        Bag(expected).ShouldBe(new[] { first, second });
+        Bag(updated).ShouldBe(Bag(expected));
+        Bag(deleted).ShouldBe(Bag(expected));
+        int left = expected.Any(row => Equals(row[0], 2)) ? 3 : 2;
+        Check(await RowsAsync(session, "SELECT * FROM t"), [[left, 0]]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - RIGHT: derived joined DML sources retain the target identity (#1525)")]
@@ -288,9 +319,10 @@ public sealed class SqlRightJoinTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - RIGHT EXPLAIN identifies normalization and its physical path (#1525)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Explain_RightJoin_ShouldIdentifyNormalization(bool indexed)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Explain_RightJoin_ShouldIdentifyNormalization(bool indexed, bool counted)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("right-explain", new());
@@ -298,6 +330,7 @@ public sealed class SqlRightJoinTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await ExecAsync(session, "CREATE TABLE a (id INT NOT NULL); CREATE TABLE b (id INT NOT NULL); INSERT INTO a VALUES (1); INSERT INTO b VALUES (1), (2);");
         if (indexed) { await ExecAsync(session, "CREATE INDEX ix_a ON a(id);"); }
+        if (counted) { await ExecAsync(session, "CREATE INDEX ix_b ON b(id);"); }
 
         // Act
         var plan = await RowsAsync(session, "EXPLAIN ANALYZE SELECT * FROM a RIGHT JOIN b ON a.id = b.id;");
@@ -305,8 +338,8 @@ public sealed class SqlRightJoinTests
         // Assert
         var step = plan.Single(row => Equals(row[2], "JoinStep"));
         step[5]!.ToString()!.ShouldContain("normalized RIGHT to LEFT", Case.Sensitive);
-        step[5]!.ToString()!.ShouldContain(indexed ? "IndexNestedLoop" : "HashJoin", Case.Sensitive);
-        Convert.ToInt64(step[7]).ShouldBe(1);
+        step[5]!.ToString()!.ShouldContain(counted ? "IndexNestedLoop" : indexed ? "; NestedLoop;" : "HashJoin", Case.Sensitive);
+        Convert.ToInt64(step[7]).ShouldBe(indexed && !counted ? 2 : 1);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - RIGHT: system inputs share the catalog image and USING domains retain identity (#1525)")]

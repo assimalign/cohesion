@@ -50,7 +50,8 @@ internal sealed partial class SqlPlanExecutor
                     var binding = plan.Bindings[node.Binding];
                     var rows = new SelectJoinBuffer();
                     results.Add(node, (rows, binding.Offset, binding.Offset + binding.FrameWidth));
-                    if (plan.Limit is not null && plan.OrderBy.Count == 0 && ReferenceEquals(node, plan.Tree!.Left))
+                    if (ReferenceEquals(node, plan.Tree!.Left) &&
+                        (binding.Source.Derived is SqlJoinOperand || plan.Limit is not null && plan.OrderBy.Count == 0))
                     {
                         // The root reads this leaf once. Peek before starting a potentially
                         // expensive right side and let the buffer own the cursor until then.
@@ -94,6 +95,12 @@ internal sealed partial class SqlPlanExecutor
                     {
                         // Reserve while producing the inner subtree, before retaining its output.
                         // Nested builds share the same live grant and unwind together on failure.
+                        if (outer.Rows.Memory.Bytes > 0 && (mode & SqlJoinRowMode.AllowSpill) != 0 &&
+                            _definitions.StatementMemoryBudget >= 262144 &&
+                            _definitions.StatementMemoryBudget - statement.Metrics.HashMemoryBytes < SqlHashJoinTable.HeaderBytes &&
+                            statement.Metrics.RemainingHashMemory(_definitions.StatementMemoryBudget, SqlHashJoinTable.HeaderBytes) < SqlHashJoinTable.HeaderBytes &&
+                            CanSpillMixedJoinBuild(plan, statement.Session))
+                        { Drain(outer.Rows); }
                         var build = new SqlHashJoinTable(keys, statement.Metrics, _definitions.StatementMemoryBudget,
                             trackUnmatched: step.Kind == SqlJoinType.FullOuter, evaluator: evaluator);
                         builds.Add(node, build);
@@ -115,6 +122,16 @@ internal sealed partial class SqlPlanExecutor
                 {
                     builds.Remove(node, out hash);
                     sinks.Remove(node.Right!);
+                    // A staged probe releases its writer, then needs a reader and
+                    // two decoded frames. A fitting hash can occupy that difference.
+                    if (hash is { IsSpilled: false } && outer.Rows.Memory.Spool is SqlStagedSortSource staged &&
+                        _definitions.StatementMemoryBudget >= 262144 && CanSpillMixedJoinBuild(plan, statement.Session))
+                    {
+                        staged.Seal(cancellationToken);
+                        if (staged.ReadReservation > statement.Metrics.RemainingHashMemory(
+                            _definitions.StatementMemoryBudget, staged.ReadReservation))
+                        { hash.Spill(statement.Session!, null, cancellationToken); }
+                    }
                     if (statement.Metrics.IsAnalyzing && hash is not null)
                     { statement.Metrics.RecordHashSpillStatus(step, hash.IsSpilled); }
                     foreach (var left in ReadRows(outer.Rows))
@@ -249,6 +266,13 @@ internal sealed partial class SqlPlanExecutor
             } while (cursor.MoveNext());
         }
 
+        void Drain(SelectJoinBuffer kept)
+        {
+            _ = SqlHashSpillMetrics.JoinTemp(statement.Metrics, statement.Session!);
+            SqlStagedSortSource.Add(kept, null, ref kept.Memory, statement.Metrics,
+                _definitions.StatementMemoryBudget, statement.Session!, cancellationToken, sequential: true);
+        }
+
         void Retain(SqlJoinTree node, object?[] row, SelectJoinBuffer buffer, bool borrowed = false)
         {
             if (sinks.TryGetValue(node, out var sink))
@@ -261,6 +285,18 @@ internal sealed partial class SqlPlanExecutor
                     && error.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode && CanSpillMixedJoinBuild(plan, statement.Session))
                 {
                     if (statement.Metrics.IsStageResult || !CanSpillJoinRows(plan, statement.Session)) { SqlOperatorSpillRefusal.Record(statement.Metrics, error); }
+                    if (sink.NeedsRoom(row, cancellationToken))
+                    {
+                        // The left input is dormant until this build completes. Drain
+                        // it before the hash exports even its first resident entry.
+                        foreach (var (parent, build) in builds)
+                        {
+                            if (!ReferenceEquals(build, sink)) { continue; }
+                            var kept = results[parent.Left!].Rows;
+                            if (kept.Memory.Bytes > 0) { Drain(kept); }
+                            break;
+                        }
+                    }
                     sink.Spill(statement.Session!, row, cancellationToken, error);
                 }
                 FullJoinProgress?.Invoke("build", statement.Metrics, cancellationToken);

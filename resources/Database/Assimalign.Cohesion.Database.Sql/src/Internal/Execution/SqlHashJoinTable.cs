@@ -26,6 +26,29 @@ internal sealed class SqlHashJoinTable : IDisposable
     private Entry[] _entries = [];
     private int _count;
     private long _reserved;
+
+    internal const long HeaderBytes = 104;
+
+    // Decide while the resident prefix is intact. The sorter sees the largest
+    // encoded and decoded row, including the row that crossed the grant.
+    internal bool NeedsRoom(object?[] current, CancellationToken token)
+    {
+        if (IsSpilled || _budget < 262144) { return false; }
+        int bound = Math.Min(SqlTempRowCodec.InitialBufferBytes, SqlTempSort.Bound(_budget));
+        long decoded = 0;
+        for (int i = 0; i <= _count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var row = i == _count ? current : _entries[i].Row;
+            if (!SqlTempRowCodec.TryGetSpillLength(row, _metrics, _budget, out int length)) { return false; }
+            bound = Math.Max(bound, length + 48);
+            decoded = Math.Max(decoded, SqlTempRowCodec.DecodedBytes(row) + 24 + 8L * row.Length);
+        }
+        long needed = SqlHashJoinSpill.MinimumBuildBytes(bound, decoded, _keys.InnerOrdinals.Length)
+            - (_reserved - HeaderBytes);
+        return needed > _metrics.RemainingHashMemory(_budget, needed);
+    }
+
     internal bool IsSpilled => _state is SqlHashJoinSpill;
 
     internal SqlHashJoinTable(SqlHashJoinPath keys, SqlStatementMetrics metrics, long budget,
@@ -36,7 +59,7 @@ internal sealed class SqlHashJoinTable : IDisposable
         _budget = budget;
         _trackUnmatched = trackUnmatched;
         _state = evaluator;
-        Reserve(104); // aligned object, including tracking/evaluator fields
+        Reserve(HeaderBytes); // aligned object, including tracking/evaluator fields
     }
 
     private SqlExpressionEvaluator Evaluator => _state is SqlHashJoinSpill spill
@@ -117,8 +140,19 @@ internal sealed class SqlHashJoinTable : IDisposable
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var entry = _entries[at];
-                if (entry.Hash == hash && (!_keys.Computed || _keys.EqualKeys(outer, entry.Row))) { yield return entry.Row; }
-                at = entry.Next;
+                if (entry.Hash == hash && (!_keys.Computed || _keys.EqualKeys(outer, entry.Row)))
+                {
+                    yield return entry.Row;
+                    if (_state is SqlHashJoinSpill moved)
+                    {
+                        // A later level needed this table's space while we were
+                        // suspended. Entries of a hash retain their build order.
+                        foreach (int next in moved.Probe(outer, cancellationToken, at))
+                        { yield return moved.RowAt(next); }
+                        yield break;
+                    }
+                }
+                at = _entries[at].Next;
             }
         }
         finally
@@ -306,6 +340,44 @@ internal sealed class SqlHashJoinTable : IDisposable
         _buckets = [];
         _matched = [];
         _count = 0;
+    }
+
+    // A suspended probe still owns its key. The file takes over the build,
+    // and the probe resumes by ordinal on its next move.
+    internal static bool MoveLargest(SqlHashJoinTable?[] builds, int level,
+        SqlDatabaseSession owner, SqlJoinPlan plan, CancellationToken token)
+    {
+        List<SqlHashJoinSpill>? waiting = null;
+        while (true)
+        {
+            int largest = -1;
+            for (int i = 0; i < level; i++)
+            {
+                if (builds[i] is not { IsSpilled: false } held || held._count == 0) { continue; }
+                if (largest < 0 || held._reserved > builds[largest]!._reserved) { largest = i; }
+            }
+            if (largest < 0 && waiting is null) { return false; }
+            if (largest >= 0)
+            {
+                var table = builds[largest]!;
+                var spill = new SqlHashJoinSpill(owner, table._keys, table._metrics, table._budget,
+                    false, table._state as SqlExpressionEvaluator);
+                // The cursor stack owns this file even during a partial export.
+                table._state = spill;
+                SqlPlanExecutor.ObserveHashSpill?.Invoke("join-move", largest);
+                table.ExportSpillPrefix(spill, token, probing: false);
+                spill.ClosePrefix(token);
+                if (table._metrics.IsAnalyzing) { table._metrics.RecordHashSpillStatus(plan.Steps[largest], true); }
+                (waiting ??= []).Add(spill);
+                if (!waiting[0].CanStartSorter()) { continue; }
+            }
+            foreach (var file in waiting!)
+            {
+                file.StartSorter(token, closed: true);
+                file.Seal(token);
+            }
+            return true;
+        }
     }
 
     internal void Spill(SqlDatabaseSession owner, object?[]? current, CancellationToken token,

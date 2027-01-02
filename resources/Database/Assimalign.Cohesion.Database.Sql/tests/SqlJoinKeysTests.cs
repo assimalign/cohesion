@@ -673,6 +673,92 @@ public sealed class SqlJoinKeysTests
     }
 
     // 200 customers in 40 cities, 1000 orders (every twentieth without a customer) and 3000 lines of 50 products.
+    /// <summary>
+    /// Joins over a virtual column, whose value each read computes.
+    /// </summary>
+    /// <param name="from">The FROM list and its conditions.</param>
+    /// <param name="compared">The same question with a condition that compares every pair.</param>
+    /// <returns>A task representing the test.</returns>
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: a virtual column is a hash key in every kind of join")]
+    [InlineData("a JOIN b ON a.g = b.y", "a JOIN b ON a.g = b.y OR a.id < 0")]
+    [InlineData("b JOIN a ON b.y = a.g", "b JOIN a ON b.y = a.g OR a.id < 0")]
+    [InlineData("a LEFT JOIN b ON a.g = b.y", "a LEFT JOIN b ON a.g = b.y OR a.id < 0")]
+    [InlineData("b LEFT JOIN a ON a.g = b.y", "b LEFT JOIN a ON a.g = b.y OR a.id < 0")]
+    [InlineData("a RIGHT JOIN b ON a.g = b.y", "a RIGHT JOIN b ON a.g = b.y OR a.id < 0")]
+    [InlineData("a JOIN a b ON a.g = b.g", "a JOIN a b ON a.g = b.g OR a.id < 0")]
+    [InlineData("a JOIN b ON a.s = b.t", "a JOIN b ON a.s = b.t OR a.id < 0")]
+    [InlineData("a JOIN b ON a.k = b.y", "a JOIN b ON a.k = b.y OR a.id < 0")]
+    [InlineData("a FULL JOIN b ON a.g = b.y WHERE b.id > 0", "a RIGHT JOIN b ON a.g = b.y OR a.id < 0 WHERE b.id > 0")]
+    [InlineData("a FULL JOIN b ON a.g = b.y WHERE a.id > 0 AND b.id > 0", "a JOIN b ON a.g = b.y OR a.id < 0")]
+    [InlineData("a FULL JOIN (b LEFT JOIN a c ON c.id = b.id) ON a.g = b.y WHERE a.id > 0 AND b.id > 0", "a JOIN b ON a.g = b.y OR a.id < 0")]
+    public async Task Join_VirtualColumn_ShouldBeAHashKey(string from, string compared)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("virtual-join", new());
+        await using var session = await VirtualAsync(engine);
+        const string query = "SELECT a.id, b.id FROM ";
+        var expected = await RowsAsync(session, query + compared);
+        long written = session.LastStatementMetrics.ShouldNotBeNull().JoinCandidatePairs;
+
+        // Act
+        var rows = await RowsAsync(session, query + from);
+
+        // Assert
+        rows.ShouldBe(expected);
+        rows.ShouldContain(row => !row.Contains('~'));
+        written.ShouldBe(120 * 120);
+        session.LastStatementMetrics.ShouldNotBeNull().JoinCandidatePairs.ShouldBeLessThan(written / 10);
+    }
+
+    /// <summary>
+    /// Joins over a virtual column that divides by zero in some rows.
+    /// </summary>
+    /// <param name="from">The FROM list and its conditions.</param>
+    /// <param name="code">The code of the error, or nothing when no such row meets a row of the other table.</param>
+    /// <returns>A task representing the test.</returns>
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - JOIN: a virtual column that fails fails only when there is a pair")]
+    [InlineData("a JOIN b ON a.r = b.y", "CS02001")]
+    [InlineData("b JOIN a ON a.r = b.y", "CS02001")]
+    [InlineData("a LEFT JOIN b ON a.r = b.y", "CS02001")]
+    [InlineData("b LEFT JOIN a ON a.r = b.y", "CS02001")]
+    [InlineData("a JOIN none b ON a.r = b.y", null)]
+    [InlineData("none b JOIN a ON a.r = b.y", null)]
+    [InlineData("a LEFT JOIN none b ON a.r = b.y", null)]
+    [InlineData("none b LEFT JOIN a ON a.r = b.y", null)]
+    public async Task Join_VirtualColumnThatFails_ShouldFailOnlyWithAPair(string from, string? code)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("virtual-join", new());
+        await using var session = await VirtualAsync(engine);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => RowsAsync(session, "SELECT a.id, b.id FROM " + from));
+
+        // Assert
+        (failure as DatabaseException)?.Diagnostics.Single().Code.ShouldBe(code);
+        (failure is null).ShouldBe(code is null);
+    }
+
+    private static async Task<SqlDatabaseSession> VirtualAsync(SqlDatabaseEngine engine)
+    {
+        var database = await engine.CreateDatabaseAsync("db");
+        var session = await database.CreateSessionAsync();
+        foreach (string statement in new[]
+        {
+            "CREATE TABLE a (id INT PRIMARY KEY, x INT, g INT GENERATED ALWAYS AS (COALESCE(x, 0) + 1) VIRTUAL, " +
+                "r INT GENERATED ALWAYS AS (100 / x) VIRTUAL, k INT GENERATED ALWAYS AS (6) VIRTUAL, " +
+                "s VARCHAR(10) GENERATED ALWAYS AS ('k' || CAST(x AS VARCHAR(8))) VIRTUAL)",
+            "CREATE TABLE b (id INT PRIMARY KEY, y INT, t VARCHAR(10))",
+            "CREATE TABLE none (id INT PRIMARY KEY, y INT, t VARCHAR(10))",
+            "INSERT INTO a (id, x) SELECT n, NULLIF(MOD(n * 7, 50), 3) FROM GENERATE_SERIES(1, 120) AS s(n)",
+            "INSERT INTO b SELECT n, NULLIF(MOD(n * 3, 60), 9), 'k' || CAST(MOD(n, 70) AS VARCHAR(8)) FROM GENERATE_SERIES(1, 120) AS s(n)",
+        })
+        {
+            await RowsAsync(session, statement);
+        }
+        return session;
+    }
+
     private static async Task<SqlDatabaseSession> ShopAsync(SqlDatabase database)
     {
         var session = await database.CreateSessionAsync(CancellationToken.None);

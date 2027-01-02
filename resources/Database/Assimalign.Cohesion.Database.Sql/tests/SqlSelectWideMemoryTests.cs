@@ -62,7 +62,8 @@ public sealed partial class SqlSelectWideMemoryTests
             [1696, 1592, 1696, 1560],
             [1000, 936, 1304, 1240],
             [2264, 2200, 2728, 2664],
-            [2656, 2592, 3056, 2912],
+            // The RIGHT step probes its derived input from the preserved table.
+            [2408, 2344, 2816, 2808],
             [2488, 2344, 2488, 2344],
             [1192, 1096, 1288, 672],
             [3008, 2872, 3008, 2888],

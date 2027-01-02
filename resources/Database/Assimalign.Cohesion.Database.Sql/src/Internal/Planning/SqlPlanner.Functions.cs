@@ -185,8 +185,18 @@ internal sealed partial class SqlPlanner
         }
         else if (relation is SqlJoinedTableReference group)
         {
-            RuntimeHelpers.EnsureSufficientExecutionStack();
-            ValidateSourceFunctionCalls([group.Item], outer.Descend());
+            var pending = new System.Collections.Generic.Stack<(SqlFromItem Item, int Next, SqlFunctionNesting Scope)>();
+            pending.Push((group.Item, -1, outer.Descend()));
+            while (pending.TryPop(out var visit))
+            {
+                var (item, next, scope) = visit;
+                if (next > 0) { ValidateFunctionCalls(item.Joins[next - 1].Condition, allowNextValue: false, outer: scope); }
+                if (next == item.Joins.Count) { continue; }
+                var child = next < 0 ? item.Table : item.Joins[next].Table;
+                pending.Push((item, next + 1, scope));
+                if (child is SqlJoinedTableReference nested) { pending.Push((nested.Item, -1, scope.Descend())); }
+                else { ValidateRelationFunctionCalls(child, scope); }
+            }
         }
     }
 

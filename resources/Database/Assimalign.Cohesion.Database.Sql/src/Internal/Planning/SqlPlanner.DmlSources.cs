@@ -18,24 +18,19 @@ internal sealed partial class SqlPlanner
             return (table, DmlEvaluator(table.Columns, null, target), null, children);
         }
 
-        for (int i = 0; !merge && i < sources.Count; i++)
-        {
-            if (NeedsJoinTree(sources[i]))
-            {
-                throw new SqlPlanningException("CS05069", ErrorMessages.RightJoinDmlSource, statement.Location);
-            }
-        }
         var targetTable = ResolveTable(target);
         var first = new SqlRelationSource(targetTable);
         // Cache derived-source bindings across namespace construction and expression binding.
         _queryScopes ??= new();
-        var joinScopes = merge ? new Dictionary<SqlExpression, SqlExpressionEvaluator>() : null;
+        // A prefix of the bindings describes a flat ON, but misses joins inside groups and
+        // cannot recover an earlier namespace after a later USING has merged its columns.
+        var joinScopes = merge || sources.Exists(NeedsJoinTree)
+            ? new Dictionary<SqlExpression, SqlExpressionEvaluator>() : null;
         var bindings = BindJoinSources(sources, statement, first, out var columns, out _, out _, out _,
             metadataOnly: true, target: target, forceTree: forceTree, sourceFirst: sourceFirst, dmlScopes: joinScopes);
         var evaluator = DmlEvaluator(columns, bindings, target, foldConstants: !merge);
         int scopeId = NextCorrelationScope();
         var queries = new List<SqlSubqueryBinding>();
-        int start = 1;
         if (joinScopes is not null)
         {
             // Parenthesized source joins retain each ON namespace, including nested groups.
@@ -51,6 +46,7 @@ internal sealed partial class SqlPlanner
         }
         else
         {
+            int start = 1;
             foreach (var item in sources)
             {
                 int end = start + 1;

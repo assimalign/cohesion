@@ -314,9 +314,10 @@ upsert failures. There is no API or wire-format change.
 
 InMemory and loopback TCP conformance use the ordinary result codec for duplicate/NULL keys,
 both unmatched bags, common-typed COALESCE USING outputs and empty inputs. EXPLAIN identifies
-FullHashJoin. Physical eligibility CS05070, direct joined-DML CS05069 and statement hash-budget
-CS05067 preserve structured diagnostics and connection reuse; derived FULL DML sources execute.
-No client API, protocol version or header nullability field changes.
+FullHashJoin. UPDATE FROM and DELETE USING accept a FULL join directly or in a derived SELECT.
+The client receives structured diagnostics for an unsupported FULL condition (CS05070),
+multiple UPDATE matches (CS05068) and exhausted hash memory (CS05067). The connection
+remains usable after each failure.
 
 ## Joined DML (#1714)
 
@@ -453,9 +454,9 @@ production materializer. No nullability field or frame-writing change is introdu
 Wire tests run every join case over InMemory and loopback TCP, pin exact values and
 multiplicities, and the row-valued wildcard exclusion. RIGHT [OUTER] and RIGHT USING (#1525)
 carry null-extended written-left values, merged right spelling, coerced decimal values,
-original column ordinals and cleared lengths on both transports; direct joined-DML refusals
-carry CS05069 and keep the connection usable. Engine nullability remains engine metadata; no
-nullability field is added to the wire. USING
+original column ordinals and cleared lengths on both transports. UPDATE FROM can use an
+unmatched row of a RIGHT join and return its source columns. Engine nullability remains engine
+metadata; no nullability field is added to the wire. USING
 wildcard alias/ordinal ordering, decimal common-type values in both input orders, qualified
 types and cleared character lengths use the same production frames and materializer.
 
