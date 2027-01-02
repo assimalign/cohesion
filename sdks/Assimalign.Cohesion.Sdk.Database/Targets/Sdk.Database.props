@@ -15,7 +15,7 @@
 		AssemblyFile="$(_CohesionDatabaseTaskAssembly)"
 		Runtime="NET" />
 	<UsingTask
-		TaskName="Assimalign.Cohesion.Sdk.Database.Tasks.CheckSqlFilesTask"
+		TaskName="Assimalign.Cohesion.Sdk.Database.Tasks.CheckQueryFilesTask"
 		AssemblyFile="$(_CohesionDatabaseTaskAssembly)"
 		Runtime="NET" />
 
@@ -37,7 +37,7 @@
 
 	<!-- Like the .NET default items, declare the glob before the project can Remove or
 		 Update its items. Item evaluation sees the final property values. None stays visible. -->
-	<ItemGroup Condition="'$(EnableDefaultItems)' == 'true' and $([System.String]::Equals('$(CohesionDatabaseModel)', 'Sql', System.StringComparison.Ordinal))">
-		<CohesionSqlFile Include="**/*.csql" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Visible="false" />
+	<ItemGroup Condition="'$(EnableDefaultItems)' == 'true'">
+		<CohesionQueryFile Include="**/*.csql;**/*.coql;**/*.cgql" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Visible="false" />
 	</ItemGroup>
 </Project>

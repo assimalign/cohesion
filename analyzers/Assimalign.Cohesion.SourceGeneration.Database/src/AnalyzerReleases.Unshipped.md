@@ -5,4 +5,4 @@
 
 Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
-COHDB0001 | Database | Error | Two SQL files give the same member name to two constants or to a constant and a folder
+COHDB0001 | Database | Error | Two query files in one language give the same name to two constants or to a constant and a folder

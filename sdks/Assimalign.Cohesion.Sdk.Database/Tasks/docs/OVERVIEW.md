@@ -105,37 +105,86 @@ column lists in SELECT and INSERT. A pure reorder yields no migration or baselin
 (`COHDBSDK204`). The add-on still records that revision. Only runtime provisioning
 manages `dbo.__cohesion_schema` and resumes from statement receipts.
 
-Both `database.Script(name, sql)` and `database.Scripts(supply)` depend on runtime receipts.
+On the SQL builder, both `database.Script(name, sql)` and `database.Scripts(supply)` depend on runtime receipts.
 A project with `CohesionDatabaseProject=true` refuses both with `COHDBSDK110`.
 To use scripts with SDK migrations, declare them in a separate executable that
 declares the same database and runs once in Apply mode during deployment, then start the
 application in Verify mode ([DESIGN.md](DESIGN.md#e4-script-artifact-decision);
 [#1504](https://github.com/assimalign/cohesion/issues/1504) tracks script-aware migrations).
 
-## SQL files
+## Query files
 
-In a Database SDK project with the default `Sql` model, put whole statements in
-`.csql` files. No project entry is needed. For example, save the following in
-`Seed/Countries.csql`.
+| Suffix | Language | C# class |
+| --- | --- | --- |
+| `.csql` | SQL (relational) | `SqlFiles` |
+| `.coql` | OQL (documents) | `OqlFiles` |
+| `.cgql` | GQL (graphs) | `GqlFiles` |
+
+Save whole statements in the project folder. The Database SDK checks their
+syntax and gives each file a C# string constant. A wrong name is a compiler
+error. Each class exists only when the project has a file in that language.
+You can mix all three languages. `CohesionDatabaseModel` selects the schema
+compiler and has no effect on query files.
+
+### Examples
+
+Save this SQL in `Seed/Countries.csql`.
 
 ```sql
 CREATE TABLE Countries (Code VARCHAR(2) PRIMARY KEY, Name VARCHAR(100) NOT NULL);
 INSERT INTO Countries (Code, Name) VALUES ('CA', 'Canada'), ('US', 'United States');
 ```
 
-The compiler knows the file's name and text. A wrong name is a C# error. Pass
-the constant wherever SQL text goes, such as a script registration.
+Pass the constant to the SQL database builder. Leave `CohesionDatabaseProject`
+off for this example to avoid `COHDBSDK110`.
 
 ```csharp
 database.Script("seed", SqlFiles.Seed.Countries);
 ```
 
-SQL files work with or without C# schema compilation. Leave
-`CohesionDatabaseProject` off for the `Script` example. Its existing
-`COHDBSDK110` rule still applies.
+`SqlDatabaseBuilder.Script(...)` takes SQL text only. SDK migrations generate
+SQL from C# schemas. The SDK never registers a query file as a script or
+turns it into a migration. The graph engine has its own
+[`Script` method](../../../../resources/Database/Assimalign.Cohesion.Database.Graph/docs/OVERVIEW.md#declare-a-database)
+for a single GQL statement.
 
-Each folder becomes a class inside `SqlFiles`. The file name without its last
-extension becomes a string constant.
+Save this OQL in `Queries/FindUser.coql`.
+
+```text
+SELECT RAW u.name FROM users u WHERE u.id = 1;
+```
+
+Run it on an open `DocumentDatabaseSession` named `documents`.
+
+```csharp
+using Assimalign.Cohesion.Database.Execution;
+
+await using var users = (DatabaseResultSet)await documents.ExecuteAsync(OqlFiles.Queries.FindUser);
+```
+
+Save this GQL in `Queries/FindUser.cgql`.
+
+```text
+MATCH (p:Person) WHERE p.id = 1 RETURN p.name;
+```
+
+Run it on an open `GraphDatabaseSession` named `graph`.
+
+```csharp
+using Assimalign.Cohesion.Database.Execution;
+
+await using var people = (DatabaseResultSet)await graph.ExecuteAsync(GqlFiles.Queries.FindUser);
+```
+
+Each OQL or GQL `ExecuteAsync` call runs one statement. Put one statement in
+a file you pass to a single call. A file with several statements separated
+by semicolons also builds. The editors split it and run each statement
+separately. The constant holds the whole file.
+
+### Names and project items
+
+Each folder becomes a nested class. The file name without its last extension
+becomes the constant name.
 
 | Path | Name in C# | Rule |
 | --- | --- | --- |
@@ -144,29 +193,37 @@ extension becomes a string constant.
 | `class/return.csql` | `SqlFiles.@class.@return` | Escape keywords with `@`. |
 | `Changes/Changes.csql` | `SqlFiles.Changes.Changes_` | Append `_` to a member named like its enclosing class. |
 
-Folders that give the same name share a class. If two files, or a file and a
-folder, need the same name, `COHDB0001` gives both paths. Rename one or set a
-`Link`. Use either slash style. The SDK uses the link first, then the path
-within the project. For an outside file without a link, it uses the folders
-matched by `**` and the file name.
+Within a language, folders that give the same name share a class. If two
+files, or a file and a folder, need the same name, `COHDB0001` gives both
+paths. Rename one or set a `Link`. Use either slash style. The SDK uses the
+link first, then the path within the project. For an outside file without
+a link, it uses the folders matched by `**` and the file name.
+
+The physical file extension selects the language, ignoring case. A `Link`
+changes only the C# name. An explicit `CohesionQueryFile` with any other
+extension gives `COHDBSDK113`.
 
 The usual .NET exclusions apply, including `bin`, `obj` and dot folders.
-`EnableDefaultItems=false` turns off the glob. To leave out a folder and add
-one shared file, put these items in the project.
+`EnableDefaultItems=false` turns off the glob. Explicit items still work.
+To leave out a folder and add one shared file, put these items in the project.
 
 ```xml
 <ItemGroup>
-  <CohesionSqlFile Remove="Scratch/**" />
-  <CohesionSqlFile Include="../Shared/Common.csql" Link="Shared/Common.csql" />
+  <CohesionQueryFile Remove="Scratch/**" />
+  <CohesionQueryFile Include="../Shared/Common.csql" Link="Shared/Common.csql" />
 </ItemGroup>
 ```
 
+### Build checks
+
 Save files as UTF-8, or use a byte order mark for UTF-16 or UTF-32. Invalid
-UTF-8 gives `COHDBSDK112`. CRLF and lone CR become LF. The build checks each
-statement and reports syntax errors at the file, line and column with
-`COHDBSDK111`. It allows a missing final semicolon. It neither resolves tables
-nor executes SQL. Parameters, transactions and user statements can pass this
-check even when a particular caller would refuse them.
+UTF-8 gives `COHDBSDK112`. An unreadable file gives `COHDBSDK100`. CRLF and
+lone CR become LF in the constant.
+
+The build checks every statement. The final semicolon is optional. A syntax
+error stops the build with `COHDBSDK111`, the parser's code, the file, line
+and column. The build never runs a query. It does not know which tables,
+collections, labels or custom functions exist in your database.
 
 Keep fragments for `Check`, `Where` and `DefaultSql` in C# strings. The
 `Schema` compiler runs before source generation. It cannot see `SqlFiles`

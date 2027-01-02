@@ -11,6 +11,8 @@
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="DatabaseNames" />
 	</ItemGroup>
 	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Documents.Language" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph.Language" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Language" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Schema" />
 	</ItemGroup>

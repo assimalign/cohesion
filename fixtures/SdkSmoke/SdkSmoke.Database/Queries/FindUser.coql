@@ -1,0 +1,1 @@
+SELECT RAW u.name FROM users u WHERE u.id = 1;

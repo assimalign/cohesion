@@ -1,0 +1,49 @@
+<Project>
+	<PropertyGroup>
+		<_CohesionQueryFileList>$(IntermediateOutputPath)cohesion/queries.inputs</_CohesionQueryFileList>
+		<_CohesionQueryFileStamp>$(IntermediateOutputPath)cohesion/queries.checked</_CohesionQueryFileStamp>
+	</PropertyGroup>
+
+	<!-- Preserve RecursiveDir from the original glob for external files. -->
+	<ItemGroup>
+		<CohesionQueryFile Update="@(CohesionQueryFile)">
+			<CohesionQueryFilePath>%(RecursiveDir)%(Filename)%(Extension)</CohesionQueryFilePath>
+			<CohesionQueryFilePath
+				Condition="$([MSBuild]::ValueOrDefault('%(FullPath)', '').StartsWith($([MSBuild]::EnsureTrailingSlash('$(MSBuildProjectDirectory)'))))">$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '%(FullPath)'))</CohesionQueryFilePath>
+			<CohesionQueryFilePath Condition="'%(Link)' != ''">%(Link)</CohesionQueryFilePath>
+		</CohesionQueryFile>
+	</ItemGroup>
+	<ItemGroup>
+		<!-- Roslyn reads # and ; as comments in editorconfig values. Both become
+			 underscores in C# identifiers, so replace them in the compiler metadata only. -->
+		<AdditionalFiles Include="@(CohesionQueryFile)" Visible="false">
+			<CohesionQueryFilePath>$([MSBuild]::ValueOrDefault('%(CohesionQueryFilePath)', '').Replace('#', '_').Replace(';', '_'))</CohesionQueryFilePath>
+		</AdditionalFiles>
+	</ItemGroup>
+	<ItemGroup>
+		<CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="CohesionQueryFilePath" />
+	</ItemGroup>
+
+	<!-- A newly included file can predate the last successful check. Track membership
+		 as well as timestamps. Record an empty list when the last file goes away
+		 so bringing it back with an old timestamp also triggers a check. -->
+	<Target Name="_CohesionCollectQueryFiles">
+		<WriteLinesToFile File="$(_CohesionQueryFileList)" Lines="@(CohesionQueryFile->'%(FullPath)')"
+			Overwrite="true" WriteOnlyWhenDifferent="true" />
+		<ItemGroup>
+			<FileWrites Include="$(_CohesionQueryFileList);$(_CohesionQueryFileStamp)" />
+		</ItemGroup>
+	</Target>
+
+	<Target
+		Name="_CohesionCheckQueryFiles"
+		BeforeTargets="CoreCompile"
+		Condition="'$(DesignTimeBuild)' != 'true' and ('@(CohesionQueryFile)' != '' or Exists('$(_CohesionQueryFileList)'))"
+		DependsOnTargets="_CohesionCollectQueryFiles"
+		Inputs="$(_CohesionQueryFileList);@(CohesionQueryFile);$(_CohesionDatabaseTaskAssembly)"
+		Outputs="$(_CohesionQueryFileStamp)">
+		<Delete Files="$(_CohesionQueryFileStamp)" />
+		<CheckQueryFilesTask QueryFiles="@(CohesionQueryFile)" Condition="'@(CohesionQueryFile)' != ''" />
+		<Touch Files="$(_CohesionQueryFileStamp)" AlwaysCreate="true" />
+	</Target>
+</Project>

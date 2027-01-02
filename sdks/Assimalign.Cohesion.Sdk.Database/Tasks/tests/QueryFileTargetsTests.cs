@@ -12,40 +12,50 @@ using Xunit;
 
 namespace Assimalign.Cohesion.Sdk.Database.Tests;
 
-public sealed class SqlFileTargetsTests
+public sealed class QueryFileTargetsTests
 {
-    private const string stampPath = "App/obj/Debug/net11.0/cohesion/sql.checked";
+    private const string displayPrefix = "Cohesion Test [Sdk.Database] - Query files: ";
+    private const string stampPath = "App/obj/Debug/net11.0/cohesion/queries.checked";
     private const string editorConfigPath = "App/obj/Debug/net11.0/App.GeneratedMSBuildEditorConfig.editorconfig";
 
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - SQL files: Should respect exclusions and Remove while keeping None items visible")]
-    public async Task Evaluate_DefaultItems_ShouldRespectExclusionsAndRemoveAsync()
+    [Theory(DisplayName = displayPrefix + "Should respect exclusions and Remove for all three languages in either model")]
+    [InlineData("Sql")]
+    [InlineData("KeyValuePair")]
+    public async Task Evaluate_DefaultItems_ShouldRespectExclusionsAndRemoveAsync(string model)
     {
         // Arrange
         using var directory = new TemporaryDirectory();
-        string project = CreateProject(directory, """
+        string project = CreateProject(directory, $"""
+            <PropertyGroup>
+              <CohesionDatabaseModel>{model}</CohesionDatabaseModel>
+            </PropertyGroup>
             <ItemGroup>
-              <CohesionSqlFile Remove="Scratch/**" />
+              <CohesionQueryFile Remove="Scratch/**" />
             </ItemGroup>
             """);
-        foreach (string path in new[] { "Root.csql", "Seed/One.csql", "Scratch/Test.csql", "bin/Out.csql", "obj/Out.csql",
-            ".hidden/One.csql", "Seed/.hidden/Two.csql", "Other.sql", "Other.coql", "Other.cgql" })
+        WriteFile(directory, "App/Root.csql");
+        WriteFile(directory, "App/Seed/One.COQL", "SELECT RAW d.name FROM items d;");
+        WriteFile(directory, "App/Seed/Two.cgql", "MATCH (n) RETURN n.a;");
+        foreach (string path in new[] { "Scratch/Test.csql", "Scratch/Test.coql", "Scratch/Test.cgql",
+            "bin/Out.coql", "obj/Out.cgql", ".hidden/One.csql", "Seed/.hidden/Two.coql", "Other.sql" })
         {
-            WriteFile(directory, "App/" + path);
+            WriteFile(directory, "App/" + path, "BAD;");
         }
 
         // Act
         string[] items = await BuildAsync(project);
 
         // Assert
-        items.Where(item => item.StartsWith("SQL ", StringComparison.Ordinal)).Order()
-            .ShouldBe(["SQL Root.csql false", "SQL Seed/One.csql false"]);
+        items.Where(item => item.StartsWith("Query ", StringComparison.Ordinal)).Order()
+            .ShouldBe(["Query Root.csql false", "Query Seed/One.COQL false", "Query Seed/Two.cgql false"]);
         items.Where(item => item.StartsWith("Compiler ", StringComparison.Ordinal)).Order()
-            .ShouldBe(["Compiler Root.csql false", "Compiler Seed/One.csql false"]);
-        items.Count(item => item == "None Seed/One.csql").ShouldBe(1);
+            .ShouldBe(["Compiler Root.csql false", "Compiler Seed/One.COQL false", "Compiler Seed/Two.cgql false"]);
+        items.Count(item => item == "None Seed/One.COQL").ShouldBe(1);
         items.ShouldContain("None Scratch/Test.csql");
+        File.Exists(directory.File(stampPath)).ShouldBeTrue();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - SQL files: Should pass linked, project-relative and recursive paths to the compiler at design time")]
+    [Fact(DisplayName = displayPrefix + "Should pass linked, project-relative and recursive paths to the compiler at design time")]
     public async Task Evaluate_ExplicitItems_ShouldPassLogicalPathsToCompilerAsync()
     {
         // Arrange
@@ -56,14 +66,14 @@ public sealed class SqlFileTargetsTests
               <DesignTimeBuild>true</DesignTimeBuild>
             </PropertyGroup>
             <ItemGroup>
-              <CohesionSqlFile Include="$(MSBuildProjectDirectory)/Changes/Local.csql" />
-              <CohesionSqlFile Include="../Shared/Common.csql" Link="Linked/Common.csql" />
-              <CohesionSqlFile Include="../Shared/Other.csql" />
-              <CohesionSqlFile Include="../External/**/*.csql" />
+              <CohesionQueryFile Include="$(MSBuildProjectDirectory)/Changes/Local.csql" />
+              <CohesionQueryFile Include="../Shared/Common.coql" Link="Linked/Common.csql" />
+              <CohesionQueryFile Include="../Shared/Other.cgql" />
+              <CohesionQueryFile Include="../External/**/*.coql" />
             </ItemGroup>
             """);
-        foreach (string path in new[] { "App/Changes/Local.csql", "Shared/Common.csql", "Shared/Other.csql",
-            "External/Seed/Initial.csql", "App/Ignored.csql" })
+        foreach (string path in new[] { "App/Changes/Local.csql", "Shared/Common.coql", "Shared/Other.cgql",
+            "External/Seed/Initial.coql", "App/Ignored.csql" })
         {
             WriteFile(directory, path, "BAD;");
         }
@@ -72,23 +82,23 @@ public sealed class SqlFileTargetsTests
         string[] items = await BuildAsync(project);
 
         // Assert
-        items.Count(item => item.StartsWith("SQL ", StringComparison.Ordinal)).ShouldBe(4);
+        items.Count(item => item.StartsWith("Query ", StringComparison.Ordinal)).ShouldBe(4);
         string config = File.ReadAllText(directory.File(editorConfigPath)).Replace('\\', '/');
-        foreach (string path in new[] { "Changes/Local.csql", "Linked/Common.csql", "Other.csql", "Seed/Initial.csql" })
+        foreach (string path in new[] { "Changes/Local.csql", "Linked/Common.csql", "Other.cgql", "Seed/Initial.coql" })
         {
-            config.ShouldContain("build_metadata.AdditionalFiles.CohesionSqlFilePath = " + path, Case.Sensitive);
+            config.ShouldContain("build_metadata.AdditionalFiles.CohesionQueryFilePath = " + path, Case.Sensitive);
         }
         File.Exists(directory.File(stampPath)).ShouldBeFalse();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - SQL files: Should preserve the full name past editorconfig comment characters")]
+    [Fact(DisplayName = displayPrefix + "Should preserve the full name past editorconfig comment characters")]
     public async Task Evaluate_EditorConfigCommentCharacters_ShouldKeepTheRestOfThePathAsync()
     {
         // Arrange
         using var directory = new TemporaryDirectory();
         string project = CreateProject(directory, """
             <ItemGroup>
-              <CohesionSqlFile Include="../Common.csql" Link="Shared#/Country;Codes.csql" />
+              <CohesionQueryFile Include="../Common.csql" Link="Shared#/Country;Codes.csql" />
             </ItemGroup>
             """);
         string[] files =
@@ -105,36 +115,83 @@ public sealed class SqlFileTargetsTests
         var config = AnalyzerConfigSet.Create(new[] { AnalyzerConfig.Parse(File.ReadAllText(path), path) });
 
         // Assert the values Roslyn reads, including the original physical path for each section.
-        const string key = "build_metadata.AdditionalFiles.CohesionSqlFilePath";
+        const string key = "build_metadata.AdditionalFiles.CohesionQueryFilePath";
         files.Select(file => config.GetOptionsForSourcePath(Path.GetFullPath(file)).AnalyzerOptions[key].Replace('\\', '/'))
             .ShouldBe(["C_/Seed.csql", "x_y/z_1.csql", "Plan %41/Café (1).csql", "Shared_/Country_Codes.csql"]);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - SQL files: Should skip discovery and validation when the default glob is disabled")]
-    [InlineData("<CohesionDatabaseModel>KeyValuePair</CohesionDatabaseModel>")]
-    [InlineData("<EnableDefaultItems>false</EnableDefaultItems>")]
-    public async Task Evaluate_DisabledGlob_ShouldSkipSqlFilesAsync(string property)
+    [Fact(DisplayName = displayPrefix + "Should skip discovery and validation when the default glob is disabled")]
+    public async Task Evaluate_DisabledGlob_ShouldSkipQueryFilesAsync()
     {
         // Arrange
         using var directory = new TemporaryDirectory();
-        string project = CreateProject(directory, $"<PropertyGroup>{property}</PropertyGroup>");
+        string project = CreateProject(directory, "<PropertyGroup><EnableDefaultItems>false</EnableDefaultItems></PropertyGroup>");
         WriteFile(directory, "App/Bad.csql", "BAD;");
+        WriteFile(directory, "App/Bad.coql", "BAD;");
+        WriteFile(directory, "App/Bad.cgql", "BAD;");
 
         // Act
         string[] items = await BuildAsync(project);
 
         // Assert
-        items.ShouldNotContain(item => item.StartsWith("SQL ", StringComparison.Ordinal) || item.StartsWith("Compiler ", StringComparison.Ordinal));
+        items.ShouldNotContain(item => item.StartsWith("Query ", StringComparison.Ordinal) || item.StartsWith("Compiler ", StringComparison.Ordinal));
         File.Exists(directory.File(stampPath)).ShouldBeFalse();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - SQL files: Should skip unchanged files, check edits and additions and retry failures before CoreCompile")]
-    public async Task Build_ChangedInputs_ShouldCheckAgainUntilSuccessfulAsync()
+    [Fact(DisplayName = displayPrefix + "Should check explicit items by physical extension when the default glob is disabled")]
+    public async Task Build_LinkWithDifferentExtension_ShouldCheckOriginalLanguageAsync()
+    {
+        // Arrange
+        using var directory = new TemporaryDirectory();
+        string project = CreateProject(directory, """
+            <PropertyGroup>
+              <EnableDefaultItems>false</EnableDefaultItems>
+            </PropertyGroup>
+            <ItemGroup>
+              <CohesionQueryFile Include="../Shared/Graph.cgql" Link="Queries/Find.csql" />
+            </ItemGroup>
+            """);
+        WriteFile(directory, "Shared/Graph.cgql", "MATCH (n) RETURN n.a;");
+        WriteFile(directory, "App/Ignored.coql", "BAD;");
+
+        // Act
+        await BuildAsync(project);
+
+        // Assert
+        File.Exists(directory.File(stampPath)).ShouldBeTrue();
+        File.ReadAllText(directory.File(editorConfigPath)).Replace('\\', '/')
+            .ShouldContain("build_metadata.AdditionalFiles.CohesionQueryFilePath = Queries/Find.csql", Case.Sensitive);
+    }
+
+    [Fact(DisplayName = displayPrefix + "Should reject an unknown extension even when its link has a known extension")]
+    public async Task Build_UnknownExtension_ShouldFailBeforeCompilationAsync()
+    {
+        // Arrange
+        using var directory = new TemporaryDirectory();
+        string project = CreateProject(directory, """
+            <ItemGroup>
+              <CohesionQueryFile Include="Query.sql" Link="Query.csql" />
+            </ItemGroup>
+            """);
+        WriteFile(directory, "App/Query.sql");
+
+        // Act
+        await BuildAsync(project, expectedError: "COHDBSDK113");
+
+        // Assert
+        File.Exists(directory.File(stampPath)).ShouldBeFalse();
+    }
+
+    [Theory(DisplayName = displayPrefix + "Should skip unchanged files, check edits and additions and retry failures before CoreCompile")]
+    [InlineData("csql", "SELECT 1;")]
+    [InlineData("coql", "SELECT RAW d.name FROM items d;")]
+    [InlineData("cgql", "MATCH (n) RETURN n.a;")]
+    public async Task Build_ChangedInputs_ShouldCheckAgainUntilSuccessfulAsync(string extension, string query)
     {
         // Arrange
         using var directory = new TemporaryDirectory();
         string project = CreateProject(directory, "");
-        string first = WriteFile(directory, "App/First.csql");
+        string first = WriteFile(directory, "App/First." + extension, query);
         string stamp = directory.File(stampPath);
 
         // Act / Assert
@@ -146,20 +203,20 @@ public sealed class SqlFileTargetsTests
 
         File.WriteAllText(first, "BAD;");
         File.SetLastWriteTimeUtc(first, success.AddSeconds(2));
-        await BuildAsync(project, expectSyntaxError: true);
+        await BuildAsync(project, expectedError: "COHDBSDK111");
         File.Exists(stamp).ShouldBeFalse();
         File.SetLastWriteTimeUtc(first, success.AddDays(-1));
-        await BuildAsync(project, expectSyntaxError: true);
+        await BuildAsync(project, expectedError: "COHDBSDK111");
 
-        File.WriteAllText(first, "SELECT 1;");
+        File.WriteAllText(first, query);
         await BuildAsync(project);
         File.Exists(stamp).ShouldBeTrue();
         string second = WriteFile(directory, "App/Second.csql", "BAD;");
         File.SetLastWriteTimeUtc(second, success.AddDays(-1));
-        await BuildAsync(project, expectSyntaxError: true);
+        await BuildAsync(project, expectedError: "COHDBSDK111");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - SQL files: Should check an old file added back after the last file was removed")]
+    [Fact(DisplayName = displayPrefix + "Should check an old file added back after the last file was removed")]
     public async Task Build_AfterRemovingAllFiles_ShouldCheckReintroducedPathAsync()
     {
         // Arrange
@@ -175,14 +232,14 @@ public sealed class SqlFileTargetsTests
         File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-1));
 
         // Assert
-        await BuildAsync(project, expectSyntaxError: true);
+        await BuildAsync(project, expectedError: "COHDBSDK111");
     }
 
-    private static string WriteFile(TemporaryDirectory directory, string path, string sql = "SELECT 1;")
+    private static string WriteFile(TemporaryDirectory directory, string path, string text = "SELECT 1;")
     {
         string file = directory.File(path);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        File.WriteAllText(file, sql);
+        File.WriteAllText(file, text);
         return file;
     }
 
@@ -200,16 +257,17 @@ public sealed class SqlFileTargetsTests
               </PropertyGroup>
               {{body}}
               <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+              <Import Project="{{SecurityElement.Escape(targets)}}/Sdk.Database.QueryFiles.targets" />
               <Import Project="{{SecurityElement.Escape(targets)}}/Assimalign.Cohesion.Sdk.Database.Migration.targets" />
               <Target Name="CoreCompile">
                 <WriteLinesToFile File="items.txt" Overwrite="true"
-                    Lines="@(CohesionSqlFile->'SQL %(Identity) %(Visible)');@(None->'None %(Identity)');@(AdditionalFiles->'Compiler %(Identity) %(Visible)')" />
+                    Lines="@(CohesionQueryFile->'Query %(Identity) %(Visible)');@(None->'None %(Identity)');@(AdditionalFiles->'Compiler %(Identity) %(Visible)')" />
               </Target>
             </Project>
             """);
     }
 
-    private static async Task<string[]> BuildAsync(string project, bool expectSyntaxError = false, CancellationToken cancellationToken = default)
+    private static async Task<string[]> BuildAsync(string project, string? expectedError = null, CancellationToken cancellationToken = default)
     {
         string items = Path.Combine(Path.GetDirectoryName(project)!, "items.txt");
         File.Delete(items);
@@ -234,10 +292,10 @@ public sealed class SqlFileTargetsTests
         {
             await process.WaitForExitAsync(timeout.Token);
             string log = await output + await error;
-            if (expectSyntaxError)
+            if (expectedError is not null)
             {
                 process.ExitCode.ShouldNotBe(0, log);
-                log.ShouldContain("COHDBSDK111", Case.Sensitive);
+                log.ShouldContain(expectedError, Case.Sensitive);
                 File.Exists(items).ShouldBeFalse();
                 return [];
             }

@@ -7,6 +7,8 @@
   <data name="MigrationOrdinalLimit" xml:space="preserve"><value>Database migration ordinals cannot exceed 9999.</value></data>
   <data name="CompiledModelUnsupported" xml:space="preserve"><value>Database model '{0}' has no model-specific compiled-schema package.</value></data>
   <data name="ExecuteStatementCoreAsyncFailure" xml:space="preserve"><value>SQL parse error {0}: {1}</value></data>
-  <data name="SqlFileInvalidEncoding" xml:space="preserve"><value>Save the SQL file as UTF-8, or as UTF-16 or UTF-32 with a byte order mark.</value></data>
+  <data name="QueryFileInvalidEncoding" xml:space="preserve"><value>Save the query file as UTF-8, or as UTF-16 or UTF-32 with a byte order mark.</value></data>
+  <data name="QueryFileInvalidExtension" xml:space="preserve"><value>A query file must have the extension .csql, .coql or .cgql.</value></data>
+  <data name="QueryFileParseError" xml:space="preserve"><value>{0} parse error {1}: {2}</value></data>
   <data name="StatementStackInsufficient" xml:space="preserve"><value>Statement too complex: running it needs more stack than the executing thread has left. Reduce the nesting of its expressions or run it on a thread with a larger stack.</value></data>
 </root>
