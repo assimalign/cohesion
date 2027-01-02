@@ -824,13 +824,17 @@ quantified comparisons, NULL, DISTINCT FROM and Boolean tests can supply bounds.
 NOT and Boolean tests combine the keys according to SQL's three truth values. LIKE can use
 the literal prefix under the index collation. ILIKE needs a case-insensitive collation.
 An independent scalar or set subquery can supply its values when the table opens.
-The full predicate filters the rows read. A unique index can have several NULL keys.
+The full predicate filters the rows read. A partial unique index permits repeated NULL
+keys. An unconditional unique index rejects duplicate keys even when they contain NULL.
 SQL keys canonicalize signed zeros and place NaN below negative infinity. Stored values
 keep their IEEE representation.
 
-A matching single-table ORDER BY can read the index in order and omit sorting (#1631, SQ-K3).
-The ordering starts after leading columns fixed to one value across every range, including
-IS NULL. With an index on (a, b), `a IN (5, 6)` supports ORDER BY a, b. ORDER BY b alone
+A stored table can supply ORDER BY from a matching index, including its clustering key.
+A flat join preserves the order of the table it reads first. Equal columns of one type and
+collation in WHERE or an inner join can stand for each other. Fixed columns can appear
+anywhere or be omitted. Equality to a constant, parameter or independent scalar subquery
+and IS NULL can fix a column. A non-NULL unique key determines the other columns of its
+table. With an index on (a, b), `a IN (5, 6)` supports ORDER BY a, b. ORDER BY b alone
 requires a sort. The requested keys must be contiguous and match the resolved collations,
 directions and NULL placement. Reversing every direction and every NULL placement together
 permits a backward scan. Partial reversal, computed keys, skipped varying columns and
@@ -845,15 +849,23 @@ Equal ordering keys have unspecified tie order. A unique final key makes paginat
 The cost comparison accounts for the avoided sort and random base-row fetches. For a large
 ordered scan the planner can choose to read and sort the table. Both directions retain the
 statement's MVCC snapshot and full WHERE check. A plain LIMIT/OFFSET stops after enough
-qualifying entries. Full-row DISTINCT consumes all candidates before duplicate elimination.
-DISTINCT ON over a matching ordered scan stops after enough distinct groups to satisfy OFFSET
-and LIMIT. Subqueries, volatile projections, recursive queries, joins, grouping, windows and
-ordering by the raw-text JSON type use a sort. A matching JSONB index supplies structural
-ordering. EXPLAIN reports `OrderedIndexScan` for a heap-fetching ordered read and
+qualifying entries. Full-row DISTINCT over direct columns can count consecutive distinct
+rows and stop when it fills the page. DISTINCT ON over a matching ordered scan stops after
+enough distinct groups to satisfy OFFSET and LIMIT. Subqueries outside the ordering keys
+can use this order, including correlated subqueries. Windows and recursive queries have
+separate ordering rules. Raw-text JSON requires a sort. A matching JSONB index supplies
+structural ordering. EXPLAIN reports `OrderedIndexScan` for a heap-fetching ordered read and
 `IndexOnlyScan` for a covered ordered read. Both report direction=forward/backward and
-sort_removed=true, with an implication proof for partial indexes. InMemory and TCP carry
-the same results and plans.
+use sort_removed=true when the read supplies ORDER BY. Partial indexes include an
+implication proof. InMemory and TCP carry the same results and plans.
 
+
+For an ordered page the optimizer can try the index and then switch to the complete
+plan when too few rows or groups qualify. The statement keeps the same snapshot and
+returns only the successful page. An ordered DISTINCT that needs a set can restart
+with a sort if the set exceeds the grant. EXPLAIN can show estimated page misses in
+`pages=` and the initial work limit in `try_rows=`. EXPLAIN ANALYZE shows how many
+driver rows the try read and whether it restarted for rows or memory.
 
 ## Included columns
 
@@ -4173,9 +4185,10 @@ An unordered DISTINCT counts different rows, keeping the first occurrence of eac
 DISTINCT that writes partitions to temporary files reads the remaining input. An unordered
 UNION ALL asks each operand for at most the rows it still needs. UNION can skip subsequent
 operands after enough different rows. INTERSECT and EXCEPT need both operands. A hash
-build, a derived table, a view or a WITH relation can require a complete input. Grouping,
-aggregates and windows also need their inputs. Unordered grouped output stops evaluating
-HAVING and projections once it fills the page.
+build, a derived table, a view or a WITH relation can require a complete input. So can hash
+grouping, global aggregates and windows. Consecutive groups can fill the page during the
+read. The engine can read the first row of the next group to find the boundary. HAVING
+counts only accepted groups towards OFFSET and LIMIT.
 
 LIMIT 0 checks the counts and returns an empty result without reading rows, taking row
 locks or evaluating predicates, projections, grouping or ordering keys. A zero literal
@@ -4372,6 +4385,12 @@ parse_expr.c:1740-1768,2244-2257 and parse_coerce.c:1346-1456 (CASE/COALESCE com
 and conversions at each node, CASE ELSE first).
 
 ### Ordinary grouping and aggregate inputs
+
+An index on (day, store) can supply consecutive groups for GROUP BY store, day. A group
+can also include columns determined by its keys. The rows of one non-NULL unique key of
+a join's first table stay together. When the input supplies the group order, the engine
+can finish one group at a time. An aggregate such as COUNT(DISTINCT x) can skip adjacent
+duplicates when x is fixed within the group or follows its keys in the read order.
 
 Grouping is a separate execution stage over a stored table, a virtual system
 relation, or supported N-way INNER/LEFT/RIGHT/FULL/CROSS/comma joins. `WHERE` first filters

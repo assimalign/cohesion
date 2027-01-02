@@ -63,9 +63,10 @@ public sealed class SqlCteAllocationTests
     // Using bound filters saves the one-input collection (112 bytes) or the two-input one (200).
     // Removing the DML target argument saves 72 bytes per flat join.
     // The derived join includes the order search, the estimate of its derived input and the written plan for a memory retry.
+    // Its one stored input reuses the catalog vector twice, saving 64 bytes per execution.
     [Theory(DisplayName = "Cohesion Test [Sql] - Nested grouping and derived joins with temp space pin the allocations of the fitted plan (#1789)")]
     [InlineData("WITH g AS (SELECT a,COUNT(*) FROM t GROUP BY a) SELECT * FROM g", 80080000L)]
-    [InlineData("SELECT d.a FROM (SELECT a FROM t) d JOIN t ON d.a=t.a", 112520000L)]
+    [InlineData("SELECT d.a FROM (SELECT a FROM t) d JOIN t ON d.a=t.a", 112200000L)]
     public async Task Execute_NestedSpillPermission_ShouldRetainBaseAllocations(string sql, long pin)
     {
         // Arrange

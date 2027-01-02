@@ -65,8 +65,23 @@ internal sealed partial class SqlPlanExecutor
     /// </summary>
     private Task<DatabaseResult> ExecutePlainGroupAsync(SqlGroupPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken, SqlGroupPlan? retentionPlan = null, SqlDatabaseSession? spillOwner = null)
-        => CanPipelineGroupInput(retentionPlan ?? plan) ? ExecutePipelinedGroupAsync(plan, statement, cancellationToken, spillOwner)
+    {
+        if (plan.Input is SqlSelectPlan scan && Strategy(scan.Access) is { } strategy &&
+            CanStreamOrderedGroup(plan) && OpenOrderedScan(scan, statement, cancellationToken) is { } rows)
+        { return ExecuteOrderedGroupAsync(plan, strategy, rows, null, statement, cancellationToken, spillOwner); }
+        if (plan.Input is SqlJoinPlan join && DriverStrategy(join) is not null && CanStreamOrderedGroup(plan))
+        { return ExecuteOrderedJoinAsync(join, plan, statement, cancellationToken, spillOwner); }
+        return CanPipelineGroupInput(retentionPlan ?? plan)
+            ? ExecutePipelinedGroupAsync(plan, statement, cancellationToken, spillOwner)
             : ExecuteMaterializedPlainGroupAsync(plan, statement, cancellationToken, spillOwner);
+    }
+
+    // Collection states use the statement grant for the lifetime of one group.
+    // Check deferred queries again in the execution frame before opening the driver.
+    private bool CanStreamOrderedGroup(SqlGroupPlan plan)
+    {
+        return CanPipelineSelectRetention(plan.Input, setsAside: true) && InspectGroupInput(plan, ordered: true);
+    }
 
     // The staged body remains the reference path for DML, recursion and differential tests.
     private async Task<DatabaseResult> ExecuteMaterializedPlainGroupAsync(SqlGroupPlan plan, SqlStatementContext statement,
@@ -219,7 +234,8 @@ internal sealed partial class SqlPlanExecutor
 
             int projectionStart = keys.Count + aggregates.Count;
             var matches = new List<object?[]>();
-            var sequenceOrdering = !plan.IsDistinct && plan.OrderBy is not SqlDistinctOnOrdering && HasSequenceProjection(plan.Projections)
+            var sequenceOrdering = !plan.IsDistinct && plan.OrderBy is not SqlDistinctOnOrdering &&
+                DeferProjection(plan.Projections, plan.OrderBy.Count != 0 ? plan.Limit : null)
                 ? OrderingOutputSlots(plan.OrderBy, projectionStart) : null;
             bool deferredSequence = sequenceOrdering is not null && plan.OrderBy.Count > 0 && !OrderingUsesSequence(plan.Projections, sequenceOrdering);
             bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
@@ -470,7 +486,8 @@ internal sealed partial class SqlPlanExecutor
 
                 int projectionStart = keys.Count + aggregates.Count;
                 var matches = new List<object?[]>();
-                var sequenceOrdering = !plan.IsDistinct && plan.OrderBy is not SqlDistinctOnOrdering && HasSequenceProjection(plan.Projections)
+                var sequenceOrdering = !plan.IsDistinct && plan.OrderBy is not SqlDistinctOnOrdering &&
+                    DeferProjection(plan.Projections, plan.OrderBy.Count != 0 ? plan.Limit : null)
                     ? OrderingOutputSlots(plan.OrderBy, projectionStart) : null;
                 bool deferredSequence = sequenceOrdering is not null && plan.OrderBy.Count > 0 && !OrderingUsesSequence(plan.Projections, sequenceOrdering);
                 bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
@@ -604,14 +621,15 @@ internal sealed partial class SqlPlanExecutor
     }
 
     internal static GroupAggregateSlot[] CreateGroupStates(IReadOnlyList<SqlGroupAggregate> aggregates, Collation[] collations,
-        SqlSubqueryValues? subqueries, CancellationToken token, DateTimeOffset timestamp)
+        SqlSubqueryValues? subqueries, CancellationToken token, DateTimeOffset timestamp, bool[]? adjacent = null,
+        GroupAggregateSlot[]? reusable = null)
     {
-        var states = new GroupAggregateSlot[aggregates.Count];
+        var states = reusable ?? new GroupAggregateSlot[aggregates.Count];
         for (int i = 0; i < states.Length; i++)
         {
             var aggregate = aggregates[i];
             var accumulator = aggregate.Function.CreateAccumulator(new SqlFunctionContext(aggregate.Database, collations[i], token, timestamp));
-            states[i] = new GroupAggregateSlot(accumulator, aggregate, subqueries);
+            states[i] = new GroupAggregateSlot(accumulator, aggregate, subqueries, adjacent?[i] == true);
         }
         return states;
     }
@@ -623,9 +641,10 @@ internal sealed partial class SqlPlanExecutor
     {
         private readonly object _state;
 
-        internal GroupAggregateSlot(SqlAggregateAccumulator accumulator, SqlGroupAggregate aggregate, SqlSubqueryValues? subqueries)
+        internal GroupAggregateSlot(SqlAggregateAccumulator accumulator, SqlGroupAggregate aggregate, SqlSubqueryValues? subqueries, bool adjacent = false)
         {
-            _state = aggregate.IsBuffered ? new GroupAggregateState(accumulator, aggregate, subqueries) : accumulator;
+            _state = aggregate.IsBuffered && (!adjacent || aggregate.InputOrdering.Count != 0)
+                ? new GroupAggregateState(accumulator, aggregate, subqueries, adjacent) : accumulator;
         }
 
         internal GroupAggregateState? Buffer => _state as GroupAggregateState;
@@ -662,10 +681,10 @@ internal sealed partial class SqlPlanExecutor
             SqlBuiltinScalarFunction.CheckLength(StringLength - _longestDelimiter);
         }
 
-        internal GroupAggregateState(SqlAggregateAccumulator accumulator, SqlGroupAggregate aggregate, SqlSubqueryValues? subqueries)
+        internal GroupAggregateState(SqlAggregateAccumulator accumulator, SqlGroupAggregate aggregate, SqlSubqueryValues? subqueries, bool adjacent = false)
         {
             Accumulator = accumulator;
-            if (aggregate.Call.Quantifier == Language.SqlSetQuantifier.Distinct)
+            if (!adjacent && aggregate.Call.Quantifier == Language.SqlSetQuantifier.Distinct)
             {
                 var collations = new Collation[aggregate.ArgumentCollations.Count];
                 for (int i = 0; i < collations.Length; i++) { collations[i] = aggregate.ArgumentCollations[i].Resolve(subqueries); }
@@ -717,10 +736,18 @@ internal sealed partial class SqlPlanExecutor
         // Keys are input expressions even for rows the transition function skips.
         if (aggregate.Function.NullBehavior == SqlNullBehavior.ReturnsNullOnNullInput && HasNull(values) ||
             aggregate.Function is SqlStringAggregateFunction && values[0].IsNull) { return 0; }
-        if (state.Distinct is not null)
+        if (aggregate.Call.Quantifier == Language.SqlSetQuantifier.Distinct)
         {
-            bool chargeDistinct = metrics is not null && skip?.Invoke("aggregate-distinct", metrics) != true;
-            if (state.Distinct.TryGetValue(tuple, out var previous))
+            bool chargeDistinct = state.Distinct is not null && metrics is not null &&
+                skip?.Invoke("aggregate-distinct", metrics) != true;
+            // With adjacent arguments the last ordered input is the only possible
+            // duplicate. Its representative can still change under the call's ORDER BY.
+            object?[]? previous = null;
+            if (state.Distinct is not null) { state.Distinct.TryGetValue(tuple, out previous); }
+            else if (state.Inputs is { Count: > 0 } inputs && GroupKeyComparer.EqualCell(
+                inputs[^1][0], tuple[0], aggregate.ArgumentCollations[0].Resolve(evaluator.SubqueryValues)))
+            { previous = inputs[^1]; }
+            if (previous is not null)
             {
                 // Same tuple, but possibly a different spelling under its collation. Keep
                 // the representative occurring first under the independently collated keys.
@@ -734,7 +761,7 @@ internal sealed partial class SqlPlanExecutor
                     if (difference > 0 && metrics is not null) { metrics.ReservePlainSelectMemory(difference, budget); reserved += difference; }
                     if (metrics is not null)
                     {
-                        if (distinctWide || aggregateMemory![3 * aggregateIndex].HasWideCells)
+                        if (chargeDistinct && (distinctWide || aggregateMemory![3 * aggregateIndex].HasWideCells))
                         { aggregateMemory![3 * aggregateIndex].Replace(row, [], previous, []); }
                         if (inputWide || aggregateMemory![3 * aggregateIndex + 1].HasWideCells)
                         { aggregateMemory![3 * aggregateIndex + 1].Replace(row, [], previous, []); }
@@ -752,7 +779,7 @@ internal sealed partial class SqlPlanExecutor
                 metrics!.ReservePlainSelectMemory(charge, budget); reserved += charge;
                 if (wide) { aggregateMemory![3 * aggregateIndex].AddRow(tuple); aggregateMemory![3 * aggregateIndex].AddRow(row); }
             }
-            state.Distinct.Add(tuple, row);
+            state.Distinct?.Add(tuple, row);
         }
         if (state.Inputs is null)
         {

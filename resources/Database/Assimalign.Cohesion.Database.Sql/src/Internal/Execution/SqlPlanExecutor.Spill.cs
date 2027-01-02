@@ -134,6 +134,8 @@ internal sealed partial class SqlPlanExecutor
                 { RecordJoinSpillPolicies(skipped, metrics, spillOwner); }
                 result = empty;
             }
+            else if (TrialOf(initialized) is { } trial)
+            { result = await ExecuteReadTrialAsync(initialized, trial, statement, cancellationToken, spillOwner).ConfigureAwait(false); }
             else if (initialized is SqlWithPlan with)
             {
                 foreach (var relation in with.Relations) { await MaterializeRelationAsync(relation, statement, cancellationToken).ConfigureAwait(false); }
@@ -144,12 +146,16 @@ internal sealed partial class SqlPlanExecutor
                 result = initialized switch
                 {
                     SqlPlan stage when stage is SqlDistinctOnPlan or SqlCreateTableAsPlan or SqlWindowAggregatePlan or SqlSetOperationPlan => await ExecuteSpillStageAsync(stage, statement, cancellationToken, spillOwner).ConfigureAwait(false),
+                    SqlSelectPlan scan when scan.IsDistinct && Strategy(scan.Access)?.Slots is not null
+                        => await OrderedCorrelatedScanAsync(scan, statement, cancellationToken, spillOwner).ConfigureAwait(false),
                     SqlSelectPlan scan => ExecuteSelect(scan, statement, cancellationToken, null, plan, spillOwner, hashInput),
                     SqlSystemViewPlan view => ExecuteSystemView(view, statement, cancellationToken, plan, spillOwner, hashInput),
                     SqlConstantPlan constant => ExecuteRootConstant(constant, plan, cancellationToken, spillOwner),
                     SqlGroupPlan group => await ExecuteGroupAsync(group, statement, cancellationToken, (SqlGroupPlan)plan, spillOwner).ConfigureAwait(false),
                     SqlSubqueryPlan subquery => await ExecuteRootSubqueriesAsync(subquery.Input, subquery.Queries, subquery.Deferred, statement, cancellationToken, spillOwner, location).ConfigureAwait(false),
-                    SqlJoinPlan join => await (CanPipelineJoinOutput((SqlJoinPlan)plan)
+                    SqlJoinPlan join => await (DriverStrategy(join) is not null
+                        ? ExecuteOrderedJoinAsync(join, null, statement, cancellationToken, spillOwner)
+                        : CanPipelineJoinOutput((SqlJoinPlan)plan)
                         ? ExecutePipelinedJoinAsync(join, statement, cancellationToken, spillOwner: spillOwner, hashInput: hashInput).AsTask()
                         : ExecuteJoinAsync(join, statement, cancellationToken, spillOwner, hashInput)).ConfigureAwait(false),
                     _ => await ExecuteAsync(plan, statement, cancellationToken).ConfigureAwait(false),

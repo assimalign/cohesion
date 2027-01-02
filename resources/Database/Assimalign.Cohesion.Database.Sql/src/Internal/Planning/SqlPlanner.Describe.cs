@@ -149,6 +149,28 @@ internal sealed partial class SqlPlanner
             Visit(input, parent);
         }
 
+        static string DistinctDetail(bool distinct, SqlReadStrategy? strategy)
+            => !distinct ? "" : strategy?.Slots is null ? "; distinct_method=hash" : "; distinct_method=ordered";
+
+        SqlReadStrategy? JoinStrategy(SqlJoinPlan join)
+            => WrittenOrderRuns(join) > 0 ? null : SqlPlanExecutor.DriverStrategy(join);
+
+        string GroupDetail(SqlGroupPlan group)
+        {
+            // An ordinary scalar aggregate has one state even on empty input.
+            if (!SqlPlanExecutor.UsesGrouping(group)) { return ""; }
+            var strategy = group.Input switch
+            {
+                SqlSelectPlan scan => SqlPlanExecutor.Strategy(scan.Access),
+                SqlJoinPlan join => JoinStrategy(join),
+                _ => null,
+            };
+            string detail = strategy is null ? "; group_method=hash" : "; group_method=ordered";
+            if (strategy?.Adjacent is { } calls)
+            { detail += "; ordered_distinct_aggregates=" + calls.Count(match => match); }
+            return detail;
+        }
+
         void Visit(SqlPlan current, int? parent, SqlSubqueryBinding? subqueryBinding = null)
         {
             System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
@@ -193,21 +215,28 @@ internal sealed partial class SqlPlanner
                 SqlDistinctOnPlan p => $"keys={p.KeySlots.Count}; limit={p.Limit}; offset={p.Offset}"
                     + (metrics is null ? "" : $"; rows_in={metrics.ActualCandidates(p) ?? 0}; groups_out={metrics.Analysis(p)?.DistinctOnGroups ?? 0}"),
                 SqlWindowAggregatePlan p => QueryDetail(false, p.OrderBy, p.IsDistinct, p.Limit, p.Offset),
-                SqlJoinPlan { Steps.Count: 0 } p => QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset),
-                SqlConstantPlan p => QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset),
+                SqlJoinPlan { Steps.Count: 0 } p => QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset) +
+                    DistinctDetail(p.IsDistinct, null),
+                SqlConstantPlan p => QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset) +
+                    DistinctDetail(p.IsDistinct, null),
                 SqlSetOperationPlan p => QueryDetail(false, p.OrderBy, !p.IsAll, p.Limit, p.Offset),
                 SqlRecursiveUnionPlan p => (p.IsAll ? "UNION ALL" : "UNION DISTINCT") + "; demand_driven=true; working=previous_iteration" +
                     (metrics is null ? "" : "; iterations=" + (metrics.Analysis(p)?.RecursiveIterations ?? 0) +
                         "; rows=" + (metrics.Analysis(p)?.RecursiveRows ?? 0) + "; candidates=" + (metrics.ActualCandidates(p) ?? 0)),
                 SqlSelectPlan p => QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset) +
-                    (p.Access is SqlOrderedIndexPath or SqlCoveredIndexPath { Seek: SqlOrderedIndexPath } || Nearest(p) is not null ? "; sort_removed=true; order_source=index" : ""),
-                SqlSystemViewPlan p => QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset),
+                    DistinctDetail(p.IsDistinct, SqlPlanExecutor.Strategy(p.Access)) +
+                    (p.OrderBy.Count > 0 && p.Access is (SqlOrderedIndexPath or SqlCoveredIndexPath { Seek: SqlOrderedIndexPath }) &&
+                        SqlPlanExecutor.Strategy(p.Access) is not { SortRemoved: false } || Nearest(p) is not null ? "; sort_removed=true; order_source=index" : ""),
+                SqlSystemViewPlan p => QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset) +
+                    DistinctDetail(p.IsDistinct, null),
                 SqlJoinPlan p => string.Join("; ", p.Steps.Select(step => $"{step.Kind}: {(step is SqlLateralLoopStep ? "LateralLoop" : recursiveDemand ? "demand-driven inputs" : step.Hash is not null ? metrics?.SpilledHash(step) == true ? "bounded hash" : "bounded in-memory hash" : step.Access is null ? "buffered inputs" : "correlated equality-prefix seek")}")) + "; " +
-                    QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset) + JoinSearchDetail(p),
+                    QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset) + JoinSearchDetail(p) +
+                    DistinctDetail(p.IsDistinct, JoinStrategy(p)),
                 SqlGroupPlan p => $"keys={p.Keys.Count}; aggregates={p.Aggregates.Count}; having={p.Having is not null}; " +
                     (p is not SqlGroupingSetsPlan extended ? "" : GroupingSetsDetail(extended)) +
                     (p.Aggregates.Exists(aggregate => aggregate.Filter is not null) ? $"filtered_aggregates={p.Aggregates.Count(aggregate => aggregate.Filter is not null)}; " : "") +
-                    QueryDetail(false, p.OrderBy, p.IsDistinct, p.Limit, p.Offset),
+                    QueryDetail(false, p.OrderBy, p.IsDistinct, p.Limit, p.Offset) + GroupDetail(p) +
+                    DistinctDetail(p.IsDistinct, null),
                 SqlInsertPlan p => DmlDetail($"values rows={p.Rows.Count}", p.Returning),
                 SqlInsertSelectPlan p => DmlDetail(null, p.Returning),
                 SqlMergePlan p => DmlDetail($"join={p.JoinKind}; actions=written_order", p.Returning),
@@ -400,7 +429,9 @@ internal sealed partial class SqlPlanner
                         if (source.Table is { } table && join.Inputs.Count > 0)
                         {
                             Access(table, join.Inputs[binding].Access, parentId, join.InputEstimates?[binding],
-                                metrics?.ActualCandidates(join.Bindings[binding]), join.Where, join.Bindings[binding].Offset, source: source);
+                                metrics?.ActualCandidates(join.Bindings[binding]), join.Where, join.Bindings[binding].Offset,
+                                source: source, restarted: WrittenOrderRuns(join) > 0 ||
+                                    join.Inputs[binding].Access is SqlOrderedIndexPath { Strategy: null });
                         }
                         else { RelationScan(join.Bindings[binding], parentId); }
                     }
@@ -522,13 +553,15 @@ internal sealed partial class SqlPlanner
 
         void Access(SqlCatalogTable table, SqlAccessPath access, int parent, BTreeRangeCount? estimate = null,
             long? actual = null, SqlBoundExpression? where = null, int offset = 0, SqlNearestSelectPlan? nearest = null,
-            SqlRelationSource source = default)
+            SqlRelationSource source = default, bool restarted = false)
         {
             if (source.Table is null) { source = new(table); }
+            var pages = SqlPlanExecutor.PricedPages(access);
             var leaf = access as SqlCoveredIndexPath;
             if (access is SqlIndexSeekPath || access.GetType() == typeof(SqlScanPath))
             { leaf = executor?.FindCoveredAccess(source, access as SqlIndexSeekPath, default); }
             if (leaf is not null) { access = leaf.Seek; }
+            var trial = SqlPlanExecutor.Strategy(access) as SqlPlanExecutor.ReadTrial;
             // Join costing may still have the first count for this input.
             // Show the probe used by the final access decision.
             var comparison = access is SqlSpatialPath path ? path.Comparison :
@@ -543,6 +576,24 @@ internal sealed partial class SqlPlanner
             // decision. The count still supplies the estimated rows column.
             string? probe = estimate is { } count && (leaf is not { Seek.Keys.Count: 1 } || comparison is not null) ?
                 $"estimate_kind={(count.IsComplete ? "exact_probe" : access is SqlIndexSeekPath { Keys.Count: > 16 } ? "sampled" : access is SqlIndexSeekPath ? "range" : "lower_bound")}; probe_entries={count.EntriesExamined}; probe_pages={count.PagesVisited}" : null;
+            if ((pages ?? SqlPlanExecutor.PricedPages(access)) is { } misses)
+            {
+                string price = "pages=" + misses.ToString("0.##", CultureInfo.InvariantCulture);
+                probe = probe is null ? price : probe + "; " + price;
+            }
+            if (trial is not null)
+            {
+                string initial = double.IsFinite(trial.OtherPerRow)
+                    ? Math.Floor(trial.OtherPerRow / trial.Needed).ToString(System.Globalization.CultureInfo.InvariantCulture) : "unbounded";
+                string attempt = "try_rows=" + initial;
+                if (metrics?.Analysis(trial) is { } measured)
+                {
+                    attempt += measured.TrialStop == SqlReadStop.None ? "; try_abandoned=false" :
+                        "; try_abandoned=true; reason=" + (measured.TrialStop == SqlReadStop.Rows ? "rows" : "memory");
+                    attempt += "; try_read=" + measured.Candidates;
+                }
+                probe = probe is null ? attempt : probe + "; " + attempt;
+            }
             if (access is SqlSpatialPath spatial)
             {
                 string detail = $"SPATIAL ({spatial.Index.ColumnNames[0]}) {spatial.Predicate}; ranges={spatial.Ranges.Length}; recheck=WHERE";
@@ -597,8 +648,14 @@ internal sealed partial class SqlPlanner
             if (access is not SqlIndexSeekPath seek) { throw new UnreachableException(); }
             string? proof = seek switch { SqlPartialIndexSeekPath partial => partial.Proof, SqlOrderedIndexPath ordered => ordered.Proof, _ => null };
             string name = seek is SqlOrderedIndexPath ? "OrderedIndexScan" : "IndexSeek";
+            string bounds = DescribeKeys(seek);
+            if (seek is SqlOrderedIndexPath order)
+            {
+                bounds += (bounds.Length == 0 ? "" : "; ") + "direction=" + (order.Reverse ? "backward" : "forward");
+                if (!restarted && order.Strategy is not { SortRemoved: false }) { bounds += "; sort_removed=true"; }
+            }
             Index(name, parent, source, seek.Index,
-                DescribeKeys(seek) + (seek is SqlOrderedIndexPath order ? "; direction=" + (order.Reverse ? "backward" : "forward") + "; sort_removed=true" : "") +
+                bounds +
                 (proof is not null ? "; partial_predicate=" + seek.Index.Predicate + "; implied_by=" + proof : "") + (probe is null ? string.Empty : "; " + probe),
                 estimated: estimate?.Count ?? (seek.Keys.AllUnique(seek.Index) ? seek.Keys.Count : null), actual: actual, leaf: leaf);
         }

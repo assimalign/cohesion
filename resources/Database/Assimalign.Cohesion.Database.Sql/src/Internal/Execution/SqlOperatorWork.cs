@@ -21,6 +21,7 @@ internal sealed class SqlOperatorWork
 
     internal long LateralExecutions { get => WindowTransitions; set => WindowTransitions = value; }
     internal long SpatialFallbacks { get => WindowTransitions; set => WindowTransitions = value; }
+    internal SqlReadStop TrialStop { get => (SqlReadStop)WindowTransitions; set => WindowTransitions = (long)value; }
     internal long WrittenOrderRuns { get => WindowTransitions; set => WindowTransitions = value; }
 
     private sealed class DebugView

@@ -4,6 +4,8 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Execution;
+
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
@@ -64,10 +66,15 @@ internal sealed partial class SqlPlanExecutor
             }
 
             bool correlated = _subqueryValues is { HasCorrelatedQueries: true };
+            // No part of a speculative page can reach the insert batch. If even
+            // the complete ordered read cannot buffer it, use the streaming
+            // reader before handing any row to the write.
+            var page = lazily && plan is SqlSelectPlan { IsDistinct: false } && TrialOf(plan) is not null
+                ? await BufferInsertPageAsync(plan, statement, owner, cancellationToken).ConfigureAwait(false) : null;
             // Only the path that consumes the rows may evaluate LIMIT and OFFSET.
             // The SELECT root evaluates them itself, and either can call nextval.
             if (lazily && plan is SqlSelectPlan { IsDistinct: false } scan &&
-                TryOpenInsertScan(scan, correlated, statement, cancellationToken, out var candidates))
+                page is null && TryOpenInsertScan(scan, correlated, statement, cancellationToken, out var candidates))
             {
                 scan = (SqlSelectPlan)InitializeWindow(scan, cancellationToken);
                 long skip = scan.Offset?.Count ?? 0, remaining = scan.Limit?.Count ?? long.MaxValue;
@@ -110,7 +117,7 @@ internal sealed partial class SqlPlanExecutor
             }
             else
             {
-                var result = await ExecuteRootAsync(plan, statement, cancellationToken, owner).ConfigureAwait(false);
+                var result = page ?? await ExecuteRootAsync(plan, statement, cancellationToken, owner).ConfigureAwait(false);
                 if (result is SqlSpilledResultSet spilled)
                 {
                     await using var reader = spilled;
@@ -149,6 +156,14 @@ internal sealed partial class SqlPlanExecutor
             }
             _subqueryValues = parent;
         }
+    }
+
+    private async Task<DatabaseResult?> BufferInsertPageAsync(SqlPlan plan, SqlStatementContext statement,
+        SqlDatabaseSession? owner, CancellationToken token)
+    {
+        try { return await ExecuteRootAsync(plan, statement, token, owner).ConfigureAwait(false); }
+        catch (SqlExecutionException error) when (error.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
+        { return null; }
     }
 
     private bool TryOpenInsertScan(SqlSelectPlan plan, bool correlated, SqlStatementContext statement,

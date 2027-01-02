@@ -33,6 +33,8 @@ internal sealed partial class SqlPlanExecutor
         if (plan is SqlSelectPlan { Access: SqlFullTextPath }) { return plan; }
         if (plan is SqlSelectPlan select)
         {
+            if (select.IsDistinct && HasReadChoice(select))
+            { return CostCore(select, statement, cancellationToken, new(ReferenceEqualityComparer.Instance), false); }
             // Scans and complete unique lookups are ready here. Other seeks
             // compete only after CostSelect has obtained the normal B-tree count.
             bool definitionChanged = false;
@@ -88,7 +90,8 @@ internal sealed partial class SqlPlanExecutor
     // Once independent values are available, a one-shot level can compare join orders.
     // A repeated level already chose its order at binding and only updates its keys.
     // So does a level beside a recursive query, whose readers are counted for that order.
-    private enum QueryKeys : byte { Unbound, FixedOrder, StoredView }
+    [Flags]
+    private enum QueryKeys : byte { Unbound = 0, FixedOrder = 1, StoredView = 2, SinglePass = 4 }
 
     // Without a map of relations, the plan names costed relations and keeps them.
     private SqlPlan CostCore(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken,
@@ -101,7 +104,7 @@ internal sealed partial class SqlPlanExecutor
         bool inputCanSpill = canSpill && InputCanSpill(plan);
         // Beside a recursive query a join reads one row at a time in its written order, so a
         // LIMIT ends it. The join of a write has no LIMIT.
-        bool fixedOrder = queryKeys == QueryKeys.FixedOrder || relations is RecursiveRelations && !readsAll;
+        bool fixedOrder = (queryKeys & QueryKeys.FixedOrder) != 0 || relations is RecursiveRelations && !readsAll;
         bool spatialFilter = plan switch
         {
             SqlSelectPlan select => MayUseSpatial(select.Where),
@@ -114,7 +117,8 @@ internal sealed partial class SqlPlanExecutor
                 ? p with { Input = CostSelect(scan, p) }
                 : p with { Input = (SqlRelationPlan)Rewrite(p.Input) },
             SqlSelectPlan p => CostSelect(p),
-            SqlLockRowsPlan p => p with { Input = (SqlRelationPlan)Rewrite(p.Input) },
+            SqlLockRowsPlan p => p with { Input = p.Input is SqlJoinPlan locked ? CostJoin(locked, lockedRead: true)
+                : p.Input is SqlSelectPlan single ? CostSelect(single, lockedRead: true) : (SqlRelationPlan)Rewrite(p.Input) },
             SqlUpdatePlan p => p with { Access = Choose(p.Table, p.Access), Source = RewriteDmlSource(p.Source) },
             SqlDeletePlan p => p with { Access = Choose(p.Table, p.Access), Source = RewriteDmlSource(p.Source) },
             SqlMergePlan p => p with
@@ -129,21 +133,28 @@ internal sealed partial class SqlPlanExecutor
                 Body = p.Body is { } body ? body with { Query = RewriteQuery(body.Query, canSpill) } : null,
             },
             SqlWindowAggregatePlan p => p with { Input = Rewrite(p.Input) },
-            SqlGroupPlan p => p with { Input = Rewrite(p.Input) },
-            SqlSubqueryPlan p when queryKeys != QueryKeys.StoredView && DeferredTerm(p.Input, p.Queries) is { } term => p with
+            SqlGroupPlan p => CostGroup(p),
+            SqlSubqueryPlan p when (queryKeys & QueryKeys.StoredView) == 0 && DeferredTerm(p.Input, p.Queries) is { } term => p with
             {
                 Input = Ready(p.Input, out bool ready),
                 Queries = RewriteQueries(p.Queries),
                 Deferred = ready ? null : new(term, repeated, inputCanSpill),
             },
-            SqlCorrelatedSubqueryPlan p when queryKeys != QueryKeys.StoredView && DeferredTerm(p.Input, p.Queries) is { } term => p with
+            SqlCorrelatedSubqueryPlan p when (queryKeys & QueryKeys.StoredView) == 0 && DeferredTerm(p.Input, p.Queries) is { } term => p with
             {
                 Input = Ready(p.Input, out bool ready),
                 Queries = RewriteQueries(p.Queries),
                 Deferred = ready ? null : new(term, repeated, inputCanSpill),
             },
             SqlSubqueryPlan p => p with { Input = Rewrite(p.Input), Queries = RewriteQueries(p.Queries) },
-            SqlCorrelatedSubqueryPlan p => p with { Input = Rewrite(p.Input), Queries = RewriteQueries(p.Queries) },
+            SqlCorrelatedSubqueryPlan p => p with
+            {
+                Input = p.Input is SqlGroupPlan group ? group with { Input = Rewrite(group.Input) } :
+                    p.Queries.Exists(ObservableChild)
+                        ? CostCore(p.Input, statement, cancellationToken, relations, inputCanSpill,
+                            repeated, queryKeys | QueryKeys.SinglePass, readsAll) : Rewrite(p.Input),
+                Queries = RewriteQueries(p.Queries),
+            },
             SqlSetOperationPlan p => RewriteSet(p),
             SqlRecursiveUnionPlan p => RewriteRecursion(p),
             SqlWithPlan p => p with { Input = Rewrite(p.Input), Relations = p.Relations.MapToArray(RewriteRelation) },
@@ -183,7 +194,7 @@ internal sealed partial class SqlPlanExecutor
             };
 
             SqlIndexSeekPath? Short(SqlCatalogTable table, SqlAccessPath path, SqlRelationSource source = default)
-                => path is SqlIndexSeekPath { Keys.Count: <= 16 } seek &&
+                => path is SqlIndexSeekPath { Keys: { Count: <= 16, IsAll: false } } seek &&
                     ChooseFor(source, table, seek) is SqlIndexSeekPath { Cost.Estimate: { IsComplete: true, Count: <= 16 } } counted
                     ? counted : null;
         }
@@ -191,7 +202,7 @@ internal sealed partial class SqlPlanExecutor
         SqlPlan RewriteQuery(SqlPlan child, bool childCanSpill, bool correlated = false, bool storedView = false)
         {
             var rewritten = child is SqlSelectPlan { Access: SqlScanPath and not SqlKeyedIndexPath and not SqlOuterSeekPath { Fallback: SqlIndexSeekPath } } scan &&
-                    !MayUseSpatial(scan.Where) ||
+                    !MayUseSpatial(scan.Where) && !scan.IsDistinct ||
                 child is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, IsUniqueEquality: true } }
                     ? child : CostCore(child, statement, cancellationToken, relations, childCanSpill, repeated || correlated,
                         storedView ? QueryKeys.StoredView : queryKeys);
@@ -269,37 +280,71 @@ internal sealed partial class SqlPlanExecutor
                     repeated, queryKeys, readsAll: true),
             };
 
-        SqlSelectPlan CostSelect(SqlSelectPlan select, SqlDistinctOnPlan? distinctOn = null)
+        SqlGroupPlan CostGroup(SqlGroupPlan grouping)
+        {
+            if (UsesGrouping(grouping) && !fixedOrder && (queryKeys & QueryKeys.StoredView) == 0 &&
+                relations is not RecursiveRelations)
+            {
+                if (grouping.Input is SqlSelectPlan scan && HasReadChoice(scan) && InspectGroupInput(grouping, ordered: true))
+                { return grouping with { Input = ChooseGroupRead(scan, CostSelect(scan), grouping, statement, cancellationToken) }; }
+                if (grouping.Input is SqlJoinPlan join && HasReadChoice(join, grouping) && InspectGroupInput(grouping, ordered: true))
+                { return grouping with { Input = CostJoin(join, grouping) }; }
+            }
+            return grouping with { Input = Rewrite(grouping.Input) };
+        }
+
+        SqlSelectPlan CostSelect(SqlSelectPlan select, SqlDistinctOnPlan? distinctOn = null, bool lockedRead = false)
         {
             if (select.Access is SqlEmptyPath) { return select; }
             var chosen = MayUseSpatial(select.Where) && UniqueEquality(select.Access) is { } unique ? unique :
                 select.Access switch
                 {
                     SqlCoveredIndexPath leaf => leaf.Seek with { Cost = new([]) { Estimate = Probe(select.Table, leaf.Seek) } },
-                    SqlOrderedIndexPath ordered => ChooseOrdered(select, ordered, distinctOn),
+                    SqlOrderedIndexPath ordered => ChooseOrdered(select, ordered, distinctOn, lockedRead),
                     _ => ChooseFor(select.Source, select.Table, select.Access),
                 };
             chosen = ChooseSpatialAccess(select.Table, select.Where, chosen, statement, cancellationToken, ref definitionChanged) ?? chosen;
             if (select.Access is SqlCoveredIndexPath covered && chosen is SqlIndexSeekPath seek)
             { chosen = covered with { Seek = seek }; }
-            return ReferenceEquals(chosen, select.Access) ? select : select with { Access = chosen };
+            var ranked = ReferenceEquals(chosen, select.Access) ? select : select with { Access = chosen };
+            return select.IsDistinct && (queryKeys & QueryKeys.SinglePass) == 0 && (queryKeys & QueryKeys.StoredView) == 0 && relations is not RecursiveRelations
+                ? ChooseGroupRead(select, ranked, null, statement, cancellationToken) : ranked;
         }
 
-        SqlAccessPath ChooseOrdered(SqlSelectPlan select, SqlOrderedIndexPath original, SqlDistinctOnPlan? distinctOn)
+        SqlAccessPath ChooseOrdered(SqlSelectPlan select, SqlOrderedIndexPath original, SqlDistinctOnPlan? distinctOn, bool lockedRead)
         {
             SqlIndexSeekPath best = original;
             BTreeRangeCount? bestCount = null;
             double bestWork = double.PositiveInfinity;
+            ReadPrice bestPrice = default;
+            double fullWork = double.PositiveInfinity, perRow = 0;
+            SqlAccessPath? full = null;
+            BTreeRangeCount? fullCount = null;
             // A first-of-group scan can stop on the requested group. Without group
             // cardinality statistics its row-count target is a lower bound on that work.
             double window = select.IsDistinct ? double.PositiveInfinity : CostCount(distinctOn?.Limit ?? select.Limit, double.PositiveInfinity)
                 + CostCount(distinctOn?.Offset ?? select.Offset, 0);
             double sortWindow = distinctOn is null ? window : double.PositiveInfinity;
+            bool compareFull = window > 0 && double.IsFinite(window) && select.Where is not null && distinctOn is null;
+            // A read that must not start over has no try. It keeps the estimate of an early end.
+            if (compareFull && (lockedRead || (queryKeys & QueryKeys.SinglePass) != 0 || !Repeatable(select, null)))
+            { compareFull = false; }
             var alternatives = original.Cost!.Alternatives;
             var counts = new BTreeRangeCount?[alternatives.Count];
-            for (int i = 0; i < alternatives.Count; i++) { counts[i] = Probe(select.Table, alternatives[i]); }
             BTreeRangeCount? total = null;
             bool totalProbed = false;
+            for (int i = 0; i < alternatives.Count; i++)
+            {
+                var alternative = alternatives[i];
+                counts[i] = Probe(select.Table, alternative);
+                // An unconditional index has one entry for each row, so a complete count of all
+                // entries is the table's. An estimate is not: a seek and a table are sampled differently.
+                if (alternative.Keys.IsAll && alternative.Index is { Predicate: null, Posting: null } && counts[i] is { IsComplete: true })
+                {
+                    total = counts[i];
+                    totalProbed = true;
+                }
+            }
             for (int i = 0; i < alternatives.Count; i++)
             {
                 var candidate = alternatives[i];
@@ -311,10 +356,20 @@ internal sealed partial class SqlPlanExecutor
                 // fetch price and its bounded sort comparison.
                 bool covered = Covers(select.Source, candidate);
                 bool small = candidate.Keys.Count <= 16 && count.Value.IsComplete && rows > 16 && Total() is { IsComplete: true };
-                double work = (small ? covered ? visits : visits * 4 : KeyWork(candidate, visits, covered) / SqlLinearJoinSearch.ScanCost) +
+                var price = small ? default : RangeWork(select.Table, candidate, rows, covered, statement, cancellationToken, CachePages);
+                double work = (small ? covered ? visits : visits * 4 :
+                    price.Work * (visits / Math.Max(1, rows)) / SqlLinearJoinSearch.ScanCost) +
                     (candidate is SqlOrderedIndexPath ? 0 : SortWork(rows, sortWindow, small));
+                double totalWork = compareFull && visits < rows
+                    ? small ? covered ? rows : rows * 4 : price.Work / SqlLinearJoinSearch.ScanCost
+                    : work;
+                if (totalWork < fullWork)
+                { full = candidate; fullWork = totalWork; fullCount = count; }
                 if (work < bestWork || work == bestWork && Prefer(candidate, best))
-                { best = candidate; bestCount = count; bestWork = work; }
+                {
+                    best = candidate; bestCount = count; bestWork = work; bestPrice = price;
+                    perRow = totalWork / Math.Max(rows, 1);
+                }
             }
             if (bestCount is null) { return original; }
             if (bestCount.Value.Count > 16 || best.Keys.Count > 16)
@@ -322,14 +377,26 @@ internal sealed partial class SqlPlanExecutor
                 total = Total();
                 // An unbounded unconditional index proves the same candidate population
                 // as the table, so its estimate also permits comparing full-scan work.
-                if (total is { } observed && TableSize(select.Table, observed) is var size &&
-                    size + SortWork(size, sortWindow, observed.IsComplete) < bestWork)
-                { return new SqlScanPath { Cost = new([]) { Estimate = total } }; }
+                if (total is { } observed)
+                {
+                    double size = TableSize(select.Table, observed);
+                    var scanPrice = ScanWork(select.Table, size, CachePages, select.Source, cancellationToken);
+                    double scanWork = scanPrice.Work / SqlLinearJoinSearch.ScanCost + SortWork(size, sortWindow, observed.IsComplete);
+                    if (scanWork < bestWork) { return new SqlScanPath { Cost = scanPrice.Evidence(total) }; }
+                    if (compareFull && scanWork < fullWork)
+                    { fullWork = scanWork; full = new SqlScanPath { Cost = scanPrice.Evidence(total) }; }
+                }
             }
-            return best with { Cost = new([]) { Estimate = bestCount } };
-
-            static double SortWork(double rows, double bound, bool small)
-                => rows * Math.Log2(Math.Min(rows, bound) + 1) / (small ? 8 : 32);
+            if (compareFull && perRow > 0 && best is SqlOrderedIndexPath ordered && full is not null &&
+                !ReferenceEquals(best, full) && Uncounted(select, best, cancellationToken,
+                    fullCount is { IsComplete: true } ? full as SqlIndexSeekPath : null))
+            {
+                if (full is SqlIndexSeekPath seek) { full = seek with { Cost = new([]) { Estimate = fullCount } }; }
+                var trial = new ReadTrial(new(null, null, true, ordered.Reverse, 0), select with { Access = full },
+                    fullWork / perRow, window);
+                return ordered with { Cost = bestPrice.Evidence(bestCount), Strategy = trial };
+            }
+            return best with { Cost = bestPrice.Evidence(bestCount) };
 
             BTreeRangeCount? Total()
             {
@@ -416,17 +483,19 @@ internal sealed partial class SqlPlanExecutor
 
         SqlAccessPath Choose(SqlCatalogTable table, SqlAccessPath path) => ChooseFor(default, table, path);
 
-        SqlAccessPath ChooseFor(SqlRelationSource relation, SqlCatalogTable table, SqlAccessPath path)
+        SqlAccessPath ChooseFor(SqlRelationSource relation, SqlCatalogTable table, SqlAccessPath path,
+            double cache = -1)
         {
+            if (cache < 0) { cache = CachePages; }
             if (path is SqlKeyedIndexPath keyed)
             {
-                var source = ChooseFor(relation, table, keyed.Seek);
+                var source = ChooseFor(relation, table, keyed.Seek, cache);
                 return source is SqlEmptyPath ? source : keyed.WithSource(source);
             }
             if (path is SqlOuterSeekPath { IsUniqueKey: false, Fallback: SqlIndexSeekPath constant } outer)
             {
                 // Each run counts the entries of its own key and compares. A few rows need no comparison.
-                var other = ChooseFor(relation, table, constant);
+                var other = ChooseFor(relation, table, constant, cache);
                 return other is SqlIndexSeekPath { Keys.Count: 1, Cost.Estimate: { IsComplete: true, Count: <= SqlOuterSeekPath.AssumedRows } }
                     ? other : outer with { Fallback = other };
             }
@@ -437,7 +506,10 @@ internal sealed partial class SqlPlanExecutor
             SqlIndexSeekPath best = original;
             BTreeRangeCount? bestCount = Probe(table, original);
             bool covered = Covers(relation, original);
-            double work = bestCount is { } first ? KeyWork(original, first.Count, covered) : double.PositiveInfinity;
+            var bestPrice = bestCount is { } first
+                ? RangeWork(table, original, first.Count, covered, statement, cancellationToken, cache)
+                : new ReadPrice(double.PositiveInfinity);
+            double work = bestPrice.Work;
             while (alternatives is not null)
             {
                 foreach (var candidate in alternatives)
@@ -449,9 +521,10 @@ internal sealed partial class SqlPlanExecutor
                         candidate.Keys.Count * SqlLinearJoinSearch.SeekCost > work) { continue; }
                     if (ReferenceEquals(candidate, original) || Probe(table, candidate) is not { } count) { continue; }
                     bool supplied = Covers(relation, candidate);
-                    double cost = KeyWork(candidate, count.Count, supplied);
+                    var price = RangeWork(table, candidate, count.Count, supplied, statement, cancellationToken, cache);
+                    double cost = price.Work;
                     if (cost < work || cost == work && Prefer(candidate, best))
-                    { best = candidate; bestCount = count; work = cost; covered = supplied; }
+                    { best = candidate; bestCount = count; work = cost; covered = supplied; bestPrice = price; }
                 }
                 if (original.Cost is not SqlListAccessCost lists || !ReferenceEquals(alternatives, lists.Alternatives) ||
                     best.IsUniqueEquality || best.Keys.Count <= 16 && bestCount is { IsComplete: true, Count: <= 16 }) { break; }
@@ -473,28 +546,30 @@ internal sealed partial class SqlPlanExecutor
                 (bestCount.Value.Count > SqlOuterSeekPath.AssumedRows || best.Keys.Count > 16) &&
                 Probe(table, null) is { } total)
             {
+                var scanPrice = ScanWork(table, TableSize(table, total), cache, relation, cancellationToken);
                 bool scan = covered
-                    ? work > SqlLinearJoinSearch.SeekCost + SqlLinearJoinSearch.ScanCost * TableSize(table, total)
+                    ? work > SqlLinearJoinSearch.SeekCost + scanPrice.Work
                     : total.IsComplete && best.Keys.Count <= 16
                     ? bestCount.Value.Count > SqlOuterSeekPath.AssumedRows && bestCount.Value.Count * 4 >= total.Count
-                    : !SpatialComparison(table, best) && work >= SqlLinearJoinSearch.ScanCost * TableSize(table, total);
-                if (scan) { return new SqlScanPath { Cost = new([]) { Estimate = total } }; }
+                    : !SpatialComparison(table, best) && work >= scanPrice.Work;
+                if (scan) { return new SqlScanPath { Cost = scanPrice.Evidence(total) }; }
             }
-            return best with { Cost = new([]) { Estimate = bestCount } };
+            return best with { Cost = bestPrice.Evidence(bestCount) };
 
         }
 
-        SqlAccessPath ChooseInput(SqlRelationSource source, SqlAccessPath path) => ChooseFor(source, source.Table!, path);
+        SqlAccessPath ChooseInput(SqlRelationSource source, SqlAccessPath path, double cache)
+            => ChooseFor(source, source.Table!, path, cache);
 
         // Keep the search callback's capture out of the ordinary one/two-input path.
-        SqlJoinPlan? TrySearchJoin(SqlJoinPlan join)
+        SqlJoinPlan? TrySearchJoin(SqlJoinPlan join, SqlGroupPlan? grouping, bool order)
         {
             Func<SqlJoinInput[], BTreeRangeCount?[], SqlJoinPlan> cost = (inputs, estimates) =>
                 CostJoin(join with { Inputs = inputs, InputEstimates = estimates });
-            return SearchFlatJoin(join, ChooseInput, Probe, cost, canSpill, cancellationToken);
+            return SearchFlatJoin(join, ChooseInput, Probe, cost, canSpill, cancellationToken, grouping, order, statement);
         }
 
-        SqlJoinPlan CostJoin(SqlJoinPlan join)
+        SqlJoinPlan CostJoin(SqlJoinPlan join, SqlGroupPlan? grouping = null, bool lockedRead = false)
         {
             if (join.IsEmpty) { return join; }
             // A search baseline supplies already-chosen inputs and observed counts. The
@@ -512,8 +587,8 @@ internal sealed partial class SqlPlanExecutor
                 };
             }
             if (join.InputEstimates is null && join.Tree is null && join.Bindings.Count <= SqlLinearJoinSearch.RelationLimit &&
-                !ShortJoin(join) &&
-                TrySearchJoin(join) is { } searched)
+                !ShortJoin(join) && TrySearchJoin(join, grouping, !readsAll && !lockedRead && (queryKeys & QueryKeys.SinglePass) == 0 &&
+                    (queryKeys & QueryKeys.StoredView) == 0 && !MayUseSpatial(join.Where)) is { } searched)
             {
                 if (MayUseSpatial(searched.Where))
                 {
@@ -727,12 +802,16 @@ internal sealed partial class SqlPlanExecutor
     // path. Cap the allowance so even very long lists give way to a dense scan.
     private const double maximumListWork = 48;
 
-    private static double KeyWork(SqlIndexSeekPath seek, double rows, bool covered = false)
+    private static double KeyWork(SqlIndexSeekPath seek, double rows, bool covered, double changes = -1)
     {
         int ranges = seek.Keys.Count;
         double first = covered ? 0 : Math.Min(rows, ranges);
-        double sequential = SqlLinearJoinSearch.ScanCost / (covered ? 1 : ranges == 1 ? 0.75 : 0.65);
-        double work = ranges * SqlLinearJoinSearch.SeekCost + first * SqlLinearJoinSearch.FetchCost +
+        // A short interval and an unsampled whole index have no evidence
+        // of locality. Longer bounded runs amortize the initial fetch.
+        double sequential = covered ? SqlLinearJoinSearch.ScanCost :
+            changes >= 0 ? AdjacentFetch + changes * (ScatteredFetch - AdjacentFetch) :
+            seek.Keys.IsAll || rows < walkSearchRows ? SqlLinearJoinSearch.FetchCost : SqlLinearJoinSearch.ScanCost * 1.5;
+        double work = (seek.Keys.IsAll ? 0 : ranges * SqlLinearJoinSearch.SeekCost) + first * SqlLinearJoinSearch.FetchCost +
             (rows - first) * sequential;
         if (ranges <= 16) { return work; }
         // Normalize the two prices to the same scan unit for comparisons across indexes.
@@ -762,7 +841,7 @@ internal sealed partial class SqlPlanExecutor
         // the observation instead. A changed definition invalidates only the estimate;
         // readers can still use their bound shape, and writes recheck during execution.
         if (!HasCurrentDefinition(table, ref definitionChanged)) { return null; }
-        var description = seek?.Index ?? FullRangeIndex(_catalog.GetIndexes(table.ObjectId));
+        var description = seek?.Index ?? FullRangeIndex(_catalog.GetPlanningIndexes(table.ObjectId));
         if (description is null || !TryResolveSeekTree(table, description, out var tree)) { return null; }
         if (seek is not null && seek.Keys.AllUnique(description))
         { return new(seek.Keys.Count, true, 0, 0); }
@@ -858,6 +937,13 @@ internal sealed partial class SqlPlanExecutor
                 observed = count;
             }
             if (observed != plan.InputEstimates![i]) { return false; }
+            if (plan.InputSizes is { } prices && plan.Bindings[i].Source.Table is { } table)
+            {
+                double pages = OwnerPages(table);
+                // The compact vector is used only when every owner fits on one page.
+                double previous = prices.Length == probes.Length ? Math.Min(1, pages) : prices[i + probes.Length];
+                if (pages != previous && (pages >= 2 * previous || 2 * pages <= previous)) { return false; }
+            }
         }
         return true;
     }

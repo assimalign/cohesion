@@ -57,6 +57,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlCatalog
 {
     // Per-database differential tests and fixtures that deliberately retain complete rows.
+    internal bool DisableReadOrder { get; set; }
     internal bool ReadAllColumnsForTest { get; set; }
     internal bool ForceValueSortForTest { get; set; }
     internal Action<string>? ObserveSortForTest { get; set; }

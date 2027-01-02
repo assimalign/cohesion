@@ -201,9 +201,19 @@ public sealed class SqlCostAndHashJoinTests
         var metrics = session.LastStatementMetrics.ShouldNotBeNull();
         metrics.JoinAccessPaths.ShouldBe(["join-hash"]);
         metrics.JoinCandidatePairs.ShouldBe(0);
-        // The 80 collector entries cost 13440 B alongside the 104 B hash. Pin the
-        // unchanged all-NULL hash build at its original 104 B / 1024 B grant.
-        metrics.PeakHashMemoryBytes.ShouldBe(13544);
+        // Reading l in primary key order keeps 80 rows at 104 bytes each
+        // alongside the unchanged 104-byte hash. Also pin the sorted collector.
+        metrics.PeakHashMemoryBytes.ShouldBe(8424);
+        await using (var sorted = (DatabaseResultSet)await session.ExecuteAsync(
+            "SELECT l.id,r.id FROM l LEFT JOIN r ON l.k=r.k ORDER BY l.id+0",
+            cancellationToken: CancellationToken.None))
+        {
+            int position = 0;
+            await foreach (var row in sorted.GetRowsAsync(CancellationToken.None))
+            { Convert.ToInt32(row.GetValue(0)).ShouldBe(++position); row.IsNull(1).ShouldBeTrue(); }
+            position.ShouldBe(80);
+            session.LastStatementMetrics.ShouldNotBeNull().PeakHashMemoryBytes.ShouldBe(13544);
+        }
         var direct = new SqlStatementMetrics();
         using (var hash = new SqlHashJoinTable(new SqlHashJoinPath([0], [0], [Assimalign.Cohesion.Database.Types.Collation.Binary]), direct, 1024))
         {

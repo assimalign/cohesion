@@ -90,8 +90,9 @@ public sealed class SqlIndexDuplicateKeyTests
             await session.ExecuteAsync("CREATE INDEX ix_qty ON t(qty)");
         }
 
-        // Act: the scan's per-key counts are the ground truth for every seek.
-        var scanned = (await Rows(session, "SELECT qty, COUNT(*) FROM t GROUP BY qty"))
+        // Act: the scan's per-key counts are the ground truth for every seek. The
+        // computed key and the count of id keep the statement away from the index.
+        var scanned = (await Rows(session, "SELECT qty + 0, COUNT(id) FROM t GROUP BY qty + 0"))
             .ToDictionary(row => Convert.ToInt32(row[0]), row => Convert.ToInt64(row[1]));
         AccessPathOf(session).ShouldBe("scan");
 

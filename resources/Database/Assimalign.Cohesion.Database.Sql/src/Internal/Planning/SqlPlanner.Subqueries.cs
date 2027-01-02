@@ -190,6 +190,7 @@ internal sealed partial class SqlPlanner
         var slot = new SqlSubquerySlot(_subquerySlotCount++, kind, kind == SqlSubqueryKind.Exists ? null : projections[0],
             type, typeInfo, domainName)
         {
+            Independent = dependencies.Count == 0 && !deferred,
             SearchValue = searchValue,
             HasUnresolvedResult = kind != SqlSubqueryKind.Exists && projections[0].HasUnresolvedResult,
         };

@@ -76,6 +76,9 @@ internal readonly record struct SqlLinearJoinInput(double ReadCost, double Kept,
 /// <param name="Covered">Whether a leaf supplies the input without fetching a row.</param>
 internal readonly record struct SqlLinearJoinIndex(ulong[] Givers, double[] Fetched, bool Covered = false)
 {
+    internal SqlLoopRead? Read { get; init; }
+    internal bool InStep { get; init; }
+
     /// <summary>
     /// Gets the cost of a seek with the values that the tables of a set give.
     /// </summary>
@@ -83,10 +86,40 @@ internal readonly record struct SqlLinearJoinIndex(ulong[] Givers, double[] Fetc
     /// <returns>The cost, or infinity when no table of the set gives the first column.</returns>
     public double ProbeCost(ulong before)
     {
+        return ProbeCost(before, 1, 1);
+    }
+
+    internal double ProbeCost(ulong before, double probes, double outer)
+    {
         int columns = 0;
         while (columns < Givers.Length && (Givers[columns] & before) != 0) { columns++; }
-        return columns == 0 ? double.PositiveInfinity : SqlLinearJoinSearch.SeekCost + Fetched[columns - 1] *
-            (Covered ? SqlLinearJoinSearch.ScanCost : SqlLinearJoinSearch.FetchCost);
+        if (columns == 0) { return double.PositiveInfinity; }
+        double matches = Fetched[columns - 1];
+        if (Read is { } read) { return read.Work(probes, outer, matches, Covered, InStep); }
+        return probes * (SqlLinearJoinSearch.SeekCost + matches *
+            (Covered ? SqlLinearJoinSearch.ScanCost : SqlLinearJoinSearch.FetchCost));
+    }
+}
+
+// An ordered loop crosses the gaps between successive runs. Charge the first
+// descent in full and cap the intervening entries at a fresh descent per key.
+internal sealed record SqlLoopRead(double Rows, double Pages, double Cache, double Changes)
+{
+    internal double Work(double probes, double outer, double matches, bool covered, bool inStep)
+    {
+        double descent = SqlLinearJoinSearch.SeekCost;
+        double work = probes * descent;
+        if (inStep && probes > 1)
+        {
+            double gap = Math.Max(0, Rows / outer - matches);
+            work = descent + (probes - 1) * Math.Min(descent, gap * SqlLinearJoinSearch.ScanCost);
+        }
+        double fetched = probes * matches;
+        double changes = inStep ? Changes : Math.Max(Changes, 1 / Math.Max(1, matches));
+        double price = covered ? SqlLinearJoinSearch.ScanCost :
+            SqlPlanExecutor.AdjacentFetch + changes * (SqlPlanExecutor.ScatteredFetch - SqlPlanExecutor.AdjacentFetch);
+        return work + fetched * price + SqlPlanExecutor.PageMisses(Pages, Cache, fetched * changes) *
+            SqlPlanExecutor.FetchMiss;
     }
 }
 

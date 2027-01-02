@@ -1691,6 +1691,10 @@ that probe expressions are non-volatile and in the planner's non-throwing allowl
 
 ## Plain hash aggregation and hash DISTINCT spilling (#1789, SQ-L3a)
 
+[The order of a read](#the-order-of-a-read) determines whether a group or DISTINCT needs
+a hash table. Only the hash methods partition keys. An ordered group can still require a
+set or a sort inside an aggregate, and its result can require a sort or output spool.
+
 An explicitly permitted root GROUP BY or unordered SELECT DISTINCT hands off on the
 existing CS05067 reservation boundary. There is no new public API, diagnostic identity,
 durable format or event. PostgreSQL's design is followed at
@@ -1875,6 +1879,9 @@ every temporary call. Disposal preserves the initiating error and records cleanu
 as exception data.
 
 ## DISTINCT ON
+
+DISTINCT ON selects one payload for each tuple of its own keys. Full-row DISTINCT instead
+tests all projected columns as described in [the order of a read](#the-order-of-a-read).
 
 The planner binds each DISTINCT ON expression in the ORDER BY scope. A bare output ordinal
 or alias reads the completed projection. The initial ORDER BY terms must cover the group keys
@@ -2595,32 +2602,108 @@ Schema snapshots, migration comparison and script rendering preserve key directi
 Malformed persisted order vectors retain CS06059; unsupported index extensions retain CS06060;
 earlier SQL data-storage formats retain CS06041. Constraint key options retain CS00003.
 
+## The order of a read
+
+A stored row source can promise an order on its columns. Each position has a collation,
+a direction and a place for NULL. The main tree of a [clustered table](#clustered-tables)
+supplies its clustering key. Reading a B-tree in one range, several disjoint ranges or in
+full supplies the index key, including when each entry requires a base-row fetch. Reading
+backwards reverses the ranges, every direction and every NULL placement. Included columns
+supply values only. Record pages, full-text and spatial searches, kept rows, join trees,
+derived tables, views and WITH relations supply no order to their consumers.
+
+A flat join finishes all matches of a driver row before advancing to another. It carries
+the order of its driver through loops, index lookups and hashes. Each execution checks the
+actual driver when it gets the first joined row. A memory refusal can restart the join in
+written order before this point. A different driver or an unavailable index sends that row
+and the remaining rows through the ordinary sort or hash. No consumer reopens the join.
+
+`SqlReadOrder` works with the original binding ordinals. It applies these rules after
+each usable column of a key.
+
+- An equality with a constant, parameter or independent scalar subquery, or IS NULL, fixes
+  a column. Bounds can also fix a column across the entire range set.
+- Equal columns of the same type and collation in WHERE and INNER conditions are equivalent.
+  An outer join's ON does not equate a missing row with its partner.
+- A complete unique key with non-NULL components fixes the row. A partial unique index
+  requires proof of its predicate. Apply the rule repeatedly when a fixed row supplies
+  a unique lookup into another table. For a LEFT lookup the other inputs to every ON
+  condition must also be fixed. An extra condition on a varying quantity can switch the
+  result between the matching row and a NULL extension.
+
+### Trying a short read
+
+The planner compares the cost of the requested page with the cheapest complete plan.
+A range can count its own entries. A residual condition, HAVING, a subquery or an inner
+join can discard an unknown number of them. When the cheaper plan depends on stopping
+early, a repeatable statement can try that plan. Observable calls, locking reads and
+write targets use a single pass, which never starts over. They keep the estimate of an
+early end, so that a queue read (`ORDER BY id LIMIT 1 FOR UPDATE`) stops at its row. The
+plan cache stores the alternative and the prices. Progress belongs to each execution.
+
+Let N be OFFSET + LIMIT, F the qualifying results including those skipped, R the number
+of driver rows before filtering, C the full cost of the alternative and W the estimated
+work per driver row including downstream steps. Every 32 driver rows the executor checks
+whether R × N × W exceeds C × (F + 1). If so, it discards the page, closes its inputs and
+starts the alternative on the same snapshot. Repeated executions of this plan within
+the statement remember the decision. If the alternative runs out of memory or temporary
+quota, the original read can run to completion without the check. Row errors propagate.
+
+A try uses the statement's output grant. No row reaches the caller or an INSERT target
+until the page succeeds. A sorted DISTINCT whose duplicates can be separated may need
+a set even when the index supplies ORDER BY. If that set exceeds the grant, the executor
+restarts with the ordinary sort, which can use temporary files. This memory check can
+apply without a finite page.
+
+EXPLAIN gives the initial threshold as `try_rows=`. EXPLAIN ANALYZE adds `try_abandoned`,
+`try_read` and the reason for a restart, `rows` or `memory`. The read counters include
+the discarded prefix.
+
+### Group boundaries and duplicates
+
+Direct group columns with their own collations can arrive in any permutation. Walk the
+leading read columns, skipping fixed ones and taking only group columns. Stop as soon as
+these determine all group columns. A non-NULL unique key of the driver can also delimit
+a group in any traversal if its varying components are group columns and the key determines
+the rest. For example, (day, store) serves GROUP BY store, day. It cannot serve GROUP BY
+day, product when several stores of a day can have the same product.
+
+A range behind a fixed column that holds at most 16 rows for certain keeps its read. It
+groups by a hash and sorts where ORDER BY asks for it, because comparing the ways to read
+so few rows takes longer than both. DISTINCT with LIMIT is the exception when the index of
+that read also gives the requested order: it compares neighbors, so it can end early.
+
+The executor compares only the selected positions against the current group. It holds
+one key frame, accumulators and any inputs those accumulators need. At a boundary it
+finishes the calls, checks HAVING, projects and releases the group. A full page with no
+remaining sort closes the read before starting transitions on the boundary row. OFFSET
+discards completed projections, so skipped groups consume sequence values in output order.
+A failure unwinds the consumer and its inputs immediately. The result buffer and a remaining
+sort have their own grants. Grouping sets and groups needing correlated clause evaluation use
+their own executors.
+
+Full-row DISTINCT uses the same test on direct projections. The first row of a run suffices
+and pagination counts those rows. Each single-column DISTINCT aggregate can discard adjacent
+duplicates after FILTER when its argument is fixed within the group or comes next in the
+read order. Other calls retain their own sets. SQL equality gives identical leading key bytes
+for signed zeros, NaNs, equal decimals of different scales, padded CHAR, intervals, text
+under either insensitive collation, arrays and normalized JSONB. A spelling among ties
+does not identify a particular representative.
+
 ## ORDER BY from index order (#1631, SQ-K3)
 
-SQ-K4 preserves query results identically up to tie order (Sql.Language DIALECT, index ordering).
-Equal ordering keys have unspecified tie order; complete tie groups retain the same multiset
-of rows under forward and backward scans, including NULL keys.
+[The order of a read](#the-order-of-a-read) can supply ORDER BY for a stored table, a flat
+join or completed groups. Ordering keys are direct columns, pass-through aliases or ordinals.
+Fixed or already determined keys drop out on both sides. All remaining positions must agree
+on collation and match in one direction. For an index on (a, b), `a IN (5, 6)` allows
+ORDER BY a, b and requires a sort for ORDER BY b. A subquery elsewhere in the statement can
+be independent or correlated. An ordering expression containing one needs a sort.
 
-Single-table SELECT compares bound source columns (including pass-through aliases and ordinals)
-with a contiguous prefix of the index suffix after columns fixed across the whole set.
-A fixed column can hold NULL. For an index on (a, b), `a IN (5, 6)` allows ORDER BY a, b
-and requires a sort for ORDER BY b. Every ordering key must match its resolved collation.
-Directions must all match or all reverse. NULL placement must also agree or reverse whenever
-the key can contain NULL and varies across the set. Partial reversal, skipped unconstrained
-leading keys, computed expressions and different collations require a sort. The comparison follows
-PostgreSQL src/backend/optimizer/path/pathkeys.c:720-814, particularly :771-780 for reversal.
-Partial indexes also require SQ-P2's strong implication proof. EXPLAIN includes the proof.
-
-`SqlOrderedIndexPath` carries the set and the scan direction. The catalog publishes immutable
-index vectors for each table with its metadata changes. Planning takes `_sync` to obtain the
-vector, then matches outside it. The precheck and allocating pass share one matcher and reuse
-the set's fixed columns and partial-index proof. Declining orders allocate
-neither an index list nor candidate paths. Complete unique equality lookups bypass ordered
-candidate construction and costing probes because at most one row can qualify. Integer, decimal,
-IEEE, Boolean, binary, JSONB, GUID, temporal and index-backed text/CHAR codecs have the same
-order as the SQL comparer. JSON ordering uses a sort. Queries with scalar subqueries, volatile
-projections, joins, groups or windows use sorting operators. Plain DISTINCT can omit sorting but
-still consumes all candidates before duplicate elimination and pagination.
+`SqlOrderedIndexPath` carries the range set and direction. The planner obtains the immutable
+index vector under the catalog lock. Both passes of the matcher use the same proof, including
+the implication proof for partial indexes. A complete unique equality lookup can produce at
+most one row. Raw JSON ordering requires a sort. Windows and locking reads have their own
+planning rules. A volatile projection that requires sorted input keeps its sort.
 A projection is volatile when it holds a call to a volatile overload, nextval or a cast to REGCLASS.
 The check resolves each call with the evaluator that bound the statement, so it sees the overload
 that binding chose. An evaluator without the columns does not know their types: it finds no overload
@@ -2653,12 +2736,14 @@ estimated rows and (LIMIT+OFFSET)/residual selectivity. A sibling's count divide
 size supplies evidence for residual selectivity. Remaining terms use the defaults of PostgreSQL
 src/include/utils/selfuncs.h:34-55. Equality and LIKE each keep 0.005, one inequality 1/3 and
 a two-sided range 0.005. Independent conjuncts multiply. Terms enforced by the key set or
-counted sibling count once. Deferred counts run at startup. Plain DISTINCT receives no
-early-stop credit. DISTINCT ON uses outer pagination as a lower bound on visits.
+counted sibling count once. Deferred counts run at startup. Ordered groups and DISTINCT use the
+share of expected groups that the page requires. DISTINCT ON uses outer pagination as a
+lower bound on visits.
 
 EXPLAIN names a heap-fetching ordered access `OrderedIndexScan` and a covered one `IndexOnlyScan`.
-Both report direction=forward/backward and sort_removed=true. The SELECT retains its bound
-order_keys and reports order_source=index. The generated oracle covers four key
+The read reports direction=forward/backward. When it supplies ORDER BY it also reports
+sort_removed=true. SELECT retains its bound order_keys and reports order_source=index
+for an eliminated sort. The generated oracle covers four key
 order vectors, explicit NULL placements, equality prefixes, collation ties and pagination against
 an unindexed forced-sort table. Work counters demonstrate 1,024 -> 10 heap visits and 10 -> 0
 retained sort rows for LIMIT 7 OFFSET 3. Counter-driven nonparallel readers overlap committing key
@@ -4659,6 +4744,10 @@ There is no upgrade reader. SQL-visible grammar and limits live in DIALECT.md.
 
 ## What SELECT retains
 
+A read that supplies the requested order obeys the page bound as it runs. For grouping
+and DISTINCT the units are completed groups passing HAVING and distinct rows respectively.
+See [the order of a read](#the-order-of-a-read).
+
 The executor checks the counts before opening a query. A zero LIMIT returns an empty result
 with the query's columns, even for a sort, aggregate, window or locking read. A literal or
 parameter of zero also skips the relations of a WITH. OFFSET must still be valid.
@@ -4694,7 +4783,8 @@ error. EXISTS needs one ([Output of EXISTS](#output-of-exists)).
 
 Plain GROUP BY and global aggregates consume eligible scans, seeks, system views, constants
 and joins one row at a time. Groups, distinct aggregate tuples and ordered aggregate inputs
-keep their state. Grouping can finish reading its input after an aggregate transition fails.
+keep their state. Hash grouping can stage its input before applying transitions. Ordered
+grouping releases the state for each group as it finishes.
 Application aggregates, volatile transitions, deferred collations and expressions that
 require row-by-row subquery preparation can require staged group input.
 
@@ -5239,6 +5329,9 @@ prints the key without an estimate except for the unique point.
 
 ### Rows kept by a key of an enclosing row
 
+A kept lookup supplies no order proof, even if its first run reads a tree. See
+[the order of a read](#the-order-of-a-read).
+
 In `EXISTS (SELECT 1 FROM item i WHERE i.ord = o.id AND i.price > 10)`, an index on
 `price` can narrow the read even when there is no index on `ord`. The planner uses the
 equality with the enclosing row as a lookup key for kept rows (`SqlKeyedRowsPath`).
@@ -5351,6 +5444,14 @@ Outer derived-output ordering and combined set operations execute (#1112/#1114).
 no catalog representation change, so no format bump or upgrade path is needed.
 
 ## EXPLAIN operator vocabulary (#1104)
+
+Plain GROUP BY and aggregates with DISTINCT report `group_method=ordered` or
+`group_method=hash`. An ordered group can also report `ordered_distinct_aggregates`,
+the number of calls using adjacent arguments. A scalar aggregate with no DISTINCT
+has one state and needs no grouping decision.
+A SELECT or join with DISTINCT reports `distinct_method=ordered` or `distinct_method=hash`.
+The read names its direction and reports `sort_removed=true` when it supplies ORDER BY,
+including below a join or group. ANALYZE counts the input rows actually visited.
 
 The ordinary binder plans the wrapped data statement once and applies transient probe costing.
 For plain EXPLAIN the session returns `SqlPlanner.Describe` before calling the data executor. It retains its normal
@@ -7755,10 +7856,11 @@ project reference or InternalsVisibleTo change is required.
   When the ranges omit only individual points, as in NOT IN, the executor samples those
   points and subtracts their estimated count from the size of the enclosing range.
   A complete unique point without NULL costs at most one row and needs no probe.
+  A complete count of an unconditional index over its whole range is also the number of
+  rows of the table, so the planner does not count the table again.
   `BTreeIndex.EstimateRange` supplies the size of wide ranges and the whole table.
-  Each descent costs 11 and the first fetch 13. Subsequent visits cost 5/0.75 for a
-  single range and 5/0.65 for separated runs. A scanned row costs 5, and so does an entry
-  of an index that supplies its reference at any level. Each range beyond
+  Each descent costs 11 and the first fetch 13. [Read costs](#read-costs) account for
+  locality, cache misses and coverage. Each range beyond
   sixteen adds 1/8 unit of residual work per row to both prices, up to 48 units. The
   comparison normalizes the prices to the same scan unit. On a completely counted
   small table with up to sixteen ranges, more than sixteen candidates covering at least
@@ -8683,6 +8785,9 @@ charges eight bytes per slot and another 32 per read cell before accounting for 
 
 ## Clustered tables
 
+The clustering key can supply [the order of a read](#the-order-of-a-read). A secondary
+index chosen for a covered scan supplies its own key.
+
 A clustered table stores its rows in the leaves of one B-tree, its main tree. The table
 owns its locks, catalog identity and large values. It has no record pages. Each tree has
 its own registration and page owner. SQL file format 57 requires the clustered flag in
@@ -8976,6 +9081,9 @@ shows the live INCLUDE definition.
 
 ### Covered SELECT access
 
+A plan using [the order of a read](#the-order-of-a-read) names the tree it needs. An
+independent covering choice must preserve that identity and the requested direction.
+
 Binding records two kinds of use. A bare operand of an equality or ordered comparison,
 BETWEEN, IN, ANY, ALL, IS DISTINCT FROM or IS NULL needs only the comparison identity. The
 type of the other side does not matter: numbers compare by their exact value and instants by
@@ -9080,6 +9188,48 @@ transient. Views store query text and compiled-schema v14 has no physical scan f
 The eight EXPLAIN columns carry the operator and counters in Operator and Detail.
 
 ### Read costs
+
+The price of a range depends on how the table lies on its pages. A scan uses record
+pages for a heap and index pages for a main tree or a covering index. The engine reads
+the page count T from the owner counter. Each input gets an equal share b of the buffer
+pool. Inputs smaller than their share give the excess back to the remaining inputs.
+Memory storage and inputs that fit have zero misses. A larger scan misses T pages.
+
+For a range of at least 1,000 rows, a cursor looks at up to 64 neighbouring entries near
+the middle. It counts changes of record page or, for secondary keys of clustered tables,
+checks the span between successive clustering keys in the main tree. The fraction f of
+page changes is at least the reciprocal of the rows per page. The same sample counts
+changes of the encoded grouping prefix. With no observed boundary, sampled prefix
+counts supply the estimate. For a whole tree, the join search shares the page-change
+fraction and first-column run length with the key sample for its lifetime. A restricted
+range gets its own observations. The count probe itself exposes totals only.
+
+For n = rows × f visits and T > b, the Mackert and Lohman estimate is 2Tn / (2T + n)
+until n reaches L = 2Tb / (2T − b). Further visits give b + (n − L)(T − b) / T misses.
+A loop combines the visits for all probes before estimating misses. EXPLAIN gives the
+estimate as `pages=`. Probe pages measure planning work separately.
+
+The planner normalizes CPU times to five units per scan row. In three Release runs
+on a heap with 200,000 rows, SUM took a median of 49.5 ms for a scan, 14.8 ms for
+40,000 adjacent fetches and 32.9 ms for 40,000 scattered fetches. The prices of 10
+and 18 units include a margin for following the index. A covered entry costs five.
+The price of an uncovered entry interpolates between the two fetch prices using f.
+An unsampled whole index or range below 64 rows uses the point price. A longer
+unsampled bounded read pays 13 for the first fetch of each interval and the
+measured 1.5 times the scan cost for subsequent rows.
+
+On a disk heap with two million rows on 24,829 pages and a 4,096-page pool, a scan
+with a residual took about 0.7 s against 0.6 s with memory storage. A scattered
+20,000-row read took 0.1 s. These are processor times with the operating system cache
+shared across runs. The planner charges a rounded 100 units per missing page, about
+5 µs relative to the scan calibration, for either kind of read.
+
+Grouping compares ordered access with a hash charge per input row. In five alternating
+Release runs over 400,000 rows and 4,096 groups the extra cost of hashing one, two or
+three integer keys was about 60, 90 or 120 ns per row. The planner uses those differences
+in the join search's units of 100 ns. It estimates rows per group from sampled key prefixes
+and their range counts. It prices a remaining sort on groups and discounts the ordered
+read by the requested fraction of groups when pagination can stop it.
 
 The table gives processor nanoseconds per row in a Release build on .NET 11 x64. A scan
 reads 100,000 rows with 16 integer columns and a text padding column. The first integer
@@ -14413,6 +14563,11 @@ with the current parameter value.
 
 ### The order of a join
 
+For [the order of a read](#the-order-of-a-read) the search also compares plans with a
+particular first table and access path. A usable order saves the sort cost. A driver
+that supplies adjacent groups saves the grouping hash cost. The comparison includes
+the work of the remaining steps in both cases.
+
 `SqlPlanExecutor.SearchFlatJoin` builds a graph for `SqlLinearJoinSearch`. An inner equality
 in ON, USING or WHERE supplies the same key. The search covers two to 64 inputs, including
 the steps whose positions relative to one another are fixed. It also orders the rows that
@@ -14509,6 +14664,41 @@ first two inputs swapped. `StepCost` compares the indexes supplied by the step's
 a hash including eligible computed keys, and a loop. The cheaper written candidate wins a
 tie.
 
+**Choosing a first table**
+
+A short, counted prefix or a complete point can make a second search more expensive
+than the work it could save. On two 512-row tables with a range on the driver and
+a unique inner lookup, the cost of a second search exceeds the sort through 16 rows.
+The measured crossover is around 24 rows. A counted selective range of at most 16
+rows can take the short path. With up to four reorderable inputs the search can fix
+a useful driver and compare the remaining orders. For larger joins it moves the driver
+to the front of the winning order and chooses each subsequent access again. This bounds
+the work when an equality connects all arms of a star to the same ordering column.
+
+**Index loops**
+
+A flat step opens one cursor on the statement snapshot, starting at the first probe
+key. For each outer row it encodes the supplied prefix in reusable space in the index's
+directions. An equal prefix can replay up to 64 retained matches if the run was complete.
+Each replay checks the filter and ON condition for the current outer row. The memory
+grant can evict these rows, including during replay. A unique driver key needs no cache.
+
+A larger prefix can walk up to 64 intervening entries. The cursor stays on the first
+entry at or beyond the prefix. A longer gap, a smaller prefix or an incomplete replay
+requires a fresh descent. After eight consecutive distant probes the step uses bounded
+ranges or unique lookups for the rest of this execution. A missing or unrepresentable
+key gives no match. A step closes its cursor and releases retained matches on completion,
+early exit and failure. A write target, recursion, correlated execution and a short driver
+use independent lookups.
+
+The search considers at most four additional drivers for walks, largest first. Their
+first column must equal the leading column of an inner index under the rules of
+[the order of a read](#the-order-of-a-read). When directions agree it prices the first
+descent and the cheaper of walking each expected gap and descending again. That price
+competes with a hash, including the cost of spilling it. Pagination changes the number
+of probes but leaves the distance between their keys unchanged. The search considers
+additional walks without a sort saving starting at 64 expected driver rows.
+
 **What the search knows about the rows**
 
 The search uses the same estimates for key sets as a single-table read. A pair of complete
@@ -14542,7 +14732,8 @@ the statement again.
 **What the work costs**
 
 Costs are in tenths of a microsecond, measured on tables of 10,000 rows. A scan costs 5
-per row. A seek costs 11 plus 13 per fetched row. A comparison costs 3.5 per pair. A hash
+per row. A descent costs 11. [Read costs](#read-costs) price the entries and fetches.
+A comparison costs 3.5 per pair. A hash
 costs 6 per inserted row and 4 per lookup. Passing on a row costs 1 for the first table
 and 5 for a joined row. These prices favor building the hash on the smaller input.
 
@@ -14554,7 +14745,7 @@ The search also accounts for the amount of work each step can avoid.
   counts because the numbers are estimates. This lets a join start at a key that may be
   missing instead of scanning a large table.
 - A loop counts at least 40 rows on each side unless one side is known to be small.
-- For an unordered join without DISTINCT, the search divides OFFSET + LIMIT by the
+- For a join without a remaining sort or DISTINCT, the search divides OFFSET + LIMIT by the
   expected output rows, up to a share of one. It uses literal and parameter values from
   this execution, including bounds supplied by UNION ALL. The estimate uses the logarithm
   of the group size, then applies the fixed steps in order. Each LEFT step preserves at
@@ -14620,6 +14811,8 @@ Every hash is complete before the first row, so no row is given twice.
 **Probes and the plan cache**
 
 Competing seeks use transient snapshot-visible B+Tree counts and range estimates.
+A cached join rechecks its observations. A doubling or halving of a large input's
+estimated rows or measured owner pages calls for a fresh search.
 Each initial probe visits at most 32 pages and examines at most 512 physical entries,
 including invisible entries and the stopping key.
 Exact exhaustion and incomplete lower bounds are distinct. Probes use CountRange's tree read

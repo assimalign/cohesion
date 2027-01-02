@@ -98,7 +98,7 @@ public sealed class SqlOrderedIndexScalarTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Ordered DISTINCT: duplicate elimination precedes OFFSET and LIMIT (#1631)")]
-    public async Task ExecuteAsync_DistinctOrder_ShouldConsumeAllBeforePagination()
+    public async Task ExecuteAsync_DistinctOrder_ShouldStopAtThirdDistinctKey()
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("ordered-distinct", new());
@@ -114,7 +114,7 @@ public sealed class SqlOrderedIndexScalarTests
         // Assert
         rows.Select(row => ((string)row[0]!).ToLowerInvariant()).ShouldBe(["b", "c"]);
         session.LastStatementMetrics!.AccessPath.ShouldBe("ordered:ix:forward");
-        session.LastStatementMetrics.RecordsExamined.ShouldBe(6);
+        session.LastStatementMetrics.RecordsExamined.ShouldBe(5);
         session.LastStatementMetrics.PeakOrderedRows.ShouldBe(0);
     }
 
