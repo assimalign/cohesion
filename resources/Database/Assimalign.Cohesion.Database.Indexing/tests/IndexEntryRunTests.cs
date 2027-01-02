@@ -279,6 +279,82 @@ public sealed class IndexEntryRunTests
         last.ShouldBe([(8, 1), (2, 4), (2, 9), (7, 1), (7, 3)]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Entry run: Should order equal keys although the keys arrive in order")]
+    public void Sort_EqualKeysInAscendingInput_ShouldOrderByReference()
+    {
+        // Arrange
+        using var run = new EntryRunBudget(64 * 1024).Open();
+        foreach (var (key, reference) in new[] { (1L, 1UL), (2L, 9UL), (2L, 3UL), (4L, 4UL) })
+        {
+            run.TryAdd(IndexKey.FromInt64(key), reference, new(1), TransactionSequence.None, default).ShouldBeTrue();
+        }
+
+        // Act
+        run.Sort();
+
+        // Assert
+        run.Entries().Select(entry => entry.EntryReference).ShouldBe([1UL, 3UL, 9UL, 4UL]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Entry run: Should put a key before the longer ones that start with it")]
+    public void Sort_EqualFirstBytes_ShouldOrderByLengthAndLaterBytes()
+    {
+        // Arrange
+        using var run = new EntryRunBudget(64 * 1024).Open();
+        byte[][] keys =
+        [
+            [3, 0, 0, 0, 0, 0, 0, 0, 1],
+            [3, 0],
+            [3, 0, 0, 0, 0, 0, 0, 0],
+            [3, 0, 0, 0, 0, 0, 0, 0, 0],
+            [3],
+            [3, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        ];
+        for (int i = 0; i < keys.Length; i++)
+        {
+            run.TryAdd(new(keys[i]), (ulong)i, new(1), TransactionSequence.None, default).ShouldBeTrue();
+        }
+
+        // Act
+        run.Sort();
+
+        // Assert
+        run.Entries().Select(entry => entry.EntryReference).ShouldBe([4UL, 1UL, 2UL, 3UL, 5UL, 0UL]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Entry run: Should sort keys that start alike like whole keys")]
+    [InlineData(1, 1)]
+    [InlineData(2, 5)]
+    [InlineData(3, 8)]
+    [InlineData(4, 43)]
+    public void Sort_KeysThatStartAlike_ShouldMatchComparisonOfWholeKeys(int seed, int shared)
+    {
+        // Arrange: three different bytes, so many keys stay equal over several times eight bytes.
+        var random = new Random(seed);
+        byte[] start = RandomBytes(random, shared);
+        var entries = Enumerable.Range(0, 4_000).Select(_ => (
+            Key: (byte[])[.. start, .. Enumerable.Range(0, random.Next(28)).Select(_ => (byte)(random.Next(3) * 127))],
+            Reference: (ulong)random.Next(3),
+            Writer: (ulong)random.Next(1, 4),
+            Step: (uint)random.Next(3))).ToArray();
+        var expected = entries
+            .OrderBy(entry => entry.Key, Comparer<byte[]>.Create((left, right) => left.AsSpan().SequenceCompareTo(right)))
+            .ThenBy(entry => entry.Reference).ThenBy(entry => entry.Writer).ThenBy(entry => entry.Step)
+            .Select(entry => (Convert.ToHexString(entry.Key), entry.Reference, entry.Writer, entry.Step));
+        using var run = new EntryRunBudget(16 * 1024 * 1024).Open();
+        foreach (var (key, reference, writer, step) in entries)
+        {
+            run.TryAdd(new(key), reference, new(writer), TransactionSequence.None, default, step).ShouldBeTrue();
+        }
+
+        // Act
+        run.Sort();
+
+        // Assert
+        run.Entries().Select(entry => (Convert.ToHexString(entry.Key.Encoded.Span), entry.EntryReference,
+            entry.Version.Writer.Value, entry.Version.Step)).ShouldBe(expected);
+    }
+
     private static async Task<BTreeIndex> CreateAsync(IndexTestHarness harness)
     {
         var setup = await harness.BeginAsync();

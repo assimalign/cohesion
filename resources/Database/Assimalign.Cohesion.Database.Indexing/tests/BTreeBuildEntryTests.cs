@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -17,8 +18,11 @@ public sealed class BTreeBuildEntryTests
     private const int rows = 20;
     private const ulong owner = 5;
 
-    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Builds copy each key and payload")]
-    public async Task BulkBuild_ReusedBuffers_ShouldMatchInsertedVersions()
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Builds copy each key and payload")]
+    [InlineData(0)]
+    [InlineData(7)]
+    [InlineData(10)]
+    public async Task BulkBuild_ReusedBuffers_ShouldMatchInsertedVersions(int batch)
     {
         // Arrange
         await using var harness = new IndexTestHarness();
@@ -36,7 +40,24 @@ public sealed class BTreeBuildEntryTests
         }
 
         // Act
-        built.BulkBuild(Entries()).ToArray();
+        if (batch == 0) { built.BulkBuild(Entries()).ToArray(); }
+        else
+        {
+            int processed = 0;
+            int batches = 0;
+            foreach (var part in built.BulkBuild(Entries(), batch, CancellationToken.None))
+            {
+                batches++;
+                part.Count.ShouldBe(Math.Min(batch, rows * 3 - processed));
+                BTreeShape.Read(harness.Storage, built.RootPageId).LeafCounts.ShouldBe([0]);
+                using var bracket = harness.Storage.BeginTransaction();
+                part.Write(bracket);
+                bracket.Commit();
+                processed += part.Count;
+            }
+            processed.ShouldBe(rows * 3);
+            batches.ShouldBe((rows * 3 + batch - 1) / batch);
+        }
 
         // Assert
         var shape = BTreeShape.Read(harness.Storage, built.RootPageId);

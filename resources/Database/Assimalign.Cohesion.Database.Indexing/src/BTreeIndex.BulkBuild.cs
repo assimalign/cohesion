@@ -50,6 +50,52 @@ public sealed partial class BTreeIndex
         CancellationToken cancellationToken = default)
         => BulkBuild(entries, bulkBatchLeaves, bulkConfirmationBytes, cancellationToken);
 
+    /// <summary>
+    /// Prepares sorted batches for a caller that controls admission and commits each storage transaction.
+    /// </summary>
+    /// <param name="entries">Entries in strictly ascending order of key, reference, writer and step.
+    /// The source may reuse key and payload buffers between entries.</param>
+    /// <param name="entriesPerBatch">Maximum number of entries to consume in a batch.</param>
+    /// <param name="cancellationToken">Cancels between entries and before writes.</param>
+    /// <returns>The batches in order. The caller writes each one in a transaction of its own and
+    /// commits it before taking the next.</returns>
+    /// <remarks>
+    /// The caller commits the creation of the empty tree before beginning, excludes readers and
+    /// other writers throughout and retires the owner if the build fails. A batch writes only
+    /// completed leaves. The last batch also writes the unfinished pages and installs the root.
+    /// The caller confirms all commits before publication.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException">The entries are null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The entry bound is not positive.</exception>
+    /// <exception cref="IndexException">An entry is too large, out of order, or the tree is not empty.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
+    public IEnumerable<BTreeBuildBatch> BulkBuild(IEnumerable<BTreeBuildEntry> entries, int entriesPerBatch,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(entriesPerBatch);
+        return PrepareBatches(entries, entriesPerBatch, cancellationToken);
+    }
+
+    private IEnumerable<BTreeBuildBatch> PrepareBatches(IEnumerable<BTreeBuildEntry> entries, int entriesPerBatch,
+        CancellationToken cancellationToken)
+    {
+        var writer = StartBulkBuild();
+        int count = 0;
+        foreach (var entry in entries)
+        {
+            // Look ahead by one so that an exact multiple installs in the last batch.
+            if (count == entriesPerBatch)
+            {
+                yield return new(this, writer, count, last: false, cancellationToken);
+                count = 0;
+            }
+            AppendEntry(writer, entry, cancellationToken);
+            count++;
+        }
+        yield return new(this, writer, count, last: true, cancellationToken);
+    }
+
     // Tests build trees of several levels in small batches.
     internal IEnumerable<int> BulkBuild(IEnumerable<BTreeBuildEntry> entries,
         int batchLeaves, int byteLimit, CancellationToken cancellationToken)
@@ -61,27 +107,17 @@ public sealed partial class BTreeIndex
     private IEnumerable<int> BuildBatches(IEnumerable<BTreeBuildEntry> entries,
         int batchLeaves, int byteLimit, CancellationToken cancellationToken)
     {
-        _latch.EnterRead();
-        try { RequireEmptyTree(); }
-        finally { _latch.ExitRead(); }
-
-        var writer = new BTreeBulkWriter(_storage, _latch, _objectId);
+        var writer = StartBulkBuild();
         int count = 0;
-        foreach (var (key, reference, stamp, deleter, payload) in entries)
+        foreach (var entry in entries)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            ValidateEntry(key.Length, payload.Length);
-            if (!writer.TryAppend(key.Encoded.Span, reference, stamp.Writer.Value, stamp.Step,
-                payload.Span, deleter.Value))
-            { throw new IndexException(ErrorMessages.SortedBuildInput); }
+            AppendEntry(writer, entry, cancellationToken);
             count++;
             if (writer.FullLeaves < batchLeaves) { continue; }
 
             using (var bracket = _storage.BeginTransaction())
             {
-                _latch.EnterWrite();
-                try { writer.Write(bracket); }
-                finally { _latch.ExitWrite(); }
+                WriteBatch(writer, bracket, false, cancellationToken);
                 bracket.Commit(awaitDurability: false);
             }
             _storage.ConfirmPendingCommits(byteLimit);
@@ -91,17 +127,40 @@ public sealed partial class BTreeIndex
 
         using (var final = _storage.BeginTransaction())
         {
-            _latch.EnterWrite();
-            try
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                RequireEmptyTree();
-                writer.Finish(final, RootPageId);
-            }
-            finally { _latch.ExitWrite(); }
+            WriteBatch(writer, final, true, cancellationToken);
             final.Commit(awaitDurability: false);
         }
         _storage.ConfirmPendingCommits(byteLimit);
+    }
+
+    private BTreeBulkWriter StartBulkBuild()
+    {
+        _latch.EnterRead();
+        try { RequireEmptyTree(); }
+        finally { _latch.ExitRead(); }
+        return new BTreeBulkWriter(_storage, _latch, _objectId);
+    }
+
+    private static void AppendEntry(BTreeBulkWriter writer, in BTreeBuildEntry entry, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        ValidateEntry(entry.Key.Length, entry.Payload.Length);
+        if (!writer.TryAppend(entry.Key.Encoded.Span, entry.EntryReference, entry.Version.Writer.Value,
+            entry.Version.Step, entry.Payload.Span, entry.Deleter.Value))
+        { throw new IndexException(ErrorMessages.SortedBuildInput); }
+    }
+
+    internal void WriteBatch(BTreeBulkWriter writer, StorageTransaction bracket, bool final, CancellationToken token)
+    {
+        _latch.EnterWrite();
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (!final) { writer.Write(bracket); return; }
+            RequireEmptyTree();
+            writer.Finish(bracket, RootPageId);
+        }
+        finally { _latch.ExitWrite(); }
     }
 
     private void RequireEmptyTree()
