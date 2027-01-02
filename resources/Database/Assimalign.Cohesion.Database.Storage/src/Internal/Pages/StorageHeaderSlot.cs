@@ -2,7 +2,7 @@ namespace Assimalign.Cohesion.Database.Storage.Internal;
 
 
 /// <summary>
-/// The state one header slot of page 0 records (storage format 5).
+/// The state one header slot of page 0 records (storage format 7).
 /// </summary>
 /// <param name="Generation">The header generation; the newest valid slot wins at open.</param>
 /// <param name="LsnFloor">The journal's last LSN when the generation was written: the next LSN after a reopen exceeds it.</param>
@@ -10,10 +10,9 @@ namespace Assimalign.Cohesion.Database.Storage.Internal;
 /// <param name="TotalPageCount">The number of complete data file pages covered by the flush before this slot. A shorter file indicates truncation.</param>
 /// <param name="FreePageCount">The free page count (informational; open rebuilds the free-space map from page headers).</param>
 /// <param name="ModifiedAtUtcTicks">When the generation was written.</param>
-/// <param name="AnchorCount">The number of logical transaction sequences in the checkpoint anchor.</param>
-/// <param name="AnchorInlineCount">How many of them the slot holds itself; the rest are on the anchor chain.</param>
-/// <param name="AnchorChainHead">The first anchor page, or zero when the slot holds the whole anchor.</param>
-/// <param name="AnchorChainPageCount">The number of anchor pages on the chain.</param>
+/// <param name="RedoLsn">The checkpoint record's LSN, or zero at creation.</param>
+/// <param name="RedoOffset">The logical byte position of the checkpoint frame.</param>
+/// <param name="RedoNumber">The random number of the piece containing the start of the frame.</param>
 internal sealed record StorageHeaderSlot(
     long Generation,
     long LsnFloor,
@@ -21,7 +20,6 @@ internal sealed record StorageHeaderSlot(
     long TotalPageCount,
     long FreePageCount,
     long ModifiedAtUtcTicks,
-    int AnchorCount,
-    int AnchorInlineCount,
-    long AnchorChainHead,
-    int AnchorChainPageCount);
+    long RedoLsn,
+    long RedoOffset,
+    uint RedoNumber);

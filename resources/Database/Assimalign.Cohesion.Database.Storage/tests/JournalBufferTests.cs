@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Storage.Internal;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.FileSystem;
@@ -41,15 +42,17 @@ public sealed class JournalBufferTests
         journal.AppendOperation(1, new byte[payloadLength]);
         long peak = journal.Length;
         journal.PeakLength.ShouldBe(peak);
-        medium.Writes.ShouldBe(payloadLength == 32 ? 0 : 2);
+        medium.Writes.ShouldBe(payloadLength == 32 ? 0 : 4); // Piece header, fill and two drains.
 
-        // Act: truncation leaves a smaller journal but must not erase its peak.
+        // BEGIN adds a record while the previous interval is still live.
         journal.Checkpoint([]);
+        peak += StorageJournal.RecoveryFrameOverhead;
         journal.PeakLength.ShouldBe(peak);
         journal.AppendCommit(2);
         journal.PeakLength.ShouldBe(Math.Max(peak, journal.Length));
+        long retained = journal.Length;
         journal.Checkpoint(Enumerable.Range(1, 128).Select(value => (long)value).ToArray());
-        peak = Math.Max(peak, journal.Length);
+        peak = Math.Max(peak, retained + journal.Length);
         journal.PeakLength.ShouldBe(peak);
         using var recovered = StorageJournal.Create(new MemoryStream(medium.ToArray()));
         recovered.ReadAll();
@@ -62,7 +65,7 @@ public sealed class JournalBufferTests
         journal.PeakLength.ShouldBe(peak);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Storage] - Journal buffer: a large checkpoint uses a direct pooled frame")]
+    [Fact(DisplayName = "Cohesion Test [Storage] - Journal buffer: a large checkpoint borrows space until its drain")]
     public void Checkpoint_FrameLargerThanBuffer_ShouldKeepAppendBufferBounded()
     {
         // Arrange
@@ -85,15 +88,15 @@ public sealed class JournalBufferTests
         records[1].Lsn.ShouldBe(checkpoint + 1);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Storage] - Journal checkpoint: a failed truncation fences subsequent appends")]
-    public void Checkpoint_TruncationFails_ShouldLatchOfflineAndKeepPriorPrefix()
+    [Fact(DisplayName = "Cohesion Test [Storage] - Journal checkpoint: a failed checkpoint record fences subsequent appends")]
+    public void Checkpoint_FrameWriteFails_ShouldLatchOfflineAndKeepPriorPrefix()
     {
         // Arrange
         var medium = new RecordingHandle();
         using var journal = StorageJournal.Create(new StorageStream(medium));
         long prior = journal.AppendCommit(1);
         journal.EnsureDurable(prior);
-        medium.FailNextTruncation = true;
+        medium.FailNextWrite = true;
 
         // Act
         var failure = Should.Throw<StorageOfflineException>(() => journal.Checkpoint([], forceDurable: false));
@@ -125,7 +128,7 @@ public sealed class JournalBufferTests
         // Assert
         writesBeforeTheDrain.ShouldBe(0);
         writtenBeforeTheDrain.ShouldBe(first - 1);
-        medium.Writes.ShouldBe(1);
+        medium.Writes.ShouldBe(3); // Piece header, initial fill and all four frames.
         medium.DurableFlushes.ShouldBe(1);
         journal.WrittenLsn.ShouldBe(last);
         journal.DurableLsn.ShouldBe(last);
@@ -190,17 +193,19 @@ public sealed class JournalBufferTests
         }
 
         int writesBeforeTheFlush = medium.Writes;
+        long written = journal.Length - journal.BufferedLength;
         journal.Flush();
 
-        // Assert: 64 KiB doubling to 1 MiB; each full buffer went out in one write; every frame
-        // reads back in LSN order.
+        // Each drain writes once per piece crossed. Each new piece
+        // needs one header and one reservation before those bytes.
         capacities.ShouldBe([64 * 1024, 128 * 1024, 256 * 1024, 512 * 1024, 1024 * 1024]);
-        writesBeforeTheFlush.ShouldBe(2);
-        medium.Writes.ShouldBe(3);
+        long pieces = (journal.Length - 1) / StorageJournalPieces.Capacity + 1;
+        writesBeforeTheFlush.ShouldBe(checked((int)(3 * ((written - 1) / StorageJournalPieces.Capacity + 1) + 1)));
+        medium.Writes.ShouldBe(checked((int)(3 * pieces + 2)));
         var records = Reopen(medium);
         records.Select(record => record.Lsn).ShouldBe(Enumerable.Range(1, 320).Select(i => (long)i));
         records.Select(record => (long)record.PageId).ShouldBe(Enumerable.Range(1, 320).Select(i => (long)i));
-        journal.Length.ShouldBe(medium.Length);
+        medium.Length.ShouldBe(pieces * StorageJournalPieces.Size);
     }
 
     [Fact(DisplayName = "Cohesion Test [Storage] - Journal buffer: a frame larger than the buffer is written directly, after the frames ahead of it")]
@@ -221,7 +226,7 @@ public sealed class JournalBufferTests
         journal.Flush();
 
         // Assert: the buffered begin record, then the large frame, then the commit record.
-        writesAfterTheLargeFrame.ShouldBe(2);
+        writesAfterTheLargeFrame.ShouldBe(4);
         var records = Reopen(medium);
         records.Select(record => record.Type).ShouldBe(
             [JournalRecordType.BeginTransaction, JournalRecordType.Operation, JournalRecordType.CommitTransaction]);
@@ -246,9 +251,9 @@ public sealed class JournalBufferTests
 
         // Assert
         all.Select(record => record.Lsn).ShouldBe([1L, 2L]);
-        writesAfterReadAll.ShouldBe(1);
+        writesAfterReadAll.ShouldBe(3);
         sequential.Select(record => record.Lsn).ShouldBe([1L, 2L, 3L]);
-        medium.Writes.ShouldBe(2);
+        medium.Writes.ShouldBe(4);
         journal.WrittenLsn.ShouldBe(3L);
     }
 
@@ -268,7 +273,7 @@ public sealed class JournalBufferTests
         Reopen(medium).Select(record => record.Type).ShouldBe([JournalRecordType.BeginTransaction, JournalRecordType.CommitTransaction]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Storage] - Journal buffer: a checkpoint drains before it truncates, and a failed drain truncates nothing")]
+    [Fact(DisplayName = "Cohesion Test [Storage] - Journal buffer: a checkpoint drains with the preceding frames and a failed drain retires nothing")]
     public void Checkpoint_WithBufferedRecords_ShouldDrainBeforeTruncating()
     {
         // Arrange
@@ -294,7 +299,7 @@ public sealed class JournalBufferTests
         medium.Length.ShouldBe(written);
         Reopen(medium).Select(record => record.Lsn).ShouldBe([1L, 2L]);
 
-        // A healthy journal drains its buffer before overwriting the first frame.
+        // A healthy journal drains the new checkpoint and its buffered prefix together.
         var healthy = new RecordingHandle();
         using var other = StorageJournal.Create(new StorageStream(healthy));
         other.AppendBegin(1);
@@ -305,8 +310,7 @@ public sealed class JournalBufferTests
         other.Checkpoint([2]);
 
         // Assert
-        healthy.Log.SkipWhile(entry => !entry.StartsWith("Write 38 38", StringComparison.Ordinal))
-            .Take(3).ShouldBe(["Write 38 38", "Write 0 46", "Flush True"]);
+        healthy.Log.TakeLast(2).ShouldBe(["Write 550 84", "Flush True"]);
         Reopen(healthy).Single().Type.ShouldBe(JournalRecordType.Checkpoint);
     }
 
@@ -442,7 +446,10 @@ public sealed class JournalBufferTests
 
         // Assert: one write per drain; the first carries every record appended before it, the
         // checkpoint's own write only its record.
-        writes.Count.ShouldBe(2);
+        writes.Count.ShouldBe(4);
+        writes[0].Length.ShouldBe(StorageJournalPieces.HeaderSize);
+        writes[1].Length.ShouldBe(StorageJournal.InitialBufferSize - StorageJournalPieces.HeaderSize);
+        writes.RemoveRange(0, 2);
         JournalRecordType[] appended =
         [
             JournalRecordType.BeginTransaction, JournalRecordType.FullPageImage, JournalRecordType.Operation,
@@ -628,8 +635,6 @@ public sealed class JournalBufferTests
 
         public bool FailNextWrite { get; set; }
 
-        public bool FailNextTruncation { get; set; }
-
         public WriteCallback? OnWrite { get; set; }
 
         public IReadOnlyList<string> Log { get { lock (_gate) { return _log.ToArray(); } } }
@@ -681,11 +686,6 @@ public sealed class JournalBufferTests
             lock (_gate)
             {
                 _log.Add($"SetLength {length}");
-                if (FailNextTruncation)
-                {
-                    FailNextTruncation = false;
-                    throw new IOException("Injected journal truncation failure.");
-                }
                 _stream.SetLength(length);
             }
         }

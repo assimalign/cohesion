@@ -10,6 +10,9 @@ namespace Assimalign.Cohesion.Database.Storage.Internal;
 internal sealed class StorageRecoverySequences
 {
     private long _lastSequence;
+    private bool _started;
+
+    internal StorageRecoverySequences(bool checkpointSelected) => _started = !checkpointSelected;
 
     internal HashSet<long> Seen { get; } = [];
     internal HashSet<long> Committed { get; } = [];
@@ -17,8 +20,13 @@ internal sealed class StorageRecoverySequences
 
     internal void Observe(in JournalRecord record, CancellationToken cancellationToken)
     {
+        bool first = !_started;
+        _started = true;
         if (record.Type == JournalRecordType.Checkpoint)
         {
+            // A later checkpoint only reached BEGIN. Its writer list never
+            // superseded the one selected by the durable data header.
+            if (!first) { return; }
             var payload = record.Payload.Span;
             while (payload.Length >= sizeof(long))
             {

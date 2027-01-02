@@ -57,7 +57,7 @@ public partial class TransactionCoordinatorRecoveryTests
         try
         {
             entered.Wait(guard.Token);
-            // Act: this request is covered by the in-progress sharp checkpoint.
+            // Act: this request is covered by BEGIN.
             coordinator.TryCheckpoint(TimeSpan.Zero, guard.Token).ShouldBeFalse();
             release.Set();
             await running.WaitAsync(guard.Token);
@@ -68,10 +68,10 @@ public partial class TransactionCoordinatorRecoveryTests
         finally { release.Set(); await running.WaitAsync(guard.Token); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Transactions] - Size-due release checkpoints without a worker or interval request (#1283)")]
+    [Theory(DisplayName = "Cohesion Test [Transactions] - Size-due release starts a checkpoint and hands off I/O (#1283)")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Release_SizeDueWithoutWorker_ShouldCheckpointBeforeNextAdmission(bool bound)
+    public async Task Release_SizeDueWithoutWorker_ShouldBeginBeforeNextAdmission(bool bound)
     {
         // Arrange
         using var storage = CoordinatorStorage.Create();
@@ -82,11 +82,17 @@ public partial class TransactionCoordinatorRecoveryTests
         // Act
         using (gate.Enter(bound ? "Statement" : "Catalog"))
         { using var bracket = storage.BeginTransaction(); bracket.Commit(); }
-        // Assert: the gate's release, without a worker request, truncated this cycle.
+        // Assert: the releasing holder starts the next interval, leaving I/O to a lane.
         storage.IsCheckpointDue(TimeSpan.MaxValue).ShouldBeFalse();
+        gate.IsCheckpointDue(TimeSpan.MaxValue).ShouldBeTrue();
+        storage.JournalBytesRetained.ShouldBeGreaterThan(0);
         long lsn = storage.Log.LastLsn;
         using (gate.Enter("Idle")) { }
         storage.Log.LastLsn.ShouldBe(lsn);
+        gate.TryCheckpoint(TimeSpan.Zero).ShouldBeTrue();
+        storage.Log.LastLsn.ShouldBe(lsn);
+        storage.JournalBytesRetained.ShouldBe(0);
+        gate.IsCheckpointDue(TimeSpan.MaxValue).ShouldBeFalse();
     }
 
     [Fact(DisplayName = "Cohesion Test [Transactions] - Busy checkpoints wait for another worker request before foreground retry (#1283)")]

@@ -52,7 +52,7 @@ public sealed class SqlCatalogCommitFailureTests
         storage.OfflineError.InnerException.ShouldBeSameAs(injected);
         Should.Throw<StorageOfflineException>(() => _ = catalog.Functions);
         using var recovered = SqlTestCatalog.OpenStorage(new MemoryStream(data.ToArray()),
-            new MemoryStream(journal.ToArray()), new MemoryStream(backup.ToArray()));
+            SqlTestCatalog.CopyJournal(journal.ToArray()), new MemoryStream(backup.ToArray()));
         var reopened = SqlTestCatalog.Open(recovered);
         reopened.DdlGeneration.ShouldBe(observed);
         reopened.Functions.Single().Body.ShouldBe("2");

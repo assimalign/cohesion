@@ -33,6 +33,7 @@ public sealed class StorageFormatTests
     [InlineData(3)]
     [InlineData(4)]
     [InlineData(5)]
+    [InlineData(6)]
     [InlineData(0)]
     [InlineData(int.MaxValue)]
     public void Open_OtherFormatVersion_ShouldBeRefusedBeforeAnyChecksum(int version)
@@ -56,19 +57,19 @@ public sealed class StorageFormatTests
         refusal.Message.ShouldContain(version < StorageFileHeader.CurrentFormatVersion ? "does not upgrade" : "newer engine");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Storage] - Format fence: the current format is 6, and a header names it exactly")]
-    public void FileHeader_CurrentFormat_ShouldBeSixAndExact()
+    [Fact(DisplayName = "Cohesion Test [Storage] - Format fence: the current format is 7, and a header names it exactly")]
+    public void FileHeader_CurrentFormat_ShouldBeSevenAndExact()
     {
         // Arrange
-        var current = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 6 };
-        var older = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 5 };
-        var newer = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 7 };
+        var current = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 7 };
+        var older = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 6 };
+        var newer = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 8 };
 
         // Act
         bool[] valid = [current.IsValid(), older.IsValid(), newer.IsValid()];
 
         // Assert
-        StorageFileHeader.CurrentFormatVersion.ShouldBe(6);
+        StorageFileHeader.CurrentFormatVersion.ShouldBe(7);
         valid.ShouldBe([true, false, false]);
     }
 
@@ -80,6 +81,7 @@ public sealed class StorageFormatTests
     [InlineData(2, 3)]
     [InlineData(4, 4)]
     [InlineData(5, 5)]
+    [InlineData(6, 6)]
     public void Open_EarlierFileSet_ShouldBeRefusedAndLeftByteIdentical(int fileVersion, byte frameVersion)
     {
         // Arrange
@@ -88,7 +90,7 @@ public sealed class StorageFormatTests
         storage.Log.Flush();
         var images = storage.CaptureDurable();
         BinaryPrimitives.WriteInt32LittleEndian(images.Data.AsSpan(StorageHeaderPage.FormatVersionOffset), fileVersion);
-        byte[] journalBytes = [.. images.Journal, .. FrameOfVersion(frameVersion, images.Journal, lsn: 1000)];
+        byte[] journalBytes = [.. images.Journal.AsSpan(0, checked((int)storage.Log.Length) + StorageJournalPieces.HeaderSize), .. FrameOfVersion(frameVersion, images.Journal, lsn: 1000)];
         var data = new CrashSimulationStream(images.Data, writeThrough: true);
         var journal = new CrashSimulationStream(journalBytes, writeThrough: true);
 
@@ -99,13 +101,13 @@ public sealed class StorageFormatTests
         // Assert
         refusal.Message.ShouldStartWith(StorageFormatException.ErrorCode + ":");
         refusal.FoundVersion.ShouldBe(fileVersion);
-        refusal.SupportedVersion.ShouldBe(6);
+        refusal.SupportedVersion.ShouldBe(7);
         data.CaptureLive().ShouldBe(images.Data);
         data.CaptureDurable().ShouldBe(images.Data);
         journal.CaptureLive().ShouldBe(journalBytes);
         journal.CaptureDurable().ShouldBe(journalBytes);
         frameRefusal.FoundVersion.ShouldBe(frameVersion);
-        frameRefusal.SupportedVersion.ShouldBe(6);
+        frameRefusal.SupportedVersion.ShouldBe(7);
         frameRefusal.Message.ShouldContain($"journal frame format {frameVersion}");
     }
 
@@ -118,7 +120,7 @@ public sealed class StorageFormatTests
         const int bodyLength = 1 + sizeof(long) + sizeof(long) + 1 + sizeof(long);
         var frame = new byte[sizeof(int) + sizeof(int) + bodyLength + sizeof(uint)];
         BinaryPrimitives.WriteInt32LittleEndian(frame, bodyLength);
-        journal.AsSpan(4, 4).CopyTo(frame.AsSpan(4));
+        journal.AsSpan(StorageJournalPieces.HeaderSize + 4, 4).CopyTo(frame.AsSpan(4));
         var body = frame.AsSpan(sizeof(int) + sizeof(int), bodyLength);
         body[0] = version;
         BinaryPrimitives.WriteInt64LittleEndian(body[1..], lsn);
@@ -287,7 +289,8 @@ public sealed class StorageFormatTests
     [InlineData(3)]
     [InlineData(4)]
     [InlineData(5)]
-    [InlineData(7)]
+    [InlineData(6)]
+    [InlineData(8)]
     public void Open_JournalFrameOfAnotherVersion_ShouldBeAFormatError(byte version)
     {
         // Arrange: a crashed file set whose journal holds a transaction; its second frame is
@@ -307,7 +310,7 @@ public sealed class StorageFormatTests
 
         // Assert
         refusal.FoundVersion.ShouldBe(version);
-        refusal.SupportedVersion.ShouldBe(6);
+        refusal.SupportedVersion.ShouldBe(7);
         refusal.Message.ShouldContain("Journal frame 2");
         refusal.Message.ShouldContain("not a torn tail");
         refusal.Message.ShouldContain("#1152");
@@ -320,7 +323,7 @@ public sealed class StorageFormatTests
         // Arrange
         var images = CrashedImages();
         int second = FrameOffsets(images.Journal)[1];
-        images.Journal[second + 8] = 7; // a version byte changed without its CRC: torn, not foreign
+        images.Journal[second + 8] = 8; // a version byte changed without its CRC: torn, not foreign
 
         // Act
         using var reopened = TornStorage.Open(images);
@@ -343,36 +346,29 @@ public sealed class StorageFormatTests
         // Act
         storage.Checkpoint();
 
-        // Assert: the floor is the last LSN before the truncation; the checkpoint record follows it.
-        storage.HeaderState.LsnFloor.ShouldBe(lastLsn);
+        // Assert: the floor includes the checkpoint record.
+        storage.HeaderState.LsnFloor.ShouldBe(lastLsn + 1);
         storage.Log.ReadAll().Single().Lsn.ShouldBe(lastLsn + 1);
     }
 
     /// <summary>
-    /// The crash #1242 names: a checkpoint truncates the journal, then loses its own record.
-    /// Without a floor the journal restarts LSNs at 1 while the data pages keep theirs. In storage
-    /// format 2 the next after-image of page 1 then got the LSN the stale page already carried,
-    /// recovery's exact-LSN skip took it for applied, and the committed update was lost; in
-    /// format 3 (#1253) the redo point would restart at zero too, page 1 (above it) would get no
-    /// full image, and its delta would have no base to chain onto.
+    /// Losing the new record leaves the old redo point and the entire prefix intact.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Storage] - LSN floor: a journal lost after the truncation does not restart LSNs, and recovery stays correct")]
-    public void Open_JournalLostAfterTheTruncation_ShouldResumeAboveTheFloorAndRecoverCorrectly()
+    [Fact(DisplayName = "Cohesion Test [Storage] - LSN floor: interrupted checkpoint keeps the prefix and later deltas chain correctly")]
+    public void Open_CheckpointRecordLost_ShouldResumeAboveTheFloorAndRecoverCorrectly()
     {
-        // Arrange: one committed row (begin 1, full page image 2, page delta 3, commit 4), then a
-        // checkpoint that truncates the journal and loses power before its record is written.
+        // Arrange
         var point = new CrashPoint();
-        var storage = TornStorage.Create(point); // abandoned after its simulated power loss
+        var storage = TornStorage.Create(point);
         var (pageId, slot) = storage.Insert("old");
+        storage.Checkpoint();
         long lastLsn = storage.Log.LastLsn;
-        point.DurableSectors = 1;
-        point.CrashWhen = (stream, operation, offset, _) => stream == "journal" && operation == "Write" && offset == 0;
+        point.CrashWhen = (stream, operation, _, _) => stream == "journal" && operation == "Write";
         SimulatedPowerLossException.ShouldBeThrownBy(() => storage.Checkpoint([.. Enumerable.Range(1, 60).Select(i => (long)i)]));
         var images = storage.CaptureDurable();
-        JournalImage.Records(images.Journal).ShouldBeEmpty();
+        JournalImage.Records(images.Journal).Single().Lsn.ShouldBe(lastLsn);
 
-        // Act: reopen on the empty journal, commit an update of the same page, and crash before
-        // the page reaches the data file.
+        // Act
         long resumedLsn;
         (byte[] Data, byte[] Journal) afterUpdate;
         using (var reopened = TornStorage.Open(images))
@@ -406,17 +402,17 @@ public sealed class StorageFormatTests
     // ---------------------------------------------------------------- header slots
 
     /// <summary>
-    /// A generation is usable only when the slot also describes valid floors and a consistent anchor.
+    /// A generation is usable only when the slot also describes valid floors and a consistent redo point.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Storage] - Header slots: a valid checksum cannot hide an impossible generation, floor or anchor")]
+    [Fact(DisplayName = "Cohesion Test [Storage] - Header slots: a valid checksum cannot hide an impossible generation, floor or redo point")]
     public void TryReadSlot_ChecksummedInvalidFields_ShouldReturnNoState()
     {
         // Arrange
         var page = new byte[Page.Size];
         var identity = new byte[StorageFileHeader.ByteSize];
         var slot = page.AsSpan(StorageHeaderSlotFormat.Slot1Offset, StorageHeaderSlotFormat.SlotSize);
-        var complete = new StorageHeaderSlot(2, 3, 4, 5, 0, 6, 0, 0, 0, 0);
-        StorageHeaderPage.WriteSlot(slot, complete, identity, []);
+        var complete = new StorageHeaderSlot(2, 3, 4, 5, 0, 6, 0, 0, 0);
+        StorageHeaderPage.WriteSlot(slot, complete, identity);
         StorageHeaderPage.TryReadSlot(page, 1, out var valid).ShouldBeTrue();
         valid.ShouldBe(complete);
         StorageHeaderSlotFormat.TryReadSlot(page.AsSpan(0, page.Length - 1), 1, out _).ShouldBeFalse();
@@ -426,13 +422,14 @@ public sealed class StorageFormatTests
             complete with { Generation = 0 },
             complete with { LsnFloor = -1 },
             complete with { SequenceFloor = -1 },
-            complete with { AnchorCount = -1 },
-            complete with { AnchorChainHead = 1 },
-            complete with { AnchorChainPageCount = 1 },
-            complete with { AnchorCount = 1, AnchorChainHead = 1, AnchorChainPageCount = 1 },
+            complete with { RedoLsn = -1 },
+            complete with { RedoOffset = -1 },
+            complete with { RedoNumber = 1 },
+            complete with { RedoOffset = 1 },
+            complete with { RedoLsn = 4 },
         })
         {
-            StorageHeaderPage.WriteSlot(slot, invalid, identity, []);
+            StorageHeaderPage.WriteSlot(slot, invalid, identity);
 
             // Act
             bool accepted = StorageHeaderSlotFormat.TryReadSlot(page, 1, out var fields);
@@ -466,7 +463,8 @@ public sealed class StorageFormatTests
         (second.Generation, second.Slot).ShouldBe((3L, 0));
         slots[0]!.Generation.ShouldBe(3L);
         slots[1]!.Generation.ShouldBe(2L);
-        slots[1]!.AnchorCount.ShouldBe(1);
+        slots[1]!.RedoLsn.ShouldBe(first.RedoLsn);
+        slots[0]!.RedoOffset.ShouldBeGreaterThan(slots[1]!.RedoOffset);
     }
 
     /// <summary>
@@ -483,9 +481,7 @@ public sealed class StorageFormatTests
     [InlineData(7)]
     public void Open_TornHeaderSlotWrite_ShouldOpenFromTheOtherSlot(int durableSectors)
     {
-        // Arrange: generation 2 anchors 5; then more committed work, and a checkpoint whose slot
-        // write tears. Its anchor fills the slot, so every sector of the new slot differs from the
-        // old one (a sector that is the same either way cannot tell a torn write from a whole one).
+        // Only the first sector differs. The remaining sectors hold reserved zeros.
         var point = new CrashPoint();
         var storage = TornStorage.Create(point); // abandoned after its simulated power loss
         storage.Insert("before");
@@ -493,22 +489,22 @@ public sealed class StorageFormatTests
         storage.Insert("after");
         long lastLsn = storage.Log.LastLsn;
         int target = 1 - storage.HeaderState.Slot;
-        long[] anchor = [.. Enumerable.Range(1, StorageHeaderPage.InlineAnchorCapacity).Select(i => (long)i + 100)];
+        long[] writers = [.. Enumerable.Range(1, 406).Select(i => (long)i + 100)];
         point.DurableSectors = durableSectors;
         point.CrashWhen = (stream, operation, offset, count) =>
             stream == "data" && operation == "Write" && offset == StorageHeaderPage.SlotOffset(target) && count == StorageHeaderPage.SlotSize;
 
         // Act
-        SimulatedPowerLossException.ShouldBeThrownBy(() => storage.Checkpoint(anchor));
+        SimulatedPowerLossException.ShouldBeThrownBy(() => storage.Checkpoint(writers));
         var images = storage.CaptureDurable();
         using var reopened = TornStorage.Open(images);
 
         // Assert: a slot whose every sector landed is the new generation; any torn one is not.
-        bool whole = durableSectors * CrashSimulationStream.SectorSize >= StorageHeaderPage.SlotSize;
+        bool whole = durableSectors > 0;
         reopened.HeaderState.Generation.ShouldBe(whole ? 3L : 2L);
-        reopened.CheckpointActiveTransactions.ShouldBe(whole ? anchor : [5L]);
+        reopened.CheckpointWriters.ShouldBe(whole ? writers : [5L]);
         reopened.ScanText().ShouldBe(["before", "after"]);
-        reopened.Log.LastLsn.ShouldBe(lastLsn);
+        reopened.Log.LastLsn.ShouldBe(lastLsn + 1);
     }
 
     [Fact(DisplayName = "Cohesion Test [Storage] - Header slots: page 0 with neither slot valid is corruption")]
@@ -529,7 +525,7 @@ public sealed class StorageFormatTests
     /// <summary>
     /// A header write whose slot write was issued and then failed — the write itself reported an
     /// error — may have left that slot on the media as the newest generation. A retry would
-    /// rewrite the slot's anchor chain in place under it, so no header write may run again, and
+    /// risk overwriting the newest slot, so no header write may run again, and
     /// without one no checkpoint can truncate the journal. The storage goes offline (#1268), as a
     /// failed durable flush takes it: the failing checkpoint throws the coded offline error,
     /// every later header write and record change is refused with it, OnOffline is raised once,
@@ -540,22 +536,22 @@ public sealed class StorageFormatTests
     [Fact(DisplayName = "Cohesion Test [Storage] - Header slots: a failed slot write takes the storage offline until a reopen")]
     public void Checkpoint_SlotWriteFails_ShouldTakeTheStorageOfflineUntilReopened()
     {
-        // Arrange: both slots chain anchor pages (generation 2 in slot 1, 3 in slot 0).
-        long[] Anchor(int salt) => [.. Enumerable.Range(1, StorageHeaderPage.InlineAnchorCapacity + 50).Select(i => (long)(i * 10) + salt)];
+        // Arrange: both slots name checkpoints (generation 2 in slot 1, 3 in slot 0).
+        long[] Writers(int salt) => [.. Enumerable.Range(1, 406 + 50).Select(i => (long)(i * 10) + salt)];
         var point = new CrashPoint();
         var storage = TornStorage.Create(point);
         var (pageId, slot) = storage.Insert("before the fault");
-        storage.Checkpoint(Anchor(1));
-        storage.Checkpoint(Anchor(2));
+        storage.Checkpoint(Writers(1));
+        storage.Checkpoint(Writers(2));
         int target = 1 - storage.HeaderState.Slot;
         storage.DataFaults.FailWriteAt = StorageHeaderPage.SlotOffset(target);
         var raised = new List<StorageOfflineException>();
         storage.OnOffline = raised.Add;
 
         // Act
-        var error = Should.Throw<StorageOfflineException>(() => storage.Checkpoint(Anchor(3)));
+        var error = Should.Throw<StorageOfflineException>(() => storage.Checkpoint(Writers(3)));
         int writesAfterTheFault = point.Writes;
-        var refusal = Should.Throw<StorageOfflineException>(() => storage.Checkpoint(Anchor(4)));
+        var refusal = Should.Throw<StorageOfflineException>(() => storage.Checkpoint(Writers(4)));
         var flushRefusal = Should.Throw<StorageOfflineException>(() => storage.FlushHeader());
         var insertRefusal = Should.Throw<StorageOfflineException>(() => storage.Insert("after the fault"));
         int writesAfterTheRefusals = point.Writes;
@@ -576,7 +572,7 @@ public sealed class StorageFormatTests
         writesAfterTheRefusals.ShouldBe(writesAfterTheFault);
         writesAtClose.ShouldBe(0);
         reopened.HeaderState.Generation.ShouldBe(3L);
-        reopened.CheckpointActiveTransactions.ShouldBe(Anchor(2));
+        reopened.CheckpointWriters.ShouldBe(Writers(2));
         reopened.Read(pageId, slot).ShouldBe("before the fault");
         reopened.HeaderFaulted.ShouldBeFalse();
         reopened.IsOffline.ShouldBeFalse();
@@ -591,19 +587,19 @@ public sealed class StorageFormatTests
     [Fact(DisplayName = "Cohesion Test [Storage] - Header slots: a failed flush after the slot write takes the storage offline")]
     public void Checkpoint_SlotFlushFailsAfterTheWrite_ShouldTakeTheStorageOffline()
     {
-        // Arrange: both slots chain anchor pages (generation 2 in slot 1, 3 in slot 0).
-        long[] Anchor(int salt) => [.. Enumerable.Range(1, StorageHeaderPage.InlineAnchorCapacity + 50).Select(i => (long)(i * 10) + salt)];
+        // Arrange: both slots name checkpoints (generation 2 in slot 1, 3 in slot 0).
+        long[] Writers(int salt) => [.. Enumerable.Range(1, 406 + 50).Select(i => (long)(i * 10) + salt)];
         var point = new CrashPoint();
         var storage = TornStorage.Create(point);
-        storage.Checkpoint(Anchor(1));
-        storage.Checkpoint(Anchor(2));
+        storage.Checkpoint(Writers(1));
+        storage.Checkpoint(Writers(2));
         int target = 1 - storage.HeaderState.Slot;
         storage.DataFaults.FailFlushAfterWriteAt = StorageHeaderPage.SlotOffset(target);
 
         // Act
-        var error = Should.Throw<StorageOfflineException>(() => storage.Checkpoint(Anchor(3)));
+        var error = Should.Throw<StorageOfflineException>(() => storage.Checkpoint(Writers(3)));
         int writesAfterTheFault = point.Writes;
-        var refusal = Should.Throw<StorageOfflineException>(() => storage.Checkpoint(Anchor(4)));
+        var refusal = Should.Throw<StorageOfflineException>(() => storage.Checkpoint(Writers(4)));
         var flushRefusal = Should.Throw<StorageOfflineException>(() => storage.FlushHeader());
         var insertRefusal = Should.Throw<StorageOfflineException>(() => storage.Insert("after the fault"));
         storage.Dispose();
@@ -616,13 +612,13 @@ public sealed class StorageFormatTests
         new[] { refusal, flushRefusal, insertRefusal }.ShouldAllBe(e => e.InnerException == error.InnerException);
         point.Writes.ShouldBe(writesAfterTheFault);
         reopened.HeaderState.Generation.ShouldBe(4L);
-        reopened.CheckpointActiveTransactions.ShouldBe(Anchor(3));
+        reopened.CheckpointWriters.ShouldBe(Writers(3));
         reopened.HeaderFaulted.ShouldBeFalse();
     }
 
     /// <summary>
     /// A write that fails before the slot write is issued leaves the slot it targets older than
-    /// the newest one on the media, so its chain may be rewritten: only a failure after the slot
+    /// the newest one on the media, so the attempt can be repeated: only a failure after the slot
     /// write takes the storage offline (#1268), and this one leaves the retry allowed. (A failed
     /// durable flush is different at any point: it takes the storage offline,
     /// <see cref="StorageOfflineTests"/>.)
@@ -630,46 +626,46 @@ public sealed class StorageFormatTests
     [Fact(DisplayName = "Cohesion Test [Storage] - Header slots: a write failure before the slot write leaves header writes allowed")]
     public void Checkpoint_WriteFailsBeforeTheSlotWrite_ShouldAllowTheRetry()
     {
-        // Arrange: slot 1's chain is the one the third checkpoint rewrites.
-        long[] Anchor(int salt) => [.. Enumerable.Range(1, StorageHeaderPage.InlineAnchorCapacity + 50).Select(i => (long)(i * 10) + salt)];
+        // Arrange: the third checkpoint writes a dirty data page before slot 1.
+        long[] Writers(int salt) => [.. Enumerable.Range(1, 406 + 50).Select(i => (long)(i * 10) + salt)];
         using var storage = TornStorage.Create();
-        storage.Checkpoint(Anchor(1));
-        long chainPage = storage.AnchorChainPages[0];
-        storage.Checkpoint(Anchor(2));
-        storage.DataFaults.FailWriteAt = chainPage * Page.Size;
+        storage.Checkpoint(Writers(1));
+        storage.Checkpoint(Writers(2));
+        long dirtyPage = (long)storage.Insert("write before publication").PageId;
+        storage.DataFaults.FailWriteAt = dirtyPage * Page.Size;
 
         // Act
-        Should.Throw<IOException>(() => storage.Checkpoint(Anchor(3)));
+        Should.Throw<IOException>(() => storage.Checkpoint(Writers(3)));
         bool faulted = storage.HeaderFaulted;
-        storage.Checkpoint(Anchor(4));
+        storage.Checkpoint(Writers(4));
         using var reopened = TornStorage.Open(storage.CaptureDurable());
 
         // Assert
         faulted.ShouldBeFalse();
         storage.IsOffline.ShouldBeFalse();
         reopened.HeaderState.Generation.ShouldBe(4L);
-        reopened.CheckpointActiveTransactions.ShouldBe(Anchor(4));
+        reopened.CheckpointWriters.ShouldBe(Writers(4));
     }
 
     /// <summary>
-    /// The durable flush of the anchor chain fails before the slot write: the chain pages are
+    /// The durable flush of the data pages fails before the slot write: the data pages are
     /// recorded clean although the operating system may have dropped them, so a retry could not
     /// rewrite them. The storage goes offline, and the reopen finds the previous generation.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Storage] - Header slots: a failed flush before the slot write takes the storage offline")]
     public void Checkpoint_FlushFailsBeforeTheSlotWrite_ShouldTakeTheStorageOffline()
     {
-        // Arrange: slot 1's chain is the one the third checkpoint rewrites.
-        long[] Anchor(int salt) => [.. Enumerable.Range(1, StorageHeaderPage.InlineAnchorCapacity + 50).Select(i => (long)(i * 10) + salt)];
+        // Arrange: the third checkpoint writes a dirty data page before slot 1.
+        long[] Writers(int salt) => [.. Enumerable.Range(1, 406 + 50).Select(i => (long)(i * 10) + salt)];
         var storage = TornStorage.Create();
-        storage.Checkpoint(Anchor(1));
-        long chainPage = storage.AnchorChainPages[0];
-        storage.Checkpoint(Anchor(2));
-        storage.DataFaults.FailFlushAfterWriteAt = chainPage * Page.Size;
+        storage.Checkpoint(Writers(1));
+        storage.Checkpoint(Writers(2));
+        long dirtyPage = (long)storage.Insert("write before publication").PageId;
+        storage.DataFaults.FailFlushAfterWriteAt = dirtyPage * Page.Size;
 
         // Act
-        Should.Throw<StorageOfflineException>(() => storage.Checkpoint(Anchor(3)));
-        var retry = Should.Throw<StorageOfflineException>(() => storage.Checkpoint(Anchor(4)));
+        Should.Throw<StorageOfflineException>(() => storage.Checkpoint(Writers(3)));
+        var retry = Should.Throw<StorageOfflineException>(() => storage.Checkpoint(Writers(4)));
         storage.Dispose();
         using var reopened = TornStorage.Open(storage.CaptureDurable());
 
@@ -678,7 +674,7 @@ public sealed class StorageFormatTests
         storage.DataFaults.FailedFlushes.ShouldBe(1);
         storage.HeaderFaulted.ShouldBeFalse();
         reopened.HeaderState.Generation.ShouldBe(3L);
-        reopened.CheckpointActiveTransactions.ShouldBe(Anchor(2));
+        reopened.CheckpointWriters.ShouldBe(Writers(2));
     }
 
     // ---------------------------------------------------------------- torn data pages
@@ -742,7 +738,7 @@ public sealed class StorageFormatTests
         var torn = storage.BeginTransaction();
         storage.Update(torn, pageId, slot, "v2");
         byte[] before = storage.CaptureDurable().Journal;
-        int drainStart = checked((int)(storage.Log.Length - storage.Log.BufferedLength));
+        int drainStart = checked(JournalImage.Frames(before).Last().Offset + 38);
         point.DurableSectors = 1;
         point.CrashWhen = (stream, operation, _, count) => stream == "journal" && operation == "Write" && count > 2 * CrashSimulationStream.SectorSize;
         SimulatedPowerLossException.ShouldBeThrownBy(() => storage.Log.Flush());
@@ -772,7 +768,7 @@ public sealed class StorageFormatTests
         images.Journal.AsSpan(drainStart + CrashSimulationStream.SectorSize)
             .SequenceEqual(before.AsSpan(drainStart + CrashSimulationStream.SectorSize)).ShouldBeTrue();
         verifiedFrames.ShouldBe(2);
-        FrameOffsets(images.Journal)[verifiedFrames].ShouldBeLessThan(images.Journal.Length);
+        BinaryPrimitives.ReadInt32LittleEndian(images.Journal.AsSpan(drainStart + 38)).ShouldBeGreaterThan(512);
         recovered.Read(pageId, slot).ShouldBe("v3");
         recovered.Log.ReadAll().Count(record => record.Type == JournalRecordType.CommitTransaction).ShouldBe(1);
         recovered.Log.ReadAll().Take(verifiedFrames).Select(record => record.Lsn)
@@ -780,46 +776,31 @@ public sealed class StorageFormatTests
     }
 
     /// <summary>
-    /// The journal a checkpoint truncated can hold nothing but the torn start of its checkpoint
-    /// record. No frame verifies, so the reopen has no records to checkpoint away; its first
-    /// append must still cut the torn bytes off.
+    /// An incomplete first frame is possible before the first checkpoint publishes.
     /// </summary>
     [Theory(DisplayName = "Cohesion Test [Storage] - Torn writes: a journal holding only a torn checkpoint record keeps later commits readable")]
     [InlineData(true)]
     [InlineData(false)]
     public void Append_AfterAJournalWithNoVerifiedFrame_ShouldSurviveTheNextCrash(bool checkpointOnOpen)
     {
-        // Arrange: the checkpoint record (100 writers, more than a sector) tears after its first sector.
+        // Arrange
         var point = new CrashPoint();
-        var storage = TornStorage.Create(point); // abandoned after its simulated power loss
-        var (pageId, slot) = storage.Insert("v1");
-        long previous = storage.Journal.Length;
+        var storage = TornStorage.Create(point);
         long[] writers = [.. Enumerable.Range(1, 100).Select(i => (long)i)];
         point.DurableSectors = 1;
-        point.CrashWhen = (stream, operation, offset, _) => stream == "journal" && operation == "Write" && offset == 0;
+        point.CrashWhen = (stream, operation, offset, count) => stream == "journal" && operation == "Write" && offset == 512 && count == 838;
         SimulatedPowerLossException.ShouldBeThrownBy(() => storage.Checkpoint(writers));
         var images = storage.CaptureDurable();
 
         // Act
-        (byte[] Data, byte[] Journal) second;
-        using (var reopened = TornStorage.Open(images, checkpointOnOpen: checkpointOnOpen))
-        {
-            using (var transaction = reopened.BeginTransaction())
-            {
-                reopened.Update(transaction, pageId, slot, "v2");
-                transaction.Commit();
-            }
-
-            second = reopened.CaptureDurable();
-        }
-
-        using var recovered = TornStorage.Open(second);
+        using var reopened = TornStorage.Open(images, checkpointOnOpen: checkpointOnOpen);
+        var (pageId, slot) = reopened.Insert("v2");
+        using var recovered = TornStorage.Open(reopened.CaptureDurable());
 
         // Assert
-        images.Journal.LongLength.ShouldBe(previous + StorageJournal.InitialBufferSize);
-        StorageJournal.Create(new MemoryStream(images.Journal)).ReadAll().ShouldBeEmpty();
+        JournalImage.Records(images.Journal).ShouldBeEmpty();
         recovered.Read(pageId, slot).ShouldBe("v2");
-        recovered.CheckpointActiveTransactions.ShouldBe(writers);
+        recovered.CheckpointWriters.ShouldBeEmpty();
     }
 
     [Theory(DisplayName = "Cohesion Test [Storage] - Sector loss at each write and flush preserves the last commit through restart, shrink and first append")]
@@ -846,17 +827,14 @@ public sealed class StorageFormatTests
         int before = dry.Writes;
         Run(opened);
         var steps = dry.Log.Skip(before).ToArray();
+        var journal = steps.Where(line => line.StartsWith("journal ", StringComparison.Ordinal)).ToArray();
+        journal[0].ShouldStartWith("journal Write ");
+        journal[1].ShouldBe("journal Sync 0 0");
+        journal[^1].ShouldBe("journal Sync 0 0");
         if (restart)
         {
-            steps.TakeLast(5).ShouldBe(["journal Write 0 512", "journal Sync 0 0", "journal Write 512 726",
-                "journal Sync 0 0", "journal SetLength 65536 0"]);
-        }
-        else
-        {
-            var journal = steps.Where(line => line.StartsWith("journal ", StringComparison.Ordinal)).ToArray();
-            journal[0].ShouldStartWith("journal SetLength ");
-            journal[1].ShouldBe("journal Sync 0 0");
-            journal[^1].ShouldBe("journal Sync 0 0");
+            journal[^2].ShouldEndWith(" 1238");
+            steps.TakeLast(3).ShouldBe(["data Sync 0 0", "data Write 512 3584", "data Sync 0 0"]);
         }
 
         for (int step = 0; step < steps.Length; step++)
@@ -894,23 +872,20 @@ public sealed class StorageFormatTests
     // ---------------------------------------------------------------- crash at every step
 
     /// <summary>
-    /// #1242's acceptance: power is lost at every write a checkpoint issues — anchor pages, data
-    /// pages, the header slot, the journal truncation, the checkpoint record — each torn at
-    /// several sector counts, with logical writers in flight whose anchor needs a chain page.
-    /// Every crash reopens; the writers stay named (by the journal or by the anchor), LSNs keep
-    /// increasing, and the committed data reads back.
+    /// A checkpoint loses power at each write. Writers remain named by either their
+    /// original lifecycle records or the published checkpoint.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Storage] - Checkpoint: a crash at every write of a checkpoint keeps writers classified and LSNs increasing")]
     public void Checkpoint_CrashAtEveryWrite_ShouldKeepWritersClassifiedAndLsnsIncreasing()
     {
-        // Arrange: more writers than a slot holds, and a dry run that counts the checkpoint's writes.
-        long[] writers = [.. Enumerable.Range(1_000, StorageHeaderPage.InlineAnchorCapacity + 40).Select(i => (long)i)];
+        // Arrange: a multi-sector list of writers, and a dry run that counts the checkpoint's writes.
+        long[] writers = [.. Enumerable.Range(1_000, 406 + 40).Select(i => (long)i)];
         var dryPoint = new CrashPoint();
         var dry = Arrange(dryPoint, writers, out _);
         int before = dryPoint.Writes;
         dry.Checkpoint(writers);
         int checkpointWrites = dryPoint.Writes - before;
-        dryPoint.Log.Skip(before).ShouldContain(entry => entry.StartsWith("journal Write 0 ", StringComparison.Ordinal));
+        dryPoint.Log.Skip(before).ShouldContain(entry => entry.StartsWith("journal Write ", StringComparison.Ordinal));
         dry.Dispose();
 
         // Act and assert: one crash per write and sector count, each checked after its reopen.
@@ -927,18 +902,7 @@ public sealed class StorageFormatTests
                 crashes++;
 
                 using var reopened = TornStorage.Open(storage.CaptureDurable());
-                var named = reopened.CheckpointActiveTransactions.ToHashSet();
-                foreach (var record in reopened.Log.ReadAll())
-                {
-                    named.Add(record.TransactionSequence);
-                    if (record.Type == JournalRecordType.Checkpoint)
-                    {
-                        for (int offset = 0; offset < record.Payload.Length; offset += sizeof(long))
-                        {
-                            named.Add(BinaryPrimitives.ReadInt64LittleEndian(record.Payload.Span[offset..]));
-                        }
-                    }
-                }
+                var named = reopened.Log.GetRecoverySummary().Sequences;
 
                 string at = $"crash at checkpoint write {write} ({point.Log[point.CrashAtWrite - 1]}), {sectors} sectors";
                 writers.ShouldAllBe(writer => named.Contains(writer), at);
@@ -959,7 +923,7 @@ public sealed class StorageFormatTests
     /// </summary>
     private static TornStorage Arrange(CrashPoint point, long[] writers, out long lastLsn)
     {
-        var storage = TornStorage.Create(point, poolCapacity: 4);
+        var storage = TornStorage.Create(point, poolCapacity: 8);
         storage.Insert("kept-0");
         storage.FillPages(3);
         storage.Insert("kept-1");
@@ -972,6 +936,8 @@ public sealed class StorageFormatTests
             transaction.Commit();
         }
 
+        // Include three newly allocated dirty pages as well as the updated page.
+        storage.FillPages(3, owner: 8);
         foreach (long writer in writers)
         {
             storage.Log.AppendBegin(writer);
@@ -1008,7 +974,7 @@ public sealed class StorageFormatTests
     private static int[] FrameOffsets(byte[] journal)
     {
         var offsets = new System.Collections.Generic.List<int>();
-        int offset = 0;
+        int offset = StorageJournalPieces.HeaderSize;
         while (offset + 8 <= journal.Length)
         {
             offsets.Add(offset);
@@ -1029,5 +995,48 @@ public sealed class StorageFormatTests
         }
 
         return slots;
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Open: torn free and reclaimed pages are refused")]
+    [InlineData(PageType.Free, 0, 1)]
+    [InlineData(PageType.Free, 8, 8)]
+    [InlineData(PageType.Reclaimed, 0, 1)]
+    [InlineData(PageType.Reclaimed, 8, 8)]
+    public void Open_TornFreePage_ShouldRefuseCorruption(PageType type, int firstSector, int sectors)
+    {
+        // Arrange: no journal image remains that can repair this ordinary page.
+        using var storage = TornStorage.Create();
+        long pageId = storage.FillPages(1).Single();
+        storage.Checkpoint();
+        var images = storage.CaptureDurable();
+        int offset = checked((int)(pageId * Page.Size));
+        var point = new CrashPoint { CrashAtWrite = 1, DurableSectorOffset = firstSector, DurableSectors = sectors };
+        var replacement = new byte[Page.Size];
+        if (firstSector == 0)
+        {
+            replacement[Page.TypeFieldOffset] = (byte)type;
+            if (type == PageType.Reclaimed)
+            {
+                BinaryPrimitives.WriteInt64LittleEndian(replacement, pageId);
+                PageChecksum.Stamp(replacement);
+            }
+        }
+        else
+        {
+            // Old free/reclaimed header with only a later sector of an unrelated write landing.
+            images.Data.AsSpan(offset, Page.Size).Clear();
+            images.Data[offset + Page.TypeFieldOffset] = (byte)type;
+            if (type == PageType.Reclaimed) { PageChecksum.Stamp(images.Data.AsSpan(offset, Page.Size)); }
+            replacement.AsSpan().Fill(42);
+        }
+        using var data = new CrashSimulationStream(images.Data, writeThrough: true, point, "data");
+
+        // Act
+        SimulatedPowerLossException.ShouldBeThrownBy(() => data.Write(replacement, offset));
+        var failure = Should.Throw<StorageCorruptionException>(() => TornStorage.Open((data.CaptureDurable(), images.Journal)));
+
+        // Assert
+        failure.PageId.ShouldBe((PageId)pageId);
+        failure.Code.ShouldBe("CK06003");
     }
 }

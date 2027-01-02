@@ -18,7 +18,7 @@ namespace Assimalign.Cohesion.Database.Storage.Tests;
 /// (owner decision 26 of 2026-10-06). An undefined mode or an out-of-range window is refused. A
 /// change between the two durable modes is allowed while transactions are active and applies from
 /// the next commit, as PostgreSQL's <c>synchronous_commit</c> does; a commit reads one value
-/// throughout; a change waits for a running checkpoint, which reads one value throughout; and an
+/// throughout. Both modes require durable flushes throughout a running checkpoint. An
 /// initialized storage never enters or leaves <see cref="StorageCommitDurability.None"/>, which is
 /// PostgreSQL's <c>fsync = off</c>.
 /// </summary>
@@ -133,13 +133,10 @@ public sealed class StorageCommitDurabilitySettingTests
     }
 
     /// <summary>
-    /// The setter takes the lock a checkpoint holds throughout, so a change waits for a running
-    /// checkpoint, and the checkpoint flushes its journal truncation under the setting it started
-    /// with. Before decision 26 the change landed mid-checkpoint: the header write had flushed the
-    /// data file under the old setting, and the journal truncation flushed under the new one.
+    /// Both durable modes use the same barriers, even when the mode changes during WRITE.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Storage] - Durability setting: a change waits for a running checkpoint, which reads one setting throughout")]
-    public async Task CommitDurability_ChangedDuringACheckpoint_ShouldWaitForIt()
+    [Fact(DisplayName = "Cohesion Test [Storage] - Durability setting: durable modes can change during checkpoint I/O")]
+    public async Task CommitDurability_ChangedDuringACheckpoint_ShouldProceed()
     {
         // Arrange: a committed change, and a checkpoint held inside its durable data flush.
         using var storage = SettingStorage.Create();
@@ -160,7 +157,7 @@ public sealed class StorageCommitDurabilitySettingTests
         var checkpoint = DedicatedTestTask.Run(() => storage.Checkpoint());
         flushEntered.Wait(TimeSpan.FromSeconds(30)).ShouldBeTrue();
 
-        // Act: the change starts while the checkpoint holds its lock.
+        // Act: the change starts while the data flush waits.
         var change = DedicatedTestTask.Run(() => storage.CommitDurability = StorageCommitDurability.Grouped);
         var first = await Task.WhenAny(change, Task.Delay(TimeSpan.FromMilliseconds(500)));
         bool changedDuringCheckpoint = first == change;
@@ -168,8 +165,8 @@ public sealed class StorageCommitDurabilitySettingTests
         await checkpoint;
         await change;
 
-        // Assert: the change waited, and the checkpoint record was flushed durably.
-        changedDuringCheckpoint.ShouldBeFalse();
+        // Assert: the change finished, and the checkpoint record was flushed durably.
+        changedDuringCheckpoint.ShouldBeTrue();
         storage.CommitDurability.ShouldBe(StorageCommitDurability.Grouped);
         storage.Wal.DurableLsn.ShouldBe(storage.Wal.LastLsn);
     }

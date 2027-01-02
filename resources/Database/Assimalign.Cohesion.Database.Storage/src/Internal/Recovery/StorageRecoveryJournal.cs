@@ -31,13 +31,13 @@ internal static class StorageRecoveryJournal
     internal delegate void StagePage(in JournalRecord record);
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    internal static StorageRecoveryAnalysis? Analyze(FrameReader reader, CancellationToken cancellationToken,
+    internal static StorageRecoveryAnalysis? Analyze(FrameReader reader, CancellationToken cancellationToken, bool checkpointSelected,
         Action<JournalRecord>? firstRecord = null, StagePage? stage = null)
     {
         long lastLsn = 0;
         long maxSequence = 0;
         long checkpointLsn = 0;
-        var sequences = new StorageRecoverySequences();
+        var sequences = new StorageRecoverySequences(checkpointSelected);
         var committed = sequences.Committed;
         var pages = new Dictionary<long, StorageRecoveryPagePlan>();
         // Retain one outstanding writer per imaged page. On a writer change, resolve
@@ -56,7 +56,7 @@ internal static class StorageRecoveryJournal
             maxSequence = Math.Max(maxSequence, record.TransactionSequence);
             if (record.Type == JournalRecordType.Checkpoint)
             {
-                checkpointLsn = Math.Max(checkpointLsn, record.Lsn);
+                if (checkpointSelected && reader.FrameNumber == 1) { checkpointLsn = record.Lsn; }
             }
             else if (IsPageRecord(record.Type) && (long)record.PageId > 0)
             {
@@ -109,9 +109,9 @@ internal static class StorageRecoveryJournal
         return new StorageRecoveryAnalysis(lastLsn, maxSequence, checkpointLsn, sequences, pages);
     }
 
-    internal static IEnumerable<ReadOnlyMemory<byte>> ReadFrames(IFileSystemFileHandle handle, long? verifiedLength = null)
+    internal static IEnumerable<ReadOnlyMemory<byte>> ReadFrames(IFileSystemFileHandle handle, StorageJournalPieces? pieces = null, long start = 0, long? verifiedLength = null)
     {
-        using var reader = new FrameReader(handle, verifiedLength);
+        using var reader = new FrameReader(handle, pieces, start, verifiedLength);
         while (reader.TryRead(out var frame)) { yield return frame; }
     }
 
@@ -120,6 +120,10 @@ internal static class StorageRecoveryJournal
     internal sealed class FrameReader : IDisposable
     {
         private readonly IFileSystemFileHandle _handle;
+        private readonly StorageJournalPieces? _pieces;
+        private readonly long _start;
+        private long _boundary;
+        private uint _number;
         private byte[] _chunk;
         private long _chunkOffset;
         private int _chunkCount;
@@ -127,19 +131,19 @@ internal static class StorageRecoveryJournal
         private bool _verified;
         private long _lastLsn;
 
-        internal uint Cycle { get; private set; }
-        internal long FileLength { get; }
-
-        internal FrameReader(IFileSystemFileHandle handle, long? verifiedLength = null)
+        internal FrameReader(IFileSystemFileHandle handle, StorageJournalPieces? pieces, long start, long? verifiedLength = null)
         {
             _handle = handle;
-            FileLength = handle.Length;
-            _length = verifiedLength is long prefix ? Math.Min(prefix, FileLength) : FileLength;
+            _pieces = pieces;
+            Position = _start = start;
+            long end = pieces?.End ?? handle.Length;
+            _length = verifiedLength is long prefix ? Math.Min(start + prefix, end) : end;
             _verified = verifiedLength.HasValue;
-            _chunk = ArrayPool<byte>.Shared.Rent((int)Math.Min(readChunkSize, Math.Max(_length, framePrefixSize)));
+            _chunk = ArrayPool<byte>.Shared.Rent((int)Math.Min(readChunkSize, Math.Max(_length - start, framePrefixSize)));
         }
 
         internal long Position { get; private set; }
+        internal int CheckpointLength { get; private set; }
         internal long FrameNumber { get; private set; }
         internal byte Version { get; private set; }
 
@@ -148,7 +152,8 @@ internal static class StorageRecoveryJournal
             // The replan is part of this same scan. Never walk through its torn tail.
             _length = Position;
             _verified = true;
-            Position = FrameNumber = 0;
+            Position = _start;
+            FrameNumber = _boundary = 0;
             _chunkOffset = 0;
             _chunkCount = 0;
         }
@@ -161,8 +166,12 @@ internal static class StorageRecoveryJournal
             if (_length - position < framePrefixSize || !EnsureAvailable(position, framePrefixSize)) { return false; }
             var prefix = _chunk.AsSpan((int)(position - _chunkOffset));
             int bodyLength = BinaryPrimitives.ReadInt32LittleEndian(prefix);
-            uint cycle = BinaryPrimitives.ReadUInt32LittleEndian(prefix[sizeof(int)..]);
-            if ((position != 0 && cycle != Cycle)
+            if (position >= _boundary && _pieces is not null)
+            {
+                _number = _pieces.NumberAt(position);
+                _boundary = (position / StorageJournalPieces.Capacity + 1) * StorageJournalPieces.Capacity;
+            }
+            if ((_pieces is not null && BinaryPrimitives.ReadUInt32LittleEndian(prefix[sizeof(int)..]) != _number)
                 || bodyLength < bodyHeaderSize || bodyLength > int.MaxValue - framePrefixSize - sizeof(uint))
             {
                 return false;
@@ -172,18 +181,22 @@ internal static class StorageRecoveryJournal
             if (frameLength > _length - position || !EnsureAvailable(position, frameLength)) { return false; }
             int start = (int)(position - _chunkOffset) + framePrefixSize;
             var body = _chunk.AsSpan(start, bodyLength);
-            if (!_verified && Crc32C.Compute(_chunk.AsSpan(start - framePrefixSize, framePrefixSize + bodyLength)) != BinaryPrimitives.ReadUInt32LittleEndian(_chunk.AsSpan(start + bodyLength)))
+            uint checksum = BinaryPrimitives.ReadUInt32LittleEndian(_chunk.AsSpan(start + bodyLength));
+            if (!_verified && Crc32C.Compute(_chunk.AsSpan(start - framePrefixSize, framePrefixSize + bodyLength)) != checksum
+                || position + frameLength > _boundary && _pieces is not null && !_pieces.Follows(_boundary, position + frameLength, checksum))
             {
                 return false;
             }
 
-            // The first verified frame names the cycle. Even a repeat of the random
-            // number cannot admit an old suffix of real records. Open may leave LSN gaps.
+            // A repeated number cannot admit older genuine records. Open can leave LSN gaps.
             long lsn = BinaryPrimitives.ReadInt64LittleEndian(body[1..]);
-            if (position != 0 && lsn <= _lastLsn) { return false; }
-            Cycle = cycle;
+            if (FrameNumber != 0 && lsn <= _lastLsn) { return false; }
             _lastLsn = lsn;
             Position = position + frameLength;
+            if (FrameNumber == 0 && (JournalRecordType)body[17] == JournalRecordType.Checkpoint)
+            {
+                CheckpointLength = frameLength;
+            }
             FrameNumber++;
             Version = body[0];
             frame = _chunk.AsMemory(start, bodyLength);
@@ -193,14 +206,14 @@ internal static class StorageRecoveryJournal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private bool EnsureAvailable(long position, int count)
             => position + count <= _chunkOffset + _chunkCount
-                || Fill(_handle, ref _chunk, ref _chunkOffset, ref _chunkCount, position, count, _length);
+                || Fill(_handle, _pieces, ref _chunk, ref _chunkOffset, ref _chunkCount, position, count, _length);
 
         public void Dispose() => ArrayPool<byte>.Shared.Return(_chunk);
     }
 
     internal const int readChunkSize = 256 * 1024;
 
-    internal static bool Fill(IFileSystemFileHandle handle, ref byte[] chunk, ref long chunkOffset, ref int chunkCount, long position, int count, long length, bool readAhead = true)
+    internal static bool Fill(IFileSystemFileHandle handle, StorageJournalPieces? pieces, ref byte[] chunk, ref long chunkOffset, ref int chunkCount, long position, int count, long length, bool readAhead = true)
     {
         if (position >= chunkOffset && position + count <= chunkOffset + chunkCount)
         {
@@ -223,7 +236,9 @@ internal static class StorageRecoveryJournal
         int total = 0;
         while (total < wanted)
         {
-            int read = handle.Read(chunk.AsSpan(total, wanted - total), position + total);
+            int read = pieces is null
+                ? handle.Read(chunk.AsSpan(total, wanted - total), position + total)
+                : pieces.Read(handle, chunk.AsSpan(total, wanted - total), position + total);
             if (read <= 0)
             {
                 break;
@@ -238,7 +253,7 @@ internal static class StorageRecoveryJournal
     }
 
     /// <summary>
-    /// Size of the frame prefix: length + cycle.
+    /// Size of the frame prefix: length + piece number.
     /// </summary>
     internal const int framePrefixSize = sizeof(int) + sizeof(int);
 
@@ -248,7 +263,7 @@ internal static class StorageRecoveryJournal
     internal const int bodyHeaderSize = 1 + sizeof(long) + sizeof(long) + 1 + sizeof(long);
 
     /// <summary>
-    /// Version 6 includes the length and cycle in the frame checksum.
+    /// Version 7 includes the length and piece number in the frame checksum.
     /// </summary>
-    internal const byte currentVersion = 6;
+    internal const byte currentVersion = 7;
 }

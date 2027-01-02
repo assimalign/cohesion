@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Storage;
 /// <remarks>
 /// <para>
 /// Every storage file, regardless of database model, begins with a file header page
-/// (<see cref="PageType.FileHeader"/>). Storage format 6 uses this page 0 layout.
+/// (<see cref="PageType.FileHeader"/>). Storage format 7 uses this page 0 layout.
 /// </para>
 /// <code>
 /// Page 0 (8 KiB)
@@ -22,7 +22,7 @@ namespace Assimalign.Cohesion.Database.Storage;
 /// </code>
 /// <para>
 /// The identity block is written when the file is created. Everything that changes —
-/// page counts, the LSN and transaction-sequence floors, the checkpoint anchor — lives in two
+/// page counts, the LSN and transaction-sequence floors, the redo point — lives in two
 /// alternating header slots, each with its own generation counter and CRC-32C. A header
 /// write goes to the slot that does not hold the newest generation and is made durable
 /// before the next one starts, so a write torn by a crash leaves the other slot intact, and
@@ -130,10 +130,10 @@ public unsafe struct StorageFileHeader
     public const int ExpectedMagic = 0x434F4845;
 
     /// <summary>
-    /// The only storage format this engine opens. Format 6 requires cycle-tagged journal frame version 6,
-    /// checksummed pages, alternating header slots and a persisted checkpoint anchor.
+    /// The only storage format this engine opens. Format 7 uses journal pieces and a
+    /// durable checkpoint position in each alternating header slot.
     /// </summary>
-    public const int CurrentFormatVersion = 6;
+    public const int CurrentFormatVersion = 7;
 
     /// <summary>
     /// Validates that the header names this engine's file format: the expected magic number

@@ -9,7 +9,9 @@ using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Tests;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Testing;
 
@@ -53,6 +55,14 @@ public sealed partial class CheckpointBracketInterlockTests
             allowBatch.Wait(token);
             beforeAdmission.TrySetResult();
         };
+        int admittedAfterBegin = 0;
+        database.TableReclamation.AfterAdmission = (_, _) =>
+        {
+            // The waiting writer must already have handed off BEGIN. The
+            // reclamation bracket itself can immediately fill a new interval.
+            database.DataStorage.IsCheckpointDue(TimeSpan.MaxValue).ShouldBeFalse();
+            Interlocked.Increment(ref admittedAfterBegin);
+        };
         database.TableReclamation.BeforeBatchCommit = (_, _) => Interlocked.Increment(ref commits);
         Action? original = database.DataStorage.OnCheckpointNeeded;
         Task? reclaiming = null;
@@ -89,7 +99,11 @@ public sealed partial class CheckpointBracketInterlockTests
             release.Set();
             await Task.WhenAll(holder, reclaiming).WaitAsync(ceiling.Token);
 
-            // Assert: the releasing writer checkpointed before reclamation was admitted.
+            // Assert the point at admission, before later records can cross
+            // the trigger again. Collect the suspended completion explicitly.
+            Volatile.Read(ref admittedAfterBegin).ShouldBeGreaterThan(0);
+            database.TableReclamation.AfterAdmission = null;
+            database.Coordinator.Checkpoint(ceiling.Token);
             database.DataStorage.IsCheckpointDue(TimeSpan.MaxValue).ShouldBeFalse();
             Volatile.Read(ref commits).ShouldBeGreaterThan(0);
             database.TableReclamation.ReclaimedPages.ShouldBeGreaterThan(reclaimed);
@@ -126,6 +140,9 @@ public sealed partial class CheckpointBracketInterlockTests
             MaintenanceInterval = TimeSpan.FromHours(1),
             PageWriteBackInterval = TimeSpan.FromHours(1),
         });
+        // Drive both worker collections explicitly, including between the
+        // reclamation and catalog releases. The timer must not claim either.
+        await using var pump = await PausedPump.CreateAsync(engine.Workers.OfType<SqlCheckpointWorker>().Single(), engine.CheckpointNeededSignal);
         var database = await engine.CreateDatabaseAsync("stress", ceiling.Token);
         await using var setup = await database.CreateSessionAsync(ceiling.Token);
         await using var writer = await database.CreateSessionAsync(ceiling.Token);
@@ -156,6 +173,9 @@ public sealed partial class CheckpointBracketInterlockTests
                     database.Coordinator.Checkpoint(ceiling.Token);
                 }
                 finally { database.TableReclamation.ExitStatement(epoch); }
+                // The parked pump cannot consume its wake. No pending point
+                // remains after the explicit checkpoint above.
+                engine.CheckpointNeededSignal.Reset();
                 var reclaiming = Task.Factory.StartNew(() => database.TableReclamation.RunBatch(ceiling.Token),
                     CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 Task? catalog = null;
@@ -185,6 +205,9 @@ public sealed partial class CheckpointBracketInterlockTests
                     database.Coordinator.TryCheckpoint(TimeSpan.Zero, ceiling.Token).ShouldBeFalse();
                     releaseReclaim.Set();
                     catalogEntered.Wait(ceiling.Token);
+                    // Finish the reclamation checkpoint while the catalog
+                    // holds the gate. Only then can the next request defer.
+                    database.Coordinator.TryCheckpoint(TimeSpan.Zero, ceiling.Token).ShouldBeTrue();
                     writing = Task.Run(async () => await writer.ExecuteAsync("INSERT INTO live VALUES (1)", cancellationToken: ceiling.Token));
                     database.Coordinator.TryCheckpoint(TimeSpan.Zero, ceiling.Token).ShouldBeFalse();
                     deferred += 2;
@@ -209,6 +232,8 @@ public sealed partial class CheckpointBracketInterlockTests
                         database.TableReclamation.BeforeBatchCommit = null;
                     }
                 }
+                // Collect the catalog handoff before the next round starts.
+                database.Coordinator.TryCheckpoint(TimeSpan.Zero, ceiling.Token).ShouldBeTrue();
                 rounds++;
                 ceiling.Token.ThrowIfCancellationRequested();
             }

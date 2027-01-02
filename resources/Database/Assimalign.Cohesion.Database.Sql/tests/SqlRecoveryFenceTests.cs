@@ -42,7 +42,7 @@ public sealed class SqlRecoveryFenceTests : IDisposable
         string journal = Path.Combine(_root, "sales", "sql.log");
         // Recovery may reuse all bytes after the last verified frame.
         byte[] image = File.ReadAllBytes(journal);
-        byte[] evidence = image[..checked((int)JournalFrames.UsedLength(image))];
+        byte[] evidence = image[..JournalFrames.PhysicalEnd(image)];
         evidence.ShouldNotBeEmpty();
         var lastFault = new InvalidOperationException("Recovery stopped.");
         InvalidOperationException injected = fault == "fence" ? new UnreadablePurgeException(lastFault) : lastFault;
@@ -90,7 +90,7 @@ public sealed class SqlRecoveryFenceTests : IDisposable
         string journal = Path.Combine(_root, "sales", "sql.log");
         // Recovery may reuse all bytes after the last verified frame.
         byte[] image = File.ReadAllBytes(journal);
-        byte[] evidence = image[..checked((int)JournalFrames.UsedLength(image))];
+        byte[] evidence = image[..JournalFrames.PhysicalEnd(image)];
         evidence.ShouldNotBeEmpty();
         var lastFault = new InvalidOperationException();
         var injected = new UnreadablePurgeException(new UnreadablePurgeException(lastFault));
@@ -234,7 +234,7 @@ public sealed class SqlRecoveryFenceTests : IDisposable
         string path = Path.Combine(_root, "sales", "sql.log");
         // Recovery may reuse all bytes after the last verified frame.
         byte[] image = File.ReadAllBytes(path);
-        byte[] evidence = image[..checked((int)JournalFrames.UsedLength(image))];
+        byte[] evidence = image[..JournalFrames.PhysicalEnd(image)];
         await using var engine = SqlDatabaseEngine.Create("recover", new() { RootPath = _root });
         var worker = engine.Workers.OfType<SqlCheckpointWorker>().Single();
         int requests = 0;

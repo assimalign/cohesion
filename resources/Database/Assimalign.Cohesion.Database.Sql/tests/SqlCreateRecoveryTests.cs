@@ -88,6 +88,7 @@ public sealed partial class SqlCreateRecoveryTests : IDisposable
     [InlineData("collation")]
     [InlineData("dbo")]
     [InlineData("marker")]
+    [InlineData("begin")]
     [InlineData("header")]
     public async Task Build_InterruptedCreate_ShouldRecoverAndProvisionBeforeReturning(string cut)
     {
@@ -302,8 +303,8 @@ public sealed partial class SqlCreateRecoveryTests : IDisposable
             "empty" => 0,
             "collation" when optional == 1 => 1,
             "dbo" => optional + 1,
-            "marker" or "torn" or "header" => optional + 2,
-            "checkpoint" => optional + 3,
+            "marker" => optional + 2,
+            "begin" or "torn" or "header" or "checkpoint" => optional + 3,
             _ => throw new ArgumentOutOfRangeException(nameof(cut)),
         };
         int drains = 0;
@@ -316,7 +317,7 @@ public sealed partial class SqlCreateRecoveryTests : IDisposable
         strategy.DurableChanged = () =>
         {
             var image = strategy.GetDurableImage("sales");
-            int end = checked((int)JournalFrames.UsedLength(image.Journal));
+            int end = JournalFrames.PhysicalEnd(image.Journal);
             int start = end < length ? 0 : length;
             length = end;
             if (start == length) { return; }
@@ -335,9 +336,9 @@ public sealed partial class SqlCreateRecoveryTests : IDisposable
         }
         drains.ShouldBe(optional + 3);
         var result = captured ?? throw new InvalidOperationException("Creation did not reach the requested drain.");
-        if (cut is "header" or "torn")
+        if (cut is "header" or "checkpoint" or "torn")
         {
-            // Page one is written before slot one. The bootstrap journal is still intact.
+            // The last journal drain captures BEGIN. Only END writes slot one.
             result.Data = strategy.GetDurableImage("sales").Data;
             if (cut == "torn")
             {

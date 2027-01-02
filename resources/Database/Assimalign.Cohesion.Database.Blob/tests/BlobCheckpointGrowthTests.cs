@@ -8,7 +8,9 @@ using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
+using Assimalign.Cohesion.Database.Blob.Internal;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Tests;
 using Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
@@ -156,7 +158,7 @@ public sealed class BlobCheckpointGrowthTests
     [InlineData(2)]
     public async Task TryCheckpoint_OutsideBracket_ShouldIdentifyBusyStorageAndRetryAfterRelease(int exit)
     {
-        // Arrange: an otherwise untouched raw bracket is enough to prevent a sharp checkpoint.
+        // Arrange: an otherwise untouched raw bracket is enough to prevent BEGIN.
         // Request checkpoints manually so the autonomous worker cannot consume the pending
         // request between releasing the outside bracket and the next statement.
         using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -165,6 +167,7 @@ public sealed class BlobCheckpointGrowthTests
             CheckpointJournalSize = 0,
             CheckpointInterval = TimeSpan.FromHours(1),
         });
+        await using var pump = await PausedPump.CreateAsync(engine.Workers.OfType<BlobCheckpointWorker>().Single(), engine.CheckpointNeededSignal);
         var database = await engine.CreateDatabaseAsync("control", ceiling.Token);
         await using var session = await database.CreateSessionAsync(ceiling.Token);
         var files = await session.CreateContainerAsync("files", ceiling.Token);
@@ -227,9 +230,12 @@ public sealed class BlobCheckpointGrowthTests
             busy.BracketOpen.ShouldBeGreaterThan(0);
             outside.Rollback();
             await database.Coordinator.ApplyStatementAsync(context, _ => 0, cancellationToken: ceiling.Token);
+            database.DataStorage.JournalBytesSinceCheckpoint.ShouldBe(0);
+            probe.Read().Checkpoints.ShouldBe(checkpoints);
+            database.Coordinator.TryCheckpoint(TimeSpan.Zero, ceiling.Token).ShouldBeTrue();
             var resumed = probe.Read();
 
-            // Assert: the pending request runs at a statement end once the outside bracket ends.
+            // Assert: the pending request starts at statement end. The lane finishes it.
             resumed.Checkpoints.ShouldBeGreaterThan(checkpoints);
             resumed.Failures.ShouldBe(0);
             resumed.Offline.ShouldBe(0);

@@ -29,6 +29,15 @@ internal static class SqlTestCatalog
     internal static SqlStorage CreateStorage(StorageStream data, StorageStream journal, StorageStream backup, string name)
         => SqlStorage.Create(data, journal, backup, name);
 
+    // Recovery and close can append to the journal supplied by a test.
+    internal static MemoryStream CopyJournal(byte[] bytes)
+    {
+        var copy = new MemoryStream(bytes.Length);
+        copy.Write(bytes);
+        copy.Position = 0;
+        return copy;
+    }
+
     internal static SqlStorage OpenStorage(Stream data, Stream journal, Stream backup)
         => SqlStorage.Open(data, journal, backup);
 

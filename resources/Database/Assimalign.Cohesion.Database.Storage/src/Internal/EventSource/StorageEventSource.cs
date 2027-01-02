@@ -271,7 +271,7 @@ internal sealed class StorageEventSource : EventSource
     /// measures from, or zero when the event is not enabled.
     /// </summary>
     /// <param name="storage">The storage.</param>
-    /// <param name="activeTransactions">The logical transactions in flight the checkpoint anchors.</param>
+    /// <param name="activeTransactions">The logical transactions in flight the checkpoint records.</param>
     /// <returns>The start timestamp, or zero.</returns>
     [NonEvent]
     public long CheckpointStart(Storage storage, int activeTransactions)
@@ -294,13 +294,14 @@ internal sealed class StorageEventSource : EventSource
     /// <param name="storage">The storage.</param>
     /// <param name="succeeded">False for a checkpoint that threw: its stop carries <c>Error</c>, and the caller's exception is the failure.</param>
     /// <param name="checkpointLsn">The checkpoint record's LSN; zero when the checkpoint failed.</param>
+    /// <param name="gateMilliseconds">Time spent in the synchronous start of the checkpoint.</param>
     /// <param name="started">The timestamp <see cref="CheckpointStart(Storage, int)"/> returned.</param>
     [NonEvent]
-    public void CheckpointStop(Storage storage, bool succeeded, long checkpointLsn, long started)
+    public void CheckpointStop(Storage storage, bool succeeded, long checkpointLsn, long started, double gateMilliseconds)
     {
         if (started != 0 && IsEnabled(EventLevel.Informational, Keywords.Checkpoints))
         {
-            CheckpointStop(storage.Name.ToString(), Status(succeeded), checkpointLsn, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            CheckpointStop(storage.Name.ToString(), Status(succeeded), checkpointLsn, Stopwatch.GetElapsedTime(started).TotalMilliseconds, gateMilliseconds);
         }
     }
 
@@ -537,13 +538,13 @@ internal sealed class StorageEventSource : EventSource
     private void CheckpointJournalPeak(string database, long peakLength)
         => WriteEvent(20, database, peakLength);
 
-    [Event(5, Level = EventLevel.Informational, Keywords = Keywords.Checkpoints, Message = "Storage '{0}' checkpoint started: {1} transaction(s) in flight, {2} journal byte(s).")]
+    [Event(5, ActivityOptions = EventActivityOptions.Disable, Level = EventLevel.Informational, Keywords = Keywords.Checkpoints, Message = "Storage '{0}' checkpoint started: {1} transaction(s) in flight, {2} journal byte(s).")]
     private void CheckpointStart(string database, int activeTransactions, long journalLength)
         => WriteEvent(5, database, activeTransactions, journalLength);
 
-    [Event(6, Level = EventLevel.Informational, Keywords = Keywords.Checkpoints, Message = "Storage '{0}' checkpoint ended {1} at LSN {2} in {3} ms.")]
-    private void CheckpointStop(string database, string status, long checkpointLsn, double durationMilliseconds)
-        => WriteEvent(6, database, status, checkpointLsn, durationMilliseconds);
+    [Event(6, ActivityOptions = EventActivityOptions.Disable, Level = EventLevel.Informational, Keywords = Keywords.Checkpoints, Message = "Storage '{0}' checkpoint ended {1} at LSN {2} in {3} ms.")]
+    private void CheckpointStop(string database, string status, long checkpointLsn, double durationMilliseconds, double gateMilliseconds)
+        => WriteEvent(6, database, status, checkpointLsn, durationMilliseconds, gateMilliseconds);
 
     [Event(7, Level = EventLevel.Verbose, Keywords = Keywords.WriteBack, Message = "Storage '{0}' wrote back {1} dirty page(s) in {2} ms.")]
     private void PagesWrittenBack(string database, int pages, double durationMilliseconds)

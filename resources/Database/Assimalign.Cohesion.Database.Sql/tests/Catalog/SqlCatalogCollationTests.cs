@@ -39,7 +39,7 @@ public sealed class SqlCatalogCollationTests
             new("accent", new(DatabaseType.String), collation: Collation.CaseAccentInsensitive), CancellationToken.None);
         await catalog.DropColumnAsync("dbo", "people", "legacy", CancellationToken.None);
         using var reopenedStorage = SqlTestCatalog.OpenStorage(new MemoryStream(data.ToArray()),
-            new MemoryStream(journal.ToArray()), new MemoryStream());
+            SqlTestCatalog.CopyJournal(journal.ToArray()), new MemoryStream());
         var reopened = SqlTestCatalog.Open(reopenedStorage);
 
         // Assert
@@ -68,11 +68,11 @@ public sealed class SqlCatalogCollationTests
 
         // Act / Assert
         using var sameStorage = SqlTestCatalog.OpenStorage(new MemoryStream(data.ToArray()),
-            new MemoryStream(journal.ToArray()), new MemoryStream());
+            SqlTestCatalog.CopyJournal(journal.ToArray()), new MemoryStream());
         SqlTestCatalog.Open(sameStorage, Collation.Binary).DefaultCollation.ShouldBe(Collation.Binary);
 
         using var changedStorage = SqlTestCatalog.OpenStorage(new MemoryStream(data.ToArray()),
-            new MemoryStream(journal.ToArray()), new MemoryStream());
+            SqlTestCatalog.CopyJournal(journal.ToArray()), new MemoryStream());
         var exception = Should.Throw<SqlCatalogException>(() =>
             SqlTestCatalog.Open(changedStorage, Collation.CaseInsensitive));
         exception.Message.ShouldContain("existing index keys");

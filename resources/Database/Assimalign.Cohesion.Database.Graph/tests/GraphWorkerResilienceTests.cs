@@ -851,7 +851,9 @@ public sealed class GraphWorkerResilienceTests
             bracket.Commit();
         }
         gate.ObserveAdmissionPause().ShouldBeTrue();
-        long held = failing.DataStorage.JournalLength;
+        var journal = failing.DataStorage.WriteAheadJournal;
+        long held = journal.Length;
+        long heldLsn = journal.LastLsn;
         var source = EventSource.GetSources().Single(s => s.Name == "Assimalign.Cohesion.Database.Transactions");
         using var admissionEvents = new EventSourceRecorder(source, EventLevel.Verbose);
         var parked = Enumerable.Range(0, 4).Select(index => Task.Factory.StartNew(() =>
@@ -870,7 +872,7 @@ public sealed class GraphWorkerResilienceTests
             failing.IsOffline.ShouldBeFalse();
             bool heldFailure = engine.HasFailingWorker(failingDatabaseName);
             held.ShouldBeLessThan(options.JournalSizeLimit);
-            failing.DataStorage.JournalLength.ShouldBe(held);
+            CheckpointLoad.AssertOnlyCheckpointRetries(journal, held, heldLsn);
             parked.ShouldAllBe(task => !task.IsCompleted);
             if (recover)
             {
@@ -940,12 +942,10 @@ public sealed class GraphWorkerResilienceTests
         }
 
 
-        // Act: the size trigger is armed and the first checkpoint fails; the fault clears before
-        // the worker retries the database a backoff later.
-        faults.FailPageWrites = true;
+        // Act: the worker encounters exactly one failed page write. Setting
+        // FailPageWrites here could mask the one-shot failure until the retry.
         database.DataStorage.CheckpointJournalSize = paceJournalSize;
         bool failed = await Eventually(() => worker.FailureCount >= 1);
-        faults.FailPageWrites = false;
         bool truncated = await Eventually(() => worker.Fault is null && database.DataStorage.JournalLength < grown);
 
         // Assert
@@ -953,6 +953,7 @@ public sealed class GraphWorkerResilienceTests
         grown.ShouldBeLessThanOrEqualTo(options.JournalSizeLimit + 2 * 8192);
         failed.ShouldBeTrue();
         truncated.ShouldBeTrue();
+        faults.PageWriteFailures.ShouldBe(1);
         worker.FailureCount.ShouldBe(1);
         database.IsOffline.ShouldBeFalse();
         engine.OfflineDatabases.ShouldBeEmpty();

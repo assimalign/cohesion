@@ -266,14 +266,15 @@ public sealed class BlobStorageTests
     public async Task Read_RejectsPageChecksumCorruption()
     {
         var data = new MemoryStream();
-        using var storage = BlobStorage.Create(data, new MemoryStream(), new MemoryStream(), "crc");
+        var journal = new MemoryStream();
+        using var storage = BlobStorage.Create(data, journal, new MemoryStream(), "crc");
         await using var coordinator = Coordinate(storage);
         var reference = await WriteAsync(storage, coordinator, Pattern(20_000));
         coordinator.Checkpoint();
         var bytes = data.ToArray();
         var (page, _) = BlobStorage.UnpackLocation(reference.Head);
         bytes[(int)((long)page * Page.Size + Page.HeaderSize + 28)] ^= 0xff;
-        using var reopened = BlobStorage.Open(new MemoryStream(bytes), new MemoryStream(), new MemoryStream());
+        using var reopened = BlobStorage.Open(new MemoryStream(bytes), Clone(journal), new MemoryStream());
         using var read = reopened.OpenRead(reference);
         Should.Throw<StorageCorruptionException>(() => read.ReadByte());
     }

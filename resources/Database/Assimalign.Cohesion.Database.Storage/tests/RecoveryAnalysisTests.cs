@@ -24,7 +24,6 @@ public sealed class RecoveryAnalysisTests
             // Arrange: shared pages, pre/post images, deltas, rollback/reuse, checkpoints,
             // uncommitted FPI after committed delta, and duplicate/decreasing verified LSNs.
             byte[] bytes = RecoveryJournalScenario.Create(seed);
-            var protectedPages = new HashSet<long> { 2, seed % 3 + 4 };
             using var baseMedium = new RecoveryRecordingStream();
             using var fusedMedium = new RecoveryRecordingStream();
             long originalLength = (seed % 9 + 1) * Page.Size;
@@ -35,10 +34,13 @@ public sealed class RecoveryAnalysisTests
             using var baseJournal = StorageJournal.Create(new MemoryStream(bytes));
             using var fusedJournal = StorageJournal.Create(new MemoryStream(bytes));
 
-            // Act: the oracle's first two passes were copied verbatim from 179db17d1.
-            var expected = BaseStorageRecovery.Plan(baseData, baseJournal, protectedPages);
+            // Act. Select the original starting point just as a header would. Later
+            // checkpoint records model attempts that never published a header.
+            baseJournal.EnsureInitialized(redoOffset: 0);
+            fusedJournal.EnsureInitialized(redoOffset: 0);
+            var expected = BaseStorageRecovery.Plan(baseData, baseJournal);
             var analysis = fusedJournal.ReadRecoveryAnalysis(CancellationToken.None, out _);
-            var plans = StorageRecovery.GetPlans(analysis, originalLength, protectedPages, CancellationToken.None);
+            var plans = StorageRecovery.GetPlans(analysis, originalLength, CancellationToken.None);
             var records = baseJournal.ReadSequential().ToArray();
             var actual = plans.Select(entry => (entry.Key, entry.Value.LastLsn, entry.Value.Committed)).OrderBy(entry => entry.Key);
 
@@ -57,16 +59,16 @@ public sealed class RecoveryAnalysisTests
                 .OrderBy(pair => pair.Key).ShouldBe(counts, $"seed {seed}");
             var summary = fusedJournal.GetRecoverySummary();
             summary.Sequences.Order().ShouldBe(records.Where(record => record.Type != JournalRecordType.Checkpoint)
-                .Select(record => record.TransactionSequence).Append(12L).Append(20L).Distinct().Order(), $"seed {seed}");
+                .Select(record => record.TransactionSequence).Where(sequence => sequence > 0).Distinct().Order(), $"seed {seed}");
             summary.CommittedSequences.Order().ShouldBe(expected.Committed.Order(), $"seed {seed}");
 
             // Act: compare the original redo as well, including its bounded cache retirements.
             int capacity = seed % 4 + 1;
-            var baseResult = BaseStorageRecovery.Run(baseData, baseJournal, false, protectedPages, capacity);
+            var baseResult = BaseStorageRecovery.Run(baseData, baseJournal, false, capacity);
             using var replayJournal = StorageJournal.Create(new MemoryStream(bytes));
             using var staged = new StorageRecoveryBuffer(capacity);
-            replayJournal.EnsureInitialized(staged: staged);
-            var fusedResult = StorageRecovery.Run(fusedData, replayJournal, false, protectedPages, capacity, staged: staged);
+            replayJournal.EnsureInitialized(staged: staged, redoOffset: 0);
+            var fusedResult = StorageRecovery.Run(fusedData, replayJournal, false, capacity, staged: staged);
 
             // Assert: intermediate page writes in order, their complete checksums, and final bytes.
             fusedResult.MaxSequence.ShouldBe(baseResult.MaxSequence, $"seed {seed}");
@@ -84,7 +86,6 @@ public sealed class RecoveryAnalysisTests
         {
             // Arrange
             byte[] bytes = RecoveryJournalScenario.Create(seed, ordered: true);
-            var protectedPages = new HashSet<long> { 2, seed % 3 + 4 };
             int capacity = seed % 2 == 0 ? 5 : 10;
             using var expected = new RecoveryRecordingStream();
             using var actual = new RecoveryRecordingStream();
@@ -99,9 +100,10 @@ public sealed class RecoveryAnalysisTests
             using var staged = new StorageRecoveryBuffer(capacity);
 
             // Act
-            var baseline = BaseStorageRecovery.Run(baseData, baseJournal, false, protectedPages, capacity);
-            journal.EnsureInitialized(staged: staged);
-            var recovered = StorageRecovery.Run(data, journal, false, protectedPages, capacity, staged: staged);
+            baseJournal.EnsureInitialized(redoOffset: 0);
+            var baseline = BaseStorageRecovery.Run(baseData, baseJournal, false, capacity);
+            journal.EnsureInitialized(staged: staged, redoOffset: 0);
+            var recovered = StorageRecovery.Run(data, journal, false, capacity, staged: staged);
 
             // Assert
             recovered.RebuiltPages.Order().ShouldBe(baseline.RebuiltPages.Order(), $"seed {seed}");
@@ -136,12 +138,11 @@ public sealed class RecoveryAnalysisTests
         using var baseJournal = StorageJournal.Create(new MemoryStream(medium.ToArray()));
         using var journal = StorageJournal.Create(medium, leaveOpen: true);
         using var staged = new StorageRecoveryBuffer(capacity);
-        var protectedPages = new HashSet<long> { 16, 68 };
 
         // Act
-        BaseStorageRecovery.Run(baseData, baseJournal, false, protectedPages, capacity);
-        journal.EnsureInitialized(staged: staged);
-        StorageRecovery.Run(data, journal, false, protectedPages, capacity, staged: staged);
+        BaseStorageRecovery.Run(baseData, baseJournal, false, capacity);
+        journal.EnsureInitialized(staged: staged, redoOffset: 0);
+        StorageRecovery.Run(data, journal, false, capacity, staged: staged);
 
         // Assert
         actual.ToArray().ShouldBe(expected.ToArray());
@@ -164,7 +165,7 @@ public sealed class RecoveryAnalysisTests
         using var journal = StorageJournal.Create(medium, leaveOpen: true);
         using var data = StorageStream.FromInMemory();
         using var staged = new StorageRecoveryBuffer(1);
-        journal.EnsureInitialized(staged: staged);
+        journal.EnsureInitialized(staged: staged, redoOffset: 0);
         journal.Checkpoint([], forceDurable: false);
         image[500] = 2;
         journal.AppendPageImage(2, (PageId)1L, JournalRecordType.FullPageImage, image);
@@ -204,7 +205,7 @@ public sealed class RecoveryAnalysisTests
         using var staged = new StorageRecoveryBuffer(1);
 
         // Act
-        journal.EnsureInitialized(staged: staged);
+        journal.EnsureInitialized(staged: staged, redoOffset: 0);
         StorageRecovery.Run(data, journal, false, cacheCapacity: 1, staged: staged);
 
         // Assert
@@ -269,7 +270,7 @@ public sealed class RecoveryAnalysisTests
         using var journal = StorageJournal.Create(medium, leaveOpen: true);
         journal.LastLsn.ShouldBe(2);
         var first = journal.ReadRecoveryAnalysis(CancellationToken.None, out _);
-        medium.GetBuffer()[37] ^= 0xFF;
+        medium.GetBuffer()[StorageJournalPieces.HeaderSize + 37] ^= 0xFF;
 
         // Act
         var next = journal.ReadRecoveryAnalysis(CancellationToken.None, out _);
@@ -373,7 +374,7 @@ public sealed class RecoveryAnalysisTests
         {
             journal.ReadAll().Count.ShouldBe(2);
         }
-        medium.GetBuffer()[37] ^= 0xFF;
+        medium.GetBuffer()[StorageJournalPieces.HeaderSize + 37] ^= 0xFF;
 
         // Act / Assert
         journal.ReadRecoveryRecords(token).ShouldBeEmpty();
@@ -397,14 +398,14 @@ public sealed class RecoveryAnalysisTests
         journal.ReadRecoveryRecords(token).ShouldBeEmpty();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Storage] - Journal truncation: a failing provider invalidates cached plans and replay trust before changing bytes")]
+    [Theory(DisplayName = "Cohesion Test [Storage] - Checkpoint drain: a failing provider invalidates cached plans and replay trust before changing bytes")]
     [InlineData(false)]
     [InlineData(true)]
-    public void Checkpoint_TruncationChangesBytesThenFails_ShouldDiscardAnalysisAndTrust(bool consumeAnalysis)
+    public void Checkpoint_DrainChangesBytesThenFails_ShouldDiscardAnalysisAndTrust(bool consumeAnalysis)
     {
         // Arrange: initialize an existing journal, leaving its cached plan unconsumed or
         // preparing the single-use replay token. Neither writes nor reads intervene.
-        using var medium = new RecoveryTruncationStream();
+        using var medium = new RecoveryCheckpointStream();
         using (var writer = StorageJournal.Create(medium, leaveOpen: true))
         {
             writer.AppendCommit(1);
@@ -417,10 +418,10 @@ public sealed class RecoveryAnalysisTests
         {
             journal.ReadRecoveryAnalysis(CancellationToken.None, out token);
         }
-        medium.FailTruncation = true;
+        medium.FailCheckpoint = true;
 
         // Act
-        var failure = Should.Throw<StorageOfflineException>(() => journal.Checkpoint([]));
+        var failure = Should.Throw<StorageOfflineException>(() => journal.Checkpoint([], forceDurable: false));
 
         // Assert: the offline reader must observe the damage, even at unchanged offsets/length.
         failure.InnerException.ShouldBeOfType<IOException>();

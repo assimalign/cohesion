@@ -968,7 +968,9 @@ public sealed class SqlWorkerResilienceTests
             bracket.Commit();
         }
         gate.ObserveAdmissionPause().ShouldBeTrue();
-        long held = failing.DataStorage.JournalLength;
+        var journal = failing.DataStorage.WriteAheadJournal;
+        long held = journal.Length;
+        long heldLsn = journal.LastLsn;
         var source = EventSource.GetSources().Single(s => s.Name == "Assimalign.Cohesion.Database.Transactions");
         using var admissionEvents = new EventSourceRecorder(source, EventLevel.Verbose);
         var parked = Enumerable.Range(0, 4).Select(index => Task.Factory.StartNew(() =>
@@ -987,7 +989,7 @@ public sealed class SqlWorkerResilienceTests
             failing.IsOffline.ShouldBeFalse();
             bool heldFailure = engine.HasFailingWorker(failingDatabaseName);
             held.ShouldBeLessThan(options.JournalSizeLimit);
-            failing.DataStorage.JournalLength.ShouldBe(held);
+            CheckpointLoad.AssertOnlyCheckpointRetries(journal, held, heldLsn);
             parked.ShouldAllBe(task => !task.IsCompleted);
             if (recover)
             {

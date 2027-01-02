@@ -226,7 +226,9 @@ internal static class DatabaseCreation
         int commits = 0;
         foreach (var record in journal.ReadSequential())
         {
-            if (record.Type == JournalRecordType.Checkpoint) { throw invalid(name); }
+            // The first checkpoint can have reached the journal before the slot
+            // that publishes it. The creation commit must already be present.
+            if (record.Type == JournalRecordType.Checkpoint && !published) { throw invalid(name); }
             if (record.Type == JournalRecordType.CommitTransaction) { ++commits; }
         }
         return commits;

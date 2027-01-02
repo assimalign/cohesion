@@ -54,7 +54,7 @@ keep precedence; corruption aborts the transaction.
 
 PostgreSQL nested-scope behavior follows the locally rechecked
 src/backend/access/transam/xact.c:4426-4498,4511-4607,4620-4733. Markers remain in memory and use
-the existing durable row/index operations; storage remains format 4. SavepointConformanceTests,
+the existing durable row/index operations in storage format 7. SavepointConformanceTests,
 NamedSavepointTests and NamedSavepointWireTests are the parser, in-process and InMemory/TCP
 conformance corpora. The named tests include injected undo failure, lock-wait wakeup and
 counter-driven non-parallel races against root rollback/disposal; adapter tests cover copied

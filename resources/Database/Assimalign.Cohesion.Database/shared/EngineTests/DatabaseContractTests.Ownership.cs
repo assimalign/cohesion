@@ -583,7 +583,7 @@ public sealed partial class DatabaseContractTests
                 }
             });
             var journal = _stop == "journal"
-                ? new StorageStream(new PauseStream(path + ".log", Pause))
+                ? new StorageStream(new PauseStream(path + ".log", Pause, waitForCommit: true))
                 : StorageStream.FromFile(path + ".log", FileMode.CreateNew, FileShare.Read);
             var backup = StorageStream.FromFile(path + ".bak", FileMode.CreateNew, FileShare.Read);
             return (new StorageStream(data), journal, backup);
@@ -599,16 +599,24 @@ public sealed partial class DatabaseContractTests
     {
         private readonly Action _written;
 
-        internal PauseStream(string path, Action written)
+        private readonly bool _waitForCommit;
+
+        internal PauseStream(string path, Action written, bool waitForCommit = false)
             : base(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, bufferSize: 1)
         {
             _written = written;
+            _waitForCommit = waitForCommit;
         }
 
         public override void Write(ReadOnlySpan<byte> buffer)
         {
             base.Write(buffer);
-            _written();
+            // Skip the piece header and its zero fill. A creator owns the
+            // files after the first bootstrap commit has reached the journal.
+            if (!_waitForCommit || JournalFrames.Carries(buffer, JournalRecordType.CommitTransaction))
+            {
+                _written();
+            }
         }
     }
 }

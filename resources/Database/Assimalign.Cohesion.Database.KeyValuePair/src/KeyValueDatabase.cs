@@ -187,6 +187,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
     private void ReclaimAbandonedIndexes(bool canCheckpoint, CancellationToken cancellationToken)
     {
         // Open only, after recovery, before any session can hold a detached handle.
+        var interlock = TransactionCheckpointInterlock.ForStorage(_storage);
         var live = new HashSet<ulong>();
         foreach (var registration in _catalog.GetIndexRegistrations()) { live.Add(registration.ObjectId); }
         ulong afterOwner = 0;
@@ -205,19 +206,25 @@ public sealed class KeyValueDatabase : DatabaseInstance
                 while (_storage.GetOwnerIndexPageCount(owner) != 0)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (canCheckpoint && (IndexRetirement.MustYield(_storage) || _engine.CheckpointNeededSignal.IsSet ||
-                        _storage.IsCheckpointDue(_engine.EngineOptions.CheckpointInterval) ||
-                        _engine.JournalSizeLimit > 0 && _storage.JournalBytesSinceCheckpoint >= _engine.JournalSizeLimit / 2))
+                    if (canCheckpoint && (_engine.CheckpointNeededSignal.IsSet ||
+                        interlock.IsCheckpointDue(_engine.EngineOptions.CheckpointInterval) ||
+                        _engine.JournalSizeLimit > 0 && _storage.JournalBytesRetained >= _engine.JournalSizeLimit / 2))
                     {
-                        _coordinator.Checkpoint(cancellationToken);
+                        // No worker sees this storage yet. Collect the previous
+                        // batch's BEGIN or start a checkpoint here under exclusive open.
+                        _coordinator.TryCheckpoint(TimeSpan.Zero, cancellationToken);
                     }
-                    using var admission = TransactionCheckpointInterlock.ForStorage(_storage).Enter("IndexReclamation", unchecked((long)owner), cancellationToken);
+                    using var admission = interlock.Enter("IndexReclamation", unchecked((long)owner), cancellationToken);
                     if (!IndexRetirement.TryFreePages(_storage, owner, IndexRetirement.PageBudget, cancellationToken, out int freed)) { continue; }
                     KeyValueDatabaseEventSource.Log.PagesReclaimed(_storage, owner, freed);
                     if (freed == 0 && _storage.GetOwnerIndexPageCount(owner) != 0)
                     { throw new StorageCorruptionException(ErrorMessages.IndexReclamationNoProgress); }
                 }
             }
+        }
+        if (canCheckpoint && interlock.IsCheckpointDue(TimeSpan.MaxValue))
+        {
+            _coordinator.TryCheckpoint(TimeSpan.Zero, cancellationToken);
         }
     }
 
@@ -390,21 +397,18 @@ public sealed class KeyValueDatabase : DatabaseInstance
     internal KeyValueStatistics Statistics { get; }
 
     /// <summary>
-    /// Checkpoints the data storage through the coordinator, so the truncating
-    /// checkpoint record carries the sequences of in-flight logical transactions
-    /// (recovery classification stays sound).
+    /// Checkpoints through the coordinator, which lists the in-flight writers
+    /// at the redo point so recovery can classify their versions.
     /// </summary>
     /// <param name="cancellationToken">Cancels the wait for the coordinator's apply gate.</param>
     internal void CheckpointDataStorage(CancellationToken cancellationToken = default) => _coordinator.Checkpoint(cancellationToken);
 
     /// <summary>
-    /// Checkpoints the data storage through the coordinator without waiting for a statement:
-    /// when one holds the apply gate, the checkpoint is deferred to its end
-    /// (<see cref="TransactionCoordinator.TryCheckpoint"/>), so the checkpoint worker never
-    /// waits on one database while the others' journals grow.
+    /// Completes a pending checkpoint or starts one without waiting for a statement.
+    /// A busy gate defers BEGIN to its holder and leaves WRITE and END to the lane.
     /// </summary>
     /// <param name="cancellationToken">Cancels the attempt.</param>
-    /// <returns>True when the checkpoint ran; false when it was deferred to the statement applying.</returns>
+    /// <returns>True when this call completed the checkpoint.</returns>
     internal bool TryCheckpointDataStorage(CancellationToken cancellationToken) => _coordinator.TryCheckpoint(TimeSpan.Zero, cancellationToken);
 
     /// <summary>

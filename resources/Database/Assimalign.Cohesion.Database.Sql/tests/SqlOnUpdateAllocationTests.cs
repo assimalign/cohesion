@@ -27,7 +27,7 @@ public sealed class SqlOnUpdateAllocationTests
     [InlineData("INSERT INTO p VALUES(2,2,2) ON CONFLICT(id) DO UPDATE SET k=excluded.k",
         "DELETE FROM p WHERE id=2", 820_776L)]
     [InlineData("DELETE FROM t WHERE id=1", "INSERT INTO t VALUES(1,1)", 496_640L)]
-    [InlineData("UPDATE p SET v=v WHERE id=1", "", 785_688L, 785_688L)]
+    [InlineData("UPDATE p SET v=v WHERE id=1", "", 785_688L, 785_680L)]
     public async Task ExecuteAsync_NoActionCanFire_ShouldKeepBaseAllocations(string sql, string reset, long baseline, long? exact = null)
     {
         // Arrange: reset outside each measurement so every request performs its advertised write.

@@ -143,6 +143,7 @@ public sealed class SqlCatalogSchedulingTests
     {
         var appending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var handedOff = new ManualResetEventSlim();
         using var resume = new ManualResetEventSlim();
         void Stop()
@@ -157,8 +158,14 @@ public sealed class SqlCatalogSchedulingTests
             // flow hands a real checkpoint to this lease, so only that request can run.
             storage.OnCheckpointNeeded = () =>
             {
-                appending.TrySetResult();
-                handedOff.Wait(token);
+                if (appending.TrySetResult()) { handedOff.Wait(token); }
+                else
+                {
+                    // The lease published BEGIN and released the gate. Keep
+                    // publication parked while the separate lane enters WRITE.
+                    ready.TrySetResult();
+                    resume.Wait(token);
+                }
             };
             storage.CheckpointJournalSize = storage.JournalBytesSinceCheckpoint + 1;
             data.BeforeWrite = Stop;
@@ -167,6 +174,7 @@ public sealed class SqlCatalogSchedulingTests
         else { journal.BeforeFlush = Stop; }
 
         var writer = DedicatedTestTask.Run(write, token);
+        Task<bool>? lane = null;
         try
         {
             if (checkpoint)
@@ -175,15 +183,15 @@ public sealed class SqlCatalogSchedulingTests
                 TransactionCheckpointInterlock.ForStorage(storage).TryCheckpoint(TimeSpan.Zero, token).ShouldBeFalse();
                 storage.CheckpointJournalSize = 0;
                 handedOff.Set();
+                await ExpectStopAsync(ready.Task, writer, token);
+                lane = DedicatedTestTask.Run(() => TransactionCheckpointInterlock.ForStorage(storage)
+                    .TryCheckpoint(TimeSpan.Zero, token), token);
             }
-            await ExpectStopAsync(stopped.Task, writer, token);
+            await ExpectStopAsync(stopped.Task, lane ?? writer, token);
             await DedicatedTestTask.Run(() =>
             {
-                if (!checkpoint)
-                {
-                    // A checkpoint owns the gate. Confirmation must leave it available.
-                    using var lease = TransactionCheckpointInterlock.ForStorage(storage).Enter("Probe", cancellationToken: token);
-                }
+                // Both confirmation and checkpoint I/O leave the gate available.
+                using (TransactionCheckpointInterlock.ForStorage(storage).Enter("Probe", cancellationToken: token)) { }
                 read();
             }, token).WaitAsync(token);
             writer.IsCompleted.ShouldBeFalse();
@@ -197,6 +205,7 @@ public sealed class SqlCatalogSchedulingTests
             journal.BeforeFlush = null;
             storage.OnCheckpointNeeded = null;
             await writer.WaitAsync(token);
+            if (lane is not null) { (await lane.WaitAsync(token)).ShouldBeTrue(); }
         }
     }
 

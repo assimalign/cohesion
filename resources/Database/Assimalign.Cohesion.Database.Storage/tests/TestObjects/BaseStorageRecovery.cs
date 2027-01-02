@@ -10,7 +10,7 @@ using Assimalign.Cohesion.Database.Storage.Internal;
 using Assimalign.Cohesion.Database.Storage.Units;
 
 /// <summary>
-/// Startup recovery (storage format 5): ordered, redo-only replay of the journal from the
+/// Startup recovery (storage format 7): ordered, redo-only replay of the journal from the
 /// last checkpoint onto the data stream, so the file reflects exactly the committed transaction
 /// history.
 /// </summary>
@@ -57,16 +57,7 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// not written: its extension never reached the file, so nothing was stolen there.
 /// </para>
 /// <para>
-/// The pages of the checkpoint anchor chain the newest header slot reads are never replayed onto.
-/// They are written outside the journal, and only while no transaction can touch them, so any
-/// record of them in the journal is from an earlier life of the page, which ended with the free
-/// that returned it to the allocator. A header write makes the journal durable through that free's
-/// commit record before it writes the chain page (the chain page's LSN makes the buffer pool's
-/// write-ahead gate enforce the same order), so the free is committed in the journal recovery reads,
-/// and replaying the page's earlier life would destroy the anchor that open has just read.
-/// </para>
-/// <para>
-/// Page 0 is never replayed onto either: it is the file header, written outside the journal and
+/// Page 0 is never replayed onto: it is the file header, written outside the journal and
 /// never through a transaction, so a page-0 record in the journal can only be damage, and applying
 /// it would roll both header slots back.
 /// </para>
@@ -87,7 +78,6 @@ internal static class BaseStorageRecovery
     /// <param name="data">The data stream to replay onto.</param>
     /// <param name="journal">The journal to replay.</param>
     /// <param name="forceDurable">Whether the final flush must be durable.</param>
-    /// <param name="protectedPages">Pages that hold the live checkpoint anchor chain; never replayed onto.</param>
     /// <param name="cacheCapacity">The most pages the replay holds in memory at once.</param>
     /// <returns>What recovery found and did.</returns>
     /// <exception cref="StorageCorruptionException">A page's chain of records has a gap, or a record does not decode.</exception>
@@ -95,11 +85,10 @@ internal static class BaseStorageRecovery
         StorageStream data,
         StorageJournal journal,
         bool forceDurable,
-        IReadOnlySet<long>? protectedPages = null,
         int cacheCapacity = Storage.DefaultBufferPoolCapacity,
         CancellationToken cancellationToken = default)
     {
-        var planning = Plan(data, journal, protectedPages, cancellationToken);
+        var planning = Plan(data, journal, cancellationToken);
         var maxSequence = planning.MaxSequence;
         var checkpointLsn = planning.CheckpointLsn;
         var committed = planning.Committed;
@@ -202,7 +191,7 @@ internal static class BaseStorageRecovery
     // resources/Database/Assimalign.Cohesion.Database.Storage/src/Internal/Recovery/StorageRecovery.cs:100-167.
     // Keep this independent oracle unchanged when the production fused planner changes.
     internal static PlanResult Plan(
-        StorageStream data, StorageJournal journal, IReadOnlySet<long>? protectedPages = null,
+        StorageStream data, StorageJournal journal,
         CancellationToken cancellationToken = default)
     {
         IEnumerable<JournalRecord> ReadRecords()
@@ -219,6 +208,7 @@ internal static class BaseStorageRecovery
         // journal starts at.
         long maxSequence = 0;
         long checkpointLsn = 0;
+        bool first = true;
         var committed = new HashSet<long>();
         foreach (var record in ReadRecords())
         {
@@ -231,10 +221,11 @@ internal static class BaseStorageRecovery
             {
                 committed.Add(record.TransactionSequence);
             }
-            else if (record.Type == JournalRecordType.Checkpoint && record.Lsn > checkpointLsn)
+            else if (record.Type == JournalRecordType.Checkpoint && first)
             {
                 checkpointLsn = record.Lsn;
             }
+            first = false;
         }
 
         // Pass 2: the pages the journal rebuilds — each with the last record that applies to it,
@@ -249,7 +240,7 @@ internal static class BaseStorageRecovery
 
             long pageId = (long)record.PageId;
             bool committedRecord = committed.Contains(record.TransactionSequence);
-            if (pageId <= 0 || protectedPages?.Contains(pageId) == true || (record.Type != JournalRecordType.FullPageImage && !committedRecord))
+            if (pageId <= 0 || (record.Type != JournalRecordType.FullPageImage && !committedRecord))
             {
                 continue;
             }
@@ -280,7 +271,7 @@ internal static class BaseStorageRecovery
         long MaxSequence, long CheckpointLsn, HashSet<long> Committed, Dictionary<long, PagePlan> Pages);
 
     /// <summary>
-    /// Gets whether a record type describes a page (storage format 5).
+    /// Gets whether a record type describes a page (storage format 7).
     /// </summary>
     internal static bool IsPageRecord(JournalRecordType type)
         => type is JournalRecordType.FullPageImage or JournalRecordType.PageDelta or JournalRecordType.CommittedPageImage;

@@ -113,19 +113,24 @@ public sealed partial class SqlPhysicalMaintenanceTests
                     batches.ShouldBe(0);
                 }
                 var retired = database.Catalog.GetPendingTableReclamations();
+                var worker = engine.Workers.OfType<SqlCheckpointWorker>().Single();
                 database.TableReclamation.Request();
                 while (database.Catalog.CaptureTableReclamations().Length != 0)
                 {
                     guard.Token.ThrowIfCancellationRequested();
-                    // The worker is deliberately paused. Acknowledge each crossing wake;
-                    // release itself must have checkpointed before another bracket can run.
+                    // The pump is paused. A crossing must have run BEGIN at
+                    // release. Drive the lane before another reclamation visit.
                     engine.CheckpointNeededSignal.Reset();
                     database.TableReclamation.RunBatch(guard.Token);
                     database.DataStorage.IsCheckpointDue(TimeSpan.MaxValue).ShouldBeFalse();
+                    if (engine.CheckpointNeededSignal.IsSet)
+                    {
+                        PollCheckpoint(worker, database, TimeSpan.FromDays(1), guard.Token).ShouldBeTrue();
+                    }
                 }
                 await ReclamationWait.WaitDoneAsync(database, retired, guard.Token);
 
-                // Assert: sample each actual checkpoint BEFORE truncation, including commit WAL.
+                // Assert: sample each actual BEGIN, including commit WAL.
                 var completed = checkpoints.Events.Where(e => e.EventId == 6 && Equals(e.Payload![0], (string)database.DataStorage.Name)
                     && Equals(e.Payload![1], "Success")).ToArray();
                 foreach (var checkpoint in checkpoints.Events.Where(e => e.EventId == 5 && Equals(e.Payload![0], (string)database.DataStorage.Name)))

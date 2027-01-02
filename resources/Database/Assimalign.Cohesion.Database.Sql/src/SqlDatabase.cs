@@ -175,7 +175,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
 
                 // A clean checkpoint already describes an idle database. A resume
                 // must not advance the generation until its marker is committed.
-                if (!resume && (storage.CheckpointActiveTransactions.Count != 0 ||
+                if (!resume && (plan.Aborted.Count != 0 ||
                     storage.WriteAheadJournal.ReadSequential().Any(record => record.Type != JournalRecordType.Checkpoint)))
                 {
                     _coordinator.CompleteRecovery(cancellationToken);
@@ -319,21 +319,18 @@ public sealed partial class SqlDatabase : DatabaseInstance
     internal TransactionCoordinator Coordinator => _coordinator;
 
     /// <summary>
-    /// Checkpoints the data storage through the coordinator, so the truncating
-    /// checkpoint record carries the sequences of in-flight logical transactions
-    /// (recovery classification stays sound).
+    /// Checkpoints through the coordinator, which lists the in-flight writers
+    /// at the redo point so recovery can classify their versions.
     /// </summary>
     /// <param name="cancellationToken">Cancels the wait for the coordinator's apply gate.</param>
     internal void CheckpointDataStorage(CancellationToken cancellationToken = default) => _coordinator.Checkpoint(cancellationToken);
 
     /// <summary>
-    /// Checkpoints the data storage through the coordinator without waiting for a statement:
-    /// when one holds the apply gate, the checkpoint is deferred to its end
-    /// (<see cref="TransactionCoordinator.TryCheckpoint"/>), so the checkpoint worker never
-    /// waits on one database while the others' journals grow.
+    /// Completes a pending checkpoint or starts one without waiting for a statement.
+    /// A busy gate defers BEGIN to its holder and leaves WRITE and END to the lane.
     /// </summary>
     /// <param name="cancellationToken">Cancels the attempt.</param>
-    /// <returns>True when the checkpoint ran; false when it was deferred to the statement applying.</returns>
+    /// <returns>True when this call completed the checkpoint.</returns>
     internal bool TryCheckpointDataStorage(CancellationToken cancellationToken) => _coordinator.TryCheckpoint(TimeSpan.Zero, cancellationToken);
 
     /// <summary>

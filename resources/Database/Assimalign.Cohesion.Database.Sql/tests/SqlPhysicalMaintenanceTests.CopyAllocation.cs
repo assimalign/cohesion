@@ -28,16 +28,24 @@ public sealed partial class SqlPhysicalMaintenanceTests
         builder.Options.CheckpointInterval = TimeSpan.FromDays(1);
         await using var engine = await builder.BuildAsync(guard.Token);
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
+        // A one-byte trigger can pause between reservation and publication.
+        // Let the checkpoint lane finish both before parking the workers.
+        await using var session = await database.CreateSessionAsync(guard.Token);
+        await session.ExecuteAsync("CREATE TABLE retired(payload TEXT)", cancellationToken: guard.Token);
+        database.Catalog.TryGetTable("dbo", "retired", out var table).ShouldBeTrue();
+        database.Coordinator.Checkpoint(guard.Token);
         await WithPausedMaintenanceAsync(engine, guard.Token, async () =>
         {
-            await using var session = await database.CreateSessionAsync(guard.Token);
-            await session.ExecuteAsync("CREATE TABLE retired(payload TEXT)", cancellationToken: guard.Token);
-            database.Catalog.TryGetTable("dbo", "retired", out var table).ShouldBeTrue();
             SeedOwner(database, table, [new string('x', 7000)], 96);
             // The raw seed brackets can pause admission. The checkpoint pump is parked.
             database.Coordinator.Checkpoint(guard.Token);
             await session.ExecuteAsync("DROP TABLE retired", cancellationToken: guard.Token);
             long reclaimed = database.TableReclamation.ReclaimedPages;
+            int emptyBatches = 0;
+            database.TableReclamation.AfterBatch = (_, pages) =>
+            {
+                if (pages == 0) { emptyBatches++; }
+            };
             database.TableReclamation.Request();
 
             // Act: each cycle finishes a checkpoint, consumes its wake, then polls reclamation.
@@ -52,12 +60,13 @@ public sealed partial class SqlPhysicalMaintenanceTests
             database.TableReclamation.HasWork.ShouldBeFalse();
             await ReclamationWait.WaitDoneAsync(database, [table.ObjectId], guard.Token);
             database.TableReclamation.ReclaimedPages.ShouldBe(reclaimed + 96);
+            emptyBatches.ShouldBe(1, "catalog admission must retry without another empty data bracket");
             database.DataStorage.GetOwnerPageCount(table.ObjectId).ShouldBe(0);
             database.IsOffline.ShouldBeFalse();
         });
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Due batch release checkpoints immediately or wakes an ungated busy retry (#1283)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Due batch release hands off BEGIN or wakes an ungated busy retry (#1283)")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task RunBatch_DueRelease_ShouldCheckpointOrWakeBusyRetry(bool outsideBusy)
@@ -107,8 +116,8 @@ public sealed partial class SqlPhysicalMaintenanceTests
             using var checkpoints = new Assimalign.Cohesion.Testing.EventSourceRecorder(source, EventLevel.Verbose);
             try
             {
-                // Act / Assert: normal release needs no worker request. Busy release preserves
-                // exactly one retry wake; idle polls cannot open another bracket or add WAL.
+                // Act / Assert: a normal release wakes the lane to finish BEGIN.
+                // Busy release wakes a retry. Idle polls cannot open another bracket or add WAL.
                 for (int cycle = 0; cycle < 2; cycle++)
                 {
                     engine.CheckpointNeededSignal.Reset();
@@ -129,10 +138,16 @@ public sealed partial class SqlPhysicalMaintenanceTests
                     }
                     else
                     {
-                        engine.CheckpointNeededSignal.IsSet.ShouldBeFalse();
+                        engine.CheckpointNeededSignal.IsSet.ShouldBeTrue();
+                        engine.CheckpointNeededSignal.Reset();
                         long lsn = database.DataStorage.WriteAheadJournal.LastLsn;
+                        database.DataStorage.JournalBytesSinceCheckpoint.ShouldBe(0);
+                        database.DataStorage.JournalBytesRetained.ShouldBeGreaterThan(0);
                         using (TransactionCheckpointInterlock.ForStorage(database.DataStorage).Enter("Probe")) { }
+                        PollCheckpoint(worker, database, TimeSpan.FromDays(1), guard.Token).ShouldBeTrue();
                         database.DataStorage.WriteAheadJournal.LastLsn.ShouldBe(lsn);
+                        database.DataStorage.JournalBytesRetained.ShouldBe(0);
+                        engine.CheckpointNeededSignal.IsSet.ShouldBeFalse();
                     }
                     database.DataStorage.IsCheckpointDue(TimeSpan.MaxValue).ShouldBeFalse();
                 }

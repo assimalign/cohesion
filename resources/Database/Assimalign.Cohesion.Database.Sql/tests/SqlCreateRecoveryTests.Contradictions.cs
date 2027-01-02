@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
@@ -71,9 +72,15 @@ public sealed partial class SqlCreateRecoveryTests
     [InlineData(true, true)]
     public async Task OpenDatabaseAsync_DamagedCompletionSlot_ShouldRefuseWithoutWritingAsync(bool eraseSlot, bool emptyJournal)
     {
-        // Arrange: stop at the checkpoint, before clean close can replace slot zero.
+        // A checkpoint record alone can be an unpublished BEGIN. Add a committed
+        // user table so this prefix proves publication even after slot damage.
         var token = TestTimeout.Token();
-        var image = await CaptureCreationAsync("checkpoint", Collation.Binary, StorageCommitDurability.Synchronous, token);
+        var strategy = new CrashCaptureSqlStorageStrategy();
+        await using var engine = SqlDatabaseEngine.Create("create", new() { StorageStrategy = strategy });
+        var database = await engine.CreateDatabaseAsync("sales", token);
+        await using var session = await database.CreateSessionAsync(token);
+        (await session.ExecuteAsync("CREATE TABLE orders (id INT)", cancellationToken: token)).Status.ShouldBe(DatabaseResultStatus.Success);
+        var image = strategy.GetDurableImage("sales");
         StorageHeaderSlotFormat.TryReadSlot(image.Data, 0, out var first).ShouldBeTrue();
         StorageHeaderSlotFormat.TryReadSlot(image.Data, 1, out var second).ShouldBeTrue();
         first.Generation.ShouldBe(1L);

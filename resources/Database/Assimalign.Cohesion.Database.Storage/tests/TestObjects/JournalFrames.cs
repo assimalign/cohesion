@@ -13,12 +13,14 @@ namespace Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 /// </summary>
 /// <remarks>
 /// The layout is the journal's frame (Storage DESIGN, "The journal"):
-/// <c>[int32 bodyLength][uint32 cycle][body][uint32 CRC-32C(prefix, body)]</c>, little-endian, the body
+/// <c>[int32 bodyLength][uint32 piece number][body][uint32 CRC-32C(prefix, body)]</c>, little-endian, the body
 /// starting <c>[byte version][long lsn][long transactionSequence][byte type]</c>. A write that does
 /// not start with a whole frame is not a drain and carries no record.
 /// </remarks>
 public static class JournalFrames
 {
+    internal const int PieceHeader = 512;
+    internal const uint PieceMark = 0x374c4157;
     private const int prefixSize = sizeof(int) + sizeof(int);
     private const int typeOffset = 1 + sizeof(long) + sizeof(long);
     private const int checksumSize = sizeof(uint);
@@ -27,11 +29,28 @@ public static class JournalFrames
     /// Counts complete, verified frames in a captured file, excluding spare capacity.
     /// </summary>
     /// <param name="image">The captured journal bytes.</param>
-    /// <returns>The number of bytes recovered from the current cycle.</returns>
+    /// <returns>The number of bytes recovered from the last checkpoint.</returns>
     public static long UsedLength(byte[] image)
     {
         using var journal = StorageJournal.Create(new MemoryStream(image));
         return journal.Length;
+    }
+
+    // The engine fence tests take a prefix of a single physical piece. Even
+    // frames before the redo point occupy bytes until the piece is reused.
+    internal static int PhysicalEnd(byte[] image)
+    {
+        using var journal = StorageJournal.Create(new MemoryStream(image));
+        long last = journal.LastLsn;
+        if (last == 0) { return 0; }
+        int offset = PieceHeader + BinaryPrimitives.ReadInt32LittleEndian(image.AsSpan(20));
+        while (offset < image.Length)
+        {
+            var frame = image.AsSpan(offset);
+            offset = checked(offset + prefixSize + BinaryPrimitives.ReadInt32LittleEndian(frame) + checksumSize);
+            if (BinaryPrimitives.ReadInt64LittleEndian(frame[(prefixSize + 1)..]) == last) { return offset; }
+        }
+        throw new InvalidDataException("Expected the complete test journal in the first piece.");
     }
 
     /// <summary>Fills the append buffer so the next record must first drain it.</summary>
@@ -58,12 +77,23 @@ public static class JournalFrames
     /// <returns>True when a whole frame in the write is a record of that type.</returns>
     public static bool Carries(ReadOnlySpan<byte> written, JournalRecordType type)
     {
+        if (written.Length >= PieceHeader && BinaryPrimitives.ReadUInt32LittleEndian(written) == PieceMark)
+        {
+            if (written.Length == PieceHeader) { return false; }
+            // A complete file, as opposed to one frame write.
+            using var journal = StorageJournal.Create(new MemoryStream(written.ToArray()));
+            foreach (var record in journal.ReadSequential())
+            {
+                if (record.Type == type) { return true; }
+            }
+            return false;
+        }
         int offset = 0;
         while (written.Length - offset >= prefixSize + typeOffset + 1)
         {
             int bodyLength = BinaryPrimitives.ReadInt32LittleEndian(written[offset..]);
             if (!written.Slice(offset + sizeof(int), sizeof(uint)).SequenceEqual(written.Slice(sizeof(int), sizeof(uint)))
-                || written[offset + prefixSize] != 6 || bodyLength < typeOffset + 1 + sizeof(long) || bodyLength > written.Length - offset - prefixSize - checksumSize)
+                || written[offset + prefixSize] != 7 || bodyLength < typeOffset + 1 + sizeof(long) || bodyLength > written.Length - offset - prefixSize - checksumSize)
             {
                 return false;
             }

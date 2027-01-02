@@ -25,26 +25,20 @@ internal static class StorageHeaderSlotFormat
     internal const int TotalPagesOffset = 32;
     internal const int FreePagesOffset = 40;
     internal const int ModifiedOffset = 48;
-    internal const int AnchorCountOffset = 56;
-    internal const int AnchorInlineOffset = 60;
-    internal const int AnchorChainHeadOffset = 64;
-    internal const int AnchorChainPagesOffset = 72;
+    internal const int RedoLsnOffset = 56;
+    internal const int RedoPositionOffset = 64;
+    internal const int RedoNumberOffset = 72;
     internal const int IdentityOffset = 80;
-    internal const int HeaderSize = IdentityOffset + StorageFileHeader.ByteSize;
-
-    internal const int InlineAnchorCapacity = (SlotSize - HeaderSize) / sizeof(long);
-    internal const int AnchorEntriesOffset = Page.HeaderSize + 32;
-    internal const int AnchorPageCapacity = (Page.Size - AnchorEntriesOffset) / sizeof(long);
 
     internal static int SlotOffset(int slot) => slot == 0 ? Slot0Offset : Slot1Offset;
 
     /// <summary>
     /// Reads one complete slot from page-zero bytes. A partial or invalid slot yields
-    /// no fields. Storage verifies the referenced anchor pages during open.
+    /// no fields.
     /// </summary>
     internal static bool TryReadSlot(ReadOnlySpan<byte> page0, int index,
         out (long Generation, long LsnFloor, long SequenceFloor, long TotalPageCount, long FreePageCount,
-            long ModifiedAtUtcTicks, int AnchorCount, int AnchorInlineCount, long AnchorChainHead, int AnchorChainPageCount) fields)
+            long ModifiedAtUtcTicks, long RedoLsn, long RedoOffset, uint RedoNumber) fields)
     {
         fields = default;
         int offset = SlotOffset(index);
@@ -60,24 +54,20 @@ internal static class StorageHeaderSlotFormat
         long generation = BinaryPrimitives.ReadInt64LittleEndian(slot[GenerationOffset..]);
         long lsn = BinaryPrimitives.ReadInt64LittleEndian(slot[LsnFloorOffset..]);
         long sequence = BinaryPrimitives.ReadInt64LittleEndian(slot[SequenceFloorOffset..]);
-        int count = BinaryPrimitives.ReadInt32LittleEndian(slot[AnchorCountOffset..]);
-        int inline = BinaryPrimitives.ReadInt32LittleEndian(slot[AnchorInlineOffset..]);
-        long head = BinaryPrimitives.ReadInt64LittleEndian(slot[AnchorChainHeadOffset..]);
-        int pages = BinaryPrimitives.ReadInt32LittleEndian(slot[AnchorChainPagesOffset..]);
-        int overflow = count - inline;
-        bool consistent = generation > 0 && lsn >= 0 && sequence >= 0
-            && inline >= 0 && inline <= InlineAnchorCapacity
-            && overflow >= 0
-            && pages == (overflow + AnchorPageCapacity - 1) / AnchorPageCapacity
-            && (overflow == 0 ? head == 0 : head > 0)
-            && (overflow == 0 || inline == InlineAnchorCapacity);
-        if (!consistent) { return false; }
+        long redoLsn = BinaryPrimitives.ReadInt64LittleEndian(slot[RedoLsnOffset..]);
+        long redoOffset = BinaryPrimitives.ReadInt64LittleEndian(slot[RedoPositionOffset..]);
+        uint redoNumber = BinaryPrimitives.ReadUInt32LittleEndian(slot[RedoNumberOffset..]);
+        if (generation <= 0 || sequence < 0 || redoLsn < 0 || lsn < redoLsn || redoOffset < 0 ||
+            (redoLsn == 0 && (redoOffset != 0 || redoNumber != 0)))
+        {
+            return false;
+        }
 
         fields = (generation, lsn, sequence,
             BinaryPrimitives.ReadInt64LittleEndian(slot[TotalPagesOffset..]),
             BinaryPrimitives.ReadInt64LittleEndian(slot[FreePagesOffset..]),
             BinaryPrimitives.ReadInt64LittleEndian(slot[ModifiedOffset..]),
-            count, inline, head, pages);
+            redoLsn, redoOffset, redoNumber);
         return true;
     }
 
