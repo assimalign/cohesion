@@ -833,6 +833,9 @@ build on other columns, an UPDATE or DELETE that leaves the column alone and the
 constraint read no value. PostgreSQL passes toasted datums through its executor in the same way
 (`src/backend/access/common/detoast.c`).
 
+On a [full read](#full-reads-over-the-stored-bytes) the snapshot protects the chunks after
+the scan releases the record page. A refused row need never decode the pointer.
+
 A row that stays inside the statement passes the marker on: the input of a grouping or a window, a
 derived table, a view and a CTE (`SqlProjection.KeepsLargeValue`). Such a row keeps it in a
 temporary file too, as the pointer and the number of its column (`SqlLargeValueSources`), so a
@@ -1716,6 +1719,9 @@ uses another three hash bits, keeps its new groups in memory and partitions its 
 keys again. Eight partition levels is the limit. Exhaustion retains CS05067 with the
 specific eight-level repartitioning message; an individual group that grows past its
 live grant also retains CS05067. One repeated key creates one group and never spills.
+
+A [full read](#full-reads-over-the-stored-bytes) can find resident groups by component
+bytes. Misses and spill admissions use the same dictionary and reservations.
 
 Keys, FILTER and accepted aggregate arguments execute once, at their original input
 boundary and in their original order. A staged volatile consumer first finishes its
@@ -2614,6 +2620,9 @@ Malformed persisted order vectors retain CS06059; unsupported index extensions r
 earlier SQL data-storage formats retain CS06041. Constraint key options retain CS00003.
 
 ## The order of a read
+
+A [full read](#full-reads-over-the-stored-bytes) checks conditions and applies transitions
+in the order supplied by its source. Floating additions preserve this order.
 
 A stored row source can promise an order on its columns. Each position has a collation,
 a direction and a place for NULL. The main tree of a [clustered table](#clustered-tables)
@@ -8873,9 +8882,86 @@ or overflow pages. A complete read walks the physical row including dropped colu
 
 The decoder checks the header, object identity and boundaries of every component it walks.
 It checks the values it decodes. A bad value in a skipped component or damage beyond the
-last required component can go undetected. SELECT * still checks every stored live value.
+last required component can go undetected. A [full read](#full-reads-over-the-stored-bytes)
+can reject a row before decoding other requested values, including for SELECT *. Damage in
+such values can also go undetected. A SELECT * result checks every stored live value.
 Sorting, grouping, windows and hash joins keep their ordinary row shape. The join search
 charges eight bytes per slot and another 32 per read cell before accounting for hash storage.
+
+## Full reads over the stored bytes
+
+A single-table SELECT with a simple condition or a pipelined plain group can read
+components directly. The executor chooses at the scan boundary. A record-page scan takes
+one confirmed copy per page. A clustered scan takes the main cursor's visible entries in
+order, using the layout of the bound table version throughout. A secondary covering index,
+a bounded seek, an ordered group, a lock target and a write keep their own readers.
+A plain unfiltered COUNT(*) needs only version prefixes or a tree count.
+
+The diagram shows which consumers of a full read need an owned row.
+
+```mermaid
+flowchart TD
+    Scan["Full read"] --> Page["Confirmed record page"]
+    Scan --> Leaf["Clustered cursor"]
+    Page --> Version["Check identity and snapshot"]
+    Version --> Row["Locate components on demand"]
+    Leaf --> Row
+    Row --> Condition["Simple conditions"]
+    Condition --> Output["Decode for residual or output"]
+    Condition --> Group["Plain group"]
+    Group --> Hit["Remembered group"]
+    Group --> Miss["Dictionary and admission"]
+    Miss --> Spill["Partition input"]
+    Miss --> Add["Typed transitions"]
+    Hit --> Add
+```
+
+The record reader walks physical positions left to right as far as a requested column.
+It uses the tag actually present at each boundary. Dropped positions still take space.
+A missing tail takes its frozen value and a stored NULL stays NULL. A cell can supply a
+typed scalar or a span of validated text or binary data. Zero escapes use a reusable
+buffer. Special types and pointers use the column decoder. A borrowed component expires
+on the next move. Fixed ascending key slices retain their offsets while every boundary
+has the expected type tag and the total length agrees.
+
+A heap scan checks the writer and deleter against the statement snapshot before reading
+components. Other transactions' undecided writes are invisible. A rollback concurrent
+with the copy invalidates it. A later rollback cannot change which of its writer's
+versions the snapshot admits. An owner check excludes reassigned pages. The statement
+pin at READ COMMITTED and the transaction snapshot at SNAPSHOT protect visible versions
+and their chunks. A result that outlives execution holds owned output, including when
+the same transaction issues another statement. If the reader's own transaction rolls
+back concurrently, the session refuses delivery of that transaction's result.
+
+The predicate belongs to the bound expression and source. A parameter replacement gets
+its own binding and a reference to an outer cell reads the current frame. A check can
+reject on FALSE. UNKNOWN still reaches later terms that can fail or have effects. When
+only part of the conjunction qualifies, surviving rows run the original predicate in
+the evaluator. Only repeatable comparisons can precede that second check. Binary text
+uses Unicode scalar order, which valid UTF-8 preserves even above the BMP. Other
+collations compare decoded values. Numeric comparisons use represented values.
+
+COUNT, SUM, AVG, MIN and MAX over a plain column accept typed inputs in encounter order.
+A simple FILTER gates each transition. The native accumulators own the checked arithmetic
+and the winning values. Extrema on binary data and binary-collated text compare bytes
+against the winner and decode a new winner. CHAR comparison ignores trailing spaces.
+The executor admits variable state against the statement grant. A global count, sum
+and mean can share one conversion of an exact input. Buffered calls and other aggregate
+inputs use ordinary rows. A pipelined group reading multiple heap pages can borrow a
+record just for decoding such a row, leaving its expressions and buffers unchanged.
+
+A bounded lookup maps identical key bytes to resident states. A miss decodes the key and
+uses the grouping dictionary, including its collations, admission and spill rules. Only
+a successful lookup or admission installs a mapping. The dictionary retains the first
+representative and insertion order. A partitioned key has no mapping. The lookup releases
+its pooled storage when the input closes.
+
+The single-word table starts at 32 slots and grows to 8,192. Other keys use 2,048
+slots and up to 32 bytes per tuple, probing up to 16 slots. Each form has a fixed
+bound of 128 KiB on a 64-bit runtime. The lookup counts consecutive equal keys as
+one run. After two full tables of misses it stops if at least three in four runs
+miss. Hash collisions can influence that choice. Only a byte comparison establishes
+a tuple hit. Keys that exceed the byte bound turn the lookup off immediately.
 
 ## Clustered tables
 
@@ -8900,6 +8986,11 @@ or stamps. Each column the key reconstructs exactly takes a one-byte NULL placeh
 The covered reader restores it from the key, skips dropped ordinals and supplies missing
 values for columns added after the write. Long values use the table's chunk owner.
 A temporary flag in the prepared key length identifies rows with staged chunks.
+
+For a [full read](#full-reads-over-the-stored-bytes) the component directory can refer
+to either the payload or the key. A descending component uses complemented bytes after
+the direction-independent check of the NULL marker. Inexact keys keep their originals
+in the payload.
 
 Every secondary entry carries its own key and the row number. Its payload begins with
 a two-byte little-endian length and the clustering key, followed by the included tuple
@@ -9303,7 +9394,13 @@ until n reaches L = 2Tb / (2T − b). Further visits give b + (n − L)(T − b)
 A loop combines the visits for all probes before estimating misses. EXPLAIN gives the
 estimate as `pages=`. Probe pages measure planning work separately.
 
-The planner normalizes CPU times to five units per scan row. In three Release runs
+The planner uses two CPU units per row for a [full read](#full-reads-over-the-stored-bytes)
+of a heap of at least 1,000 rows feeding a global aggregate with a complete stored filter
+and typed inputs. A competing range must need a base fetch. Floating sums keep the
+ordinary price because a different encounter order can affect their last bit. The
+discount changes neither missing-page prices nor the small-table rule.
+
+The ordinary scan price is five CPU units per row. In three Release runs
 on a heap with 200,000 rows, SUM took a median of 49.5 ms for a scan, 14.8 ms for
 40,000 adjacent fetches and 32.9 ms for 40,000 scattered fetches. The prices of 10
 and 18 units include a margin for following the index. A covered entry costs five.
@@ -12951,6 +13048,11 @@ DEFAULT and index expressions use canonical SQL and the ordinary reopen path.
 
 ## Predicate execution (#1111, #1166)
 
+[Full reads](#full-reads-over-the-stored-bytes) can test plain column comparisons,
+BETWEEN, short IN lists, Boolean columns and NULL tests on stored components. Long lists
+use the evaluator's membership index. A decimal product by a fixed exact factor shares
+the evaluator's arithmetic and error location.
+
 Dedicated E1 distinct and Boolean-test nodes avoid binary null propagation and seek
 extraction. The distinct predicate uses the existing comparer, collation and CHAR
 comparand coercion; truth tests validate known operand types at bind time. Every AST
@@ -14351,6 +14453,9 @@ The [Indexing design](../../Assimalign.Cohesion.Database.Indexing/docs/DESIGN.md
 the queue, the sweep and the cursor fences.
 
 ## Confirmed record decoding (D1, #1372)
+
+For a [full read](#full-reads-over-the-stored-bytes) confirmation covers the whole page.
+The ordinary decoder can locate a malformed component on that same copy.
 
 Record decoding uses a storage-confirmed copy. A DatabaseTypeException on a record
 carries page, slot, table and original cause. Catalog load adds the same physical

@@ -291,10 +291,16 @@ internal sealed partial class SqlPlanExecutor
                 if (grouping.Input is SqlJoinPlan join && HasReadChoice(join, grouping) && InspectGroupInput(grouping, ordered: true))
                 { return grouping with { Input = CostJoin(join, grouping) }; }
             }
+            if (grouping is { Keys.Count: 0, Input: SqlSelectPlan
+                { Access: SqlIndexSeekPath { IsUniqueEquality: false } and not SqlOrderedIndexPath,
+                  Where: not null, Table.ClusteredIndex: null } input } && !fixedOrder &&
+                !MayUseSpatial(input.Where) && grouping is not SqlGroupingSetsPlan)
+            { return grouping with { Input = CostSelect(input, aggregate: grouping) }; }
             return grouping with { Input = Rewrite(grouping.Input) };
         }
 
-        SqlSelectPlan CostSelect(SqlSelectPlan select, SqlDistinctOnPlan? distinctOn = null, bool lockedRead = false)
+        SqlSelectPlan CostSelect(SqlSelectPlan select, SqlDistinctOnPlan? distinctOn = null,
+            bool lockedRead = false, SqlGroupPlan? aggregate = null)
         {
             if (select.Access is SqlEmptyPath) { return select; }
             var chosen = MayUseSpatial(select.Where) && UniqueEquality(select.Access) is { } unique ? unique :
@@ -302,7 +308,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     SqlCoveredIndexPath leaf => leaf.Seek with { Cost = new([]) { Estimate = Probe(select.Table, leaf.Seek) } },
                     SqlOrderedIndexPath ordered => ChooseOrdered(select, ordered, distinctOn, lockedRead),
-                    _ => ChooseFor(select.Source, select.Table, select.Access),
+                    _ => ChooseFor(select.Source, select.Table, select.Access, aggregate: aggregate),
                 };
             chosen = ChooseSpatialAccess(select.Table, select.Where, chosen, statement, cancellationToken, ref definitionChanged) ?? chosen;
             if (select.Access is SqlCoveredIndexPath covered && chosen is SqlIndexSeekPath seek)
@@ -485,7 +491,7 @@ internal sealed partial class SqlPlanExecutor
         SqlAccessPath Choose(SqlCatalogTable table, SqlAccessPath path) => ChooseFor(default, table, path);
 
         SqlAccessPath ChooseFor(SqlRelationSource relation, SqlCatalogTable table, SqlAccessPath path,
-            double cache = -1)
+            double cache = -1, SqlGroupPlan? aggregate = null)
         {
             if (cache < 0) { cache = CachePages; }
             if (path is SqlKeyedIndexPath keyed)
@@ -547,7 +553,14 @@ internal sealed partial class SqlPlanExecutor
                 (bestCount.Value.Count > SqlOuterSeekPath.AssumedRows || best.Keys.Count > 16) &&
                 Probe(table, null) is { } total)
             {
-                var scanPrice = ScanWork(table, TableSize(table, total), cache, relation, cancellationToken);
+                double size = TableSize(table, total);
+                bool direct = !covered && size >= sampleThreshold &&
+                    aggregate?.Input is SqlSelectPlan input && relation.Reads is { } reads &&
+                    !ForceHeapForCoveredReads && !_definitions.ForceSelectRetentionBasePath &&
+                    reads.Predicate(input.Where) is { Complete: true } &&
+                    CanReadAggregates(aggregate, reads, out _) &&
+                    !aggregate.Aggregates.Exists(static call => call.Function is SqlSumFunction { IsFloating: true });
+                var scanPrice = ScanWork(table, size, cache, relation, cancellationToken, direct);
                 bool scan = covered
                     ? work > SqlLinearJoinSearch.SeekCost + scanPrice.Work
                     : total.IsComplete && best.Keys.Count <= 16

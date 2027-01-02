@@ -66,7 +66,8 @@ public sealed class SqlCteAllocationTests
     // Its one stored input reuses the catalog vector twice, saving 64 bytes per execution.
     // A join plan can name a second form, and a searched one has a price without files: 8 bytes each in every copy of a plan.
     [Theory(DisplayName = "Cohesion Test [Sql] - Nested grouping and derived joins with temp space pin the allocations of the fitted plan (#1789)")]
-    [InlineData("WITH g AS (SELECT a,COUNT(*) FROM t GROUP BY a) SELECT * FROM g", 80200000L)]
+    // The CTE consumes the stored key and COUNT state without an input row.
+    [InlineData("WITH g AS (SELECT a,COUNT(*) FROM t GROUP BY a) SELECT * FROM g", 76920000L)]
     [InlineData("SELECT d.a FROM (SELECT a FROM t) d JOIN t ON d.a=t.a", 112600000L)]
     public async Task Execute_NestedSpillPermission_ShouldRetainBaseAllocations(string sql, long pin)
     {

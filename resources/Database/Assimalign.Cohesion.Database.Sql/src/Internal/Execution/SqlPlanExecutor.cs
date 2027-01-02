@@ -314,10 +314,10 @@ internal sealed partial class SqlPlanExecutor
             return MaterializeSelect(closest, plan.Projections, [], plan.Limit, plan.Offset, false, evaluator,
                 plan.OrderByProjections, cancellationToken, retainRows: retainRows, spillOwner: spillOwner, hashInput: hashInput);
         }
-        // The access path narrows the candidate set; the full WHERE stays the
-        // residual predicate for both paths, so seek results are equivalent to
-        // scan results by construction.
-        return MaterializeSelect(Matches(), plan.Projections, plan.OrderBy, plan.Limit, plan.Offset,
+        // An incomplete stored predicate leaves the original WHERE as the residual.
+        return MaterializeSelect(StoredFilter(plan) is { } filter
+            ? FilteredRows(plan, filter, evaluator, statement, cancellationToken) : Matches(),
+            plan.Projections, plan.OrderBy, plan.Limit, plan.Offset,
             plan.IsDistinct, evaluator, plan.OrderByProjections, cancellationToken,
             incrementalDistinct: CanPipelinePlainDistinct(retentionPlan ?? plan), retainRows: retainRows,
             spillOwner: spillOwner, hashInput: hashInput, pricedPage: plan.Limit is not null && plan.OrderBy.Count != 0 &&

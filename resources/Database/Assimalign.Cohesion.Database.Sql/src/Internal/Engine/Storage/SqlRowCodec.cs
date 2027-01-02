@@ -52,7 +52,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// commits after it.
 /// </para>
 /// </remarks>
-internal static class SqlRowCodec
+internal static partial class SqlRowCodec
 {
     /// <summary>
     /// The SQL record-space version stored in the catalog. It covers the catalog tuples,

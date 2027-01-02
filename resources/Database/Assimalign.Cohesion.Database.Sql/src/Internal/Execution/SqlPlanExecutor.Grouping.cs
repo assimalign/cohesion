@@ -378,7 +378,7 @@ internal sealed partial class SqlPlanExecutor
         try
         {
             using var stored = plan.Input is SqlSelectPlan scan
-                ? StoredGroupRows(scan, statement, cancellationToken).GetEnumerator() : null;
+                ? OpenGroupInput(scan, plan, statement, cancellationToken) : null;
             await using var inputRows = stored is null
                 ? EnumerateGroupInputAsync(plan, statement, cancellationToken, spillOwner).GetAsyncEnumerator(cancellationToken) : null;
             try
@@ -417,16 +417,23 @@ internal sealed partial class SqlPlanExecutor
                     drainInput = false;
                     CountStoredRows(count, global[0].Accumulator, statement, cancellationToken);
                 }
-                while (drainInput && (stored?.MoveNext() ?? await inputRows!.MoveNextAsync().ConfigureAwait(false)))
+                while (drainInput && (stored is StoredScan { Aggregating: true } reader
+                    ? reader.MoveToMiss(global, ref retainedBytes, ref aggregateMemory)
+                    : stored?.MoveNext() ?? await inputRows!.MoveNextAsync().ConfigureAwait(false)))
                 {
-                    var row = stored?.Current ?? inputRows!.Current;
                     cancellationToken.ThrowIfCancellationRequested();
-                    var key = keys.Count == 0 ? [] : new object?[keys.Count];
-                    for (int i = 0; i < key.Length; i++)
-                    {
-                        key[i] = evaluator.Evaluate(keys[i].Value, row);
-                    }
+                    var direct = stored as StoredScan;
+                    if (direct is not { Aggregating: true }) { direct = null; }
                     var states = global;
+                    var row = direct is null ? stored?.Current ?? inputRows!.Current : null;
+                    var key = direct?.ReadKey() ?? (keys.Count == 0 ? [] : new object?[keys.Count]);
+                    if (direct is null)
+                    {
+                        for (int i = 0; i < key.Length; i++)
+                        {
+                            key[i] = evaluator.Evaluate(keys[i].Value, row!);
+                        }
+                    }
                     if (states is null && !groups.TryGetValue(key, out states))
                     {
                         if (hashSpill is null)
@@ -452,24 +459,29 @@ internal sealed partial class SqlPlanExecutor
                         }
                         if (states is null)
                         {
-                            await AppendHashGroupInputAsync(hashSpill!, key, row, hashSpill!.NextOrdinal(), plan, evaluator, statement, cancellationToken).ConfigureAwait(false);
+                            await AppendHashGroupInputAsync(hashSpill!, key, row ?? direct!.Current, hashSpill!.NextOrdinal(), plan, evaluator, statement, cancellationToken).ConfigureAwait(false);
                             continue;
                         }
+                    }
+                    if (direct is not null)
+                    {
+                        direct.Accumulate(states, ref retainedBytes, ref aggregateMemory);
+                        continue;
                     }
                     for (int i = 0; i < states.Length; i++)
                     {
                         // CanPipelineSelectRetention excludes correlated queries. The
                         // remaining subqueries have already supplied their slots.
                         var aggregate = aggregates[i];
-                        if (aggregate.Filter is not null && !evaluator.Matches(aggregate.Filter, row)) { continue; }
+                        if (aggregate.Filter is not null && !evaluator.Matches(aggregate.Filter, row!)) { continue; }
                         if (states[i].Buffer is not { } state)
                         {
-                            AddPlainGroupRow(states[i].Accumulator, aggregate, aggregateCollations[i], evaluator, row, cancellationToken, statement.TransactionStart, ref retainedBytes, ref aggregateMemory, aggregates, i);
+                            AddPlainGroupRow(states[i].Accumulator, aggregate, aggregateCollations[i], evaluator, row!, cancellationToken, statement.TransactionStart, ref retainedBytes, ref aggregateMemory, aggregates, i);
                         }
                         else
                         {
                             if (ChargesSelectBuffers) { aggregateMemory ??= new SqlSelectMemory[3 * aggregates.Count]; }
-                            AddAggregateInput(state, aggregate, aggregateCollations[i], evaluator, row, cancellationToken,
+                            AddAggregateInput(state, aggregate, aggregateCollations[i], evaluator, row!, cancellationToken,
                             statement.TransactionStart, RecursiveScratch, RecursiveScratch is not null, ref retainedBytes, ChargesSelectBuffers ? _metrics : null, _definitions.StatementMemoryBudget, aggregateMemory, i);
                         }
                     }
@@ -583,7 +595,12 @@ internal sealed partial class SqlPlanExecutor
             {
                 // Base completed this input before any key/transition could fail. Preserve its
                 // predicate calls and visits on consumer failure; cancellation still disposes it.
-                if (drainInput) { while (stored?.MoveNext() ?? await inputRows!.MoveNextAsync().ConfigureAwait(false)) { } }
+                if (drainInput)
+                {
+                    // A consumer failure still checks later matching rows for damage.
+                    while (stored?.MoveNext() ?? await inputRows!.MoveNextAsync().ConfigureAwait(false))
+                    { if (stored is StoredScan scanToDrain) { _ = scanToDrain.Current; } }
+                }
             }
         }
         catch (Exception failure) { hashFailure = failure; throw; }

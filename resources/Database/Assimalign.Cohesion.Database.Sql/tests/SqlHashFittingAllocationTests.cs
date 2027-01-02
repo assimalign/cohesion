@@ -60,7 +60,9 @@ public sealed class SqlHashFittingAllocationTests
             // #2462 does not search a statement without subqueries for one: 40 bytes less for
             // DISTINCT, 168 less for such a group with temporary files.
             // DISTINCT captures collations directly at the first row, saving the mapping closure.
-            long[] originalBytes = temp ? [9208000, 9232000, 8952000, 3560000] : [9208000, 9168000, 8888000, 3560000];
+            // The first query groups stored components and consumes typed inputs.
+            long[] originalBytes = temp ? [8200000, 9232000, 8952000, 3560000]
+                : [8200000, 9168000, 8888000, 3560000];
             long[] originalPeaks = [1440, 1016, 1112, 448];
             for (int index = 0; index < sql.Length; index++)
             {

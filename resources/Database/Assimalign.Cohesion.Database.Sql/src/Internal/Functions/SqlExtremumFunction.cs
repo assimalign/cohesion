@@ -35,7 +35,8 @@ internal sealed class SqlExtremumFunction : SqlAggregateFunction
     internal sealed class Accumulator : SqlAggregateAccumulator
     {
         private readonly Collation _collation;
-        internal SqlValue Value { get; private set; }
+        private SqlValue _value;
+        internal SqlValue Value => _value;
 
         internal Accumulator(Collation collation)
         {
@@ -43,13 +44,51 @@ internal sealed class SqlExtremumFunction : SqlAggregateFunction
         }
 
         internal bool Replaces(in SqlValue value)
-            => Value.IsNull || Math.Sign(SqlValue.Compare(value, Value, _collation)) == (((SqlExtremumFunction)Function)._maximum ? 1 : -1);
+        {
+            if (_value.IsNull) { return true; }
+            int order = SqlValue.Compare(value, _value, _collation);
+            return ((SqlExtremumFunction)Function)._maximum ? order > 0 : order < 0;
+        }
 
         /// <inheritdoc />
         /// <exception cref="SqlEvaluationException">The row count overflowed (<c>CS02002</c>).</exception>
-        protected override void AddCore(scoped in SqlArguments arguments)
+        protected override void AddCore(scoped in SqlArguments arguments) => AddStored(arguments[0]);
+
+        internal bool CanCompareBytes => _value.Type == DatabaseType.Binary ||
+            _collation == Collation.Binary && (_value.Type == DatabaseType.Character ||
+                _value.Type == DatabaseType.String && _value.ToObject() is string);
+
+        internal bool ReplacesBytes(ReadOnlySpan<byte> bytes)
         {
-            var value = arguments[0];
+            if (_value.Type == DatabaseType.Binary)
+            {
+                int order = bytes.SequenceCompareTo(_value.AsBinary().Span);
+                return ((SqlExtremumFunction)Function)._maximum ? order > 0 : order < 0;
+            }
+            // Binary compares scalar values. Compare bounded UTF-8 runs of the
+            // winner so an arbitrarily long stored value needs no string scratch.
+            var text = _value.AsString().AsSpan();
+            if (_value.Type == DatabaseType.Character)
+            {
+                text = text.TrimEnd(' ');
+                bytes = bytes.TrimEnd((byte)' ');
+            }
+            Span<byte> buffer = stackalloc byte[256];
+            while (!text.IsEmpty)
+            {
+                System.Text.Unicode.Utf8.FromUtf16(text, buffer, out int read, out int written);
+                int length = Math.Min(written, bytes.Length);
+                int order = bytes[..length].SequenceCompareTo(buffer[..length]);
+                if (order == 0 && written > length) { order = -1; }
+                if (order != 0) { return (order > 0) == ((SqlExtremumFunction)Function)._maximum; }
+                bytes = bytes[length..];
+                text = text[read..];
+            }
+            return !bytes.IsEmpty && ((SqlExtremumFunction)Function)._maximum;
+        }
+
+        internal void CountInput()
+        {
             try
             {
                 CountRow();
@@ -59,12 +98,14 @@ internal sealed class SqlExtremumFunction : SqlAggregateFunction
                 throw SqlEvaluationException.NumericValueOutOfRange(
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AccumulatorAddCoreSqlEvaluation2, Function.Name), exception);
             }
+        }
 
-            // A value the engine read from a row keeps the box it was read from, so comparing and
-            // keeping it allocates nothing.
+        internal void AddStored(in SqlValue value)
+        {
+            CountInput();
             if (Replaces(value))
             {
-                Value = value;
+                _value = value;
             }
         }
 

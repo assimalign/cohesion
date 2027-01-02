@@ -99,7 +99,8 @@ public sealed partial class SqlSortSpillConformanceTests
                         0 => 158256000L,
                         // Removing the DML target argument saves 72 bytes per flat join.
                         1 => 86664000L,
-                        2 => 101344000L,
+                        // The input groups directly from stored id components.
+                        2 => 91976000L,
                         3 => 15835200L,
                         4 => 123336000L,
                         5 => 75864000L,

@@ -111,6 +111,12 @@ internal sealed partial class SqlPlanExecutor
         }
         if (_subqueryValues is not { HasCorrelatedQueries: true })
         { return Task.FromResult(ExecuteSelect(scan, statement, token, null, scan, owner)); }
+        if (rows is null && FrameFilter(scan, statement) is { Complete: true } filter)
+        {
+            var filtered = FilteredRows(scan, filter, ExecutionEvaluator(_subqueryValues, token), statement, token);
+            return ExecuteCorrelatedSelectAsync(filtered, scan.Projections, null, scan.OrderBy,
+                scan.Limit, scan.Offset, scan.IsDistinct, statement, token);
+        }
         return ExecuteCorrelatedSelectAsync(rows ?? RowValues(EnumerateRows(scan.Source, scan.Access, statement, token)),
             scan.Projections, scan.Where, rows is null ? scan.OrderBy : [], scan.Limit, scan.Offset,
             scan.IsDistinct, statement, token);

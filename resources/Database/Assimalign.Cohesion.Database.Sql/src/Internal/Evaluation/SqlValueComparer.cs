@@ -83,6 +83,51 @@ internal static class SqlValueComparer
         return CompareDifferent(left, right, collation);
     }
 
+    // Mixed, comparable scalar types without asking a stored value for a box.
+    // The integer-to-decimal and REAL-to-DOUBLE promotions are both lossless.
+    internal static int CompareStored(in SqlValue left, in SqlValue right, Collation collation)
+    {
+        if (left.Type == right.Type) { return SqlValue.Compare(left, right, collation); }
+        if (SqlFunctionResolver.IsNumeric(left.Type) && SqlFunctionResolver.IsNumeric(right.Type))
+        {
+            if (left.Type is DatabaseType.Float32 or DatabaseType.Float64)
+            {
+                double number = ApproximateValue(left);
+                return right.Type is DatabaseType.Float32 or DatabaseType.Float64
+                    ? number.CompareTo(ApproximateValue(right))
+                    : CompareApproximateToExact(number, ExactValue(right));
+            }
+            if (right.Type is DatabaseType.Float32 or DatabaseType.Float64)
+            { return -CompareApproximateToExact(ApproximateValue(right), ExactValue(left)); }
+            return decimal.Compare(ExactValue(left), ExactValue(right));
+        }
+        if (IsTimestamp(left.Type) && IsTimestamp(right.Type))
+        { return Ticks(left).CompareTo(Ticks(right)); }
+        return SqlValue.Compare(left, right, collation);
+
+        static double ApproximateValue(in SqlValue value) =>
+            value.Type == DatabaseType.Float64 ? value.AsDouble() : value.AsSingle();
+
+        static decimal ExactValue(in SqlValue value) => value.Type switch
+        {
+            DatabaseType.Int8 => value.AsSByte(),
+            DatabaseType.Int16 => value.AsInt16(),
+            DatabaseType.Int32 => value.AsInt32(),
+            DatabaseType.Int64 => value.AsInt64(),
+            _ => value.AsDecimal(),
+        };
+
+        static bool IsTimestamp(DatabaseType type) =>
+            type is DatabaseType.Date or DatabaseType.DateTime or DatabaseType.DateTimeOffset;
+
+        static long Ticks(in SqlValue value) => value.Type switch
+        {
+            DatabaseType.Date => value.AsDate().ToDateTime(TimeOnly.MinValue).Ticks,
+            DatabaseType.DateTime => value.AsDateTime().Ticks,
+            _ => value.AsDateTimeOffset().UtcTicks,
+        };
+    }
+
     private static int CompareDifferent(object left, object right, Collation? collation)
     {
         if (left is double or float && IsNumber(right)) { return CompareNumber(Approximate(left), right); }

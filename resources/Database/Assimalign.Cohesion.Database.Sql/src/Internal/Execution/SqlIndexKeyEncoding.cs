@@ -62,16 +62,7 @@ internal static class SqlIndexKeyEncoding
             var column = table.Columns[ordinal];
             DatabaseType type = column.Type.Type;
             var collation = column.Collation ?? defaultCollation;
-            DatabaseType expected = column.Enum is not null ? DatabaseType.Binary : type switch
-            {
-                DatabaseType.Character or DatabaseType.Json => DatabaseType.String,
-                DatabaseType.Array or DatabaseType.JsonBinary => DatabaseType.Binary,
-                _ => type,
-            };
-            if (component[0] != (byte)expected || expected == DatabaseType.String &&
-                (component.Length < 2 || component[1] != collation.Id))
-            { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
-
+            CheckComponent(component, column, defaultCollation);
             int length = i == keyOrdinals.Length - 1 ? component.Length : SqlRowCodec.ComponentLength(component);
             var reader = new DatabaseKeyReader(component[..length]);
             if (reads is not null && !reads.Contains(ordinal)) { reader.Skip(); }
@@ -86,6 +77,22 @@ internal static class SqlIndexKeyEncoding
             offset += length;
         }
         if (offset != key.Length) { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
+    }
+
+    internal static void CheckComponent(ReadOnlySpan<byte> component, SqlCatalogColumn column,
+        Collation defaultCollation)
+    {
+        var type = column.Type.Type;
+        var collation = column.Collation ?? defaultCollation;
+        DatabaseType expected = column.Enum is not null ? DatabaseType.Binary : type switch
+        {
+            DatabaseType.Character or DatabaseType.Json => DatabaseType.String,
+            DatabaseType.Array or DatabaseType.JsonBinary => DatabaseType.Binary,
+            _ => type,
+        };
+        if (component[0] != (byte)expected || expected == DatabaseType.String &&
+            (component.Length < 2 || component[1] != collation.Id))
+        { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
     }
 
     internal static void Transform(Span<byte> component, SqlCatalogIndexKeyOrder order)

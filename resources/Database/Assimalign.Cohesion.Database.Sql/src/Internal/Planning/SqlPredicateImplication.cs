@@ -132,7 +132,7 @@ internal static class SqlPredicateImplication
         }
     }
 
-    private static bool IsStrictComparison(SqlBinaryOperator op) => op is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or
+    internal static bool IsStrictComparison(SqlBinaryOperator op) => op is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or
         SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual or SqlBinaryOperator.LessThan or SqlBinaryOperator.LessOrEqual;
 
     private static int? BooleanColumn(SqlBoundExpression expression)
@@ -154,7 +154,7 @@ internal static class SqlPredicateImplication
         return true;
     }
 
-    private static SqlBinaryOperator Flip(SqlBinaryOperator op) => op switch
+    internal static SqlBinaryOperator Flip(SqlBinaryOperator op) => op switch
     {
         SqlBinaryOperator.GreaterThan => SqlBinaryOperator.LessThan,
         SqlBinaryOperator.GreaterOrEqual => SqlBinaryOperator.LessOrEqual,
