@@ -1,13 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations.Internal;
 
@@ -18,9 +15,12 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations.Internal;
 /// Each execution adds a row. An adoption takes effect as soon as all its rows commit.
 /// An application can delete rows with ordinary DML, so check every execution on startup.
 /// </remarks>
-internal readonly record struct SqlChangeLogHistory(IReadOnlyDictionary<string, SqlChangeRecord> Records,
-    long LastRun, (long Run, string Id)? Pending, IReadOnlySet<(string Checksum, string Digest)>? CompletedChecks = null)
+internal readonly partial record struct SqlChangeLogHistory(IReadOnlyDictionary<string, SqlChangeRecord> Records,
+    long LastRun, SqlChangeScriptName? Pending, IReadOnlySet<(string Checksum, string Digest)>? CompletedChecks = null)
 {
+    // Replay needs the entire sequence, including executions that later disappeared from Records.
+    internal IReadOnlyList<SqlChangeRecord> Rows { get; init; } = [];
+
     internal const string Table = "__cohesion_changes";
     internal const string Prefix = "cl1.";
     internal const int MaximumAuthorLength = 128;
@@ -70,7 +70,9 @@ internal readonly record struct SqlChangeLogHistory(IReadOnlyDictionary<string, 
         var checkRuns = new HashSet<long>();
         var records = new Dictionary<string, SqlChangeRecord>(StringComparer.OrdinalIgnoreCase);
         SqlScriptReceipt? bootstrap = null;
-        (long Run, string Id)? pending = null;
+        var rollbacks = new Dictionary<(long Run, string Id), PriorityQueue<SqlChangeScriptName, long>>();
+        var history = new List<SqlChangeRecord>();
+        SqlChangeScriptName? pending = null;
         HashSet<(string, string)>? completedChecks = null;
         long lastRun = 0;
         foreach (var receipt in receipts)
@@ -88,9 +90,10 @@ internal readonly record struct SqlChangeLogHistory(IReadOnlyDictionary<string, 
             if (!scripts.TryAdd(receipt.Name, receipt)) { throw Invalid(receipt.Name); }
             switch (step.Kind)
             {
-                case "apply" when !receipt.IsComplete:
-                    if (pending is not null) { throw Invalid(receipt.Name); }
-                    pending = (step.Run, step.Argument);
+                case "undo" or "revert":
+                    var key = (step.Run, step.Argument);
+                    if (!rollbacks.TryGetValue(key, out var queue)) { rollbacks.Add(key, queue = new()); }
+                    queue.Enqueue(step, -step.Position);
                     break;
                 case "adopt":
                     if (!adoptions.TryAdd(step.Run, step)) { throw Invalid(receipt.Name); }
@@ -98,6 +101,11 @@ internal readonly record struct SqlChangeLogHistory(IReadOnlyDictionary<string, 
                 case "check":
                     if (!checkRuns.Add(step.Run)) { throw Invalid(receipt.Name); }
                     break;
+            }
+            if (!receipt.IsComplete && (step.Kind == "apply" || step.IsRollback))
+            {
+                if (pending is not null) { throw Invalid(receipt.Name); }
+                pending = step;
             }
             lastRun = Math.Max(lastRun, step.Run);
         }
@@ -109,7 +117,7 @@ internal readonly record struct SqlChangeLogHistory(IReadOnlyDictionary<string, 
 
         var adopted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long? adoptedRun = null;
-        await using var rows = await ReadHeadersAsync(session, scripts, token).ConfigureAwait(false);
+        await using var rows = await ReadRowsAsync(session, scripts, token).ConfigureAwait(false);
         await foreach (var row in rows.GetRowsAsync(token).ConfigureAwait(false))
         {
             if (row.GetValue(2) is not string id) { throw Invalid(Table); }
@@ -129,6 +137,25 @@ internal readonly record struct SqlChangeLogHistory(IReadOnlyDictionary<string, 
                 if (receipt.IsComplete) { (completedChecks ??= []).Add((checksum, digest)); }
                 continue;
             }
+            records.TryGetValue(id, out var previous);
+            if (row.GetValue(6) is not string body || string.IsNullOrWhiteSpace(body)) { throw Invalid(id); }
+            var record = new SqlChangeRecord(position, run, id, checksum, outcome, body,
+                row.GetValue(7) as string, row.GetValue(8) as string, row.GetValue(9) as string, previous);
+            if (outcome == SqlChangeOutcome.RolledBack)
+            {
+                // The same ID can recur within a run. Each row consumes the largest
+                // remaining position, even if its INSERT committed just before a stop.
+                if (previous is null || !rollbacks.TryGetValue((run, id), out var queue) ||
+                    !queue.TryDequeue(out var undo, out _) || !scripts.Remove(undo.Name, out var receipt))
+                { throw Invalid(id); }
+                var restored = previous.At(undo.Position).Previous;
+                if (undo.Kind == "revert" && restored is null) { throw Invalid(id); }
+                if (!receipt.IsComplete) { continue; }
+                if (restored is null) { records.Remove(id); }
+                else { records[id] = restored; }
+                history.Add(record);
+                continue;
+            }
             if (outcome == SqlChangeOutcome.Adopted)
             {
                 // The one INSERT is atomic. Its rows count even if the catalog receipt lags.
@@ -140,29 +167,31 @@ internal readonly record struct SqlChangeLogHistory(IReadOnlyDictionary<string, 
             }
             else
             {
-                if (!scripts.Remove(SqlChangeScriptName.Apply(run, id), out var receipt))
-                { throw Invalid(id); }
+                // The engine matches exact names. Resupplying a case-edited ID would
+                // otherwise start a fresh script instead of checking the existing receipt.
+                string name = SqlChangeScriptName.Apply(run, id);
+                if (!scripts.Remove(name, out var receipt) || receipt.Name != name) { throw Invalid(id); }
                 // Recreate an interrupted INSERT from the preceding state, even if its row is durable.
                 if (!receipt.IsComplete) { continue; }
             }
-            // Read in execution order. Only a rollback lets the next run take a new place.
-            long first = records.TryGetValue(id, out var previous) && previous.Outcome != SqlChangeOutcome.RolledBack
-                ? previous.FirstPosition : position;
-            records[id] = new(position, run, id, checksum, outcome) { FirstPosition = first };
+            if ((outcome == SqlChangeOutcome.Reapplied) != (previous is not null)) { throw Invalid(id); }
+            records[id] = record;
+            history.Add(record);
         }
         foreach (var receipt in scripts.Values)
         {
             if (receipt.IsComplete || adoptedRun is { } run && receipt.Name == adoptions[run].Name)
             { throw Invalid(receipt.Name); }
         }
-        return new(records, lastRun, pending, completedChecks);
+        return new(records, lastRun, pending, completedChecks) { Rows = history };
     }
 
-    private static async ValueTask<DatabaseResultSet> ReadHeadersAsync(SqlDatabaseSession session,
+    private static async ValueTask<DatabaseResultSet> ReadRowsAsync(SqlDatabaseSession session,
         Dictionary<string, SqlScriptReceipt> unmatched, CancellationToken token = default)
     {
-        const string headers = "SELECT position, run, id, checksum, outcome, schema_digest FROM dbo.__cohesion_changes ORDER BY position";
-        try { return (DatabaseResultSet)await session.ExecuteAsync(headers, cancellationToken: token).ConfigureAwait(false); }
+        const string query = "SELECT position, run, id, checksum, outcome, schema_digest, " +
+            "body, rollback_body, author, comment FROM dbo.__cohesion_changes ORDER BY position";
+        try { return (DatabaseResultSet)await session.ExecuteAsync(query, cancellationToken: token).ConfigureAwait(false); }
         catch (DatabaseException error) when (error.Diagnostics is [{ Code: { } code }, ..] &&
             code.StartsWith("CS01", StringComparison.Ordinal))
         {
@@ -174,60 +203,4 @@ internal readonly record struct SqlChangeLogHistory(IReadOnlyDictionary<string, 
 
     internal static SqlSchemaMigrationException Invalid(string name)
         => SqlSchemaTransition.Failure("CS03201", ErrorMessages.ChangeHistoryInvalid, name);
-
-    internal static string Migration(long revision, string body, string digest)
-        => string.Create(CultureInfo.InvariantCulture,
-            $"INSERT INTO dbo.__cohesion_changes (position, run, id, checksum, outcome, applied_at, schema_digest, body)\n" +
-            $"SELECT COALESCE(MAX(position), 0) + 1, COALESCE(MAX(run), 0) + 1, 'schema:{revision}', " +
-            $"'{SqlChangeChecksum.Compute(body)}', 'Migrated', CURRENT_TIMESTAMP, '{digest}', {Literal(body)}\n" +
-            $"FROM dbo.__cohesion_changes;\n");
-
-    internal static SqlScript Check(long run, string checksum, string digest)
-        => new(SqlChangeScriptName.Check(run, digest), string.Create(CultureInfo.InvariantCulture,
-            $"INSERT INTO dbo.__cohesion_changes (position, run, id, checksum, outcome, applied_at, schema_digest)\n" +
-            $"SELECT COALESCE(MAX(position), 0) + 1, {run}, 'schema', '{checksum}', 'Checked', CURRENT_TIMESTAMP, '{digest}'\n" +
-            $"FROM dbo.__cohesion_changes;\n"));
-
-    internal static SqlScript Adopt(long run, IReadOnlyList<SqlChangeStep> steps, int count, CancellationToken token = default)
-    {
-        var sql = new StringBuilder("INSERT INTO dbo.__cohesion_changes " +
-            "(position, run, id, author, comment, checksum, outcome, applied_at, body, rollback_body)\n");
-        sql.Append(CultureInfo.InvariantCulture,
-            $"SELECT h.last_pos + v.n, {run}, v.id, v.author, v.comment, v.checksum, 'Adopted', CURRENT_TIMESTAMP, v.body, v.rollback_body\n");
-        sql.Append("FROM (SELECT COALESCE(MAX(position), 0) AS last_pos FROM dbo.__cohesion_changes) h\nCROSS JOIN (VALUES\n");
-        for (int index = 0; index < count; index++)
-        {
-            token.ThrowIfCancellationRequested();
-            var change = steps[index].ChangeSet;
-            if (index > 0) { sql.Append(",\n"); }
-            sql.Append(CultureInfo.InvariantCulture,
-                $"({index + 1}, {Literal(change.Id)}, {Literal(change.Author)}, {Literal(change.Comment)}, '{change.Checksum}', {Literal(change.Sql)}, {Literal(change.RollbackSql)})");
-        }
-        sql.Append(") AS v(n, id, author, comment, checksum, body, rollback_body);\n");
-        return new(SqlChangeScriptName.Adopt(run, count), sql.ToString());
-    }
-
-    internal static SqlScript Render(SqlChangeStep step)
-    {
-        var change = step.ChangeSet;
-        string sql = string.Create(CultureInfo.InvariantCulture,
-            $"{change.Sql}\n;\n" +
-            $"INSERT INTO dbo.__cohesion_changes (position, run, id, author, comment, checksum, outcome, applied_at, body, rollback_body)\n" +
-            $"SELECT COALESCE(MAX(position), 0) + 1, {step.Run}, {Literal(change.Id)}, {Literal(change.Author)}, " +
-            $"{Literal(change.Comment)}, '{change.Checksum}', '{step.Outcome}', CURRENT_TIMESTAMP, " +
-            $"{Literal(change.Sql)}, {Literal(change.RollbackSql)}\nFROM dbo.__cohesion_changes;\n");
-
-        // An open quote or block comment can consume the separator and even expose
-        // semicolons inside the quoted body. Check the exact final range as well as the count.
-        int original = 0, combined = 0;
-        Range last = default;
-        SqlScriptSplitter.Split(change.Sql, _ => original++);
-        SqlScriptSplitter.Split(sql, range => { combined++; last = range; });
-        if (original == 0 || combined != original + 1 ||
-            last.Start.Value != change.Sql.Length + 2 || last.End.Value != sql.Length - 2)
-        { throw SqlSchemaTransition.Failure("CS03101", ErrorMessages.ChangeScriptInvalid, change.Id); }
-        return new SqlScript(SqlChangeScriptName.Apply(step.Run, change.Id), sql);
-    }
-
-    private static string Literal(string? value) => value is null ? "NULL" : "'" + value.Replace("'", "''") + "'";
 }

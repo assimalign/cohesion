@@ -200,22 +200,32 @@ internal static class Program
             {
                 log.ChangeSet("items").Sql("CREATE TABLE items (id INT, CONSTRAINT PK_items PRIMARY KEY (id))");
                 log.ChangeSet("seed").Sql("INSERT INTO items VALUES (1)");
-                if (upgraded) { log.ChangeSet("more").Sql("INSERT INTO items VALUES (2)"); }
+                if (upgraded)
+                { log.ChangeSet("more").Sql("INSERT INTO items VALUES (2)").Rollback("DELETE FROM items WHERE id = 2"); }
+                else { log.AllowRollback(); }
             }));
         }
         try
         {
             await using (var first = await Builder(upgraded: false).BuildAsync(cancellationToken)) { }
-            await using var restarted = await Builder(upgraded: true).BuildAsync(cancellationToken);
-            var database = await restarted.OpenDatabaseAsync("store", cancellationToken);
-            await using var session = await database.CreateSessionAsync(cancellationToken);
-            Check("change log after restart", await RowsAsync(session,
-                "SELECT id, run FROM dbo.__cohesion_changes ORDER BY position", cancellationToken),
-                [["items", 1L], ["seed", 1L], ["schema", 1L], ["more", 2L], ["schema", 2L]]);
-            var legacy = await restarted.OpenDatabaseAsync("legacy", cancellationToken);
-            await using var adopted = await legacy.CreateSessionAsync(cancellationToken);
-            Check("adopt an existing table", await RowsAsync(adopted,
-                "SELECT id, outcome FROM dbo.__cohesion_changes", cancellationToken), [["products", "Adopted"]]);
+            await using (var restarted = await Builder(upgraded: true).BuildAsync(cancellationToken))
+            {
+                var database = await restarted.OpenDatabaseAsync("store", cancellationToken);
+                await using var session = await database.CreateSessionAsync(cancellationToken);
+                Check("change log after restart", await RowsAsync(session,
+                    "SELECT id, run FROM dbo.__cohesion_changes ORDER BY position", cancellationToken),
+                    [["items", 1L], ["seed", 1L], ["schema", 1L], ["more", 2L], ["schema", 2L]]);
+                var legacy = await restarted.OpenDatabaseAsync("legacy", cancellationToken);
+                await using var adopted = await legacy.CreateSessionAsync(cancellationToken);
+                Check("adopt an existing table", await RowsAsync(adopted,
+                    "SELECT id, outcome FROM dbo.__cohesion_changes", cancellationToken), [["products", "Adopted"]]);
+            }
+            await using var earlier = await Builder(upgraded: false).BuildAsync(cancellationToken);
+            var store = await earlier.OpenDatabaseAsync("store", cancellationToken);
+            await using var restored = await store.CreateSessionAsync(cancellationToken);
+            Check("roll back newer rows", await RowsAsync(restored, "SELECT id FROM items", cancellationToken), [[1]]);
+            Check("record the rollback", await RowsAsync(restored,
+                "SELECT id, run FROM dbo.__cohesion_changes WHERE outcome = 'RolledBack'", cancellationToken), [["more", 3L]]);
         }
         finally { Directory.Delete(root, recursive: true); }
     }

@@ -15,10 +15,10 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations.Internal;
 /// </summary>
 internal static class SqlChangeLogRehearsal
 {
-    internal static SqlDatabaseEngineBuilder Builder(SqlDatabase database)
+    internal static SqlDatabaseEngineBuilder Builder(SqlDatabase database, string name = "rehearsal")
     {
         var engine = database.Engine;
-        var builder = SqlDatabaseEngine.CreateBuilder("rehearsal");
+        var builder = SqlDatabaseEngine.CreateBuilder(name);
         // The engine does not expose its nesting limit. Rehearse at the parser's ceiling
         // so the application can allow deeper SQL. It parses every supplied script with
         // its own limit before it runs the first statement.
@@ -38,8 +38,9 @@ internal static class SqlChangeLogRehearsal
     {
         var builder = Builder(database);
 
-        // Reserve every ID, including later ones. Only second runs map back to an ID.
-        var scriptNames = log.ChangeSets.ToDictionary(change => change.Id, _ => (string?)null, StringComparer.OrdinalIgnoreCase);
+        // An ID can itself look like the name of a rehearsal script.
+        var scriptNames = log.ChangeSets.ToDictionary(change => change.Id,
+            change => (Id: change.Id, Failure: (string?)null), StringComparer.OrdinalIgnoreCase);
         builder.AddDatabase(database.Name, db =>
         {
             db.DefaultCollation = collation;
@@ -50,12 +51,20 @@ internal static class SqlChangeLogRehearsal
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     scripts.Add(new(change.Id, change.Sql));
-                    if (!change.RunsOnChange) { continue; }
+                    if (change.RunsOnChange) { Add("repeat", change.Sql, ErrorMessages.ChangeRepeatFailed); }
+                    if (change.RollbackSql is { } rollback)
+                    {
+                        SqlChangeLogHistory.CheckRollback(change.Id, rollback);
+                        Add("rollback", rollback, ErrorMessages.RollbackRehearsalFailed);
+                        Add("after rollback", change.Sql, ErrorMessages.AfterRollbackFailed);
+                    }
 
-                    // IDs stop at 96 characters, so a free name always fits the 128-character limit.
-                    string repeat = change.Id + " (repeat)";
-                    while (!scriptNames.TryAdd(repeat, change.Id)) { repeat += "."; }
-                    scripts.Add(new(repeat, change.Sql));
+                    void Add(string purpose, string sql, string failure)
+                    {
+                        string name = $"{change.Id} ({purpose})";
+                        while (!scriptNames.TryAdd(name, (change.Id, failure))) { name += "."; }
+                        scripts.Add(new(name, sql));
+                    }
                 }
                 return new(scripts);
             });
@@ -97,20 +106,28 @@ internal static class SqlChangeLogRehearsal
         {
             // The builder disposes a failed or cancelled engine before propagating the error.
             try { return await builder.BuildAsync(token).ConfigureAwait(false); }
-            catch (DatabaseException error)
+            catch (DatabaseException error) when (error is not SqlSchemaMigrationException)
             {
-                // SqlScriptException identifies the script only in its message. An ID can contain quotes.
-                string? id = error is SqlScriptException
-                    ? scriptNames.Where(pair => error.Message.StartsWith(
-                        $"{error.Diagnostics[0].Code}: Script '{pair.Key}'", StringComparison.Ordinal))
-                        .OrderByDescending(pair => pair.Key.Length).FirstOrDefault().Value
-                    : null;
-                string message = id is null
-                    ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.ChangeRehearsalFailed, error.Message)
-                    : string.Format(CultureInfo.CurrentCulture, ErrorMessages.ChangeRepeatFailed, id, error.Message);
+                string? name = FailedScript(error, database, scriptNames.Keys);
+                string message = name is not null && scriptNames[name].Failure is { } failure
+                    ? string.Format(CultureInfo.CurrentCulture, failure, scriptNames[name].Id, error.Message)
+                    : string.Format(CultureInfo.CurrentCulture, ErrorMessages.ChangeRehearsalFailed, error.Message);
                 throw new SqlSchemaMigrationException(message, error.Diagnostics, error);
             }
         }
+    }
+
+    // SqlScriptException identifies the script only in its message. An ID may
+    // contain quotes, so take the longest matching name, including on parse errors.
+    internal static string? FailedScript(DatabaseException error, SqlDatabase database, IEnumerable<string> names)
+    {
+        if (error is not SqlScriptException) { return null; }
+        string message = error.Message;
+        return names.Where(name =>
+            message.StartsWith($"{error.Diagnostics[0].Code}: Script '{name}'", StringComparison.Ordinal) ||
+            message.StartsWith($"Script '{name}'", StringComparison.Ordinal) ||
+            message.StartsWith($"Database '{database.Name}' could not parse script '{name}'", StringComparison.Ordinal))
+            .MaxBy(name => name.Length);
     }
 
     internal static SqlSchemaMigrationException DeclarationFailed(DatabaseException error)

@@ -12,5 +12,5 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations.Internal;
 internal sealed record SqlChangeSet(string Id, string? Author, string? Comment, string Sql, string? RollbackSql,
     bool RunsOnChange)
 {
-    internal string Checksum { get; } = SqlChangeChecksum.Compute(Sql);
+    internal string Checksum { get; init; } = SqlChangeChecksum.Compute(Sql);
 }

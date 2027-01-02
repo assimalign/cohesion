@@ -9,4 +9,12 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations.Internal;
 /// </param>
 /// <param name="Outcome">What the final INSERT records.</param>
 /// <param name="ChangeSet">The declaration with the original ID spelling on resume.</param>
-internal sealed record SqlChangeStep(long Run, SqlChangeOutcome Outcome, SqlChangeSet ChangeSet);
+internal sealed record SqlChangeStep(long Run, SqlChangeOutcome Outcome, SqlChangeSet ChangeSet)
+{
+    internal SqlChangeRollback? Rollback { get; init; }
+    internal bool Revert { get; init; }
+
+    internal string Name => Rollback is { } undo
+        ? SqlChangeScriptName.Rollback(Run, undo.Position, ChangeSet.Id, Revert)
+        : SqlChangeScriptName.Apply(Run, ChangeSet.Id);
+}

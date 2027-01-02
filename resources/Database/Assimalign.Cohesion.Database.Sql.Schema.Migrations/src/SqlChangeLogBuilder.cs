@@ -60,12 +60,19 @@ public sealed class SqlChangeLogBuilder
     }
 
     /// <summary>
-    /// Requests rollback of newer recorded changes that this log omits.
+    /// Requests rollback of newer change sets and reruns to match this log.
     /// </summary>
     /// <remarks>
-    /// Rollback is not built yet. When there is something to undo, this call stops the build
-    /// before any script runs. Otherwise it has no effect. Omit the call to leave newer changes
-    /// in place. A missing change followed by a recorded change still in the log is always refused.
+    /// Enable this call through a startup option for one Apply start. If two releases take turns
+    /// starting and the option stays on, each start of the older release undoes the newer one's work.
+    /// Apply undoes the first omitted change and every later execution in reverse order. It also
+    /// undoes consecutive reruns just before that change, or at the end if nothing is missing,
+    /// when this log requests an earlier recorded definition. Pending changes then run.
+    /// Removing a change entirely requires stored rollback SQL and can lose data. Verify lists
+    /// the steps without trying them. Apply tries them in memory before changing the database.
+    /// A gap is refused even with this option. A gap occurs when a change declared without
+    /// <see cref="SqlChangeSetBuilder.RunOnChange"/> first ran after a missing change.
+    /// Without this call, omitted changes stay in place. An interrupted rollback still finishes in Apply mode.
     /// </remarks>
     public void AllowRollback() => _allowsRollback = true;
 

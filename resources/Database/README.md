@@ -69,6 +69,9 @@ after the committed prefix. Verify checks the recorded state without executing s
 For authored SQL, choose a [change log](Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md#change-log)
 to adopt existing objects and run pending changes. A schema alongside the log
 checks its result in memory. Both use `dbo.__cohesion_changes` for history.
+An older release can [roll back newer changes](Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md#roll-back-to-an-older-release)
+by enabling `AllowRollback()` for one start. A missing change blocks startup
+if a change still declared without `RunOnChange()` first ran after it.
 
 [Database.Graph.Schema](Assimalign.Cohesion.Database.Graph.Schema/docs/OVERVIEW.md)
 turns named nodes, edges, properties and indexes into GQL statements. Choose each

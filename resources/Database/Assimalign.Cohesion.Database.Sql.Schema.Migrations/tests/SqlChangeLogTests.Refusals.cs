@@ -90,7 +90,7 @@ public sealed partial class SqlChangeLogTests
         // Assert
         failure.Diagnostics[0].Code.ShouldBe(rollback ? "CS03105" : "CS03201");
         failure.Message.ShouldBe("SQL engine 'changelog', database 'app', change log. " + (rollback
-            ? "Rollback of change set 'd' is not built yet. Omit AllowRollback to leave newer changes in place."
+            ? "Cannot roll back. No rollback SQL is stored for: d."
             : "Change set 'd' ran on this database, but this log does not have it, and change set 'h' comes after it. " +
                 "Restore 'd' to the log before 'h'."));
         await using var reopened = await Builder().BuildAsync();
@@ -145,8 +145,8 @@ public sealed partial class SqlChangeLogTests
         (await ValuesAsync(verified, tables)).ShouldNotContain("extras");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Should refuse rollback even when the recorded change has rollback SQL")]
-    public async Task BuildAsync_RollbackRequested_ShouldRefuseBeforeAnyChange()
+    [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Verify should report undo steps before pending work")]
+    public async Task BuildAsync_VerifyRollback_ShouldReportBothDirectionsWithoutChanges()
     {
         // Arrange
         const string first = "CREATE TABLE items (Id INT)";
@@ -154,6 +154,7 @@ public sealed partial class SqlChangeLogTests
         {
             log.ChangeSet("items").Sql(first);
             log.ChangeSet("extras").Sql("CREATE TABLE extras (Id INT)").Rollback("DROP TABLE extras");
+            log.ChangeSet("last").Sql("SELECT 42").Rollback("-- Nothing to undo.");
         })) { }
 
         // Act
@@ -162,13 +163,13 @@ public sealed partial class SqlChangeLogTests
             log.AllowRollback();
             log.ChangeSet("items").Sql(first);
             log.ChangeSet("more").Sql("CREATE TABLE more (Id INT)");
-        }));
+        }, SqlProvisioningMode.Verify));
 
         // Assert
-        failure.Message.ShouldContain("rollback");
-        failure.Message.ShouldContain("not built yet");
+        failure.Diagnostics[0].Code.ShouldBe("CS03103");
+        failure.Message.ShouldBe(logFailure + "Verify found pending changes. Apply would undo last, extras. Apply would run more.");
         await using var reopened = await Builder().BuildAsync();
-        (await ValuesAsync(reopened, recordedIds)).ShouldBe(["items", "extras"]);
+        (await ValuesAsync(reopened, recordedIds)).ShouldBe(["items", "extras", "last"]);
         (await ValuesAsync(reopened, tables)).ShouldBe(["__cohesion_changes", "items", "extras"], ignoreOrder: true);
     }
 

@@ -23,9 +23,8 @@ public sealed partial class SqlChangeLogTests
         var log = builder.Build();
         var history = new SqlChangeLogHistory(new Dictionary<string, SqlChangeRecord>(StringComparer.OrdinalIgnoreCase)
         {
-            ["again"] = new(1, 1, "again", "old", SqlChangeOutcome.Applied),
-            ["restored"] = new(2, 2, "restored", "old", SqlChangeOutcome.RolledBack),
-        }, 8, (8, "Again"));
+            ["again"] = new(1, 1, "again", "old", SqlChangeOutcome.Applied, "SELECT 1"),
+        }, 8, new(8, "apply", "Again"));
 
         // Act
         var steps = SqlChangeLogPlanner.Plan(log, history);
@@ -48,9 +47,8 @@ public sealed partial class SqlChangeLogTests
         builder.ChangeSet("KEPT").Sql("SELECT 1");
         var history = new SqlChangeLogHistory(new Dictionary<string, SqlChangeRecord>(StringComparer.OrdinalIgnoreCase)
         {
-            ["kept"] = new(2, 1, "kept", SqlChangeChecksum.Compute("SELECT 1"), SqlChangeOutcome.Adopted),
-            ["missing"] = new(position, 1, "missing", "other", SqlChangeOutcome.Applied),
-            ["undone"] = new(4, 2, "undone", "old", SqlChangeOutcome.RolledBack),
+            ["kept"] = new(2, 1, "kept", SqlChangeChecksum.Compute("SELECT 1"), SqlChangeOutcome.Adopted, "SELECT 1"),
+            ["missing"] = new(position, 1, "missing", "other", SqlChangeOutcome.Applied, "SELECT 1"),
         }, 2, null);
 
         // Act and assert
@@ -74,8 +72,8 @@ public sealed partial class SqlChangeLogTests
         var log = builder.Build();
         var history = new SqlChangeLogHistory(new Dictionary<string, SqlChangeRecord>(StringComparer.OrdinalIgnoreCase)
         {
-            ["unchanged"] = new(1, 1, "unchanged", SqlChangeChecksum.Compute("SELECT 1"), SqlChangeOutcome.Applied),
-            ["changed"] = new(2, 1, "changed", "old", SqlChangeOutcome.Reapplied),
+            ["unchanged"] = new(1, 1, "unchanged", SqlChangeChecksum.Compute("SELECT 1"), SqlChangeOutcome.Applied, "SELECT 1"),
+            ["changed"] = new(2, 1, "changed", "old", SqlChangeOutcome.Reapplied, "SELECT 1"),
         }, 1, null);
 
         // Act
@@ -152,11 +150,11 @@ public sealed partial class SqlChangeLogTests
         var log = builder.Build();
         var records = new Dictionary<string, SqlChangeRecord>(StringComparer.OrdinalIgnoreCase)
         {
-            ["a"] = new(1, 1, "a", SqlChangeChecksum.Compute("SELECT 1"), SqlChangeOutcome.Applied),
-            ["later"] = new(3, 2, "later", "other", SqlChangeOutcome.Applied),
+            ["a"] = new(1, 1, "a", SqlChangeChecksum.Compute("SELECT 1"), SqlChangeOutcome.Applied, "SELECT 1"),
+            ["later"] = new(3, 2, "later", "other", SqlChangeOutcome.Applied, "SELECT 1"),
         };
-        if (reapply) { records["v"] = new(2, 1, "v", "old", SqlChangeOutcome.Applied); }
-        var history = new SqlChangeLogHistory(records, 3, (3, "V"));
+        if (reapply) { records["v"] = new(2, 1, "v", "old", SqlChangeOutcome.Applied, "SELECT 1"); }
+        var history = new SqlChangeLogHistory(records, 3, new(3, "apply", "V"));
 
         // Act
         var steps = SqlChangeLogPlanner.Plan(log, history);
@@ -174,8 +172,8 @@ public sealed partial class SqlChangeLogTests
         builder.ChangeSet("a").Sql("SELECT 2");
         var history = new SqlChangeLogHistory(new Dictionary<string, SqlChangeRecord>(StringComparer.OrdinalIgnoreCase)
         {
-            ["a"] = new(1, 1, "a", "old", SqlChangeOutcome.Applied),
-            ["later"] = new(2, 2, "later", "other", SqlChangeOutcome.Applied),
+            ["a"] = new(1, 1, "a", "old", SqlChangeOutcome.Applied, "SELECT 1"),
+            ["later"] = new(2, 2, "later", "other", SqlChangeOutcome.Applied, "SELECT 1"),
         }, 2, null);
 
         // Act
@@ -189,14 +187,17 @@ public sealed partial class SqlChangeLogTests
     private async Task<SqlChangeLogHistory> ReadHistoryAsync((string Id, SqlChangeOutcome Outcome)[] rows,
         CancellationToken token = default)
     {
-        // Supply the receipts too, including for outcomes the planner cannot yet produce.
+        // Supply the matching receipts, including the position of the execution being undone.
         await using (var seed = await Builder().AddDatabase("app", db =>
         {
             db.Script(SqlChangeLogHistory.CreateTableScript, SqlChangeLogHistory.CreateTable);
             for (int i = 0; i < rows.Length; i++)
             {
                 var change = new SqlChangeSet(rows[i].Id, null, null, "SELECT 1", null, true);
-                var script = SqlChangeLogHistory.Render(new SqlChangeStep(i + 1, rows[i].Outcome, change));
+                var step = new SqlChangeStep(i + 1, rows[i].Outcome, change);
+                if (rows[i].Outcome == SqlChangeOutcome.RolledBack)
+                { step = step with { Rollback = new SqlChangeRollback(i, null, null) }; }
+                var script = SqlChangeLogHistory.Render(step);
                 db.Script(script.Name, script.Sql);
             }
         }).BuildAsync(token)) { }

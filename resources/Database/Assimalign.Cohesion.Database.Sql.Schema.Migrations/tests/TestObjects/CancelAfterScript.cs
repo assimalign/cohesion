@@ -8,14 +8,19 @@ internal sealed class CancelAfterScript : EventListener
 {
     private readonly string _script;
     private readonly CancellationTokenSource _cancellation;
-    private readonly bool _afterNextCommit;
-    private bool _waitingForCommit;
+    private readonly int _afterCommits;
+    private int _remaining;
 
     internal CancelAfterScript(string script, CancellationTokenSource cancellation, bool afterNextCommit = false)
+        : this(script, cancellation, afterNextCommit ? 1 : 0)
+    {
+    }
+
+    internal CancelAfterScript(string script, CancellationTokenSource cancellation, int afterCommits)
     {
         _script = script;
         _cancellation = cancellation;
-        _afterNextCommit = afterNextCommit;
+        _afterCommits = afterCommits;
     }
 
     protected override void OnEventSourceCreated(EventSource source)
@@ -28,12 +33,11 @@ internal sealed class CancelAfterScript : EventListener
     {
         if (data.EventName == "ScriptApplied" && data.Payload is ["changelog", "app", string script, ..] && script == _script)
         {
-            if (_afterNextCommit) { _waitingForCommit = true; }
-            else { _cancellation.Cancel(); }
+            _remaining = _afterCommits;
+            if (_remaining == 0) { _cancellation.Cancel(); }
         }
-        if (_waitingForCommit && data.EventName == "TransactionCommitted" && data.Payload is ["app", _])
+        if (_remaining > 0 && data.EventName == "TransactionCommitted" && data.Payload is ["app", _] && --_remaining == 0)
         {
-            _waitingForCommit = false;
             _cancellation.Cancel();
         }
     }

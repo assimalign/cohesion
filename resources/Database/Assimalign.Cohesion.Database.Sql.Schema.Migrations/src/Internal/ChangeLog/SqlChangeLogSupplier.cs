@@ -33,8 +33,11 @@ internal static class SqlChangeLogSupplier
             var steps = SqlChangeLogPlanner.Plan(log, history, mode, token);
             if (mode == SqlProvisioningMode.Verify && steps.Count != 0)
             {
-                throw SqlSchemaTransition.Failure("CS03103", ErrorMessages.ChangeLogDrift,
-                    string.Join(", ", steps.Select(step => step.ChangeSet.Id)));
+                string undo = string.Join(", ", steps.Where(s => s.Rollback is not null).Select(s => s.ChangeSet.Id));
+                string apply = string.Join(", ", steps.Where(s => s.Rollback is null).Select(s => s.ChangeSet.Id));
+                if (undo.Length == 0) { throw SqlSchemaTransition.Failure("CS03103", ErrorMessages.ChangeLogDrift, apply); }
+                throw SqlSchemaTransition.Failure("CS03103", apply.Length == 0
+                    ? ErrorMessages.RollbackDrift : ErrorMessages.RollbackAndApplyDrift, undo, apply);
             }
 
             SqlCompiledSchema? desired;
@@ -50,14 +53,24 @@ internal static class SqlChangeLogSupplier
             foreach (var step in steps)
             {
                 token.ThrowIfCancellationRequested();
-                scripts.Add(SqlChangeLogHistory.Render(step));
+                // Check pending apply boundaries before rehearsal. Replay chooses
+                // the text of each rollback before we can render that prefix.
+                if (step.Rollback is null) { scripts.Add(SqlChangeLogHistory.Render(step)); }
             }
             await SqlChangeLogRehearsal.CheckAsync(session.Database, log, collation, desired, token).ConfigureAwait(false);
             if (mode == SqlProvisioningMode.Verify) { return []; }
+            await SqlChangeLogReplay.CheckAsync(session.Database, collation, log, history, steps, token).ConfigureAwait(false);
+            if (steps is [{ Rollback: not null }, ..])
+            {
+                // Replay can replace a revert with an undo. Check the exact
+                // sources of the chosen scripts before even the first real statement.
+                scripts.InsertRange(0, steps.TakeWhile(s => s.Rollback is not null).Select(SqlChangeLogHistory.Render));
+                scripts.InsertRange(0, history.Originals(steps, token));
+            }
 
             // A bootstrap receipt may be automatic, or survive a crash before adoption.
             // Only an apply receipt or durable adoption rules out a first log.
-            if (steps.Count > 0 && history.Pending is null && history.Records.Count == 0 &&
+            if (steps.Count > 0 && history.Pending is null && history.Rows.Count == 0 &&
                 (hasObjects ?? (await SqlMigrationCatalog.InspectAsync(session, token).ConfigureAwait(false)).HasObjects))
             {
                 int count = await SqlChangeAdoption.FindAsync(session, log, receipts, collation, token).ConfigureAwait(false);

@@ -14,6 +14,42 @@ public sealed partial class SqlChangeLogTests
     private static void CreateItems(SqlChangeLogBuilder log)
         => log.ChangeSet("items").Sql("CREATE TABLE items (Id INT PRIMARY KEY)");
 
+    [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Should finish an interrupted return to an earlier text with rollback enabled")]
+    public async Task BuildAsync_InterruptedRerunWithRollback_ShouldResumeWithoutUndoingThePreviousEdit()
+    {
+        // Arrange
+        const string original = "INSERT INTO items VALUES (1); INSERT INTO items VALUES (2)";
+        const string edited = "INSERT INTO items VALUES (3)";
+        static void Declare(SqlChangeLogBuilder log, string sql)
+        {
+            log.ChangeSet("items").Sql(initialItems);
+            log.ChangeSet("s").RunOnChange().Sql(sql);
+        }
+        await using (var first = await ApplyAsync(log => Declare(log, original))) { }
+        await using (var second = await ApplyAsync(log => Declare(log, edited))) { }
+        var older = Builder().AddDatabase("app", db => db.Script("before-rerun", "SELECT 1")
+            .ChangeLog(log => Declare(log, original)));
+        using var cancellation = new CancellationTokenSource();
+        using (new CancelAfterScript("before-rerun", cancellation, afterNextCommit: true))
+        {
+            await Should.ThrowAsync<OperationCanceledException>(async () => await older.BuildAsync(cancellation.Token));
+        }
+        await using (var stopped = await Builder().BuildAsync())
+        { (await ValuesAsync(stopped, itemIds)).ShouldBe([1, 1, 2, 3]); }
+
+        // Act
+        await using var resumed = await ApplyAsync(log =>
+        {
+            Declare(log, original);
+            log.AllowRollback();
+        });
+
+        // Assert
+        (await ValuesAsync(resumed, itemIds)).ShouldBe([1, 1, 2, 2, 3]);
+        (await ValuesAsync(resumed, "SELECT run, outcome, body FROM dbo.__cohesion_changes WHERE id = 's' ORDER BY position"))
+            .ShouldBe([1L, "Applied", original, 2L, "Reapplied", edited, 3L, "Reapplied", original]);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Should resume with the original ID and run before a new earlier change")]
     public async Task BuildAsync_InterruptedAfterFirstStatement_ShouldResumeBeforeAnEarlierAddition()
     {

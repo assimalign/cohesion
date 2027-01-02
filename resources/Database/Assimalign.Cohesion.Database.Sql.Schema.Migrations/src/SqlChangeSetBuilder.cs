@@ -87,7 +87,12 @@ public sealed class SqlChangeSetBuilder
     /// <param name="sql">The SQL that returns the structure to what it was. It is not part of the checksum.</param>
     /// <returns>This builder.</returns>
     /// <exception cref="ArgumentException">The SQL is blank.</exception>
-    /// <remarks>Rollback is not built yet. The engine records this text without executing it.</remarks>
+    /// <remarks>
+    /// Rehearsal runs this SQL and then tries the change again. A comment alone means there is
+    /// nothing to undo. An older program using <see cref="SqlChangeLogBuilder.AllowRollback"/>
+    /// uses the newest rollback SQL stored by an execution of this change. Editing this value
+    /// alone does not update a recorded execution. Dropping a column or table loses its data.
+    /// </remarks>
     public SqlChangeSetBuilder Rollback(string sql)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
@@ -101,10 +106,12 @@ public sealed class SqlChangeSetBuilder
     /// <returns>This builder.</returns>
     /// <remarks>
     /// The SQL must be able to run again. Rehearsal runs it twice in a row at its place in the log.
-    /// Declare a view after the tables it reads. <c>CREATE OR REPLACE VIEW</c> can only append columns.
-    /// If a later edit drops, renames or reorders a column, use <c>DROP VIEW IF EXISTS V; CREATE VIEW V AS ...</c>.
-    /// Each rerun adds a history row. An older program skips reruns while the database has newer
-    /// change sets that the program does not declare.
+    /// Declare a view after the tables it reads. Prefer <c>DROP VIEW IF EXISTS V; CREATE VIEW V AS ...</c>
+    /// so an older definition can run again with fewer columns. Group dependent views in one change
+    /// set and drop them in reverse creation order first. Supply <see cref="Rollback"/> SQL too.
+    /// On a fresh installation the view may have no earlier definition to restore.
+    /// Each rerun adds a history row. An older program skips reruns while it leaves newer
+    /// change sets in place.
     /// An interrupted change set still requires its original text.
     /// </remarks>
     public SqlChangeSetBuilder RunOnChange()

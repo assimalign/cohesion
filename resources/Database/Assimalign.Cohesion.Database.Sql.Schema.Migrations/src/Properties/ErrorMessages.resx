@@ -32,7 +32,17 @@
   <data name="SchemaDifference" xml:space="preserve"><value>{0}: the change log produces {1}, the schema declares {2}.</value></data>
   <data name="DatabaseDifference" xml:space="preserve"><value>{0}: the change log produces {1}, the database has {2}.</value></data>
   <data name="MoreDifferences" xml:space="preserve"><value>{0} more differences.</value></data>
-  <data name="ChangeRollbackUnavailable" xml:space="preserve"><value>Rollback of change set '{0}' is not built yet. Omit AllowRollback to leave newer changes in place.</value></data>
+  <data name="RollbackMissing" xml:space="preserve"><value>Cannot roll back. No rollback SQL is stored for: {0}.</value></data>
+  <data name="RollbackMissingMore" xml:space="preserve"><value>Cannot roll back. No rollback SQL is stored for: {0}, and more.</value></data>
+  <data name="RollbackInterrupted" xml:space="preserve"><value>Rollback of change set '{0}' was interrupted. Start in Apply mode to finish it.</value></data>
+  <data name="RollbackDrift" xml:space="preserve"><value>Verify found pending changes. Apply would undo {0}.</value></data>
+  <data name="RollbackAndApplyDrift" xml:space="preserve"><value>Verify found pending changes. Apply would undo {0}. Apply would run {1}.</value></data>
+  <data name="RollbackScriptInvalid" xml:space="preserve"><value>The rollback SQL of change set '{0}' must leave the final history INSERT intact. Check for an open quote or comment.</value></data>
+  <data name="RollbackRehearsalFailed" xml:space="preserve"><value>The rollback SQL of change set '{0}' failed. {1}</value></data>
+  <data name="AfterRollbackFailed" xml:space="preserve"><value>Change set '{0}' cannot run again after its rollback SQL. {1}</value></data>
+  <data name="HistoryReplayFailed" xml:space="preserve"><value>Cannot replay recorded change set '{0}' before rollback. {1}</value></data>
+  <data name="ChangeReplayFailed" xml:space="preserve"><value>Change set '{0}' failed in execution order before anything was changed. {1}</value></data>
+  <data name="RollbackFailed" xml:space="preserve"><value>Cannot roll back change set '{0}'. {1}</value></data>
   <data name="ChangeHistoryInvalid" xml:space="preserve"><value>Invalid change history for '{0}'. Check the run and ID in dbo.__cohesion_changes and the matching script receipt.</value></data>
   <data name="ChangeSetChanged" xml:space="preserve"><value>Change set '{0}' has changed. Restore its original SQL and add a new change set, or mark it RunOnChange.</value></data>
   <data name="ChangeSetMissing" xml:space="preserve"><value>Change set '{0}' ran on this database, but this log does not have it, and change set '{1}' comes after it. Restore '{0}' to the log before '{1}'.</value></data>

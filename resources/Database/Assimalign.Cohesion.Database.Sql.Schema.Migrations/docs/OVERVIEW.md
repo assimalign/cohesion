@@ -149,16 +149,23 @@ FROM dbo.__cohesion_changes ORDER BY position;
 - Give each change a unique ID ignoring case. Add new changes in the order they
   need to run. A change added in the middle runs even if a later one already ran.
 - When work is pending, the whole log must run on an empty database first. Create
-  everything it needs in the log. Application functions can run in rehearsal and
-  again on the real database. Avoid external side effects.
+  everything it needs in the log. Rehearsal and replay can call application
+  functions several times, including from SQL read from history. Keep those
+  functions free of external side effects.
 - Leave completed SQL alone. A gap of spaces or comments between tokens counts
   as one space. Leading and trailing gaps and final semicolons do not count.
-  Case and spaces inside quotes matter. For repeatable SQL such as
-  `CREATE OR REPLACE VIEW`, append `.RunOnChange()` to the declaration.
-  A changed checksum then runs the SQL again and adds a history row.
-  The SQL must be able to run again. Rehearsal runs it twice in a row.
-  `CREATE OR REPLACE VIEW` can only append columns. If a later edit drops,
-  renames or reorders a column, use `DROP VIEW IF EXISTS V; CREATE VIEW V AS ...`.
+  Case and spaces inside quotes matter.
+- For a view, use `.RunOnChange()` and normally write
+  `DROP VIEW IF EXISTS V; CREATE VIEW V AS ...`. That lets an older definition
+  run again even if it has fewer columns. A changed checksum runs the SQL
+  again and adds a history row. Rehearsal runs it twice in a row.
+  Put views that read one another in one change set. Drop them in reverse
+  creation order first. `CREATE OR REPLACE VIEW` cannot remove a column.
+  If another view still reads this one, rollback cannot drop it to restore
+  the narrower definition either.
+- Apply tries reruns and changes inserted before a recorded change against
+  the recorded history in memory. If a planned step fails there, Apply
+  stops before writing.
 - Statements commit separately. Scripts reject `BEGIN` and `COMMIT` today.
   If a build stops, correct the cause and restart with the exact original SQL and
   metadata. The interrupted change finishes first. Reserve `cl1.` script names
@@ -170,17 +177,68 @@ FROM dbo.__cohesion_changes ORDER BY position;
   Take the script out afterwards, because it can fail on a new database. A program
   that opens the database without either a log or a schema can also make the correction.
   If creating the log table was interrupted, starting in Apply mode finishes it too.
-- An older program can start and leave newer changes in place as long as it
-  brings no new change set. It skips reruns while the database has newer change sets
-  that the program does not declare.
-  If a release only edited the SQL and added no change set, the older program
-  looks like a newer one and runs its own SQL again.
-  Removing a change that first ran before another one still in the log stops
-  the build. `Rollback` stores SQL for later use. `AllowRollback()` stops the
-  build if any change would need undoing.
+- A missing change leaves a gap if a change you still declare **without**
+  `RunOnChange()` first ran after it. A gap stops the build even with rollback
+  enabled. A later repeatable view creates no gap.
+- By default, an older program leaves omitted changes in place. While they
+  remain, it skips reruns and refuses new change sets. If the newer release
+  only edited a view, the older program runs its own definition again.
 - Set `database.Provisioning = SqlProvisioningMode.Verify` to check an existing
   database without writes. Verify names pending changes (`CS03103`)
   and refuses interrupted work (`CS03202`).
+
+## Roll back to an older release
+
+Give each change that you might need to remove its rollback SQL when you first
+ship it. For example, a newer release could add this change after `people`.
+
+```csharp
+log.ChangeSet("phone")
+    .Sql("ALTER TABLE People ADD COLUMN Phone TEXT")
+    .Rollback("ALTER TABLE People DROP COLUMN Phone");
+```
+
+Put the opt-in behind a startup argument in each release, including the one
+you might return to. Then you can start that deployed program with
+`--rollback` without rebuilding it.
+
+```csharp
+database.ChangeLog(log =>
+{
+    if (Array.IndexOf(args, "--rollback") >= 0) { log.AllowRollback(); }
+    log.ChangeSet("people").Sql(SqlFiles.Changes.People);
+});
+```
+
+Use `--rollback` for **one** Apply start. Here it drops `Phone` using the
+stored SQL. Without it, the column stays. If you leave the argument on and
+two releases take turns starting during deployment, each start of the older one
+undoes the newer one's work. In development, remove the last change from
+the code and start once with the argument.
+
+To preview the rollback, use Verify with the argument. It lists the steps
+without trying them. Apply tries them in memory before changing the database.
+
+- **Data can be lost.** Dropping `Phone` loses every value stored there. Back
+  up the database first. Rollback can deliberately keep data. For a correction
+  that should stand, `.Rollback("-- Nothing to undo.")` records that choice.
+- **One missing rollback blocks the whole operation.** Every change that will
+  disappear needs stored rollback SQL. Adding it to the code later cannot
+  update a completed row. Give `RunOnChange()` changes rollback SQL too.
+  On a database created by the newer release, a view may have run only
+  once. There is no earlier text to restore. Rehearsal tries the rollback
+  and then runs the change again.
+- **Order matters.** Startup undoes every execution since the first missing
+  change, newest first. It restores a repeatable view's earlier SQL before
+  removing a column that the new view reads. It also undoes consecutive
+  edits just before the missing change, or at the end if nothing is missing,
+  when your log matches an earlier definition. Pending edits and new changes
+  then run in the same build. A removed ID can be applied again.
+- **Finish interrupted work.** If a change stopped halfway, start the program
+  that contains it with the original declaration in Apply mode first. If
+  rollback itself stopped, any program with a change log finishes that step
+  in Apply mode, even without the argument. To repair live data, put a
+  `Script(...)` before `ChangeLog` and restart. Remove that repair afterwards.
 
 ## Check the result with a declaration
 

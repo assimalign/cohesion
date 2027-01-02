@@ -179,7 +179,7 @@ Cancellation, storage failures and corruption keep their original exception type
 
 The add-on uses the schema serializer and a source-generated JSON context for the size check.
 The SQL NativeAOT sample exercises explicit registration, script execution, the
-recorded digest, a declaration check and adoption. There is no reflection-based discovery or dynamic compilation.
+recorded digest, a declaration check, adoption and rollback. There is no reflection-based discovery or dynamic compilation.
 
 ## Change log
 
@@ -224,12 +224,17 @@ same name and default collation. The standard library comes first in the engine
 catalogs. Copying the remaining functions, types and casts preserves application
 overloads. A failure names the change set and its statement. The builder disposes
 a failed rehearsal. The supplier disposes a successful one. Cancellation reaches
-both rehearsals, the catalog queries and the comparison. A rehearsal cannot predict
+rehearsal, replay, the catalog queries and the comparison. A rehearsal cannot predict
 a constraint violation on existing data.
 
 Rehearsal runs each `RunOnChange()` script twice in a row at its place in the log.
 The second script has a unique name. If it fails, the build names the change set
-and keeps the engine's error and code. The real database gets only one run.
+and keeps the engine's error and code. When the change has rollback SQL,
+check its statement boundaries with a history INSERT, run the rollback and
+apply the change once more before moving to the next change. This catches
+both an invalid rollback and a change that cannot run again afterwards.
+There is no catalog equality test across a rollback. The author may choose
+to keep data or objects. Only the planned executions reach the real database.
 
 ### What the declaration checks
 
@@ -333,30 +338,37 @@ appears as `USER-DEFINED`. Neither comparison checks row data.
 
 ### Planning rules
 
-IDs compare without case. The newest completed row gives the checksum and outcome.
-The first completed run of each change set determines its place in the order.
-A rerun does not move it. A `RolledBack` row makes it absent. Its next run counts
-as its first.
+IDs compare without case. An execution is an `Applied`, `Reapplied` or
+`Adopted` row still in effect. The first execution gives a change set its
+position in the log. Its latest execution gives its current checksum. A
+rerun keeps that first position. Removing the last execution frees the ID.
+Its next use starts a new history at a new position, even with different SQL.
 
-If a recorded change is missing from the log, compare first runs. If all missing
-changes came after the declared ones, the program is older. It can start if it
-adds no new change set. Apply and Verify skip reruns while the newer changes
-stay in place. An interrupted change still resumes first in Apply.
+Find the earliest execution of any ID missing from this program. A gap
+exists only if a change declared **without** `RunOnChange()` first ran
+after that point. Both modes refuse a gap with `CS03201`, even with
+`AllowRollback()`. A repeatable view must follow the column it reads in
+the log. On a fresh installation its first execution follows the column
+addition. On an upgraded database the view may have run before the column
+existed. Its position cannot tell us which release introduced it.
 
-A first run would turn a missing change into a gap on the next start. Apply and
-Verify refuse a gap or a first run that would create one with `CS03201`. The
-message names the missing change and the first change that follows it.
+Without the opt-in, Apply and Verify skip reruns and refuse new change sets
+while omitted changes stay in place. A changed checksum without
+`RunOnChange()` still fails. With the opt-in, plan the remaining work against
+the state left after rollback. In either case, finish an interrupted step
+first in Apply.
 
 | Recorded | In the log | Result |
 | --- | --- | --- |
-| Interrupted | Same script | Resume first, after the committed prefix |
-| Interrupted | Different script or absent | Refuse until the original script finishes |
-| Absent | Yes | Run in log order only if the log includes every change still in effect |
+| Interrupted apply | Same script | Resume after the committed prefix |
+| Interrupted apply | Different script or absent | Refuse until the original script finishes |
+| Interrupted rollback | Any log | Resume with the stored SQL in Apply |
+| Absent | Yes | Run in log order if no omitted changes remain |
 | Applied | Same checksum | Skip |
-| Applied | Different checksum without `RunOnChange()` | Refuse |
-| Applied | Different checksum with `RunOnChange()` | Skip for an older program. Otherwise append a `Reapplied` row in Apply or report drift in Verify |
-| Before a declared change in first-run order | No | Refuse the missing change |
-| After all declared changes in first-run order | No | Leave it in place. Refuse a requested rollback |
+| Applied | Changed without `RunOnChange()` | Refuse |
+| Applied | Changed with `RunOnChange()` | Append a `Reapplied` row or report Verify drift unless leaving newer changes in place |
+| Before the first run of a declared change without `RunOnChange()` | No | Refuse the gap |
+| No such first run follows it | No | Leave it in place unless rollback is enabled |
 
 A change set's checksum is `1:` followed by the lowercase SHA-256 hex digest of normalized
 UTF-8 SQL. Copy token text from the source, preserving case, quotes and literal contents.
@@ -366,6 +378,101 @@ Changing `a+b` to `a +b` matters. Changing `a +b` to `a/*note*/+b` does not.
 The digest contains no token type names or token boundaries. Reclassifying a keyword
 or splitting a token into adjacent tokens leaves it unchanged. Author, comment and
 rollback SQL are outside the checksum.
+
+### Rolling back
+
+`AllowRollback()` starts at the first omitted execution, or just past the
+last execution if the log declares every ID. Move the start back one
+execution at a time while the preceding execution is a rerun whose checksum
+differs from the declared one and an earlier execution of that ID has the
+declared checksum. This includes a view edited just before a release added
+a table, or a release that only edited a view. Undo can then restore a
+narrower definition that a forward rerun would fail to install.
+
+Stop at the first execution that fails any of these tests. A later release
+may deliberately return to an earlier view definition. If a change it
+declares first ran after the edit, keep that change and run the view
+forward. Without `AllowRollback()`, a return to an earlier checksum follows
+the ordinary rules for reruns.
+
+Undo **all** executions from the resulting start, newest first.
+Consider a change that adds `Phone` to a table, followed by a rerun of
+an existing view that now reads `Phone`.
+Dropping the column first would fail. Only the reverse order brings each
+step back to the state its SQL left behind. On a fresh installation the
+view ran only once, so undo drops it using stored rollback SQL and the
+older release then applies its definition as a first run.
+
+Follow each ID's chain of executions, merging the chains by descending
+position. Combine adjacent executions of the same ID into one step. If
+another change intervenes, return to the intermediate definition before
+undoing that change. A step that leaves an earlier execution restores its
+body and checksum and keeps the first position. Otherwise it runs the newest
+non-null rollback SQL stored by the executions still in effect. A comment
+alone explicitly permits an empty rollback. The older program's code cannot
+supply or replace this SQL.
+
+Before running anything, refuse a missing rollback for any ID that would
+disappear (`CS03105`, up to ten names). If the log omits a change, an
+incomplete apply blocks rollback (`CS03202`) until the program that declares
+it finishes the change. If the log declares every ID, Apply resumes even
+with `AllowRollback()`. The resumed execution is the newest and matches
+the log, so the walk back stops there. Verify refuses interrupted work. With
+work pending it lists the steps to undo in order and then the changes to run
+(`CS03103`). Apply follows the undo steps with ordinary reruns and first
+runs in declaration order. This permits an older release to add a hotfix
+after removing the newer changes.
+
+#### Replay in execution order
+
+A rehearsal from the current declarations can miss an error. A new middle
+change runs after the recorded changes on the real database. An edited view
+can be valid on an empty database but lose a column from its earlier version.
+Discovering this after a receipt starts can block every release.
+
+Before supplying new rollback steps, rebuild a fresh in-memory database with
+the same settings as rehearsal. Run the `body` of every `Applied`, `Reapplied`,
+`Adopted` and `RolledBack` row as a script in position order. Exclude automatic
+migrations and checks. Then try the planned SQL in its real order. Also do
+this for ordinary work with history if a change reruns or a new change
+precedes a recorded one in the log. Appending only at the end needs just
+the usual rehearsal.
+
+Try restoring the previous text by itself first. A dependent view can
+prevent dropping a view or SQL function (`CS03302`). If replacement fails,
+for example because `CREATE OR REPLACE VIEW` cannot remove a column
+(`CS03033`), retry with the stored rollback SQL followed by the previous
+text when both exist. Start again on a fresh database because some
+statements may have committed. A receipt fixes that choice on resume.
+Restoring the earlier text alone leaves objects created only by the newer
+text, so if a later step conflicts with one, replay refuses the rollback
+before the database changes.
+
+A failed step names the change set and retains the engine diagnostic.
+For example, a narrower view that cannot replace the recorded one now
+fails before any real write. If the history itself cannot be replayed,
+report that failure before a new rollback. Without a new rollback, keep
+the ordinary rehearsal result. An application may have retired a function
+that earlier SQL called.
+
+#### Checking stored SQL
+
+Ordinary DML can change history. Running its SQL as a provisioning script
+would let a writer drop tables. For each execution that supplies rollback
+SQL or a previous body, reconstruct its exact original `apply` script.
+For an adopted execution reconstruct the entire `adopt` INSERT, including
+all its rows in their original order. Supply each original once ahead of
+the rollback scripts. Use the exact receipt spelling. A case change in a
+name could otherwise start a fresh script.
+
+The engine checks every supplied script's UTF-8 hash, statement count and
+recorded targets before running even an earlier static script. A different
+body fails with `CS03201`. The engine skips completed originals even if
+objects have since changed or disappeared. The normalized checksum alone
+cannot protect this path because a writer can edit that column too and
+the checksum excludes rollback SQL. In-memory replay happens inside the
+supplier before receipt validation. Application functions must be safe to
+run there without external effects, even when called by edited history.
 
 ### Record and recovery
 
@@ -397,12 +504,26 @@ text uses invariant numbers and fixed LF separators. Embedding a clock value,
 machine setting or library release would make a retry after a restart or upgrade
 unsafe. Leave the text unchanged until the engine completes the receipt.
 
-Startup reads position, run, ID, checksum, outcome and digest. A completed
-apply or check receipt requires one matching row. A complete adoption requires
-the count in its name. Each log row needs a receipt. A malformed name, an
-unmatched execution or multiple interrupted applies stop the build with
-`CS03201`. Automatic rows contribute only to the highest run. Ordinary DML
-can damage this history.
+Each rollback script uses the same separator and INSERT as an apply. Its
+position in the name is the **earliest** execution removed by that step.
+One run can undo the same ID more than once.
+
+- `cl1.<run>.revert.<position>.<id>` runs the previous body alone.
+- `cl1.<run>.undo.<position>.<id>` runs the rollback SQL. For a rerun it
+  appends LF, a semicolon, LF and the previous body.
+
+The INSERT records the next position, run, ID, `RolledBack`, the exact
+combined body and its checksum. Author, comment and rollback SQL are null.
+A comment-only rollback can have just the INSERT. The full script name must
+fit the engine's 128 characters, including both numbers and the ID.
+
+Read rows by position. Match each `RolledBack` row to the unmatched undo or
+revert receipt of its run and ID with the highest position. Remove that ID's
+executions from the named position onward. Each completed apply, rollback or
+check receipt needs one row. A complete adoption needs the count in its name.
+Each log row needs a receipt. A malformed name, an unmatched execution or
+multiple interrupted apply or rollback steps stop the build with `CS03201`.
+Automatic rows contribute only to the highest run.
 
 `cl1.<run>.adopt.<count>` precedes any pending steps. One INSERT writes all
 `Adopted` rows, with original bodies, rollback SQL, checksums and metadata.
@@ -423,14 +544,21 @@ uses the next run for a new check. Verify accepts a match without recording it.
 
 An incomplete step may already have a row. The INSERT and its data receipt commit
 together before the engine advances the catalog receipt. Planning ignores that
-row so it can reconstruct the same `Applied` or `Reapplied` INSERT from the preceding
-state. On retry the engine sees the data receipt, skips the committed INSERT and
+row so it can reconstruct the same `Applied`, `Reapplied` or `RolledBack` INSERT
+from the preceding state. On retry the engine sees the data receipt, skips the committed INSERT and
 finishes the catalog update.
+
+After an interrupted rollback, any program with a log must finish that step
+in Apply mode, even without `AllowRollback()`. The intermediate state fits
+neither release. The supplier reconstructs the step from its name and stored
+sources, then plans as though it finished. A newer program can reapply the
+removed change. An older program can leave the remaining suffix or continue
+undoing it. Verify refuses the interruption with `CS03202`. Replay cannot
+predict failures on live rows. Supply a data repair with `Script(...)` before
+`ChangeLog` to let the interrupted step finish.
 
 ### Later steps
 
-- **Rollback.** Use stored rollback SQL to undo an omitted suffix newest first.
-  Today `AllowRollback()` refuses a build that would undo work. Otherwise it has no effect.
 - **Engine support.** Scripts currently reject `BEGIN` and `COMMIT` with `CS03203`
   (#2265). Each statement commits independently. When the engine allows explicit
   transactions, the history INSERT must still follow the developer's transaction.

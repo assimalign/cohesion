@@ -101,7 +101,14 @@ Provisioning.Detail retains full detail. Hosting event and health detail are cap
 
 A schema supplier can create `dbo.__cohesion_changes` before the transition script.
 With a change log the log supplier checks the declaration in memory and supplies
-the scripts. Statements commit independently. Reopening
+the scripts. An older release ordinarily leaves newer change sets in place.
+Both modes refuse a gap if a change declared without `RunOnChange()` first
+ran after an omitted change. A repeatable view can first run later on a
+fresh installation.
+With [rollback enabled](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/DESIGN.md#rolling-back),
+Apply replays the execution history and proposed changes in memory.
+It resupplies the original scripts for the engine to check against its receipts
+before running stored SQL in reverse execution order. Statements commit independently. Reopening
 with the same declaration resumes at the first uncommitted statement. The checkpoint worker
 visits the registered database while the script runs.
 
