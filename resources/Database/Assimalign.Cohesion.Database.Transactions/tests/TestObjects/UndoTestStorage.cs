@@ -22,7 +22,7 @@ internal sealed class UndoTestStorage : Storage.Storage
     {
     }
 
-    private UndoTestStorage(StorageModel model, CrashSimulationStream data, CrashSimulationStream journal, bool reopen, int poolCapacity)
+    internal UndoTestStorage(StorageModel model, CrashSimulationStream data, CrashSimulationStream journal, bool reopen, int poolCapacity)
         : base(model, new StorageStream(data), new StorageStream(journal), StorageStream.FromInMemory(), poolCapacity)
     {
         _data = data;
