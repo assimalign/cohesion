@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 
@@ -13,6 +14,18 @@ public sealed partial class SqlChangeLogTests
 {
     private const string recordedIds = "SELECT id FROM dbo.__cohesion_changes ORDER BY position";
     private const string recordedRuns = "SELECT run FROM dbo.__cohesion_changes ORDER BY position";
+    private const string allRows = "SELECT * FROM dbo.__cohesion_changes ORDER BY position";
+    private const string viewColumns = "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'V' ORDER BY ORDINAL_POSITION";
+
+    private static void DeclareRelease(SqlChangeLogBuilder log, int release)
+    {
+        log.ChangeSet("a").Sql("CREATE TABLE T (Id INT NOT NULL, A INT)");
+        log.ChangeSet("v").RunOnChange().Sql(release < 3
+            ? "CREATE OR REPLACE VIEW V AS SELECT Id FROM T"
+            : "CREATE OR REPLACE VIEW V AS SELECT Id, A FROM T");
+        if (release >= 2) { log.ChangeSet("c").Sql("ALTER TABLE T ADD COLUMN C INT"); }
+        if (release >= 3) { log.ChangeSet("d").Sql("ALTER TABLE T ADD COLUMN D INT"); }
+    }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Should record the SQL and metadata of both change sets once")]
     public async Task BuildAsync_TwoChangeSets_ShouldRecordBothOnce()
@@ -158,5 +171,77 @@ public sealed partial class SqlChangeLogTests
         (await ValuesAsync(engine, recordedRuns)).ShouldBe([1L, 1L, 2L]);
         (await ValuesAsync(engine, "SELECT outcome FROM dbo.__cohesion_changes ORDER BY position"))
             .ShouldBe(["Applied", "Applied", "Reapplied"]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Should keep the newer view and all history on older starts")]
+    [InlineData(SqlProvisioningMode.Apply, 2, 2, 3, 1, 1, 3)]
+    [InlineData(SqlProvisioningMode.Verify, 2)]
+    [InlineData(SqlProvisioningMode.Verify, 1)]
+    public async Task BuildAsync_OlderRelease_ShouldKeepTheNewerView(SqlProvisioningMode mode, params int[] releases)
+    {
+        // Arrange
+        await using (var first = await ApplyAsync(log => DeclareRelease(log, 1))) { }
+        await using (var second = await ApplyAsync(log => DeclareRelease(log, 2))) { }
+        List<object?> history;
+        await using (var third = await ApplyAsync(log => DeclareRelease(log, 3)))
+        {
+            (await ValuesAsync(third, recordedIds)).ShouldBe(["a", "v", "c", "v", "d"]);
+            (await ValuesAsync(third, recordedRuns)).ShouldBe([1L, 1L, 2L, 3L, 3L]);
+            (await ValuesAsync(third, viewColumns)).ShouldBe(["Id", "A"]);
+            history = await ValuesAsync(third, allRows);
+        }
+
+        // Act and assert
+        foreach (int release in releases)
+        {
+            await using var engine = await ApplyAsync(log => DeclareRelease(log, release), mode);
+            (await ValuesAsync(engine, allRows)).ShouldBe(history);
+            (await ValuesAsync(engine, viewColumns)).ShouldBe(["Id", "A"]);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Should start older releases that add no changes")]
+    public async Task BuildAsync_OlderReleasesWithoutAdditions_ShouldKeepTheInitialRelease()
+    {
+        // Arrange
+        List<object?> history;
+        await using (var third = await ApplyAsync(log => DeclareRelease(log, 3)))
+        { history = await ValuesAsync(third, allRows); }
+
+        // Act and assert
+        foreach (int release in new[] { 2, 1 })
+        {
+            await using var engine = await ApplyAsync(log => DeclareRelease(log, release));
+            (await ValuesAsync(engine, allRows)).ShouldBe(history);
+            (await ValuesAsync(engine, viewColumns)).ShouldBe(["Id", "A"]);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Should rerun each release's view when only its text changed")]
+    public async Task BuildAsync_OnlyViewChanged_ShouldRunBothVersionsAgain()
+    {
+        // Arrange
+        const string original = "DROP VIEW IF EXISTS V; CREATE VIEW V AS SELECT Id FROM T";
+        const string edited = "DROP VIEW IF EXISTS V; CREATE VIEW V AS SELECT Id, A FROM T";
+        static void Declare(SqlChangeLogBuilder log, string view)
+        {
+            log.ChangeSet("a").Sql("CREATE TABLE T (Id INT NOT NULL, A INT)");
+            log.ChangeSet("v").RunOnChange().Sql(view);
+            log.ChangeSet("c").Sql("ALTER TABLE T ADD COLUMN C INT");
+        }
+        await using (var second = await ApplyAsync(log => Declare(log, original))) { }
+        await using (var third = await ApplyAsync(log => Declare(log, edited)))
+        { (await ValuesAsync(third, viewColumns)).ShouldBe(["Id", "A"]); }
+
+        // Act
+        await using (var older = await ApplyAsync(log => Declare(log, original)))
+        { (await ValuesAsync(older, viewColumns)).ShouldBe(["Id"]); }
+        await using var newer = await ApplyAsync(log => Declare(log, edited));
+
+        // Assert
+        (await ValuesAsync(newer, viewColumns)).ShouldBe(["Id", "A"]);
+        (await ValuesAsync(newer, recordedIds)).ShouldBe(["a", "v", "c", "v", "v", "v"]);
+        (await ValuesAsync(newer, "SELECT body FROM dbo.__cohesion_changes WHERE id = 'v' ORDER BY position"))
+            .ShouldBe([original, edited, original, edited]);
     }
 }

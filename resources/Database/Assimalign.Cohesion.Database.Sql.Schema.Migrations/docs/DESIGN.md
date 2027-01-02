@@ -215,7 +215,12 @@ functions, types and casts preserves application overloads.
 
 One `Scripts` callback supplies each change set as a script named by its ID.
 The engine reports that ID on failure and numbers statements from the start
-of each change set. The builder disposes a failed or cancelled rehearsal.
+of each change set. Rehearsal runs each `RunOnChange()` script twice in a row
+at its place in the log. The second script has a unique name. If it fails, the
+build names the change set and keeps the engine's error and code. The real
+database gets only one run.
+
+The builder disposes a failed or cancelled rehearsal.
 The supplier disposes a successful one after reading its tables.
 Cancellation flows through both builds.
 
@@ -227,18 +232,30 @@ database changes. Existing data can still violate a constraint during Apply.
 
 ### Planning rules
 
-IDs compare without case. The highest completed position for an ID determines its
-state. A `RolledBack` row means the change is absent.
+IDs compare without case. The newest completed row gives the checksum and outcome.
+The first completed run of each change set determines its place in the order.
+A rerun does not move it. A `RolledBack` row makes it absent. Its next run counts
+as its first.
+
+If a recorded change is missing from the log, compare first runs. If all missing
+changes came after the declared ones, the program is older. It can start if it
+adds no new change set. Apply and Verify skip reruns while the newer changes
+stay in place. An interrupted change still resumes first in Apply.
+
+A first run would turn a missing change into a gap on the next start. Apply and
+Verify refuse a gap or a first run that would create one with `CS03201`. The
+message names the missing change and the first change that follows it.
 
 | Recorded | In the log | Result |
 | --- | --- | --- |
 | Interrupted | Same script | Resume first, after the committed prefix |
 | Interrupted | Different script or absent | Refuse until the original script finishes |
-| Absent | Yes | Run in log order, even before an already completed change |
+| Absent | Yes | Run in log order only if the log includes every change still in effect |
 | Applied | Same checksum | Skip |
-| Applied | Different checksum | Refuse, or append a `Reapplied` row with `RunOnChange` |
-| Applied before a later declared change ran | No | Refuse the missing change |
-| Applied after all declared changes | No | Leave it in place. Refuse a requested rollback |
+| Applied | Different checksum without `RunOnChange()` | Refuse |
+| Applied | Different checksum with `RunOnChange()` | Skip for an older program. Otherwise append a `Reapplied` row in Apply or report drift in Verify |
+| Before a declared change in first-run order | No | Refuse the missing change |
+| After all declared changes in first-run order | No | Leave it in place. Refuse a requested rollback |
 
 The stored checksum is `1:` followed by the lowercase SHA-256 hex digest of normalized
 UTF-8 SQL. Copy token text from the source, preserving case, quotes and literal contents.

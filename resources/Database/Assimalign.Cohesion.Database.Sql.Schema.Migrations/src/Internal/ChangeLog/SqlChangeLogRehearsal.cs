@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -33,17 +34,24 @@ internal static class SqlChangeLogRehearsal
         foreach (var type in engine.Types.Skip(builder.Types.Count)) { builder.Types.Add(type); }
         foreach (var cast in engine.Types.Casts.Skip(builder.Types.Casts.Count)) { builder.Types.AddCast(cast); }
 
+        // Reserve every ID, including later ones. Only second runs map back to an ID.
+        var scriptNames = log.ChangeSets.ToDictionary(change => change.Id, _ => (string?)null, StringComparer.OrdinalIgnoreCase);
         builder.AddDatabase(database.Name, db =>
         {
             db.DefaultCollation = collation;
             db.Scripts((_, _, cancellationToken) =>
             {
-                var scripts = new SqlScript[log.ChangeSets.Count];
-                for (int i = 0; i < scripts.Length; i++)
+                var scripts = new List<SqlScript>(log.ChangeSets.Count);
+                foreach (var change in log.ChangeSets)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var change = log.ChangeSets[i];
-                    scripts[i] = new SqlScript(change.Id, change.Sql);
+                    scripts.Add(new(change.Id, change.Sql));
+                    if (!change.RunsOnChange) { continue; }
+
+                    // IDs stop at 96 characters, so a free name always fits the 128-character limit.
+                    string repeat = change.Id + " (repeat)";
+                    while (!scriptNames.TryAdd(repeat, change.Id)) { repeat += "."; }
+                    scripts.Add(new(repeat, change.Sql));
                 }
                 return new(scripts);
             });
@@ -71,7 +79,15 @@ internal static class SqlChangeLogRehearsal
             try { return await builder.BuildAsync(token).ConfigureAwait(false); }
             catch (DatabaseException error)
             {
-                string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.ChangeRehearsalFailed, error.Message);
+                // SqlScriptException identifies the script only in its message. An ID can contain quotes.
+                string? id = error is SqlScriptException
+                    ? scriptNames.Where(pair => error.Message.StartsWith(
+                        $"{error.Diagnostics[0].Code}: Script '{pair.Key}'", StringComparison.Ordinal))
+                        .OrderByDescending(pair => pair.Key.Length).FirstOrDefault().Value
+                    : null;
+                string message = id is null
+                    ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.ChangeRehearsalFailed, error.Message)
+                    : string.Format(CultureInfo.CurrentCulture, ErrorMessages.ChangeRepeatFailed, id, error.Message);
                 throw new SqlSchemaMigrationException(message, error.Diagnostics, error);
             }
         }

@@ -95,16 +95,18 @@ public sealed partial class SqlChangeLogTests
     public async Task BuildAsync_InterruptedAtLogInsert_ShouldSupplyIdenticalScriptWithOrWithoutRow(bool reapply)
     {
         // Arrange
+        // Allow two rehearsal inserts. A duplicate on the real database still fails the row assertions.
+        static void Items(SqlChangeLogBuilder log) => log.ChangeSet("items").Sql("CREATE TABLE items (Id INT)");
         await using (var seed = await ApplyAsync(log =>
         {
-            CreateItems(log);
+            Items(log);
             if (reapply) { log.ChangeSet("load").Sql("INSERT INTO items VALUES (1)").RunOnChange(); }
         })) { }
         await using (var blocked = await Builder().AddDatabase("app", db => db.Script("block",
             "ALTER TABLE dbo.__cohesion_changes ADD CONSTRAINT block_log CHECK (run < 2)")).BuildAsync()) { }
         static void Load(SqlChangeLogBuilder log)
         {
-            CreateItems(log);
+            Items(log);
             log.ChangeSet("load").Sql("INSERT INTO items VALUES (2)").RunOnChange();
         }
         var failed = await Should.ThrowAsync<SqlScriptException>(() => ApplyAsync(Load));

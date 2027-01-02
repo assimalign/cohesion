@@ -6,7 +6,7 @@ using System.Threading;
 namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations.Internal;
 
 /// <summary>
-/// Plans a build from the last completed execution of each ID and any interruption.
+/// Plans a build from each ID's first position, latest completed execution and any interruption.
 /// </summary>
 internal static class SqlChangeLogPlanner
 {
@@ -23,13 +23,25 @@ internal static class SqlChangeLogPlanner
             { throw SqlSchemaTransition.Failure("CS03202", ErrorMessages.ChangeSetInterrupted, pending.Id); }
         }
 
-        long latest = 0;
+        SqlChangeRecord? firstMissing = null;
+        foreach (var record in history.Records.Values)
+        {
+            token.ThrowIfCancellationRequested();
+            if (record.Outcome == SqlChangeOutcome.RolledBack || declared.Contains(record.Id)) { continue; }
+            if (firstMissing is null || record.FirstPosition < firstMissing.FirstPosition) { firstMissing = record; }
+        }
+
+        bool leaveNewerChanges = firstMissing is not null && !log.AllowsRollback;
+        (long Position, string Id)? firstLater = null;
+        string? firstNew = null;
         foreach (var change in log.ChangeSets)
         {
             token.ThrowIfCancellationRequested();
             var record = history.Records.GetValueOrDefault(change.Id);
             if (record?.Outcome == SqlChangeOutcome.RolledBack) { record = null; }
-            if (record is not null) { latest = Math.Max(latest, record.Position); }
+            if (firstMissing is not null && record is not null && record.FirstPosition > firstMissing.FirstPosition &&
+                (firstLater is null || record.FirstPosition < firstLater.Value.Position))
+            { firstLater = (record.FirstPosition, change.Id); }
             var outcome = record is null ? SqlChangeOutcome.Applied : SqlChangeOutcome.Reapplied;
 
             // The receipt preserves the spelling. The preceding completed row tells us
@@ -45,20 +57,26 @@ internal static class SqlChangeLogPlanner
                 if (record.Checksum == SqlChangeChecksum.Compute(change.Sql)) { continue; }
                 if (!change.RunsOnChange)
                 { throw SqlSchemaTransition.Failure("CS03201", ErrorMessages.ChangeSetChanged, change.Id); }
+                if (leaveNewerChanges) { continue; }
+            }
+            else if (leaveNewerChanges)
+            {
+                // Appending a first run would turn the omitted changes into a gap on the next start.
+                firstNew ??= change.Id;
+                continue;
             }
             if (history.LastRun == long.MaxValue)
             { throw SqlSchemaTransition.Failure("CS03201", ErrorMessages.ChangeRunExhausted, change.Id); }
             steps.Add(new(history.LastRun + 1, outcome, change));
         }
 
-        foreach (var record in history.Records.Values)
+        if (firstMissing is not null)
         {
-            token.ThrowIfCancellationRequested();
-            if (record.Outcome == SqlChangeOutcome.RolledBack || declared.Contains(record.Id)) { continue; }
-            if (record.Position < latest)
-            { throw SqlSchemaTransition.Failure("CS03201", ErrorMessages.ChangeSetMissing, record.Id); }
+            string? later = firstLater?.Id ?? firstNew;
+            if (later is not null)
+            { throw SqlSchemaTransition.Failure("CS03201", ErrorMessages.ChangeSetMissing, firstMissing.Id, later); }
             if (log.AllowsRollback)
-            { throw SqlSchemaTransition.Failure("CS03105", ErrorMessages.ChangeRollbackUnavailable, record.Id); }
+            { throw SqlSchemaTransition.Failure("CS03105", ErrorMessages.ChangeRollbackUnavailable, firstMissing.Id); }
         }
         return steps;
     }

@@ -147,6 +147,9 @@ FROM dbo.__cohesion_changes ORDER BY position;
   Case and spaces inside quotes matter. For repeatable SQL such as
   `CREATE OR REPLACE VIEW`, append `.RunOnChange()` to the declaration.
   A changed checksum then runs the SQL again and adds a history row.
+  The SQL must be able to run again. Rehearsal runs it twice in a row.
+  `CREATE OR REPLACE VIEW` can only append columns. If a later edit drops,
+  renames or reorders a column, use `DROP VIEW IF EXISTS V; CREATE VIEW V AS ...`.
 - Statements commit separately. Scripts reject `BEGIN` and `COMMIT` today.
   If a build stops, correct the cause and restart with the exact original SQL and
   metadata. The interrupted change finishes first. Reserve `cl1.` script names
@@ -158,9 +161,14 @@ FROM dbo.__cohesion_changes ORDER BY position;
   Take the script out afterwards, because it can fail on a new database. A program
   that declares the database without `ChangeLog` can also open it for the correction.
   If creating the log table was interrupted, starting in Apply mode finishes it too.
-- An older program can leave newer changes in place. Removing a change that ran
-  before another one still in the log stops the build. `Rollback` stores SQL for
-  later use. `AllowRollback()` stops the build if any change would need undoing.
+- An older program can start and leave newer changes in place as long as it
+  brings no new change set. It skips reruns while the database has newer change sets
+  that the program does not declare.
+  If a release only edited the SQL and added no change set, the older program
+  looks like a newer one and runs its own SQL again.
+  Removing a change that first ran before another one still in the log stops
+  the build. `Rollback` stores SQL for later use. `AllowRollback()` stops the
+  build if any change would need undoing.
 - Set `database.Provisioning = SqlProvisioningMode.Verify` to check an existing
   database without rehearsal or writes. Verify names pending changes (`CS03103`)
   and refuses interrupted work (`CS03202`).

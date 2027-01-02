@@ -100,8 +100,11 @@ public sealed class SqlChangeSetBuilder
     /// </summary>
     /// <returns>This builder.</returns>
     /// <remarks>
-    /// Use it for SQL that replaces its object, such as <c>CREATE OR REPLACE VIEW</c>. It runs at
-    /// its place in the log, so declare it after the tables it reads. Each rerun adds a history row.
+    /// The SQL must be able to run again. Rehearsal runs it twice in a row at its place in the log.
+    /// Declare a view after the tables it reads. <c>CREATE OR REPLACE VIEW</c> can only append columns.
+    /// If a later edit drops, renames or reorders a column, use <c>DROP VIEW IF EXISTS V; CREATE VIEW V AS ...</c>.
+    /// Each rerun adds a history row. An older program skips reruns while the database has newer
+    /// change sets that the program does not declare.
     /// An interrupted change set still requires its original text.
     /// </remarks>
     public SqlChangeSetBuilder RunOnChange()

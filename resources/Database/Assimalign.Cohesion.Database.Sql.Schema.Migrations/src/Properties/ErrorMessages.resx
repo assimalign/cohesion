@@ -26,13 +26,14 @@
   <data name="ChangeRollbackUnavailable" xml:space="preserve"><value>Rollback of change set '{0}' is not built yet. Omit AllowRollback to leave newer changes in place.</value></data>
   <data name="ChangeHistoryInvalid" xml:space="preserve"><value>Invalid change history for '{0}'. Check the run and ID in dbo.__cohesion_changes and the matching script receipt.</value></data>
   <data name="ChangeSetChanged" xml:space="preserve"><value>Change set '{0}' has changed. Restore its original SQL and add a new change set, or mark it RunOnChange.</value></data>
-  <data name="ChangeSetMissing" xml:space="preserve"><value>Change set '{0}' ran before and is no longer in the log. A later change set also ran. Restore '{0}' to the log.</value></data>
+  <data name="ChangeSetMissing" xml:space="preserve"><value>Change set '{0}' ran on this database, but this log does not have it, and change set '{1}' comes after it. Restore '{0}' to the log before '{1}'.</value></data>
   <data name="ChangeSetInterrupted" xml:space="preserve"><value>Change set '{0}' was interrupted. Finish it in Apply mode with the original declaration.</value></data>
   <data name="ChangeSetInterruptedMissing" xml:space="preserve"><value>Change set '{0}' started but did not finish. It is missing from this program's change log. The program that declares it must finish it first. Start that program in Apply mode.</value></data>
   <data name="ChangeLogTableInterrupted" xml:space="preserve"><value>Creation of the change log table 'dbo.__cohesion_changes' was interrupted. Start in Apply mode to finish creating it.</value></data>
   <data name="ChangeLogDrift" xml:space="preserve"><value>Verify found pending change sets. Run in Apply mode to finish {0}.</value></data>
   <data name="ChangeScriptInvalid" xml:space="preserve"><value>Change set '{0}' must contain a statement and leave the final history INSERT intact. Check for an open quote or comment.</value></data>
   <data name="ChangeRehearsalFailed" xml:space="preserve"><value>The change log failed on an empty database before anything was changed. Check the SQL and its prerequisites. {0}</value></data>
+  <data name="ChangeRepeatFailed" xml:space="preserve"><value>Change set '{0}' must be able to run again because RunOnChange() repeats it. For example, use CREATE OR REPLACE VIEW. {1}</value></data>
   <data name="ChangeTableReserved" xml:space="preserve"><value>Table 'dbo.__cohesion_changes' is reserved for the change log. Choose another table name.</value></data>
   <data name="ChangeRunExhausted" xml:space="preserve"><value>Cannot assign a new run to change set '{0}'. Check the run numbers in dbo.__cohesion_changes and the script receipts.</value></data>
 </root>

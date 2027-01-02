@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -54,10 +55,48 @@ public sealed partial class SqlChangeLogTests
 
         // Assert
         failure.Diagnostics[0].Code.ShouldBe("CS03201");
-        failure.Message.ShouldContain("Change set 'items' ran before and is no longer in the log. " +
-            "A later change set also ran. Restore 'items' to the log.", Case.Sensitive);
+        failure.Message.ShouldBe("SQL engine 'changelog', database 'app', change log. " +
+            "Change set 'items' ran on this database, but this log does not have it, and change set 'extras' comes after it. " +
+            "Restore 'items' to the log before 'extras'.");
         (await ValuesAsync(older, recordedIds)).ShouldBe(["items", "extras"]);
         (await ValuesAsync(older, tables)).ShouldContain("extras");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Should refuse an older release's hotfix before any change")]
+    [InlineData(SqlProvisioningMode.Apply, false)]
+    [InlineData(SqlProvisioningMode.Verify, false)]
+    [InlineData(SqlProvisioningMode.Apply, true)]
+    public async Task BuildAsync_OlderHotfix_ShouldLeaveHistoryAndTablesAlone(SqlProvisioningMode mode, bool rollback)
+    {
+        // Arrange
+        List<object?> history, names;
+        await using (var third = await ApplyAsync(log => DeclareRelease(log, 3)))
+        {
+            history = await ValuesAsync(third, allRows);
+            names = await ValuesAsync(third, tables);
+        }
+
+        // Act
+        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
+        {
+            await using var engine = await ApplyAsync(log =>
+            {
+                DeclareRelease(log, 2);
+                log.ChangeSet("h").Sql("CREATE TABLE H (Id INT)");
+                if (rollback) { log.AllowRollback(); }
+            }, mode);
+        });
+
+        // Assert
+        failure.Diagnostics[0].Code.ShouldBe(rollback ? "CS03105" : "CS03201");
+        failure.Message.ShouldBe("SQL engine 'changelog', database 'app', change log. " + (rollback
+            ? "Rollback of change set 'd' is not built yet. Omit AllowRollback to leave newer changes in place."
+            : "Change set 'd' ran on this database, but this log does not have it, and change set 'h' comes after it. " +
+                "Restore 'd' to the log before 'h'."));
+        await using var reopened = await Builder().BuildAsync();
+        (await ValuesAsync(reopened, allRows)).ShouldBe(history);
+        (await ValuesAsync(reopened, tables)).ShouldBe(names);
+        (await ValuesAsync(reopened, viewColumns)).ShouldBe(["Id", "A"]);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Should refuse empty SQL or a swallowed history INSERT before any change")]

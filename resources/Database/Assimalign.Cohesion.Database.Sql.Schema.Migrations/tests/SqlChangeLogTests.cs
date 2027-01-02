@@ -47,7 +47,10 @@ public sealed partial class SqlChangeLogTests : IDisposable
         await using var session = await database.CreateSessionAsync(token);
         await using var result = (DatabaseResultSet)await session.ExecuteAsync(sql, cancellationToken: token);
         var values = new List<object?>();
-        await foreach (var row in result.GetRowsAsync(token)) { values.Add(row.GetValue(0)); }
+        await foreach (var row in result.GetRowsAsync(token))
+        {
+            for (int i = 0; i < row.FieldCount; i++) { values.Add(row.GetValue(i)); }
+        }
         return values;
     }
 

@@ -94,6 +94,54 @@ public sealed partial class SqlChangeLogTests
         await CheckUntouchedAsync();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Should refuse a view that cannot run twice before any real script")]
+    public async Task BuildAsync_OneTimeView_ShouldExplainRunOnChangeBeforeBootstrap()
+    {
+        // Arrange
+        static void Declare(SqlChangeLogBuilder log)
+        {
+            CreateItems(log);
+            log.ChangeSet("v").RunOnChange().Sql("CREATE VIEW V AS SELECT Id FROM items");
+        }
+
+        // Act
+        var error = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
+        {
+            await using var engine = await ApplyAsync(Declare);
+        });
+
+        // Assert
+        error.Diagnostics[0].Code.ShouldBe("CS03033");
+        error.Message.ShouldBe("SQL engine 'changelog', database 'app', change log. " +
+            "Change set 'v' must be able to run again because RunOnChange() repeats it. " +
+            "For example, use CREATE OR REPLACE VIEW. " +
+            "CS03033: Script 'v (repeat)', statement 1 failed. A relation with this view name already exists.");
+        await CheckUntouchedAsync();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Should repeat a view in place even when another ID uses the repeat name")]
+    public async Task BuildAsync_RepeatNameTaken_ShouldRehearseTwiceAndApplyOnce()
+    {
+        // Arrange
+        await using (var empty = await Builder().AddDatabase("app").BuildAsync(CancellationToken.None)) { }
+        var source = EventSource.GetSources().Single(s => s.Name == "Assimalign.Cohesion.Database.Sql");
+        using var scripts = new EventSourceRecorder(source, EventLevel.Informational);
+
+        // Act
+        await using var engine = await ApplyAsync(log =>
+        {
+            CreateItems(log);
+            log.ChangeSet("v").RunOnChange().Sql("DROP VIEW IF EXISTS V; CREATE VIEW V AS SELECT Id FROM items");
+            log.ChangeSet("v (repeat)").Sql("INSERT INTO items VALUES (42)");
+        });
+
+        // Assert
+        scripts.Events.Where(e => e.EventName == "ScriptApplied").Select(e => e.Payload![2]).ShouldBe(
+            ["items", "v", "v (repeat).", "v (repeat)", "cl1.log", "cl1.1.apply.items", "cl1.1.apply.v", "cl1.1.apply.v (repeat)"]);
+        (await ValuesAsync(engine, "SELECT Id FROM V")).ShouldBe([42]);
+        (await ValuesAsync(engine, recordedIds)).ShouldBe(["items", "v", "v (repeat)"]);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Should name the middle change set refused before execution")]
     [InlineData("CREATE TABLE (", "Database 'app' could not parse script 'middle'.")]
     [InlineData("BEGIN", "CS03203: Script 'middle' cannot contain transaction-control statements.")]

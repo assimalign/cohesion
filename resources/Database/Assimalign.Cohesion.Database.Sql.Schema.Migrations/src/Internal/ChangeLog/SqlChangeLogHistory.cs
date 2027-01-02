@@ -91,8 +91,10 @@ internal readonly record struct SqlChangeLogHistory(IReadOnlyDictionary<string, 
             // The INSERT and its data receipt can be durable before catalog completion.
             // Keep the preceding record so a retry renders the same outcome.
             if (!receipt.IsComplete) { continue; }
-            if (!records.TryGetValue(id, out var previous) || position > previous.Position)
-            { records[id] = new(position, run, id, checksum, outcome); }
+            // Read in execution order. Only a rollback lets the next run take a new place.
+            long first = records.TryGetValue(id, out var previous) && previous.Outcome != SqlChangeOutcome.RolledBack
+                ? previous.FirstPosition : position;
+            records[id] = new(position, run, id, checksum, outcome) { FirstPosition = first };
         }
         foreach (var receipt in unmatched.Values)
         {
@@ -105,7 +107,7 @@ internal readonly record struct SqlChangeLogHistory(IReadOnlyDictionary<string, 
     private static async ValueTask<DatabaseResultSet> ReadHeadersAsync(SqlDatabaseSession session,
         Dictionary<string, SqlScriptReceipt> unmatched, CancellationToken token = default)
     {
-        const string headers = "SELECT position, run, id, checksum, outcome FROM dbo.__cohesion_changes";
+        const string headers = "SELECT position, run, id, checksum, outcome FROM dbo.__cohesion_changes ORDER BY position";
         try { return (DatabaseResultSet)await session.ExecuteAsync(headers, cancellationToken: token).ConfigureAwait(false); }
         catch (DatabaseException error) when (error.Diagnostics is [{ Code: { } code }, ..] &&
             code.StartsWith("CS01", StringComparison.Ordinal))
