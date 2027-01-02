@@ -6,13 +6,12 @@ using Assimalign.Cohesion.Database.Sql.Schema.Migrations.Internal;
 namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
 /// <summary>
-/// Declares one change set: the SQL that runs once, and what the log records about it.
+/// Declares the SQL and history details of one change set.
 /// </summary>
 /// <remarks>
-/// Each statement commits on its own. Nothing wraps a change set in a transaction automatically:
-/// the SQL itself says what commits together, with <c>BEGIN</c> and <c>COMMIT</c>, once the engine
-/// allows them in a script. An interrupted change set resumes after its last committed statement and
-/// keeps its original text until it is finished. Put one change in one change set.
+/// Each statement commits on its own. Scripts currently reject <c>BEGIN</c> and <c>COMMIT</c>.
+/// After an interruption, restart with the exact SQL, author, comment and rollback text.
+/// The engine resumes after the committed statements, including the final history INSERT.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("SqlChangeSetBuilder")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
@@ -66,10 +65,15 @@ public sealed class SqlChangeSetBuilder
     /// Sets the statements of the change, separated by semicolons.
     /// </summary>
     /// <param name="sql">
-    /// The SQL to run once. Its checksum ignores comments and white space between tokens.
+    /// The statements to run. Use a generated <c>SqlFiles</c> constant for a <c>.csql</c> file.
     /// </param>
     /// <returns>This builder.</returns>
     /// <exception cref="ArgumentException">The SQL is blank.</exception>
+    /// <remarks>
+    /// The checksum keeps the exact token text, including case. A gap of white space or comments
+    /// between tokens counts as one space. Touching tokens stay together. Leading and trailing
+    /// gaps and trailing semicolons do not count. A comment alone is not a statement.
+    /// </remarks>
     public SqlChangeSetBuilder Sql(string sql)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
@@ -78,13 +82,12 @@ public sealed class SqlChangeSetBuilder
     }
 
     /// <summary>
-    /// Sets the statements that undo the change. The database stores them with the change, so an
-    /// older program that does not know the change can undo it.
+    /// Stores SQL for a future rollback alongside the change.
     /// </summary>
     /// <param name="sql">The SQL that returns the structure to what it was. It is not part of the checksum.</param>
     /// <returns>This builder.</returns>
     /// <exception cref="ArgumentException">The SQL is blank.</exception>
-    /// <remarks>It runs only under <see cref="SqlChangeLogBuilder.AllowRollback"/>.</remarks>
+    /// <remarks>Rollback is not built yet. The engine records this text without executing it.</remarks>
     public SqlChangeSetBuilder Rollback(string sql)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
@@ -93,12 +96,13 @@ public sealed class SqlChangeSetBuilder
     }
 
     /// <summary>
-    /// Runs the change set again each time its SQL changes, instead of refusing the changed text.
+    /// Runs a completed change set again when its SQL checksum changes.
     /// </summary>
     /// <returns>This builder.</returns>
     /// <remarks>
     /// Use it for SQL that replaces its object, such as <c>CREATE OR REPLACE VIEW</c>. It runs at
-    /// its place in the log, so declare it after the tables it reads.
+    /// its place in the log, so declare it after the tables it reads. Each rerun adds a history row.
+    /// An interrupted change set still requires its original text.
     /// </remarks>
     public SqlChangeSetBuilder RunOnChange()
     {

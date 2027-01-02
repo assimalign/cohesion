@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -26,12 +27,14 @@ internal sealed class SqlDeclaredScript
             var request = SqlQueryRequest.FromSql(sql[range], null, options);
             if (request.Statement.SqlExpression is SqlTransactionExpression transaction)
             {
-                throw new SqlScriptException("CS03203", ErrorMessages.SqlDeclaredScriptDatabase, transaction.Location);
+                throw new SqlScriptException("CS03203", string.Format(CultureInfo.CurrentCulture,
+                    ErrorMessages.SqlDeclaredScriptDatabase, name), transaction.Location);
             }
             if (request.Statement.SqlExpression is SqlCreateUserExpression or SqlAlterUserExpression or SqlDropUserExpression
                 or SqlExplainExpression { Statement: SqlCreateUserExpression or SqlAlterUserExpression or SqlDropUserExpression })
             {
-                throw new SqlScriptException("CS03204", ErrorMessages.UserScript, request.Statement.SqlExpression.Location);
+                throw new SqlScriptException("CS03204", string.Format(CultureInfo.CurrentCulture,
+                    ErrorMessages.UserScript, name), request.Statement.SqlExpression.Location);
             }
             statements.Add(request);
         }

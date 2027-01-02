@@ -37,11 +37,13 @@ public sealed partial class SqlSchemaMigrationTests
         { await ExecuteAsync(initial, "INSERT INTO items (Id) VALUES (-1)"); }
 
         // Act
-        await Should.ThrowAsync<SqlConstraintViolationException>(() => ApplyAsync(target));
+        var failed = await Should.ThrowAsync<SqlScriptException>(() => ApplyAsync(target));
         var verify = await Should.ThrowAsync<SqlSchemaMigrationException>(() => ApplyAsync(target, SqlProvisioningMode.Verify));
         var changed = await Should.ThrowAsync<SqlSchemaMigrationException>(() => ApplyAsync(source));
 
         // Assert
+        failed.Message.ShouldContain("Script 'cs1.", Case.Sensitive);
+        failed.InnerException.ShouldBeOfType<SqlConstraintViolationException>().ConstraintName.ShouldBe("positive");
         verify.Diagnostics[0].Code.ShouldBe("CS03202");
         changed.Diagnostics[0].Code.ShouldBe("CS03202");
         changed.Message.ShouldContain(target.Compile().Hash);

@@ -6,12 +6,20 @@ using Assimalign.Cohesion.Database.Sql.Schema.Migrations.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
-/// <summary>Declares a database schema whose changes run as resumable SQL scripts during the engine build.</summary>
+/// <summary>
+/// Declares a database schema whose changes run as resumable SQL scripts during the engine build.
+/// </summary>
+/// <remarks>
+/// The first schema declaration, including a domain or destructive change option, excludes
+/// <c>ChangeLog</c> on the same database. The schema check for authored changes is not built yet.
+/// </remarks>
 public static partial class SqlSchemaExtensions
 {
     private sealed record Registration(SqlDatabaseSchemaBuilder? Declaration);
 
     private static readonly ConditionalWeakTable<SqlDatabaseBuilder, Registration> _declarations = new();
+
+    internal static bool HasDeclaration(SqlDatabaseBuilder builder) => _declarations.TryGetValue(builder, out _);
 
     extension(SqlDatabaseBuilder builder)
     {
@@ -21,7 +29,7 @@ public static partial class SqlSchemaExtensions
         /// <param name="declare">Declares the tables.</param>
         /// <returns>The database builder.</returns>
         /// <exception cref="ArgumentNullException">The builder or callback is null.</exception>
-        /// <exception cref="InvalidOperationException">The database is frozen, already complete or already declares dbo.</exception>
+        /// <exception cref="InvalidOperationException">The database is frozen, already complete or already declares dbo or a change log.</exception>
         public SqlDatabaseBuilder Schema(Action<SqlSchemaBuilder> declare) => builder.Schema("dbo", declare);
 
         /// <summary>
@@ -31,7 +39,7 @@ public static partial class SqlSchemaExtensions
         /// <param name="declare">Declares the tables.</param>
         /// <returns>The database builder.</returns>
         /// <exception cref="ArgumentNullException">The builder or callback is null.</exception>
-        /// <exception cref="InvalidOperationException">The database is frozen, already complete or already declares this schema.</exception>
+        /// <exception cref="InvalidOperationException">The database is frozen, already complete or already declares this schema or a change log.</exception>
         public SqlDatabaseBuilder Schema(string name, Action<SqlSchemaBuilder> declare)
         {
             ArgumentNullException.ThrowIfNull(declare);
@@ -45,7 +53,7 @@ public static partial class SqlSchemaExtensions
         /// <param name="name">The domain name.</param>
         /// <returns>The domain builder.</returns>
         /// <exception cref="ArgumentNullException">The builder is null.</exception>
-        /// <exception cref="InvalidOperationException">The database is frozen or already has a complete declaration.</exception>
+        /// <exception cref="InvalidOperationException">The database is frozen or already has a complete declaration or a change log.</exception>
         public SqlDomainBuilder Domain(string name) => Declaration(builder).Domain(name);
 
         /// <summary>
@@ -53,7 +61,7 @@ public static partial class SqlSchemaExtensions
         /// </summary>
         /// <returns>The database builder.</returns>
         /// <exception cref="ArgumentNullException">The builder is null.</exception>
-        /// <exception cref="InvalidOperationException">The database is frozen or already has a complete declaration.</exception>
+        /// <exception cref="InvalidOperationException">The database is frozen or already has a complete declaration or a change log.</exception>
         public SqlDatabaseBuilder AllowDestructiveChanges()
         {
             Declaration(builder).AllowDestructiveChanges();
@@ -65,7 +73,7 @@ public static partial class SqlSchemaExtensions
         /// <returns>The database builder.</returns>
         /// <exception cref="ArgumentNullException">The builder or schema is null.</exception>
         /// <exception cref="ArgumentException">The schema names a different database.</exception>
-        /// <exception cref="InvalidOperationException">The build has begun or a schema was already declared.</exception>
+        /// <exception cref="InvalidOperationException">The build has begun or a schema or change log was already declared.</exception>
         /// <remarks>
         /// Each statement commits independently. New columns append regardless of declaration order.
         /// Use explicit column lists because SELECT * and positional INSERT follow physical column order.
@@ -123,6 +131,8 @@ public static partial class SqlSchemaExtensions
 
     private static SqlDatabaseBuilder Register(SqlDatabaseBuilder builder, Registration registration, Func<SqlSchema> finish)
     {
+        if (SqlChangeLogExtensions.HasDeclaration(builder))
+        { throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ChangeSchemaUnavailable, builder.Name)); }
         if (!_declarations.TryAdd(builder, registration)) { throw Duplicate(builder); }
         try
         {

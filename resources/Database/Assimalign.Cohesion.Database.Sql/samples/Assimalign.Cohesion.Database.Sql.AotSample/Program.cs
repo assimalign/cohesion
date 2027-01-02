@@ -179,6 +179,33 @@ internal static class Program
             [[schema.Compile().Hash]]);
     }
 
+    private static async Task RunChangeLogAsync(CancellationToken cancellationToken = default)
+    {
+        string root = Directory.CreateTempSubdirectory("cohesion-changelog-").FullName;
+        SqlDatabaseEngineBuilder Builder(bool upgraded)
+        {
+            var builder = SqlDatabaseEngine.CreateBuilder("aot-changelog");
+            builder.Options.RootPath = root;
+            return builder.AddDatabase("store", database => database.ChangeLog(log =>
+            {
+                log.ChangeSet("items").Sql("CREATE TABLE items (id INT PRIMARY KEY)");
+                log.ChangeSet("seed").Sql("INSERT INTO items VALUES (1)");
+                if (upgraded) { log.ChangeSet("more").Sql("INSERT INTO items VALUES (2)"); }
+            }));
+        }
+        try
+        {
+            await using (var first = await Builder(upgraded: false).BuildAsync(cancellationToken)) { }
+            await using var restarted = await Builder(upgraded: true).BuildAsync(cancellationToken);
+            var database = await restarted.OpenDatabaseAsync("store", cancellationToken);
+            await using var session = await database.CreateSessionAsync(cancellationToken);
+            Check("change log after restart", await RowsAsync(session,
+                "SELECT id, run FROM dbo.__cohesion_changes ORDER BY position", cancellationToken),
+                [["items", 1L], ["seed", 1L], ["more", 2L]]);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     private static async Task RunScriptsAsync()
     {
         await using var engine = await SqlDatabaseEngine.CreateBuilder("aot-scripts")
@@ -211,6 +238,7 @@ internal static class Program
             await listener.DisposeAsync();
             await RunScriptsAsync();
             await RunSchemaScriptsAsync();
+            await RunChangeLogAsync();
             await RunMigrationAsync();
             await RunTempSpaceAsync();
             await RunSpilledOrderAsync();

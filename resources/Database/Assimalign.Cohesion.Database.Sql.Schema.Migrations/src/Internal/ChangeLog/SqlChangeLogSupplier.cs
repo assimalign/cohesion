@@ -1,44 +1,62 @@
+using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Types;
+
 namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations.Internal;
 
 /// <summary>
-/// Supplies the scripts that bring one database to its declared change log.
+/// Plans and rehearses the change log before the engine runs any script for this database.
 /// </summary>
 internal static class SqlChangeLogSupplier
 {
-    /// <summary>
-    /// Plans, rehearses and renders the pending change sets. The engine runs them afterwards.
-    /// </summary>
-    /// <param name="session">The borrowed session, used for reads only.</param>
-    /// <param name="receipts">All recorded scripts of the database.</param>
-    /// <param name="log">The declared log.</param>
-    /// <param name="mode">Whether pending change sets run or are refused.</param>
-    /// <param name="token">The build cancellation token.</param>
-    /// <returns>One script per pending change set. Empty when the database is up to date.</returns>
-    /// <exception cref="SqlSchemaMigrationException">The build must not change the database.</exception>
     internal static async ValueTask<IReadOnlyList<SqlScript>> SupplyAsync(SqlDatabaseSession session,
-        IReadOnlyList<SqlScriptReceipt> receipts, SqlChangeLog log, SqlProvisioningMode mode, CancellationToken token)
+        IReadOnlyList<SqlScriptReceipt> receipts, SqlChangeLog log, SqlProvisioningMode mode, Collation? collation,
+        CancellationToken token = default)
     {
-        var records = await SqlChangeLogHistory.ReadAsync(session, receipts, token).ConfigureAwait(false);
-        // Step 2 adds adoption here, for a database that has tables and no change log.
-        var steps = SqlChangeLogPlanner.Plan(log, records, receipts);
-        // Step 2 rehearses here too when the Schema declaration differs from the newest recorded digest.
-        // That is how a changed declaration without a change set is found.
-        if (steps.Count == 0) { return []; }
-        // Step 1 refuses pending steps in Verify mode here and names them.
-        // Step 2 passes the Schema declaration. The schema supplier then returns no script.
-        await SqlChangeLogRehearsal.CheckAsync(session.Database.Engine, log, schema: null, token).ConfigureAwait(false);
-
-        var scripts = new List<SqlScript>(steps.Count + 1);
-        if (!receipts.Any(receipt => receipt.IsComplete && receipt.Name == SqlChangeLogHistory.CreateTableScript))
+        try
         {
-            scripts.Add(new SqlScript(SqlChangeLogHistory.CreateTableScript, SqlChangeLogHistory.CreateTable));
+            token.ThrowIfCancellationRequested();
+            var bootstrap = receipts.FirstOrDefault(receipt => receipt.Name == SqlChangeLogHistory.CreateTableScript);
+            // Only the first build needs the live catalog. Subsequent builds go straight to the rows.
+            var existing = bootstrap is { IsComplete: true } ? null :
+                await SqlSchemaSupplier.BaseTablesAsync(session, token).ConfigureAwait(false);
+            bool exists = existing is null || existing.TryGetValue("dbo", out var dbo) && dbo.Contains(SqlChangeLogHistory.Table);
+            var history = await SqlChangeLogHistory.ReadAsync(session, receipts, exists, token).ConfigureAwait(false);
+            if (mode == SqlProvisioningMode.Verify && bootstrap is { IsComplete: false })
+            { throw SqlSchemaTransition.Failure("CS03202", ErrorMessages.ChangeLogTableInterrupted); }
+            var steps = SqlChangeLogPlanner.Plan(log, history, mode, token);
+            if (steps.Count == 0 && bootstrap is not { IsComplete: false }) { return []; }
+            if (mode == SqlProvisioningMode.Verify)
+            {
+                throw SqlSchemaTransition.Failure("CS03103", ErrorMessages.ChangeLogDrift,
+                    string.Join(", ", steps.Select(step => step.ChangeSet.Id)));
+            }
+
+            var scripts = new List<SqlScript>(steps.Count + 1);
+            if (bootstrap is not { IsComplete: true })
+            {
+                scripts.Add(new(SqlChangeLogHistory.CreateTableScript, SqlChangeLogHistory.CreateTable));
+            }
+            foreach (var step in steps)
+            {
+                token.ThrowIfCancellationRequested();
+                scripts.Add(SqlChangeLogHistory.Render(step));
+            }
+            await SqlChangeLogRehearsal.CheckAsync(session.Database, log, collation, bootstrap is null ? existing : null, token)
+                .ConfigureAwait(false);
+            return scripts;
         }
-        foreach (var step in steps) { scripts.Add(SqlChangeLogHistory.Render(step)); }
-        return scripts;
+        catch (DatabaseException error) when (error is SqlSchemaMigrationException or DatabaseParseException ||
+            error.Diagnostics is [{ Code: { } code }, ..] && code.StartsWith("CS01", StringComparison.Ordinal))
+        {
+            string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.ChangeLogFailure,
+                session.Database.Engine.Name, session.Database.Name, error.Message);
+            throw new SqlSchemaMigrationException(message, error.Diagnostics, error);
+        }
     }
 }

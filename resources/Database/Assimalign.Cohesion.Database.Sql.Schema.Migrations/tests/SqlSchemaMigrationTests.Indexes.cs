@@ -151,10 +151,10 @@ public sealed partial class SqlSchemaMigrationTests
         }
 
         // Act
-        var failure = await Should.ThrowAsync<SqlConstraintViolationException>(() => ApplyAsync(target));
+        var failure = await Should.ThrowAsync<SqlScriptException>(() => ApplyAsync(target));
 
         // Assert
-        failure.ConstraintName.ShouldBe("local_ix");
+        failure.InnerException.ShouldBeOfType<SqlConstraintViolationException>().ConstraintName.ShouldBe("local_ix");
         await using var reopened = await Builder().BuildAsync();
         (await ValuesAsync(reopened, revisions)).ShouldBe([source.Compile().Hash]);
         (await ValuesAsync(reopened, localIndexOwner)).ShouldBe(["Adhoc"]);

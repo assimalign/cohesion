@@ -132,9 +132,9 @@ log.ChangeSet("2027-02-full-name")
    .Rollback(SqlFiles.Changes.FullName_rollback);
 ```
 
-The [change log](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/DESIGN.md#change-log-scaffold)
-accepts declarations today. Running change sets is still planned. You can also
-pass a file such as `Seed/Countries.csql` to an existing script registration.
+The [change log](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md#change-log)
+runs each new change set once when the program starts. You can also pass a file
+such as `Seed/Countries.csql` to an existing script registration.
 
 ```csharp
 database.Script("seed", SqlFiles.Seed.Countries);

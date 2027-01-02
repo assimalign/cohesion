@@ -12253,7 +12253,8 @@ The engine processes each declared database in order.
    declaration is refused with `SqlScriptException` and `CS03206`. Names are case-sensitive.
 5. Static and supplied bodies share the engine parser options, statement splitter, exact UTF-8
    SHA-256 and transaction-control refusal (`CS03203`).
-   A supplied parse failure carries its parser diagnostics and cause in `SqlScriptException`.
+   If either kind fails to parse, `SqlScriptException` names the database and script and
+   keeps the parser diagnostics and original exception.
    Build validates receipts for the whole expanded declaration before executing any script.
    Statements still bind against the database at their own point of execution.
 6. Verify invokes suppliers and requires a complete, matching receipt for every returned script
@@ -12290,10 +12291,13 @@ statements add an MVCC receipt in the same logical transaction, in a reserved in
 recovery finds that receipt and advances without replay. The ordinary row recovery protocol
 handles these versions. The cold reconciliation path reads the committed receipt chain once; statement lookups use a hash set. Every applied statement keeps its receipt, so catalog usage grows with the script history (owner decision 79, 2026-10-15).
 
-The declared-script runner reports receipt, Verify, transaction control, statement and supplier
-validation refusals (CS03201–CS03204 and CS03206) as SqlScriptException. A wrapped statement retains its
-diagnostics, source spans and inner exception. Constraint violations, cancellation, corruption
-and storage failures keep their execution exception types.
+The declared-script runner reports receipt, Verify, transaction control and supplier
+validation refusals (CS03201–CS03204 and CS03206) as `SqlScriptException`. If a statement
+fails, the exception names the script and the one-based statement number. It keeps the
+original codes and source spans in `Diagnostics` and the cause in `InnerException`.
+For a constraint violation, read `ConstraintName` from the inner `SqlConstraintViolationException`.
+Cancellation, timeouts, transaction aborts, unconfirmed commits, offline databases,
+corruption and storage failures keep their own exception types.
 
 For static-only declarations the ordered script-set digest is computed before I/O.
 A matching digest plus DDL generation

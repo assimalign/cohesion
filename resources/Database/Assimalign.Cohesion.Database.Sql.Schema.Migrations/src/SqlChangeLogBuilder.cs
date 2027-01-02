@@ -11,8 +11,9 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 /// Declares the ordered change sets of one database.
 /// </summary>
 /// <remarks>
-/// Order is part of the log. Add new change sets at the end, and leave a change set that a database
-/// already recorded as it is. To split a long log, pass the builder to a method per release.
+/// Give each change set a permanent ID. Pending changes run in declaration order, after any
+/// interrupted change. Adding one in the middle leaves later completed changes in place.
+/// When work is pending, the whole log must run on an empty database in memory first.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("SqlChangeLogBuilder")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
@@ -43,7 +44,7 @@ public sealed class SqlChangeLogBuilder
     public SqlChangeSetBuilder ChangeSet(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
-        if (id.Length > MaximumIdLength || id.Any(char.IsControl))
+        if (!IsValidId(id))
         {
             throw new ArgumentException(string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.ChangeSetIdInvalid, MaximumIdLength), nameof(id));
@@ -59,13 +60,12 @@ public sealed class SqlChangeLogBuilder
     }
 
     /// <summary>
-    /// Undoes the newest recorded change sets that this log does not declare, with the rollback SQL
-    /// that the database recorded for them.
+    /// Requests rollback of newer recorded changes that this log omits.
     /// </summary>
     /// <remarks>
-    /// Without this call, an older program leaves the changes of a newer one in place and starts.
-    /// With it, starting the older program returns the database to that program's log. Data that
-    /// only the newer changes hold is lost.
+    /// Rollback is not built yet. When there is something to undo, this call stops the build
+    /// before any script runs. Otherwise it has no effect. Omit the call to leave newer changes
+    /// in place. A missing change followed by a recorded change still in the log is always refused.
     /// </remarks>
     public void AllowRollback() => _allowsRollback = true;
 
@@ -84,6 +84,9 @@ public sealed class SqlChangeLogBuilder
             }
         }
     }
+
+    internal static bool IsValidId(string id)
+        => !string.IsNullOrWhiteSpace(id) && id.Length <= MaximumIdLength && !id.Any(char.IsControl);
 
     internal SqlChangeLog Build()
         => new(_changeSets.Select(changeSet => changeSet.Build()).ToArray(), _allowsRollback);

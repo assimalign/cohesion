@@ -81,7 +81,10 @@ internal sealed class SqlUserChange
     internal async Task<DatabaseResult> ExecuteAsync(DatabasePrincipalStore store, SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
-        if (statement.ScriptReceipt is not null) { throw new SqlPlanningException("CS03204", ErrorMessages.UserScript); }
+        if (statement.ScriptReceipt is { } receipt)
+        {
+            throw new SqlPlanningException("CS03204", string.Format(CultureInfo.CurrentCulture, ErrorMessages.UserScript, receipt.Name));
+        }
         statement.Metrics.IsPlanned = true;
         var completion = await statement.PrepareResultAsync(new SqlQueryResult(DatabaseResultStatus.Success, 0),
             cancellationToken).ConfigureAwait(false);

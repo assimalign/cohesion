@@ -164,7 +164,8 @@ public sealed partial class SqlSchemaMigrationTests
             (await ValuesAsync(repair, nullable)).ShouldBe(["NO", "YES"]);
             await ExecuteAsync(repair, "UPDATE items SET Note = 'c' WHERE Id = 3");
         }
-        await Should.ThrowAsync<SqlConstraintViolationException>(() => ApplyAsync(target));
+        var duplicate = await Should.ThrowAsync<SqlScriptException>(() => ApplyAsync(target));
+        duplicate.InnerException.ShouldBeOfType<SqlConstraintViolationException>().ConstraintName.ShouldBe("PK_items");
         await using (var repair = await Builder().BuildAsync())
         {
             // The column change committed and the duplicate stopped the new key.

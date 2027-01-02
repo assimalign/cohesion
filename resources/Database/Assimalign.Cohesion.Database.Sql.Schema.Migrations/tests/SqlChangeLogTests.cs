@@ -1,23 +1,62 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Schema.Migrations.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations.Tests;
 
-/// <summary>
-/// Covers the declaration side of the change log. The run side is a scaffold, and the last test pins
-/// that a build says so before it changes the database.
-/// </summary>
-public sealed class SqlChangeLogTests : IDisposable
+public sealed partial class SqlChangeLogTests : IDisposable
 {
-    private readonly string _path = Directory.CreateTempSubdirectory("cohesion-changelog-").FullName;
+    private string? _path;
 
-    public void Dispose() => Directory.Delete(_path, true);
+    public void Dispose()
+    {
+        if (_path is not null) { Directory.Delete(_path, true); }
+    }
+
+    private const string tables = "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'dbo' ORDER BY TABLE_NAME";
+
+    private SqlDatabaseEngineBuilder Builder()
+    {
+        var builder = SqlDatabaseEngine.CreateBuilder("changelog");
+        builder.Options.RootPath = _path ??= Directory.CreateTempSubdirectory("cohesion-changelog-").FullName;
+        return builder;
+    }
+
+    private async Task<SqlDatabaseEngine> ApplyAsync(Action<SqlChangeLogBuilder> declare,
+        SqlProvisioningMode mode = SqlProvisioningMode.Apply, CancellationToken token = default)
+    {
+        var builder = Builder().AddDatabase("app", database =>
+        {
+            database.ChangeLog(declare);
+            database.Provisioning = mode;
+        });
+        return await builder.BuildAsync(token);
+    }
+
+    private static async Task<List<object?>> ValuesAsync(SqlDatabaseEngine engine, string sql, CancellationToken token = default)
+    {
+        var database = await engine.OpenDatabaseAsync("app", token);
+        await using var session = await database.CreateSessionAsync(token);
+        await using var result = (DatabaseResultSet)await session.ExecuteAsync(sql, cancellationToken: token);
+        var values = new List<object?>();
+        await foreach (var row in result.GetRowsAsync(token)) { values.Add(row.GetValue(0)); }
+        return values;
+    }
+
+    private static async Task ExecuteAsync(SqlDatabaseEngine engine, string sql, CancellationToken token = default)
+    {
+        var database = await engine.OpenDatabaseAsync("app", token);
+        await using var session = await database.CreateSessionAsync(token);
+        await session.ExecuteAsync(sql, cancellationToken: token);
+    }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - ChangeLog: Should keep change sets in declaration order")]
     public void Build_SeveralChangeSets_ShouldKeepOrderAndDetails()
@@ -113,21 +152,5 @@ public sealed class SqlChangeLogTests : IDisposable
                 .ShouldBeSameAs(database);
             Should.Throw<ArgumentException>(() => database.ChangeLog(log => log.ChangeSet("users")));
         });
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - ChangeLog: Should say that the scaffold cannot run yet")]
-    public async Task BuildAsync_WithChangeLog_ShouldSayThatItIsNotBuilt()
-    {
-        // Arrange
-        var builder = SqlDatabaseEngine.CreateBuilder("changelog");
-        builder.Options.RootPath = _path;
-        builder.AddDatabase("app", database =>
-            database.ChangeLog(log => log.ChangeSet("users").Sql("CREATE TABLE Users (Id INT PRIMARY KEY);")));
-
-        // Act
-        var error = await Should.ThrowAsync<NotImplementedException>(async () => await builder.BuildAsync());
-
-        // Assert
-        error.Message.ShouldContain("scaffold");
     }
 }

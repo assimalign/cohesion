@@ -1,0 +1,4 @@
+ALTER TABLE people ADD COLUMN FullName TEXT;
+UPDATE people SET FullName = GivenName || ' ' || FamilyName;
+ALTER TABLE people DROP COLUMN GivenName;
+ALTER TABLE people DROP COLUMN FamilyName;

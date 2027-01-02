@@ -18,6 +18,20 @@ internal sealed partial class SqlDeclaredDatabase
     // Only a fully static declaration can use or publish the constant-time marker.
     private string? _scriptHash;
 
+    private static SqlDeclaredScript CompileScript(DatabaseName database, SqlScript script,
+        SqlQueryParserOptions options, bool supplied)
+    {
+        try
+        {
+            return new SqlDeclaredScript(script.Name, script.Sql, options) { IsSupplied = supplied };
+        }
+        catch (DatabaseException error) when (error is not SqlScriptException)
+        {
+            throw new SqlScriptException(string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.ScriptParseFailure, database, script.Name, error.Message), error);
+        }
+    }
+
     private async ValueTask<IReadOnlyList<SqlDeclaredScript>> ExpandScriptsAsync(
         SqlDatabase database, SqlQueryParserOptions options, CancellationToken cancellationToken)
     {
@@ -67,15 +81,7 @@ internal sealed partial class SqlDeclaredDatabase
                 {
                     throw InvalidResult(ErrorMessages.ScriptSupplierDuplicateName, index, item, script.Name);
                 }
-                try
-                {
-                    expanded.Add(new SqlDeclaredScript(script.Name, script.Sql, options) { IsSupplied = true });
-                }
-                catch (DatabaseException error) when (error is not SqlScriptException)
-                {
-                    throw new SqlScriptException(string.Format(CultureInfo.CurrentCulture,
-                        ErrorMessages.ScriptSupplierParseFailure, Name, script.Name, error.Message), error);
-                }
+                expanded.Add(CompileScript(Name, script, options, supplied: true));
             }
         }
         while (next < _scripts.Count) { expanded.Add(_scripts[next++]); }
@@ -199,15 +205,11 @@ internal sealed partial class SqlDeclaredDatabase
                         throw new SqlScriptException("CS03201", string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure4, script.Name, position + 1));
                     }
                 }
-                catch (DatabaseException failure) when (
-                    failure is not SqlScriptException && failure.Diagnostics is [{ Code: SqlProvisioningCodes.ScriptStatementRefused }] &&
-                    failure is not (DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException) &&
-                    failure.Diagnostics is not [{ Code: "CS06041" or "CK06003" }, ..] && !SqlDatabase.IsStorageFailure(failure))
+                catch (DatabaseException failure) when (IsStatementFailure(failure))
                 {
                     string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.ScriptStatementFailure,
                         script.Name, position + 1, failure.Message);
-                    message = $"{SqlProvisioningCodes.ScriptStatementRefused}: {message}";
-                    throw new SqlScriptException(message, failure);
+                    throw new SqlScriptException($"{failure.Diagnostics[0].Code}: {message}", failure);
                 }
             }
             if (completed != script.Statements.Count)
@@ -219,6 +221,23 @@ internal sealed partial class SqlDeclaredDatabase
         {
             await database.Catalog.SaveScriptStateAsync(new SqlCatalogScriptState(_scriptHash, database.Catalog.DdlGeneration), cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private static bool IsStatementFailure(DatabaseException failure)
+    {
+        if (failure is SqlScriptException or DatabaseOfflineException or DatabaseNotFoundException
+            or DatabaseTransactionCommitUnconfirmedException or DatabaseTransactionAbortedException
+            or SqlTimeoutException or SqlDataStorageFormatException || SqlDatabase.IsStorageFailure(failure))
+        { return false; }
+
+        // A coded failure may have no storage exception in its cause chain. Keep the
+        // engine's recovery and retry signals even when they arrive during a statement.
+        return !failure.Diagnostics.Any(diagnostic => diagnostic.Code is
+            "CS06041" or "CK06003" or "CK06102" or SqlExecutionException.DamagedDefinitionCode
+            or "CS06059" or "CS06060" or "CS06061" or "CS06062" // Persisted catalog or format
+            or "CK05001" or "CK05003" or "CK05004" or "CK05005" // Engine temp space, damage or I/O
+            or SqlDatabaseTransaction.AbortedCode or "CK04009" or "CK07004" // Abort, incomplete undo or closed session
+            or SqlExecutionException.InternalErrorCode);
     }
 
     private static string ScriptTarget(SqlDatabase database, SqlDeclaredScript script, int position, SqlCatalogScript receipt)

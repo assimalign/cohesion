@@ -40,7 +40,8 @@ internal sealed partial class SqlDeclaredDatabase
 
     internal static SqlDeclaredDatabase Compile(SqlDatabaseBuilder declaration, SqlQueryParserOptions parserOptions)
     {
-        var scripts = declaration.DeclaredScripts.ConvertAll(script => new SqlDeclaredScript(script.Name, script.Sql, parserOptions));
+        var scripts = declaration.DeclaredScripts.ConvertAll(script =>
+            CompileScript(declaration.Name, script, parserOptions, supplied: false));
         return new SqlDeclaredDatabase(declaration.Name, declaration.DefaultCollation ?? Collation.Binary, declaration.Provisioning)
         {
             _principals = declaration.Principals,

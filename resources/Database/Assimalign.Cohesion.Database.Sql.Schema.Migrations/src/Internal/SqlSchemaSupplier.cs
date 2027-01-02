@@ -113,6 +113,10 @@ internal static class SqlSchemaSupplier
         return names;
     }
 
+    internal static ValueTask<Dictionary<string, HashSet<string>>> BaseTablesAsync(
+        SqlDatabaseSession session, CancellationToken token = default)
+        => ObjectsAsync(session, "SELECT TABLE_SCHEMA, TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE'", token);
+
     // Catalog comparisons use identifier semantics even when the database collation is binary.
     private static async ValueTask<Dictionary<string, HashSet<string>>> ObjectsAsync(
         SqlDatabaseSession session, string query, CancellationToken token, string? schema = null)

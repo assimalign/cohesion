@@ -140,10 +140,11 @@ public sealed class CheckSqlFilesTaskTests
 
         // Act
         bool success = task.Execute();
-        var failure = await Should.ThrowAsync<DatabaseParseException>(async () => await builder.BuildAsync(CancellationToken.None));
+        var failure = await Should.ThrowAsync<SqlScriptException>(async () => await builder.BuildAsync(CancellationToken.None));
 
         // Assert
         success.ShouldBeFalse();
+        failure.InnerException.ShouldBeOfType<DatabaseParseException>();
         var diagnostic = failure.Diagnostics.First(item => item.Severity == DiagnosticSeverity.Error);
         var error = log.Errors.First();
         error.Code.ShouldBe("COHDBSDK111");

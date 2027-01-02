@@ -1,36 +1,65 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
+using System.Linq;
+using System.Threading;
 
 namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations.Internal;
 
 /// <summary>
-/// Decides from the log and the recorded rows what still has to run. It reads no database, so every
-/// rule is a plain unit test.
+/// Plans a build from the last completed execution of each ID and any interruption.
 /// </summary>
 internal static class SqlChangeLogPlanner
 {
-    /// <summary>
-    /// Plans the steps of one build.
-    /// </summary>
-    /// <param name="log">The declared log.</param>
-    /// <param name="records">The newest record of every change set.</param>
-    /// <param name="receipts">All recorded scripts. An incomplete one is resumed first.</param>
-    /// <returns>The steps in execution order.</returns>
-    /// <remarks>
-    /// <list type="number">
-    /// <item>An interrupted change set comes first and keeps its name and text.</item>
-    /// <item>A change set without a record runs, also when it stands before one that already ran.</item>
-    /// <item>A recorded change set with other SQL is refused, or runs again when it is run-on-change.</item>
-    /// <item>A record the log does not declare is refused when a declared change set ran after it.</item>
-    /// <item>A newer one is undone, newest first, or left in place without <c>AllowRollback</c>.</item>
-    /// </list>
-    /// </remarks>
-    /// <exception cref="SqlSchemaMigrationException">
-    /// The log and the records contradict each other (<c>CS03201</c>), or a rollback has no recorded SQL.
-    /// </exception>
-    internal static IReadOnlyList<SqlChangeStep> Plan(SqlChangeLog log,
-        IReadOnlyDictionary<string, SqlChangeRecord> records, IReadOnlyList<SqlScriptReceipt> receipts)
-        => throw new NotImplementedException(string.Format(CultureInfo.CurrentCulture,
-            ErrorMessages.ChangeLogNotBuilt, nameof(Plan)));
+    internal static IReadOnlyList<SqlChangeStep> Plan(SqlChangeLog log, SqlChangeLogHistory history,
+        SqlProvisioningMode mode = SqlProvisioningMode.Apply, CancellationToken token = default)
+    {
+        var steps = new List<SqlChangeStep>();
+        var declared = log.ChangeSets.Select(change => change.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (history.Pending is { } pending)
+        {
+            if (!declared.Contains(pending.Id))
+            { throw SqlSchemaTransition.Failure("CS03202", ErrorMessages.ChangeSetInterruptedMissing, pending.Id); }
+            if (mode == SqlProvisioningMode.Verify)
+            { throw SqlSchemaTransition.Failure("CS03202", ErrorMessages.ChangeSetInterrupted, pending.Id); }
+        }
+
+        long latest = 0;
+        foreach (var change in log.ChangeSets)
+        {
+            token.ThrowIfCancellationRequested();
+            var record = history.Records.GetValueOrDefault(change.Id);
+            if (record?.Outcome == SqlChangeOutcome.RolledBack) { record = null; }
+            if (record is not null) { latest = Math.Max(latest, record.Position); }
+            var outcome = record is null ? SqlChangeOutcome.Applied : SqlChangeOutcome.Reapplied;
+
+            // The receipt preserves the spelling. The preceding completed row tells us
+            // whether the interrupted INSERT said Applied or Reapplied.
+            if (history.Pending is { } resume && StringComparer.OrdinalIgnoreCase.Equals(resume.Id, change.Id))
+            {
+                steps.Insert(0, new(resume.Run, outcome, change with { Id = resume.Id }));
+                continue;
+            }
+
+            if (record is not null)
+            {
+                if (record.Checksum == SqlChangeChecksum.Compute(change.Sql)) { continue; }
+                if (!change.RunsOnChange)
+                { throw SqlSchemaTransition.Failure("CS03201", ErrorMessages.ChangeSetChanged, change.Id); }
+            }
+            if (history.LastRun == long.MaxValue)
+            { throw SqlSchemaTransition.Failure("CS03201", ErrorMessages.ChangeRunExhausted, change.Id); }
+            steps.Add(new(history.LastRun + 1, outcome, change));
+        }
+
+        foreach (var record in history.Records.Values)
+        {
+            token.ThrowIfCancellationRequested();
+            if (record.Outcome == SqlChangeOutcome.RolledBack || declared.Contains(record.Id)) { continue; }
+            if (record.Position < latest)
+            { throw SqlSchemaTransition.Failure("CS03201", ErrorMessages.ChangeSetMissing, record.Id); }
+            if (log.AllowsRollback)
+            { throw SqlSchemaTransition.Failure("CS03105", ErrorMessages.ChangeRollbackUnavailable, record.Id); }
+        }
+        return steps;
+    }
 }
