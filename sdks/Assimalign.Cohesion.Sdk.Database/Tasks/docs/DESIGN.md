@@ -96,7 +96,7 @@ uniqueness, included columns, predicate and full-text configuration.
 
 | Code | Meaning |
 | --- | --- |
-| `COHDBSDK100` | A source or reference could not be read, or the language version is unknown. |
+| `COHDBSDK100` | A source, SQL file or reference could not be read, or the language version is unknown. |
 | `COHDBSDK101` | No schema declaration was found, or a database name (compared ignoring case, across every engine of the project) has more than one. |
 | `COHDBSDK102` | A name must be a non-empty constant. An inline registration needs a direct chain from the parameter of a constant-named `AddDatabase` call. Database names and nonblank migration selectors must satisfy the shared `DatabaseFileNames` rule. An invalid selector names `CohesionDatabaseName`, quotes its trimmed value and gives the rule and reason. |
 | `COHDBSDK103` | A declaration callback needs an inline lambda. |
@@ -106,6 +106,8 @@ uniqueness, included columns, predicate and full-text configuration.
 | `COHDBSDK108` | A schema builder leaves its direct chain, is captured or is used in a loop. A database registration occurs in a loop or nested function. A method outside the project, engine or migrations add-on receives the database builder. |
 | `COHDBSDK109` | Default requires a C# constant. Use DefaultSql for a SQL literal. |
 | `COHDBSDK110` | The project declares a runtime script or script supplier. |
+| `COHDBSDK111` | A statement in a SQL file has a syntax error. The message includes the SQL diagnostic code. |
+| `COHDBSDK112` | A SQL file contains invalid UTF-8 without a UTF-16 or UTF-32 byte order mark. |
 
 ### Outputs
 
@@ -133,6 +135,45 @@ pointing `CohesionDatabaseSchemaOutputDirectory` somewhere new invalidates it; a
 `_CohesionDatabaseCheckSchemaArtifacts`, which runs before the model target, deletes the manifest
 when an artifact it lists is gone, so a hand-deleted artifact is written again instead of the build
 reading a partial set. The artifacts and the manifest are `FileWrites`, and `Clean` removes them.
+
+## SQL files
+
+SQL files are independent of schema extraction. The `Sql` model declares
+`CohesionSqlFile` in the SDK props so a project can remove or update a file.
+The glob uses the .NET SDK's default exclusions. The SQL targets copy the final
+items to hidden `AdditionalFiles` and expose `CohesionSqlFilePath` to Roslyn.
+The normal `None` item keeps the file visible in editors.
+
+The [Database generator](../../../../analyzers/Assimalign.Cohesion.SourceGeneration.Database/docs/DESIGN.md)
+turns each path into a C# constant. A misspelled name fails at compile time.
+Reading files at run time would require a deployment path and could read
+different SQL after the build. An embedded resource would require a lookup
+and decoding at run time. A constant works with the existing string arguments
+and needs no runtime helper. It also shares the program's string literal budget.
+
+The engine hashes the exact script text. A switch between CRLF and LF on
+checkout would otherwise change the receipt hash and give `CS03201`. The
+generator converts CRLF and lone CR to LF and leaves all other text intact.
+The task requires UTF-8 unless a byte order mark selects UTF-16 or UTF-32.
+This avoids a machine-dependent fallback when the compiler reads the file.
+
+Before `CoreCompile`, `CheckSqlFilesTask` checks every statement in every
+file. It and `SqlDeclaredScript` compile the same stateless splitter from
+`Database.Sql.Language/shared/Scripts`. A semicolon token ends a statement.
+Quoted text and comments can contain semicolons. A bare semicolon in
+`BEGIN ATOMIC ... END` still splits the body, just as it does in `Script`.
+The task adds the start of each statement to the parser's offset to locate
+errors in the original file. It uses the maximum expression nesting limit
+and ignores warnings and notes. Only the engine applies script permissions
+and execution rules.
+
+The check skips design-time builds. The SDK records the input paths in
+`$(IntermediateOutputPath)cohesion/sql.inputs` and rewrites the list only
+when it changes. The list, the files and the task assembly are inputs.
+Adding a file with an old timestamp therefore triggers a check too.
+The target deletes `sql.checked` before checking and creates it only on
+success. A failed check runs again next time. MSBuild tracks both files
+for cleanup.
 
 ## Migrations
 

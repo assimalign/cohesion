@@ -146,7 +146,7 @@ $profiles = @(
     }
     [pscustomobject]@{
         Name = 'SdkSmoke.Database'
-        ExpectedOutput = 'Cohesion SDK smoke: Database:Assimalign.Cohesion.AppEnvironment'
+        ExpectedOutput = 'Cohesion SDK smoke: Database:Assimalign.Cohesion.AppEnvironment:SELECT Id FROM Users WHERE Id = @id;'
         Analyzer = $false
     }
     [pscustomobject]@{

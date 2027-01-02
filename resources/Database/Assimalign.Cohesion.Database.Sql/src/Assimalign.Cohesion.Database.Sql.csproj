@@ -20,6 +20,7 @@
 	<ItemGroup>
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="DatabaseNames" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Execution" Module="Parameters" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Language" Module="Scripts" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Language" Module="Types" />
         <CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="Engine" />
         <CohesionSharedSource Include="Assimalign.Cohesion.Database.Security" Module="CallerClaims" />
