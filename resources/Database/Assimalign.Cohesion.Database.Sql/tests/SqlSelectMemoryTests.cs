@@ -34,7 +34,8 @@ public sealed partial class SqlSelectMemoryTests
             "SELECT COUNT(DISTINCT k) FROM t",
             "SELECT STRING_AGG(CAST(v AS TEXT),',' ORDER BY v) FROM t",
             "SELECT t.k FROM t CROSS JOIN u",
-            // The root seeks into a: only b is buffered; fresh a.note cells pay in output.
+            // A small grant probes a directly. With ample memory the
+            // search chooses to buffer a and scan the two candidates.
             "SELECT a.note FROM a RIGHT JOIN b ON a.id=b.aid",
             "SELECT t.k FROM t FULL JOIN u ON t.k=u.k",
             "WITH c AS (SELECT k FROM t) SELECT COUNT(*) FROM c",
@@ -78,7 +79,7 @@ public sealed partial class SqlSelectMemoryTests
             [960, 864, 984, 792, 1176],
             [2016, 1840, 2016, 1840],
             [704, 608, 1248, 1152],
-            [600, 536, 808, 696],
+            [264, 248, 736, 672, 1160, 952],
             [1296, 1200, 1440, 1296],
             [640, 576, 864, 768],
             [832, 736, 864, 768],

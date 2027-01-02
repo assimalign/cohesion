@@ -125,294 +125,321 @@ internal sealed partial class SqlPlanner
 
         (List<int> Visible, SqlJoinTree? Tree) BindItem(SqlFromItem item, HashSet<int>? inaccessible)
         {
-            RuntimeHelpers.EnsureSufficientExecutionStack();
-            int start = bindings.Count;
-            var left = AddReference(item.Table, false, inaccessible);
-            var visible = left.Visible;
-            var root = left.Tree;
-            foreach (var join in item.Joins)
+            Stack<(IEnumerator<SqlJoinClause> Joins, HashSet<int>? Inaccessible, int Start,
+                List<int>? Visible, SqlJoinTree? Root, int Right)>? parents = null;
+            int start = bindings.Count, rightIndex = start;
+            var joins = item.Joins.GetEnumerator();
+            List<int>? visible = null;
+            SqlJoinTree? root = null;
+            var child = item.Table;
+            var rightScope = inaccessible;
+            (List<int> Visible, SqlJoinTree? Tree) rightPart;
+            while (true)
             {
                 _cancellationToken.ThrowIfCancellationRequested();
-                var kind = join.JoinType;
-                int rightIndex = bindings.Count;
-                var rightScope = inaccessible;
-                if (kind is SqlJoinType.RightOuter or SqlJoinType.FullOuter && ContainsLateralInput(join.Table))
+                if (child is SqlJoinedTableReference group)
                 {
-                    rightScope = inaccessible is null ? [] : new(inaccessible);
-                    for (int i = start; i < rightIndex; i++) { rightScope.Add(i); }
+                    (parents ??= new()).Push((joins, inaccessible, start, visible, root, rightIndex));
+                    joins = group.Item.Joins.GetEnumerator();
+                    child = group.Item.Table;
+                    inaccessible = rightScope;
+                    start = rightIndex;
+                    visible = null;
+                    root = null;
+                    continue;
                 }
-                var rightPart = AddReference(join.Table, kind == SqlJoinType.LeftOuter && !join.IsNatural, rightScope);
-                var scope = new SqlExpressionEvaluator(allColumns, _parameters, BindingRange(bindings, start, bindings.Count - start),
-                    defaultCollation: _catalog.DefaultCollation, subquerySlots: _subquerySlots,
-                    functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
-                    outerScope: OuterScope, outerDependencies: OuterDependencies);
-                if (metadataOnly && join.Condition is { } scopedCondition && (queryOwner is not null || dmlScopes is not null))
+                bool nullable = visible is not null && joins.Current is { JoinType: SqlJoinType.LeftOuter, IsNatural: false };
+                Add(child, nullable, rightScope);
+                var binding = bindings[rightIndex];
+                rightPart = ([.. SqlListExtensions.Ordinals(binding.Offset, binding.Source.Columns.Count)],
+                    treeNeeded ? new(rightIndex) : null);
+                while (true)
                 {
-                    var local = BindingRange(bindings, start, bindings.Count - start).MapToArray(binding =>
+                    if (visible is null) { (visible, root) = rightPart; }
+                    else
                     {
-                        var copy = new SqlRelationBinding(binding.Source, binding.Reference, binding.Offset) { IsTarget = binding.IsTarget };
-                        if (binding.HiddenColumns is { } hidden) { copy.HiddenColumns = new(hidden); }
-                        if (binding.UsingColumns is { } merged) { copy.UsingColumns = new(merged); }
-                        return copy;
-                    });
-                    var joinedScope = new SqlExpressionEvaluator(
-                        allColumns.ToArray(), _parameters, local, defaultCollation: _catalog.DefaultCollation,
-                        subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants);
-                    if (queryOwner is not null) { (_queryScopes ??= new()).JoinScopes[(queryOwner, scopedCondition)] = joinedScope; }
-                    dmlScopes?.Add(scopedCondition, joinedScope);
-                }
-                // PostgreSQL parse_clause.c:1242-1274 derives USING names in left-output order.
-                // The dialect compares identifiers ignoring case and retains duplicates for FindUsing.
-                IReadOnlyList<string> usingColumns = join.UsingColumns;
-                if (join.IsNatural)
-                {
-                    bool hasMerged = bindings.Exists(binding => binding.UsingColumns is not null);
-                    SqlCatalogColumn NaturalColumn(int ordinal)
+                        Join(joins.Current, start, rightIndex, rightPart, ref visible, ref root);
+                    }
+                    if (joins.MoveNext())
                     {
-                        var column = (hasMerged ? scope.MergedColumn(ordinal)?.Column : null) ?? allColumns[ordinal];
-                        if (column.HasSynthesizedName)
+                        var following = joins.Current;
+                        child = following.Table;
+                        rightScope = inaccessible;
+                        rightIndex = bindings.Count;
+                        if (following.JoinType is SqlJoinType.RightOuter or SqlJoinType.FullOuter && ContainsLateralInput(child))
                         {
-                            throw new SqlPlanningException("CS01015", string.Format(CultureInfo.CurrentCulture,
-                                ErrorMessages.NaturalSynthesizedName, column.Name), join.Location);
+                            rightScope = inaccessible is null ? [] : new(inaccessible);
+                            for (int i = start; i < rightIndex; i++) { rightScope.Add(i); }
                         }
-                        return column;
+                        break;
                     }
-                    var rightNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (int ordinal in rightPart.Visible) { rightNames.Add(NaturalColumn(ordinal).Name); }
-                    var shared = new List<string>();
-                    foreach (int ordinal in visible)
-                    {
-                        string name = NaturalColumn(ordinal).Name;
-                        if (rightNames.Contains(name)) { shared.Add(name); }
-                    }
-                    usingColumns = shared;
-                    if (usingColumns.Count == 0)
-                    {
-                        if (!metadataOnly && kind == SqlJoinType.FullOuter)
-                        {
-                            throw new SqlPlanningException("CS05070", ErrorMessages.FullJoinCondition, join.Location);
-                        }
-                        if (kind == SqlJoinType.Inner) { kind = SqlJoinType.Cross; }
-                    }
-                    else if (kind == SqlJoinType.Cross) { kind = SqlJoinType.Inner; }
-                    if (kind == SqlJoinType.LeftOuter) { Nullify(rightIndex, bindings.Count, []); }
-                    if (ViewDefinitionBinding is { } binding)
-                    {
-                        string keyword = kind switch
-                        {
-                            SqlJoinType.Cross => "CROSS JOIN",
-                            SqlJoinType.LeftOuter => "LEFT OUTER JOIN",
-                            SqlJoinType.RightOuter => "RIGHT OUTER JOIN",
-                            SqlJoinType.FullOuter => "FULL OUTER JOIN",
-                            _ => "INNER JOIN",
-                        };
-                        var header = join.KeywordLocation!;
-                        binding.Edits[header.Start] = (header.End - header.Start, keyword);
-                        if (usingColumns.Count > 0)
-                        {
-                            binding.Edits[join.Location!.End] = (0, " USING (" + string.Join(", ", usingColumns.MapToArray(SqlObjectIdentity.Quote)) + ")");
-                        }
-                        else if (kind is SqlJoinType.LeftOuter or SqlJoinType.RightOuter)
-                        {
-                            binding.Edits[join.Location!.End] = (0, " ON TRUE");
-                        }
-                    }
-                }
-                var equalities = new List<(int Left, int Right, Collation Collation)>();
-                // PostgreSQL parse_clause.c:1408-1411 preserves zero-name outer joins.
-                SqlBoundExpression? condition = join.IsNatural && usingColumns.Count == 0 &&
-                    kind is SqlJoinType.LeftOuter or SqlJoinType.RightOuter ? new SqlBoundConstant(true) : null;
-                if (join.Condition is { } on)
-                {
-                    if (ContainsAggregate(on))
-                    {
-                        if (!metadataOnly) { throw new SqlPlanningException("CS05017", ErrorMessages.SqlPlannerBindJoinSqlPlanning, on.Location); }
-                    }
-                    if (!metadataOnly)
-                    {
-                        condition = BindJoinCondition(on, scope, equalities);
-                    }
-                }
-                else if (usingColumns.Count > 0)
-                {
-                    var merged = new List<int>();
-                    var predicates = new List<SqlBoundExpression>();
-                    var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    List<string>? comparisons = ViewDefinitionBinding?.Rename?.ColumnName is { } renamed &&
-                        usingColumns.ContainsName(renamed) ? [] : null;
-                    for (int index = 0; index < usingColumns.Count; index++)
-                    {
-                        string name = usingColumns[index];
-                        try
-                        {
-                            if (!names.Add(name))
-                            {
-                                throw new SqlPlanningException("CS01015", string.Format(CultureInfo.CurrentCulture,
-                                    ErrorMessages.SqlPlannerBindJoinSqlPlanning2, name));
-                            }
-                            int leftOrdinal = FindUsing(visible, name, "left");
-                            int rightOrdinal = FindUsing(rightPart.Visible, name, "right");
-                            if (ViewDefinitionBinding is not null)
-                            {
-                                var leftSource = OwnerOf(bindings, leftOrdinal);
-                                RecordViewColumn(leftSource.Source, leftOrdinal - leftSource.Offset);
-                                var rightSource = OwnerOf(bindings, rightOrdinal);
-                                RecordViewColumn(rightSource.Source, rightOrdinal - rightSource.Offset);
-                            }
-                            if (comparisons is not null)
-                            {
-                                comparisons.Add(RenderViewColumn(leftOrdinal, allColumns, bindings, bindings[start].Reference, scope, merged: true) +
-                                    " = " + RenderViewColumn(rightOrdinal, allColumns, bindings, bindings[rightIndex].Reference, scope, merged: true));
-                            }
-                            var previous = scope.MergedColumn(leftOrdinal);
-                            var leftColumn = previous?.Column ?? allColumns[leftOrdinal];
-                            var previousRight = scope.MergedColumn(rightOrdinal);
-                            var rightColumn = previousRight?.Column ?? allColumns[rightOrdinal];
-                            SqlSpatial.RequireComparable(leftColumn.Type.Type);
-                            SqlSpatial.RequireComparable(rightColumn.Type.Type);
-                            var common = UsingType(leftColumn.Type, rightColumn.Type, name, statement);
-                            bool sameDomain = string.Equals(leftColumn.DomainName, rightColumn.DomainName, StringComparison.OrdinalIgnoreCase);
-                            string? domain = leftColumn.DomainName;
-                            if (!sameDomain)
-                            {
-                                common = new DatabaseTypeInfo(common.Type);
-                                // USING strips a domain, but its base can still be
-                                // an enum. Keep that identity on the merged column.
-                                var enumeration = scope.EnumByName(domain);
-                                if (enumeration != scope.EnumByName(rightColumn.DomainName))
-                                { throw SqlEnumOperations.Mismatch(); }
-                                domain = enumeration?.Name;
-                            }
-                            // A plain USING equality only compares the operands. A merged
-                            // output promotes the chosen input when its name is bound. A
-                            // coercion or a FULL join builds a new value from both inputs.
-                            bool comparison = kind != SqlJoinType.FullOuter &&
-                                SameUsingType(leftColumn.Type, common) && SameUsingType(rightColumn.Type, common);
-                            var leftValue = previous?.Value ?? scope.BindSourceColumn(leftOrdinal, comparison);
-                            var rightValue = previousRight?.Value ?? scope.BindSourceColumn(rightOrdinal, comparison);
-                            if (!comparison)
-                            {
-                                if (previous?.Value is SqlBoundColumn a) { scope.MarkColumn(a.Ordinal); }
-                                if (previousRight?.Value is SqlBoundColumn b) { scope.MarkColumn(b.Ordinal); }
-                            }
-                            // PostgreSQL parse_clause.c:1676-1709,1718-1733: choose a common type,
-                            // coerce inputs, prefer an unchanged INNER input, and preserve the outer side.
-                            // RIGHT reads the coerced right value (parse_clause.c:1735-1738).
-                            var value = kind == SqlJoinType.RightOuter
-                                ? CoerceUsing(rightValue, rightColumn.Type, common)
-                                : CoerceUsing(leftValue, leftColumn.Type, common);
-                            if (kind == SqlJoinType.FullOuter)
-                            {
-                                // PostgreSQL parse_clause.c:1740-1756: a FULL merged column
-                                // reads the first non-NULL input after both common-type coercions.
-                                value = new SqlBoundCoalesce([value, CoerceUsing(rightValue, rightColumn.Type, common)], common.Type);
-                            }
-                            if (kind == SqlJoinType.Inner && !ReferenceEquals(value, leftValue))
-                            {
-                                // PostgreSQL parse_clause.c:1680-1700 also relabels a typmod
-                                // mismatch; prefer the right input only if it needs no coercion.
-                                var coercedRight = CoerceUsing(rightValue, rightColumn.Type, common);
-                                if (ReferenceEquals(coercedRight, rightValue)) { value = rightValue; }
-                            }
-                            var candidate = SqlCollationCandidate.Combine(
-                                new SqlCollationCandidate(leftColumn.Collation ?? _catalog.DefaultCollation, leftColumn.Collation is null ? 1 : 2),
-                                new SqlCollationCandidate(rightColumn.Collation ?? _catalog.DefaultCollation, rightColumn.Collation is null ? 1 : 2));
-                            if (candidate.IsIndeterminate)
-                            {
-                                throw new SqlPlanningException("CS02101", string.Format(CultureInfo.CurrentCulture,
-                                    ErrorMessages.JoinColumnCollationConflict, name, leftColumn.Collation!.Name, rightColumn.Collation!.Name));
-                            }
-                            var collation = new SqlBoundCollation(candidate.Collation!);
-                            predicates.Add(new SqlBoundBinary(SqlBinaryOperator.Equal, leftValue, rightValue, collation));
-                            if (leftValue is SqlBoundColumn physical && !allColumns[rightOrdinal].IsVirtual)
-                            {
-                                equalities.Add((physical.Ordinal, rightOrdinal, collation.Resolve(null)));
-                            }
-                            var owner = OwnerOf(bindings, leftOrdinal);
-                            owner.UsingColumns ??= [];
-                            owner.UsingColumns[leftOrdinal] = new SqlUsingColumn(
-                                new SqlCatalogColumn(name, common,
-                                    kind == SqlJoinType.FullOuter ? leftColumn.IsNullable || rightColumn.IsNullable
-                                        : kind == SqlJoinType.RightOuter ? rightColumn.IsNullable : leftColumn.IsNullable,
-                                    collation: kind == SqlJoinType.FullOuter
-                                        ? leftColumn.Collation is not null || rightColumn.Collation is not null ? collation.Resolve(null) : null
-                                        : kind == SqlJoinType.RightOuter ? rightColumn.Collation : leftColumn.Collation,
-                                    // PostgreSQL parse_coerce.c:1360-1387 preserves identical domains.
-                                    domainName: domain)
-                                { HasSynthesizedName = leftColumn.HasSynthesizedName || rightColumn.HasSynthesizedName }, value);
-                            merged.Add(leftOrdinal);
-                            var hiddenOwner = OwnerOf(bindings, rightOrdinal);
-                            (hiddenOwner.HiddenColumns ??= []).Add(rightOrdinal - hiddenOwner.Offset);
-                        }
-                        catch (SqlPlanningException failure)
-                        {
-                            throw failure.AtJoinColumn(join.Location, join.IsNatural ? null : index, name);
-                        }
-                    }
-                    condition = predicates.Count == 1 ? predicates[0] : new SqlBoundLogical(false, predicates.ToArray());
-                    if (comparisons is not null) { RewriteUsing(ViewDefinitionBinding!, join, comparisons); }
-                    visible = MergedFirst(merged, visible);
-                }
-                if (!metadataOnly && (!SqlLanguageProfile.SupportsJoin(kind) ||
-                    (kind != SqlJoinType.Cross && condition is null) ||
-                    (kind == SqlJoinType.Cross && condition is not null)))
-                {
-                    throw new SqlPlanningException("CS05013", ErrorMessages.SqlPlannerBindJoinSqlPlanning3, statement.Location);
-                }
-                if (kind is SqlJoinType.RightOuter or SqlJoinType.FullOuter)
-                {
-                    Nullify(start, rightIndex, usingColumns);
-                }
-                if (kind == SqlJoinType.FullOuter) { Nullify(rightIndex, bindings.Count, []); }
-                foreach (int ordinal in rightPart.Visible)
-                {
-                    var owner = OwnerOf(bindings, ordinal);
-                    if (owner.HiddenColumns?.Contains(ordinal - owner.Offset) != true) { visible.Add(ordinal); }
-                }
-                var access = kind != SqlJoinType.FullOuter && bindings.Count == rightIndex + 1
-                    ? SelectJoinAccessPath(bindings, allColumns, equalities, rightIndex,
-                        !treeNeeded && rightIndex == 1 && start == 0 && kind == SqlJoinType.Inner) : null;
-                if (kind == SqlJoinType.RightOuter)
-                {
-                    access = rightIndex == 1 && start == 0 && bindings.Count == 2
-                        ? SelectJoinAccessPath(bindings, allColumns, equalities, rightIndex, false, 1) : null;
-                }
-                var step = new SqlJoinStep(rightIndex, kind, condition, access);
-                if (!metadataOnly && kind == SqlJoinType.FullOuter)
-                {
-                    var keys = HashKeys(condition, bindings, allColumns, rightIndex, bindings.Count - 1,
-                        fullFrame: true, allowFallibleKeys: queryOwner is not null, isFull: true)
-                        ?? FullVirtualKey(condition, bindings, allColumns, rightIndex);
-                    if (keys is null)
-                    {
-                        throw new SqlPlanningException("CS05070", ErrorMessages.FullJoinCondition, join.Condition?.Location ?? statement.Location);
-                    }
-                    step = step with { Hash = keys };
-                }
-                allSteps.Add(step);
-                if (treeNeeded)
-                {
-                    root = kind == SqlJoinType.RightOuter
-                        ? new(-1, rightPart.Tree, root, step) : new(-1, root, rightPart.Tree, step);
+                    joins.Dispose();
+                    if (parents is null || parents.Count == 0) { return (visible, root); }
+                    rightPart = (visible, root);
+                    (joins, inaccessible, start, visible, root, rightIndex) = parents.Pop();
+                    if (visible is not null && joins.Current is { JoinType: SqlJoinType.LeftOuter, IsNatural: false })
+                    { Nullify(rightIndex, bindings.Count, []); }
                 }
             }
-
-            return (visible, root);
         }
 
-        (List<int> Visible, SqlJoinTree? Tree) AddReference(SqlRelationReference reference, bool nullable, HashSet<int>? inaccessible)
+        void Join(SqlJoinClause join, int start, int rightIndex,
+            (List<int> Visible, SqlJoinTree? Tree) rightPart, ref List<int> visible, ref SqlJoinTree? root)
         {
-            if (reference is SqlJoinedTableReference group)
+            var kind = join.JoinType;
+            var scope = new SqlExpressionEvaluator(allColumns, _parameters, BindingRange(bindings, start, bindings.Count - start),
+                defaultCollation: _catalog.DefaultCollation, subquerySlots: _subquerySlots,
+                functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
+                outerScope: OuterScope, outerDependencies: OuterDependencies);
+            if (metadataOnly && join.Condition is { } scopedCondition && (queryOwner is not null || dmlScopes is not null))
             {
-                int start = bindings.Count;
-                var part = BindItem(group.Item, inaccessible);
-                if (nullable) { Nullify(start, bindings.Count, []); }
-                return part;
+                var local = BindingRange(bindings, start, bindings.Count - start).MapToArray(binding =>
+                {
+                    var copy = new SqlRelationBinding(binding.Source, binding.Reference, binding.Offset) { IsTarget = binding.IsTarget };
+                    if (binding.HiddenColumns is { } hidden) { copy.HiddenColumns = new(hidden); }
+                    if (binding.UsingColumns is { } merged) { copy.UsingColumns = new(merged); }
+                    return copy;
+                });
+                var joinedScope = new SqlExpressionEvaluator(
+                    allColumns.ToArray(), _parameters, local, defaultCollation: _catalog.DefaultCollation,
+                    subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants);
+                if (queryOwner is not null) { (_queryScopes ??= new()).JoinScopes[(queryOwner, scopedCondition)] = joinedScope; }
+                dmlScopes?.Add(scopedCondition, joinedScope);
             }
-            int index = bindings.Count;
-            Add(reference, nullable, inaccessible);
-            return ([.. SqlListExtensions.Ordinals(bindings[index].Offset, bindings[index].Source.Columns.Count)],
-                treeNeeded ? new(index) : null);
+            // PostgreSQL parse_clause.c:1242-1274 derives USING names in left-output order.
+            // The dialect compares identifiers ignoring case and retains duplicates for FindUsing.
+            IReadOnlyList<string> usingColumns = join.UsingColumns;
+            if (join.IsNatural)
+            {
+                bool hasMerged = bindings.Exists(binding => binding.UsingColumns is not null);
+                SqlCatalogColumn NaturalColumn(int ordinal)
+                {
+                    var column = (hasMerged ? scope.MergedColumn(ordinal)?.Column : null) ?? allColumns[ordinal];
+                    if (column.HasSynthesizedName)
+                    {
+                        throw new SqlPlanningException("CS01015", string.Format(CultureInfo.CurrentCulture,
+                            ErrorMessages.NaturalSynthesizedName, column.Name), join.Location);
+                    }
+                    return column;
+                }
+                var rightNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (int ordinal in rightPart.Visible) { rightNames.Add(NaturalColumn(ordinal).Name); }
+                var shared = new List<string>();
+                foreach (int ordinal in visible)
+                {
+                    string name = NaturalColumn(ordinal).Name;
+                    if (rightNames.Contains(name)) { shared.Add(name); }
+                }
+                usingColumns = shared;
+                if (usingColumns.Count == 0)
+                {
+                    if (!metadataOnly && kind == SqlJoinType.FullOuter)
+                    {
+                        throw new SqlPlanningException("CS05070", ErrorMessages.FullJoinCondition, join.Location);
+                    }
+                    if (kind == SqlJoinType.Inner) { kind = SqlJoinType.Cross; }
+                }
+                else if (kind == SqlJoinType.Cross) { kind = SqlJoinType.Inner; }
+                if (kind == SqlJoinType.LeftOuter) { Nullify(rightIndex, bindings.Count, []); }
+                if (ViewDefinitionBinding is { } binding)
+                {
+                    string keyword = kind switch
+                    {
+                        SqlJoinType.Cross => "CROSS JOIN",
+                        SqlJoinType.LeftOuter => "LEFT OUTER JOIN",
+                        SqlJoinType.RightOuter => "RIGHT OUTER JOIN",
+                        SqlJoinType.FullOuter => "FULL OUTER JOIN",
+                        _ => "INNER JOIN",
+                    };
+                    var header = join.KeywordLocation!;
+                    binding.Edits[header.Start] = (header.End - header.Start, keyword);
+                    if (usingColumns.Count > 0)
+                    {
+                        binding.Edits[join.Location!.End] = (0, " USING (" + string.Join(", ", usingColumns.MapToArray(SqlObjectIdentity.Quote)) + ")");
+                    }
+                    else if (kind is SqlJoinType.LeftOuter or SqlJoinType.RightOuter)
+                    {
+                        binding.Edits[join.Location!.End] = (0, " ON TRUE");
+                    }
+                }
+            }
+            var equalities = new List<(int Left, int Right, Collation Collation)>();
+            // PostgreSQL parse_clause.c:1408-1411 preserves zero-name outer joins.
+            SqlBoundExpression? condition = join.IsNatural && usingColumns.Count == 0 &&
+                kind is SqlJoinType.LeftOuter or SqlJoinType.RightOuter ? new SqlBoundConstant(true) : null;
+            if (join.Condition is { } on)
+            {
+                if (ContainsAggregate(on))
+                {
+                    if (!metadataOnly) { throw new SqlPlanningException("CS05017", ErrorMessages.SqlPlannerBindJoinSqlPlanning, on.Location); }
+                }
+                if (!metadataOnly)
+                {
+                    condition = BindJoinCondition(on, scope, equalities);
+                }
+            }
+            else if (usingColumns.Count > 0)
+            {
+                var merged = new List<int>();
+                var predicates = new List<SqlBoundExpression>();
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                List<string>? comparisons = ViewDefinitionBinding?.Rename?.ColumnName is { } renamed &&
+                    usingColumns.ContainsName(renamed) ? [] : null;
+                for (int index = 0; index < usingColumns.Count; index++)
+                {
+                    string name = usingColumns[index];
+                    try
+                    {
+                        if (!names.Add(name))
+                        {
+                            throw new SqlPlanningException("CS01015", string.Format(CultureInfo.CurrentCulture,
+                                ErrorMessages.SqlPlannerBindJoinSqlPlanning2, name));
+                        }
+                        int leftOrdinal = FindUsing(visible, name, "left");
+                        int rightOrdinal = FindUsing(rightPart.Visible, name, "right");
+                        if (ViewDefinitionBinding is not null)
+                        {
+                            var leftSource = OwnerOf(bindings, leftOrdinal);
+                            RecordViewColumn(leftSource.Source, leftOrdinal - leftSource.Offset);
+                            var rightSource = OwnerOf(bindings, rightOrdinal);
+                            RecordViewColumn(rightSource.Source, rightOrdinal - rightSource.Offset);
+                        }
+                        if (comparisons is not null)
+                        {
+                            comparisons.Add(RenderViewColumn(leftOrdinal, allColumns, bindings, bindings[start].Reference, scope, merged: true) +
+                                " = " + RenderViewColumn(rightOrdinal, allColumns, bindings, bindings[rightIndex].Reference, scope, merged: true));
+                        }
+                        var previous = scope.MergedColumn(leftOrdinal);
+                        var leftColumn = previous?.Column ?? allColumns[leftOrdinal];
+                        var previousRight = scope.MergedColumn(rightOrdinal);
+                        var rightColumn = previousRight?.Column ?? allColumns[rightOrdinal];
+                        SqlSpatial.RequireComparable(leftColumn.Type.Type);
+                        SqlSpatial.RequireComparable(rightColumn.Type.Type);
+                        var common = UsingType(leftColumn.Type, rightColumn.Type, name, statement);
+                        bool sameDomain = string.Equals(leftColumn.DomainName, rightColumn.DomainName, StringComparison.OrdinalIgnoreCase);
+                        string? domain = leftColumn.DomainName;
+                        if (!sameDomain)
+                        {
+                            common = new DatabaseTypeInfo(common.Type);
+                            // USING strips a domain, but its base can still be
+                            // an enum. Keep that identity on the merged column.
+                            var enumeration = scope.EnumByName(domain);
+                            if (enumeration != scope.EnumByName(rightColumn.DomainName))
+                            { throw SqlEnumOperations.Mismatch(); }
+                            domain = enumeration?.Name;
+                        }
+                        // A plain USING equality only compares the operands. A merged
+                        // output promotes the chosen input when its name is bound. A
+                        // coercion or a FULL join builds a new value from both inputs.
+                        bool comparison = kind != SqlJoinType.FullOuter &&
+                            SameUsingType(leftColumn.Type, common) && SameUsingType(rightColumn.Type, common);
+                        var leftValue = previous?.Value ?? scope.BindSourceColumn(leftOrdinal, comparison);
+                        var rightValue = previousRight?.Value ?? scope.BindSourceColumn(rightOrdinal, comparison);
+                        if (!comparison)
+                        {
+                            if (previous?.Value is SqlBoundColumn a) { scope.MarkColumn(a.Ordinal); }
+                            if (previousRight?.Value is SqlBoundColumn b) { scope.MarkColumn(b.Ordinal); }
+                        }
+                        // PostgreSQL parse_clause.c:1676-1709,1718-1733: choose a common type,
+                        // coerce inputs, prefer an unchanged INNER input, and preserve the outer side.
+                        // RIGHT reads the coerced right value (parse_clause.c:1735-1738).
+                        var value = kind == SqlJoinType.RightOuter
+                            ? CoerceUsing(rightValue, rightColumn.Type, common)
+                            : CoerceUsing(leftValue, leftColumn.Type, common);
+                        if (kind == SqlJoinType.FullOuter)
+                        {
+                            // PostgreSQL parse_clause.c:1740-1756: a FULL merged column
+                            // reads the first non-NULL input after both common-type coercions.
+                            value = new SqlBoundCoalesce([value, CoerceUsing(rightValue, rightColumn.Type, common)], common.Type);
+                        }
+                        if (kind == SqlJoinType.Inner && !ReferenceEquals(value, leftValue))
+                        {
+                            // PostgreSQL parse_clause.c:1680-1700 also relabels a typmod
+                            // mismatch; prefer the right input only if it needs no coercion.
+                            var coercedRight = CoerceUsing(rightValue, rightColumn.Type, common);
+                            if (ReferenceEquals(coercedRight, rightValue)) { value = rightValue; }
+                        }
+                        var candidate = SqlCollationCandidate.Combine(
+                            new SqlCollationCandidate(leftColumn.Collation ?? _catalog.DefaultCollation, leftColumn.Collation is null ? 1 : 2),
+                            new SqlCollationCandidate(rightColumn.Collation ?? _catalog.DefaultCollation, rightColumn.Collation is null ? 1 : 2));
+                        if (candidate.IsIndeterminate)
+                        {
+                            throw new SqlPlanningException("CS02101", string.Format(CultureInfo.CurrentCulture,
+                                ErrorMessages.JoinColumnCollationConflict, name, leftColumn.Collation!.Name, rightColumn.Collation!.Name));
+                        }
+                        var collation = new SqlBoundCollation(candidate.Collation!);
+                        predicates.Add(new SqlBoundBinary(SqlBinaryOperator.Equal, leftValue, rightValue, collation));
+                        if (leftValue is SqlBoundColumn physical && !allColumns[rightOrdinal].IsVirtual)
+                        {
+                            equalities.Add((physical.Ordinal, rightOrdinal, collation.Resolve(null)));
+                        }
+                        var owner = OwnerOf(bindings, leftOrdinal);
+                        owner.UsingColumns ??= [];
+                        owner.UsingColumns[leftOrdinal] = new SqlUsingColumn(
+                            new SqlCatalogColumn(name, common,
+                                kind == SqlJoinType.FullOuter ? leftColumn.IsNullable || rightColumn.IsNullable
+                                    : kind == SqlJoinType.RightOuter ? rightColumn.IsNullable : leftColumn.IsNullable,
+                                collation: kind == SqlJoinType.FullOuter
+                                    ? leftColumn.Collation is not null || rightColumn.Collation is not null ? collation.Resolve(null) : null
+                                    : kind == SqlJoinType.RightOuter ? rightColumn.Collation : leftColumn.Collation,
+                                // PostgreSQL parse_coerce.c:1360-1387 preserves identical domains.
+                                domainName: domain)
+                            { HasSynthesizedName = leftColumn.HasSynthesizedName || rightColumn.HasSynthesizedName }, value);
+                        merged.Add(leftOrdinal);
+                        var hiddenOwner = OwnerOf(bindings, rightOrdinal);
+                        (hiddenOwner.HiddenColumns ??= []).Add(rightOrdinal - hiddenOwner.Offset);
+                    }
+                    catch (SqlPlanningException failure)
+                    {
+                        throw failure.AtJoinColumn(join.Location, join.IsNatural ? null : index, name);
+                    }
+                }
+                condition = predicates.Count == 1 ? predicates[0] : new SqlBoundLogical(false, predicates.ToArray());
+                if (comparisons is not null) { RewriteUsing(ViewDefinitionBinding!, join, comparisons); }
+                visible = MergedFirst(merged, visible);
+            }
+            if (!metadataOnly && (!SqlLanguageProfile.SupportsJoin(kind) ||
+                (kind != SqlJoinType.Cross && condition is null) ||
+                (kind == SqlJoinType.Cross && condition is not null)))
+            {
+                throw new SqlPlanningException("CS05013", ErrorMessages.SqlPlannerBindJoinSqlPlanning3, statement.Location);
+            }
+            if (kind is SqlJoinType.RightOuter or SqlJoinType.FullOuter)
+            {
+                Nullify(start, rightIndex, usingColumns);
+            }
+            if (kind == SqlJoinType.FullOuter) { Nullify(rightIndex, bindings.Count, []); }
+            foreach (int ordinal in rightPart.Visible)
+            {
+                var owner = OwnerOf(bindings, ordinal);
+                if (owner.HiddenColumns?.Contains(ordinal - owner.Offset) != true) { visible.Add(ordinal); }
+            }
+            var access = kind is not (SqlJoinType.FullOuter or SqlJoinType.RightOuter) && bindings.Count == rightIndex + 1
+                ? SelectJoinAccessPath(bindings, allColumns, equalities, rightIndex,
+                    !treeNeeded && rightIndex == 1 && start == 0 && kind == SqlJoinType.Inner) : null;
+            if (kind == SqlJoinType.RightOuter)
+            {
+                access = rightIndex == 1 && start == 0 && bindings.Count == 2
+                    ? SelectJoinAccessPath(bindings, allColumns, equalities, rightIndex, false, 1) : null;
+            }
+            var step = new SqlJoinStep(rightIndex, kind, condition, access);
+            if (!metadataOnly && kind == SqlJoinType.FullOuter)
+            {
+                var keys = HashKeys(condition, bindings, allColumns, rightIndex, bindings.Count - 1,
+                    fullFrame: true, allowFallibleKeys: true, isFull: true)
+                    ?? FullVirtualKey(condition, bindings, allColumns, rightIndex);
+                if (keys is null)
+                {
+                    throw new SqlPlanningException("CS05070", ErrorMessages.FullJoinCondition, join.Condition?.Location ?? statement.Location);
+                }
+                step = step with { Hash = keys };
+            }
+            allSteps.Add(step);
+            if (treeNeeded)
+            {
+                root = kind == SqlJoinType.RightOuter
+                    ? new(-1, rightPart.Tree, root, step) : new(-1, root, rightPart.Tree, step);
+            }
         }
 
         void Nullify(int start, int end, IReadOnlyList<string> preservedMerged)
@@ -530,11 +557,11 @@ internal sealed partial class SqlPlanner
         return ordered;
     }
 
-    // The pairs of columns that a condition's AND terms compare for equality.
+    // The pairs of columns that a condition's AND terms compare for equality, behind a guard as well.
     private static List<(int Left, int Right, Collation Collation)> ColumnEqualities(SqlBoundExpression? condition, bool fixedCollation = false)
     {
         var equalities = new List<(int Left, int Right, Collation Collation)>();
-        foreach (var conjunct in SqlPredicateImplication.Conjuncts(condition))
+        foreach (var conjunct in SqlPredicateImplication.Conjuncts(condition, throughTrue: true))
         {
             if (conjunct is SqlBoundBinary { Operator: SqlBinaryOperator.Equal, Left: SqlBoundColumn left, Right: SqlBoundColumn right } term &&
                 (!fixedCollation || term.Collation.IsFixed))
@@ -558,7 +585,7 @@ internal sealed partial class SqlPlanner
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (reference is not SqlJoinedTableReference group) { yield return reference; }
-        else { foreach (var relation in SourceRelations([group.Item])) { yield return relation; } }
+        else { foreach (var relation in GroupLeaves(group.Item)) { yield return relation; } }
     }
 
     private static IEnumerable<SqlJoinClause> SourceJoins(IReadOnlyList<SqlFromItem> sources)
@@ -567,13 +594,43 @@ internal sealed partial class SqlPlanner
         foreach (var item in sources)
         {
             if (item.Table is SqlJoinedTableReference first)
-            { foreach (var join in SourceJoins([first.Item])) { yield return join; } }
+            { foreach (var join in GroupJoins(first.Item)) { yield return join; } }
             foreach (var join in item.Joins)
             {
                 if (join.Table is SqlJoinedTableReference right)
-                { foreach (var child in SourceJoins([right.Item])) { yield return child; } }
+                { foreach (var child in GroupJoins(right.Item)) { yield return child; } }
                 yield return join;
             }
+        }
+    }
+
+    private static IEnumerable<SqlRelationReference> GroupLeaves(SqlFromItem item)
+    {
+        var pending = new Stack<(SqlFromItem Item, int Next)>();
+        pending.Push((item, -1));
+        while (pending.TryPop(out var visit))
+        {
+            var (part, next) = visit;
+            if (next == part.Joins.Count) { continue; }
+            var child = next < 0 ? part.Table : part.Joins[next].Table;
+            pending.Push((part, next + 1));
+            if (child is SqlJoinedTableReference group) { pending.Push((group.Item, -1)); }
+            else { yield return child; }
+        }
+    }
+
+    private static IEnumerable<SqlJoinClause> GroupJoins(SqlFromItem item)
+    {
+        var pending = new Stack<(SqlFromItem Item, int Next)>();
+        pending.Push((item, -1));
+        while (pending.TryPop(out var visit))
+        {
+            var (part, next) = visit;
+            if (next > 0) { yield return part.Joins[next - 1]; }
+            if (next == part.Joins.Count) { continue; }
+            var child = next < 0 ? part.Table : part.Joins[next].Table;
+            pending.Push((part, next + 1));
+            if (child is SqlJoinedTableReference group) { pending.Push((group.Item, -1)); }
         }
     }
 
@@ -674,7 +731,7 @@ internal sealed partial class SqlPlanner
                     {
                         int candidate = equality.Left == joined ? equality.Right : equality.Right == joined ? equality.Left : -1;
                         bool inOuter = inner == 0 ? candidate >= bindings[1].Offset && candidate < bindings[1].Offset + bindings[1].Source.Columns.Count
-                            : candidate >= 0 && candidate < innerBinding.Offset;
+                            : candidate >= 0 && InputOf(bindings, candidate) < inner;
                         if (inOuter && columns[joined].Type.ElementType?.Type == columns[candidate].Type.ElementType?.Type &&
                             CanSeekJoinEquality(columns[joined].Type.Type, columns[candidate].Type.Type) &&
                             ((columns[joined].Type.ElementType ?? columns[joined].Type).Type is not (DatabaseType.String or DatabaseType.Character or DatabaseType.Json) ||

@@ -207,7 +207,10 @@ internal sealed partial class SqlPlanExecutor
                 inputs[i] = inputs[i] with { Access = Keys(table, inputs[i].Access, condition, binding.Offset, binding.Source) };
             }
             if (planner.EmptyJoin(plan, inputs, frame, evaluator, budget) is { } empty) { return empty; }
-            return SqlPlanner.WithoutEmptyProbes(plan with { Inputs = inputs });
+            return SqlPlanner.WithoutEmptyProbes(plan with
+            {
+                Inputs = inputs, Groups = plan.Groups is { } groups ? groups.With(Join(groups.Plan)) : null,
+            });
         }
     }
 }

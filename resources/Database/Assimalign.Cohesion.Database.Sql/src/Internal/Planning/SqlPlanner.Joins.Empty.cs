@@ -85,18 +85,6 @@ internal sealed partial class SqlPlanner
                 (result.Length == 0 || result[0] is null);
     }
 
-    internal static bool RequiresPartner(SqlJoinPlan plan, int i)
-    {
-        var binding = plan.Bindings[i];
-        if (RejectsAddedRow(plan.Where, binding)) { return true; }
-        for (int j = i; j < plan.Steps.Count; j++)
-        {
-            if (plan.Steps[j].Kind == SqlJoinType.Inner && RejectsAddedRow(plan.Steps[j].Condition, binding))
-            { return true; }
-        }
-        return false;
-    }
-
     internal static SqlBoundExpression? JoinCondition(SqlJoinPlan plan, SqlBoundExpression? filter)
     {
         List<SqlBoundExpression>? terms = null;

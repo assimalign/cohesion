@@ -395,11 +395,33 @@ internal sealed partial class SqlPlanner
                     {
                         int first = join.FirstBinding;
                         JoinInput(first, above);
+                        SqlCatalogColumn[]? qualified = null;
+                        Stack<(int Last, int Parent)>? blocks = null;
                         for (int i = 0; i < join.Steps.Count; i++)
                         {
                             var step = join.Steps[i];
                             int inner = join.InnerBinding(i);
                             var binding = join.Bindings[inner];
+                            while (blocks is { Count: > 0 } && blocks.Peek().Last < i) { above = blocks.Pop().Parent; }
+                            if (step is SqlBlockStep { Opens: { } block })
+                            {
+                                (blocks ??= new()).Push((i + block.Width - 1, above));
+                                if (qualified is null)
+                                {
+                                    qualified = join.Columns.CopyToArray();
+                                    foreach (var member in join.Bindings)
+                                    {
+                                        for (int n = 0; n < member.Source.Columns.Count; n++)
+                                        {
+                                            int slot = member.Offset + n;
+                                            qualified[slot] = new(JoinProbeReference(join.Bindings, slot), qualified[slot].Type);
+                                        }
+                                    }
+                                }
+                                Add("JoinBlock", above, null, detail: "LeftOuter; ON " +
+                                    SqlPredicateImplication.Describe([block.On], qualified));
+                                above = nodes.Count - 1;
+                            }
                             int stepId = nodes.Count;
                             string algorithm = !recursiveDemand && step.Hash is not null ? "HashJoin"
                                 : step.Access is not null ? "IndexNestedLoop" : "NestedLoop";
@@ -410,8 +432,11 @@ internal sealed partial class SqlPlanner
                                 estimated = step.Hash is not null ? Math.Min(outerCount.Count, innerCount.Count)
                                     : outerCount.Count * innerCount.Count;
                             }
+                            var kind = step is SqlBlockStep ? SqlJoinType.Inner : step.Kind;
+                            string normalization = kind == SqlJoinType.LeftOuter && binding.Offset < join.Bindings[first].Offset
+                                ? "; normalized RIGHT to LEFT; physical=LeftOuter" : "";
                             Add("JoinStep", above, Target(binding.Source),
-                                detail: $"{step.Kind}; {algorithm}; estimate_kind=heuristic{HashPolicy(join, step)}" +
+                                detail: $"{kind}; {algorithm}{normalization}; estimate_kind=heuristic{HashPolicy(join, step)}" +
                                     KeptJoinDetail(metrics?.Spill?.Kept, step),
                                 estimated: estimated, actual: metrics?.ActualCandidates(step));
                             if (step.Access is { } seek)
@@ -677,7 +702,7 @@ internal sealed partial class SqlPlanner
 
     private static string JoinProbeReference(IReadOnlyList<SqlRelationBinding> bindings, int ordinal)
     {
-        var binding = bindings.Last(candidate => candidate.Offset <= ordinal);
+        var binding = bindings[InputOf(bindings, ordinal)];
         return (binding.Reference.Alias ?? binding.Source.Name) + "." + binding.Source.Columns[ordinal - binding.Offset].Name;
     }
 

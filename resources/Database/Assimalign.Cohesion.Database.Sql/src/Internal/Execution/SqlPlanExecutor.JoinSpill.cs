@@ -18,7 +18,14 @@ internal sealed partial class SqlPlanExecutor
     {
         if (!CanSpillJoinInput(plan) || plan.IsDistinct) { return false; }
         for (int i = 0; i < plan.Bindings.Count; i++)
-        { if (plan.Bindings[i].Source.Derived is { IsCorrelated: true }) { return false; } }
+        {
+            var derived = plan.Bindings[i].Source.Derived;
+            if (derived is { IsCorrelated: true }) { return false; }
+            // An operand cut out of this join shares its spill contract. A
+            // mixed build keeps the memory refusal and attaches its file error.
+            if (derived is SqlJoinOperand { Query: SqlJoinPlan child } && !EligibleHashJoin(child))
+            { return false; }
+        }
         for (int i = 0; i < plan.Steps.Count; i++)
         { if (plan.Steps[i].Hash is null) { return false; } }
         return true;

@@ -16,11 +16,11 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 public sealed partial class SqlSelectMemoryTests
 {
     [Theory(DisplayName = "Cohesion Test [Sql] - SELECT memory: normalized output refuses before draining candidates or a later division error (#1776)")]
-    [InlineData("RIGHT", false, 6L)] [InlineData("RIGHT", true, 6L)]
+    [InlineData("RIGHT", false, 18L)] [InlineData("RIGHT", true, 18L)]
     [InlineData("FULL", false, 4L)] [InlineData("FULL", true, 4L)]
     public async Task ExecuteAsync_TreeOutputRefusal_ShouldStopBeforeLaterInputError(string join, bool filtered, long pairs)
     {
-        // Arrange: 12,000 B admits both children, then refuses an output row.
+        // Arrange. RIGHT buffers only a and starts emitting on the first b row.
         string[] setup = ["CREATE TABLE a(k INT)", "INSERT INTO a VALUES" + string.Join(',', Enumerable.Range(1, 100).Select(k => $"({k})")),
             "CREATE TABLE b(k INT)", "INSERT INTO b VALUES(1),(2),(3),(4),(5),(6),(7),(8)"];
         string sql = $"SELECT a.k,b.k FROM a {join} JOIN b ON a.k" + (join == "FULL" ? "=b.k" : ">=b.k") +
@@ -36,7 +36,7 @@ public sealed partial class SqlSelectMemoryTests
         result.Pairs.ShouldBeGreaterThan(0);
         result.Pairs.ShouldBeLessThan(800);
         result.Peak.ShouldBe(join == "RIGHT" ? 11912 : 11896);
-        result.Records.ShouldBe(108);
+        result.Records.ShouldBe(join == "RIGHT" ? 101 : 108);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - SELECT memory: shared wide hash builds still charge each reference (#1776)")]

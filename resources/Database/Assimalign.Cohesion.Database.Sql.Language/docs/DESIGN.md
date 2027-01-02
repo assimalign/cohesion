@@ -491,8 +491,8 @@ preserve SELECT behavior and DML round trips, including WITH, derived bodies and
 capability scan admits read-source queries and scalar SET assignments. RETURNING retains its subquery exclusion.
 Visible source OLD/NEW names mask pseudo-relations. The profile now advertises UPDATE FROM and
 DELETE USING; DIALECT.md records pre-write CS05068 and physical-target DELETE deduplication.
-Joined execution uses target-outer predicate pushdown/costing, one materialization per CTE, and
-statement unwind before WITH/subquery wrappers. Both project overviews reflect executable support.
+The engine costs the target alongside its sources, materializes each CTE once and releases
+the joined statement's resources before its WITH and subquery wrappers.
 DELETE and MERGE's top-level USING source positions recognize keyword-spelled CTE
 references, including over, partition, window and natural in definitions and
 qualifiers, while WITH RECURSIVE now binds under #1719. Canonical rendering delimits ordinary OLD/NEW column qualifiers
@@ -883,14 +883,17 @@ The SQL engine stores the generation mode, start and increment in its internal
 
 ## RIGHT and parenthesized join AST (#1525)
 
-The profile admits RIGHT and FULL [OUTER] JOIN with ON or ordered USING columns. FULL execution uses a bounded hash operator; unsupported physical conditions fail engine binding with CS05070.
+The profile admits RIGHT and FULL [OUTER] JOIN with ON or ordered USING columns. FULL execution
+uses a bounded hash operator. Unsupported physical conditions fail engine binding with CS05070.
 SqlJoinedTableReference preserves an unaliased parenthesized item and its constituent
 namespaces. A group alias lowers to SqlDerivedTableReference over SELECT *, hiding the
-constituents and retaining optional complete column-alias lists and the existing 32-level derived binding limit. Parser parenthesis guards, expression
-depth, canonical rendering and the conformance corpus cover both forms. The engine keeps
+constituents and retaining optional complete column-alias lists and the 32-level derived
+binding limit. Parser parenthesis guards, expression depth, canonical rendering and the
+conformance corpus cover both forms. The engine keeps
 written ordinals and RIGHT USING's coerced right representative while normalizing physical
-children to LEFT. Direct RIGHT/FULL/grouped DML sources fail CS05069 at binding; derived SELECT
-sources can contain RIGHT or FULL. FULL USING coalesces common-typed values from both inputs; qualified inputs are nullable and merged nullability conservatively combines the original inputs. No clause, keyword, format or protocol count changes.
+children to LEFT. SELECT, UPDATE FROM, DELETE USING and MERGE USING all accept RIGHT, FULL
+and parenthesized joins. FULL USING coalesces common-typed values from both inputs. Qualified
+inputs are nullable and merged nullability conservatively combines the original inputs.
 
 Relation lookahead checks the token after each leading query wrapper's matching close.
 An alias there starts a derived first relation inside a joined group; SELECT itself and

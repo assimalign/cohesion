@@ -89,12 +89,8 @@ internal sealed partial class SqlPlanner
 
     private static bool ContainsLateralInput(SqlRelationReference reference)
     {
-        RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (IsLateralInput(reference)) { return true; }
-        if (reference is not SqlJoinedTableReference group) { return false; }
-        if (ContainsLateralInput(group.Item.Table)) { return true; }
-        foreach (var join in group.Item.Joins)
-        { if (ContainsLateralInput(join.Table)) { return true; } }
+        if (reference is not SqlJoinedTableReference) { return IsLateralInput(reference); }
+        foreach (var leaf in RelationLeaves(reference)) { if (IsLateralInput(leaf)) { return true; } }
         return false;
     }
 

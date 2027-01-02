@@ -13,7 +13,7 @@ internal sealed partial class SqlPlanner
     internal bool KeepWrittenJoinForTest { get; init; }
 
     /// <summary>Attaches proven non-throwing singleton restrictions without changing ON/WHERE residuals.</summary>
-    private SqlJoinPlan PushJoinPredicates(SqlJoinPlan plan, SqlJoinStep? merge = null)
+    private SqlJoinPlan PushJoinPredicates(SqlJoinPlan plan, SqlJoinStep? merge = null, bool locking = false)
     {
         if (KeepWrittenJoinForTest)
         {
@@ -23,25 +23,34 @@ internal sealed partial class SqlPlanner
                 Steps = plan.Steps.MapToArray(step => step with { Access = null, Hash = null }),
             };
         }
-        if (plan.Tree is not null) { plan = FlattenInnerJoin(plan); }
-        if (plan.Tree is null)
+        // The join of a MERGE is the outermost one and has no WHERE above it, so its kind never changes here.
+        if (plan.Tree is null) { plan = ReduceOuterJoins(plan); }
+        else if (_commonTableState?.InRecursiveScope != true &&
+            (plan.Steps.Count != 1 || plan.Steps[0].Kind != SqlJoinType.FullOuter || plan.Where is not null) &&
+            !plan.Bindings.Exists(static binding => binding.Source.Derived is
+            { ReadsRecursiveQuery: true } or SqlLateralRelation or { Query: SqlRowScanPlan }) &&
+            !plan.Steps.Exists(static step => step is SqlLateralLoopStep || SqlPlanExecutor.RequiresWrittenJoin(step.Condition)) &&
+            (plan.Steps.Count == 1 || !_functions.Catalog.HasApplicationFunctions ||
+                !plan.Steps.Exists(static step => HasJoinCallback(step.Condition))))
         {
-            // Only later INNER steps can require a partner. Walking backwards sees every
-            // such step in its final form, including the ones this pass makes INNER.
-            SqlJoinStep[]? changed = null;
-            for (int i = plan.Steps.Count - 1; i >= 0; i--)
-            {
-                var step = plan.Steps[i];
-                if (step.Kind != SqlJoinType.LeftOuter || ReferenceEquals(step, merge) || !RequiresPartner(plan, step.Binding)) { continue; }
-                if (changed is null) { plan = plan with { Steps = changed = plan.Steps.CopyToArray() }; }
-                changed[i] = step with { Kind = SqlJoinType.Inner };
-            }
+            if (merge is null && SimpleJoin(plan) is { } pair) { return PlanJoinInputs(pair); }
+            bool isInner = plan.Steps.TrueForAll(static step => step.Kind is SqlJoinType.Inner or SqlJoinType.Cross);
+            plan = ReduceOuterJoins(plan);
+            if (merge is null && !plan.Steps.Exists(static step => step.Kind == SqlJoinType.FullOuter))
+            { return PlanJoinForms(plan, isInner); }
+            if (merge is null && !locking && plan.Steps.Exists(static step => step.Kind != SqlJoinType.FullOuter))
+            { return SplitFullJoins(plan); }
         }
+        return PlanJoinInputs(plan);
+    }
+
+    private SqlJoinPlan PlanJoinInputs(SqlJoinPlan plan)
+    {
         plan = AddWhereConditions(plan);
         if (plan.Tree is not null)
         {
-            // Restrictions retain their written level across grouped and swapped boundaries.
-            return PlanPartialJoinAccess(plan with { Inputs = plan.Bindings.MapToArray(_ => new SqlJoinInput(SqlScanPath.Instance, null)) });
+            plan = plan with { Inputs = plan.Bindings.MapToArray(_ => new SqlJoinInput(SqlScanPath.Instance, null)) };
+            return PlanPartialJoinAccess(RestrictFullKeys(plan));
         }
         var filters = plan.Bindings.MapToArray(_ => new List<SqlBoundExpression>());
         // Terms that can supply bounds but cannot run as early filters stay in the residual.
@@ -138,14 +147,7 @@ internal sealed partial class SqlPlanner
 
         bool ReadsRecursiveQuery(int binding) => plan.Bindings[binding].Source.Derived is { ReadsRecursiveQuery: true };
 
-        int BindingOf(int ordinal)
-        {
-            for (int i = plan.Bindings.Count - 1; i >= 0; i--)
-            {
-                if (ordinal >= plan.Bindings[i].Offset) { return i; }
-            }
-            return -1;
-        }
+        int BindingOf(int ordinal) => InputOf(plan.Bindings, ordinal);
 
         void AddFilter(SqlBoundExpression term, SqlJoinStep? step)
         {
@@ -217,7 +219,16 @@ internal sealed partial class SqlPlanner
                     collation != (leftColumn.Collation ?? _catalog.DefaultCollation) ||
                     collation != (rightColumn.Collation ?? _catalog.DefaultCollation)) { return; }
             }
-            if (step?.Kind == SqlJoinType.LeftOuter)
+            if (step is SqlBlockStep member && a > 0 && b > 0 &&
+                plan.Steps[a - 1] is SqlBlockStep x && plan.Steps[b - 1] is SqlBlockStep y &&
+                ReferenceEquals(x.Owner, member.Owner) && ReferenceEquals(y.Owner, member.Owner))
+            {
+                // These are mandatory partners within this block. Neither edge
+                // can transfer a restriction back to the preserved input.
+                edges.Add((left.Ordinal, right.Ordinal, collation));
+                edges.Add((right.Ordinal, left.Ordinal, collation));
+            }
+            else if (step?.Kind == SqlJoinType.LeftOuter)
             {
                 if (b == step.Binding && !nullable[a]) { edges.Add((left.Ordinal, right.Ordinal, collation)); }
                 if (a == step.Binding && !nullable[b]) { edges.Add((right.Ordinal, left.Ordinal, collation)); }
@@ -230,64 +241,6 @@ internal sealed partial class SqlPlanner
         }
     }
 
-    // Bind the nested scopes and USING columns first. Without an outer boundary their
-    // physical slots already have the flat order. Each condition can run once its last
-    // input is present. A fallible condition must also wait for both complete operands.
-    private SqlJoinPlan FlattenInnerJoin(SqlJoinPlan plan)
-    {
-        if (plan.Steps.Exists(static step => step.Kind is not (SqlJoinType.Inner or SqlJoinType.Cross) || step is SqlLateralLoopStep) ||
-            plan.Bindings.Exists(static binding => binding.Source.Derived is { ReadsRecursiveQuery: true } or SqlLateralRelation))
-        { return plan; }
-
-        var conditions = new List<SqlBoundExpression>?[plan.Bindings.Count];
-        Dictionary<SqlJoinStep, int>? ends = null;
-        var read = new HashSet<int>();
-        foreach (var step in plan.Steps)
-        {
-            foreach (var term in SqlPredicateImplication.Conjuncts(step.Condition))
-            {
-                read.Clear();
-                // A failing parent must wait for both operands to finish filtering.
-                bool safe = JoinRestrictionColumns(term, read, plan.Columns);
-                int last = 1;
-                foreach (int ordinal in read)
-                {
-                    int input = InputOf(plan.Bindings, ordinal);
-                    if (plan.Bindings[input].Source.Derived is not null && IsText(plan.Columns[ordinal].Type)) { safe = false; }
-                    last = Math.Max(last, input);
-                }
-                if (!safe)
-                {
-                    // Flattening a right subtree could repeat an observable call for
-                    // each row of its new left input, even in written binding order.
-                    if (SqlPlanExecutor.RequiresWrittenJoin(term)) { return plan; }
-                    if (ends is null)
-                    {
-                        ends = new(ReferenceEqualityComparer.Instance);
-                        foreach (var (node, range) in InputRanges(plan.Tree!))
-                        { if (node.Step is { } boundary) { ends.Add(boundary, range.Highest); } }
-                    }
-                    last = ends[step];
-                    if (conditions[last] is { } previous)
-                    {
-                        // UNKNOWN from a child is not a row for its parent.
-                        conditions[last] = [new SqlBoundBooleanTest(Conjunction(previous)!, SqlTruthValue.True, false)];
-                    }
-                }
-                (conditions[last] ??= []).Add(term);
-            }
-        }
-        var steps = new SqlJoinStep[plan.Steps.Count];
-        for (int i = 1; i < plan.Bindings.Count; i++)
-        {
-            var condition = conditions[i] is { } terms ? Conjunction(terms) : null;
-            var access = condition is null ? null :
-                SelectJoinAccessPath(plan.Bindings, plan.Columns, ColumnEqualities(condition), i, maySwap: i == 1);
-            steps[i - 1] = new(i, condition is null ? SqlJoinType.Cross : SqlJoinType.Inner, condition, access);
-        }
-        return plan with { Tree = null, Steps = steps };
-    }
-
     /// <summary>Only expressions proven non-throwing for their operand types may run before a join.</summary>
     internal static bool JoinRestrictionColumns(SqlBoundExpression expression, HashSet<int> columns, IReadOnlyList<SqlCatalogColumn> schema)
         => JoinRestrictionType(expression, columns, schema) is not null;
@@ -295,13 +248,13 @@ internal sealed partial class SqlPlanner
     // Volatility alone says nothing about errors. Keep an explicit allowlist, including each
     // comparison's type compatibility and collation, rather than accepting arbitrary binary
     // operators, standard casts or immutable application calls.
-    private static DatabaseType? JoinRestrictionType(SqlBoundExpression expression, HashSet<int> columns, IReadOnlyList<SqlCatalogColumn> schema)
+    private static DatabaseType? JoinRestrictionType(SqlBoundExpression expression, HashSet<int>? columns, IReadOnlyList<SqlCatalogColumn> schema)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         switch (expression)
         {
             case SqlBoundColumn column:
-                columns.Add(column.Ordinal);
+                columns?.Add(column.Ordinal);
                 return schema[column.Ordinal].Type.Type is DatabaseType.Null ? null : schema[column.Ordinal].Type.Type;
             case SqlBoundConstant constant: return ValueType(constant.Value);
             case SqlBoundParameter parameter: return ValueType(parameter.Value);
@@ -616,6 +569,10 @@ internal sealed partial class SqlPlanner
         RuntimeHelpers.EnsureSufficientExecutionStack();
         switch (expression)
         {
+            case SqlBoundVirtualColumn generated:
+                // Every value has the declared type. The input with the column's own slot computes it.
+                columns.Add(generated.Ordinal);
+                return generated.Column.Type.Type;
             case SqlBoundCast cast:
                 return TypeOf(cast.Operand) is null ? null : cast.Target.Storage.Type;
             case SqlBoundCoalesce coalesce:

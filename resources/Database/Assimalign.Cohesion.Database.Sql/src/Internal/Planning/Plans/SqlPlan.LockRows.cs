@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// One identity per targeted binding, including separate aliases of the same table.
 /// </summary>
 internal sealed record SqlLockRowsPlan(SqlRelationPlan Input, SqlLockingClause Clause,
-    IReadOnlyList<(int Binding, SqlCatalogTable Table, string Name)> Targets) : SqlRelationPlan
+    IReadOnlyList<(SqlRelationBinding Binding, SqlCatalogTable Table, string Name)> Targets) : SqlRelationPlan
 {
     internal override IReadOnlyList<SqlProjection> OutputProjections => Input.OutputProjections;
     internal override IReadOnlyList<SqlCatalogColumn> OutputColumns => Input.OutputColumns;

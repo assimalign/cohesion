@@ -384,7 +384,18 @@ public sealed class SqlGreedyJoinSearchTests
             // Assert
             var join = selected switch { SqlSubqueryPlan p => p.Input, SqlCorrelatedSubqueryPlan p => p.Input, _ => selected };
             if (barrier == "in") { join.ShouldBeOfType<SqlJoinPlan>().Tree.ShouldBeNull(); }
-            else if (barrier is "right" or "full") { join.ShouldBeOfType<SqlJoinPlan>().Tree.ShouldNotBeNull(); }
+            else if (barrier is "right" or "full")
+            {
+                // r1.id = r2.id requires the right side of FULL. Both forms keep
+                // r0 as the one optional step. The zero-row tie keeps
+                // the cross joins behind that step.
+                var flat = join.ShouldBeOfType<SqlHeuristicJoinPlan>();
+                flat.Tree.ShouldBeNull();
+                var added = flat.Steps.Single(step => step.Kind == SqlJoinType.LeftOuter);
+                added.ShouldBeSameAs(flat.Steps[0]);
+                flat.Bindings[flat.FirstBinding].Reference.Alias.ShouldBe("r1");
+                flat.Bindings[added.Binding].Reference.Alias.ShouldBe("r0");
+            }
             else if (barrier is "derived" or "view" or "system")
             {
                 // The stored table is empty, so the search knows that the derived one has no rows. It cannot know that of the system view.

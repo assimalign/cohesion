@@ -22,7 +22,7 @@ public sealed class SqlIdentityDmlAllocationTests
     [InlineData("UPDATE t SET v=2 WHERE id=-1", 437760L)]
     [InlineData("DELETE FROM t WHERE id=-1", 403968L)]
     [InlineData("MERGE INTO t USING (SELECT 1 AS id) s ON t.id=s.id " +
-        "WHEN MATCHED THEN UPDATE SET v=2", 1431552L)]
+        "WHEN MATCHED THEN UPDATE SET v=2", 1434112L)]
     public async Task ExecuteAsync_SequenceFreeDml_ShouldRetainBaseAllocations(string sql, long maximum)
     {
         // Arrange: an FK-referenced parent exercises the former unconditional closure walk.

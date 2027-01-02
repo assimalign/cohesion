@@ -61,6 +61,8 @@ public sealed partial class SqlSelectRetentionTests
             ("join-matches", "SELECT a.k,(SELECT MIN(k) FROM u WHERE u.k>=a.k) FROM t a CROSS JOIN u b"),
             ("join-matches", "SELECT a.k FROM t a RIGHT JOIN u b ON record_call(a.k)=b.k WHERE record_call(b.k)>0"),
             ("join-matches", "SELECT a.k FROM t a RIGHT JOIN u b ON a.k=b.k WHERE record_call(b.k)>0"),
+            // A flattened RIGHT supplies aggregate input directly, even with a callback in WHERE.
+            ("group-input", "SELECT COUNT(*) FROM t a RIGHT JOIN u b ON a.k=b.k WHERE record_call(b.k)>0"),
             ("group-input", "INSERT INTO u SELECT COUNT(*) FROM t WHERE NOT EXISTS (SELECT 1 FROM u WHERE k<0) RETURNING k"),
         })
         {
@@ -79,7 +81,7 @@ public sealed partial class SqlSelectRetentionTests
             ("group-input", "SELECT SUM(record_call(k)) FROM t"),
             ("group-input", "SELECT sum_calls(k) FROM t"),
             ("group-input", "SELECT SUM(JSON_VALUE('{\"k\":1}', '$.k' RETURNING INT)) FROM t"),
-            ("group-input", "SELECT COUNT(*) FROM t a RIGHT JOIN u b ON a.k=b.k WHERE record_call(b.k)>0"),
+            ("group-input", "SELECT COUNT(*) FROM t a FULL JOIN u b ON a.k=b.k WHERE record_call(b.k)>0"),
             ("distinct", "SELECT DISTINCT k FROM t ORDER BY k"),
             ("distinct", "SELECT DISTINCT k FROM t GROUP BY k"),
             // IN supplies a deferred collation even though its independent set is already cached.

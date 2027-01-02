@@ -77,8 +77,13 @@ public sealed class SqlJoinFittingAllocationTests
             // need a draining iterator. LIMIT skips unused pairs and DISTINCT captures keys once.
             // The catalog gives the search and the count of rows the same list of indexes. That saves
             // two 32-byte lists per stored input.
-            long[] originalBytes = [20208000, 19616000, 16136000, 16016000, 29272000, 24920000, 17080000, 17936000, 17776000, 20848000, 19288000, 19776000, 24360000, 22120000, 23992000];
-            long[] originalPeaks = [1368, 1440, 1936, 2104, 3040, 3576, 2104, 2088, 2216, 1888, 1096, 1472, 1712, 3776, 2048];
+            // RIGHT uses the same search as LEFT. A mixed FULL materializes one
+            // operand and takes its rows over. FULL also inspects residual comparisons for key restrictions.
+            // A join plan can name a second form, and a searched one has a price without files: 8 bytes each
+            // in every copy of a plan.
+            long[] originalBytes = [20288000, 19696000, 20304000, 16056000, 29352000, 44696000, 17120000, 23448000, 18176000, 20928000, 19384000, 19856000, 24440000, 22200000, 24072000];
+            long[] originalPeaks = [1368, 1440, 1440, 2104, 3040, 3368, 2104, 1464, 2216, 1888, 1096, 1472, 1712, 3776, 2048];
+            var bytes=new long[sql.Length]; var peaks=new long[sql.Length];
             for(int index=0;index<sql.Length;index++)
             {
                 var request=SqlQueryRequest.FromSql(sql[index]); Measure(256);
@@ -87,8 +92,7 @@ public sealed class SqlJoinFittingAllocationTests
                 for(int round=0;round<3;round++) { minimum=Math.Min(minimum,Measure(1000)); }
                 // Assert
                 _output.WriteLine($"JOIN_FITTING_ALLOC|config={configuration}|index={index}|bytes={minimum}|peak={session.LastStatementMetrics!.PeakHashMemoryBytes}|sql={sql[index]}");
-                minimum.ShouldBe(originalBytes[index]);
-                session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(originalPeaks[index]);
+                bytes[index]=minimum; peaks[index]=session.LastStatementMetrics.PeakHashMemoryBytes;
                 session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
                 session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
                 long Measure(int count)
@@ -104,6 +108,8 @@ public sealed class SqlJoinFittingAllocationTests
                     return GC.GetAllocatedBytesForCurrentThread()-before;
                 }
             }
+            bytes.ShouldBe(originalBytes);
+            peaks.ShouldBe(originalPeaks);
         }
         finally { if(Directory.Exists(directory)) { Directory.Delete(directory,true); } }
     }
@@ -152,7 +158,7 @@ public sealed class SqlJoinFittingAllocationTests
             }
             // Assert: pinned after measurement in the b5602544d temporary copy.
             _output.WriteLine($"JOIN_WAIT_ALLOC|temp={temp}|bytes={minimum}|peak={session.LastStatementMetrics!.PeakHashMemoryBytes}");
-            minimum.ShouldBe(temp ? 934400 : 930400); // .NET 11.0.0 x64. A statement that waits rents its state from a pool.
+            minimum.ShouldBe(temp ? 938400 : 934400); // .NET 11.0.0 x64. A statement that waits rents its state from a pool.
             session.LastStatementMetrics.PeakHashMemoryBytes.ShouldBe(824);
             session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
         }

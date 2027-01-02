@@ -37,6 +37,12 @@ internal record SqlJoinPlan(
 
     internal Assimalign.Cohesion.Database.Indexing.BTreeRangeCount?[]? InputEstimates { get; init; }
 
+    /// <summary>
+    /// Gets the groups in parentheses of a flat join that could also be computed once each. The executor knows
+    /// the sizes of the tables and chooses between the two forms. Null when the join has no such group.
+    /// </summary>
+    internal SqlJoinGroups? Groups { get; init; }
+
     // Bound plans can reverse their first pair without renumbering the written step.
     // A searched plan records the actual binding at every position.
     internal int InnerBinding(int level)

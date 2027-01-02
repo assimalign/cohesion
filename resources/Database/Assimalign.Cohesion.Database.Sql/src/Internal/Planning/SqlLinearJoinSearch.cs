@@ -88,6 +88,7 @@ internal static class SqlLinearJoinSearch
     // empty prefix this prices the written order, including its optional steps.
     internal static double Price(SqlLinearJoinGraph graph, ReadOnlySpan<SqlLinearJoinStep> prefix, Span<SqlLinearJoinStep> rest, bool exists)
     {
+        Span<double> starts = graph is SqlBlockJoinGraph ? stackalloc double[graph.Inputs.Length] : default;
         double fraction = Fraction(graph, exists), cost = 0, log = 0, kept = 0, filled = 1, chance = 1;
         ulong set = 0;
         for (int i = 0; i < prefix.Length + rest.Length; i++)
@@ -102,7 +103,11 @@ internal static class SqlLinearJoinSearch
             double next = before == 0 ? graph.Inputs[step.Input].LogKept :
                 log + graph.Inputs[step.Input].LogKept + LogChange(graph, before, set);
             double refused = Refused(graph, before, set, next);
-            if ((graph.Optional & bit) != 0) { next = Math.Max(log, next); }
+            if ((graph.Optional & bit) != 0)
+            {
+                next = graph is SqlBlockJoinGraph blocks ? blocks.Extend(step.Input, log, next, starts)
+                    : Math.Max(log, next);
+            }
             else { filled *= graph.Inputs[step.Input].Chance; }
             log = next;
             if (before == 0) { cost = fraction * (graph.Inputs[step.Input].ReadCost + Rows(log) * firstRowCost); }
@@ -131,13 +136,17 @@ internal static class SqlLinearJoinSearch
         ulong all = ulong.MaxValue >> (64 - graph.Inputs.Length);
         ulong set = graph.Optional == 0 ? all : graph.Group;
         double log = LogRows(graph, set);
+        Span<double> starts = graph is SqlBlockJoinGraph ? stackalloc double[graph.Inputs.Length] : default;
         // The fixed steps follow the group in written order. As in Price, an
         // optional step preserves every incoming row, even with an empty inner.
         for (ulong rest = all & ~set; rest != 0; rest &= rest - 1)
         {
             ulong bit = rest & (~rest + 1);
-            double change = graph.Inputs[BitOperations.TrailingZeroCount(bit)].LogKept + LogChange(graph, set, set | bit);
-            log += (graph.Optional & bit) == 0 ? change : Math.Max(0, change);
+            int input = BitOperations.TrailingZeroCount(bit);
+            double change = graph.Inputs[input].LogKept + LogChange(graph, set, set | bit);
+            if ((graph.Optional & bit) != 0 && graph is SqlBlockJoinGraph blocks)
+            { log = blocks.Extend(input, log, log + change, starts); }
+            else { log += (graph.Optional & bit) == 0 ? change : Math.Max(0, change); }
             set |= bit;
         }
         return Rows(log);

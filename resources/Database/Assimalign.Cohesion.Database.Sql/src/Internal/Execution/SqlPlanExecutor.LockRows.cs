@@ -18,12 +18,7 @@ internal sealed partial class SqlPlanExecutor
     private const int maximumLockedRows = 10_000;
 
     private static (SqlRowId Row, TransactionSequence Writer) LockTarget(SqlLockRowsPlan plan, int index, object?[] row)
-    {
-        var target = plan.Targets[index];
-        int ordinal = plan.Input is SqlJoinPlan join
-            ? join.Bindings[target.Binding].HiddenOrdinal : target.Table.Columns.Count;
-        return SqlRowId.Read(row, ordinal);
-    }
+        => SqlRowId.Read(row, plan.Targets[index].Binding.HiddenOrdinal);
 
     private async Task<DatabaseResult> ExecuteLockRowsAsync(SqlLockRowsPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken)
@@ -274,7 +269,7 @@ internal sealed partial class SqlPlanExecutor
     {
         var target = plan.Targets[i].Table;
         if (target.ClusteredIndex is null) { return target; }
-        int offset = plan.Input is SqlJoinPlan join ? join.Bindings[plan.Targets[i].Binding].Offset : 0;
+        int offset = plan.Targets[i].Binding.Offset;
         var key = RowKey(target, offset == 0 ? candidate : candidate[offset..(offset + target.Columns.Count)]);
         if (RecursiveState is { } state) { state.Memory.Reserve(64 + key.Length); }
         else { ReserveSelectMemory(ref bytes, 64 + key.Length); }

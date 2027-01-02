@@ -185,27 +185,73 @@ public sealed class SqlFullJoinTests
         session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - FULL direct DML sources refuse before reads; derived FULL sources keep target identities (#1525)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Execute_FullDmlSource_ShouldKeepTargetOuter(bool delete)
+    [Theory(DisplayName = "Cohesion Test [Sql] - FULL sources preserve target identities and both unmatched sides")]
+    [InlineData(false, "a FULL JOIN b USING(id)")]
+    [InlineData(true, "a FULL JOIN b USING(id)")]
+    [InlineData(false, "(SELECT id FROM a FULL JOIN b USING(id)) q")]
+    [InlineData(true, "(SELECT id FROM a FULL JOIN b USING(id)) q")]
+    public async Task Execute_FullDmlSource_ShouldKeepTargetIdentities(bool delete, string source)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("full-dml", new());
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await ExecAsync(session, "CREATE TABLE t(id INT PRIMARY KEY,v INT); CREATE TABLE a(id INT); CREATE TABLE b(id INT); INSERT INTO t VALUES(1,0),(2,0),(3,0); INSERT INTO a VALUES(1); INSERT INTO b VALUES(2);");
+        await ExecAsync(session, "CREATE TABLE t(k INT PRIMARY KEY,v INT); CREATE TABLE a(id INT); " +
+            "CREATE TABLE b(id INT); INSERT INTO t VALUES(1,0),(2,0),(3,0); " +
+            "INSERT INTO a VALUES(1); INSERT INTO b VALUES(2);");
         string prefix = delete ? "DELETE FROM t USING " : "UPDATE t SET v = 9 FROM ";
+        var expected = await RowsAsync(session, "SELECT id FROM " + source);
 
         // Act
-        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(prefix + "a FULL JOIN b USING(id)", cancellationToken: CancellationToken.None));
+        var actual = await RowsAsync(session, prefix + source + " WHERE t.k = id RETURNING *");
 
         // Assert
-        error.Diagnostics.ShouldContain(item => item.Code == "CS05069");
-        session.LastStatementMetrics!.RecordsExamined.ShouldBe(0);
-        Check(await RowsAsync(session, "SELECT v FROM t ORDER BY id"), [[0], [0], [0]]);
-        await ExecAsync(session, prefix + "(SELECT id FROM a FULL JOIN b USING(id)) q WHERE t.id = q.id;");
-        Check(await RowsAsync(session, "SELECT id,v FROM t ORDER BY id"), delete ? [[3, 0]] : [[1, 9], [2, 9], [3, 0]]);
+        Bag(expected).ShouldBe(Bag([[1], [2]]));
+        Bag(actual).ShouldBe(Bag(expected.Select(row => new object?[] { row[0], delete ? 0 : 9, row[0] })));
+        Check(await RowsAsync(session, "SELECT k,v FROM t ORDER BY k"),
+            delete ? [[3, 0]] : [[1, 9], [2, 9], [3, 0]]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - A FULL source accepts the same computed key in reads and writes")]
+    [InlineData("DELETE FROM t USING ")]
+    [InlineData("UPDATE t SET k=2 FROM ")]
+    public async Task Execute_ComputedFullSource_ShouldFindTheSameTarget(string write)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("full-computed-write", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await ExecAsync(session, "CREATE TABLE t(k INT); CREATE TABLE a(k INT); CREATE TABLE b(k INT); " +
+            "INSERT INTO t VALUES(1); INSERT INTO a VALUES(1); INSERT INTO b VALUES(2);");
+        const string source = "a FULL JOIN b ON a.k+1=b.k";
+        Check(await RowsAsync(session, "SELECT a.k,b.k FROM " + source), [[1, 2]]);
+
+        // Act
+        await ExecAsync(session, write + source + " WHERE t.k=COALESCE(a.k,b.k)");
+
+        // Assert
+        Check(await RowsAsync(session, "SELECT COUNT(*) FROM t WHERE k=1"), [[0L]]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - A joined write skips a guarded FULL source")]
+    [InlineData("DELETE FROM t USING ")]
+    [InlineData("UPDATE t SET k=2 FROM ")]
+    public async Task Execute_OptionalFullSource_ShouldCheckGuardBeforeBuild(string write)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("full-guard", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await ExecAsync(session, "CREATE TABLE t(k INT); CREATE TABLE a(k INT); CREATE TABLE c(k INT); " +
+            "INSERT INTO t VALUES(1); INSERT INTO a VALUES(1); INSERT INTO c VALUES(0);");
+
+        // Act
+        await ExecAsync(session, write + "a LEFT JOIN (a b FULL JOIN (c JOIN a d ON 1/c.k=d.k) " +
+            "ON b.k=c.k) ON FALSE WHERE t.k=a.k");
+
+        // Assert
+        var rows = await RowsAsync(session, "SELECT COUNT(*) FROM t WHERE k=1");
+        Check(rows, [[0L]]);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - FULL null-key and nested build reservations fail within the statement grant (#1525)")]

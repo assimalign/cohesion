@@ -404,18 +404,24 @@ public sealed class SqlDerivedTextJoinTests
     /// Invalid text in one input runs the joins on derived text as nested loops and leaves the other hashes alone.
     /// </summary>
     /// <param name="valid">Whether the third input holds valid text.</param>
+    /// <param name="many">Whether both text inputs are large enough to hash.</param>
     /// <param name="paths">The access paths.</param>
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Derived text join: Should compare the text of every derived input when one holds invalid text")]
-    [InlineData(true, "join-hash|join-hash|join-hash")]
-    [InlineData(false, "join-scan|join-hash|join-scan")]
-    public async Task Join_TwoDerivedInputs_ShouldCompareTextWhenOneIsInvalid(bool valid, string paths)
+    [InlineData(true, true, "join-hash|join-hash|join-hash")]
+    [InlineData(false, true, "join-scan|join-hash|join-scan")]
+    [InlineData(true, false, "join-scan|join-hash|join-scan")]
+    [InlineData(false, false, "join-scan|join-hash|join-scan")]
+    public async Task Join_TwoDerivedInputs_ShouldCompareTextWhenOneIsInvalid(bool valid, bool many, string paths)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("derived-two", new());
         await using var session = await SeedAsync(engine);
-        const string sql = "SELECT COUNT(*) FROM (SELECT id, s FROM t WHERE id > 40) a RIGHT JOIN (SELECT id, s FROM t) b ON a.s = b.s "
-            + "LEFT JOIN (SELECT id AS i FROM t) d ON d.i = b.id LEFT JOIN (SELECT @p AS s) c ON c.s = a.s AND a.id > 0";
+        // With empty and singleton inputs loops are cheaper, even with valid text.
+        string a = many ? "SELECT id, CASE WHEN id>40 THEN s END AS s FROM t" : "SELECT id, s FROM t WHERE id > 40";
+        string c = many ? "SELECT @p AS s FROM t" : "SELECT @p AS s";
+        string sql = $"SELECT COUNT(*) FROM ({a}) a RIGHT JOIN (SELECT id, s FROM t) b ON a.s = b.s "
+            + $"LEFT JOIN (SELECT id AS i FROM t) d ON d.i = b.id LEFT JOIN ({c}) c ON c.s = a.s AND a.id > 0";
 
         // Act
         var rows = await RowsAsync(session, sql, new Dictionary<string, object?> { ["p"] = valid ? "n1" : "\ud800" });

@@ -73,7 +73,7 @@ internal sealed partial class SqlPlanner
     private SqlPlan PlanCommonTables(IReadOnlyList<SqlCommonTableExpression> definitions, SqlQueryExpression statement)
     {
         var state = _commonTableState!;
-        var previous = (state.Relations, state.Future, state.Dependencies, state.BindingOperands, state.BindingUnused);
+        var previous = (state.Relations, state.Future, state.Dependencies, state.BindingOperands, state.BindingUnused, state.InRecursiveScope);
         state.Relations = previous.Relations is null
             ? new(StringComparer.OrdinalIgnoreCase) : new(previous.Relations, StringComparer.OrdinalIgnoreCase);
         state.Future = new(StringComparer.OrdinalIgnoreCase);
@@ -93,6 +93,8 @@ internal sealed partial class SqlPlanner
             }
             HashSet<SqlCommonTableExpression>? recursive = null;
             var bindingOrder = definitions[0].IsRecursiveScope ? OrderRecursiveDefinitions(definitions, out recursive) : definitions;
+            // The recursive reader walks the written operands, including the anchor.
+            state.InRecursiveScope |= recursive is { Count: > 0 };
             // PostgreSQL parse_cte.c:214-229 analyzes non-recursive definitions in
             // declaration order and publishes each only after its body is bound.
             foreach (var definition in bindingOrder)
@@ -146,7 +148,7 @@ internal sealed partial class SqlPlanner
         }
         finally
         {
-            (state.Relations, state.Future, state.Dependencies, state.BindingOperands, state.BindingUnused) = previous;
+            (state.Relations, state.Future, state.Dependencies, state.BindingOperands, state.BindingUnused, state.InRecursiveScope) = previous;
         }
     }
 
@@ -179,6 +181,7 @@ internal sealed partial class SqlPlanner
         internal HashSet<SqlDerivedRelation>? Dependencies { get; set; }
         internal HashSet<SqlSelectExpression>? BindingOperands { get; set; }
         internal bool BindingUnused { get; set; }
+        internal bool InRecursiveScope { get; set; }
         internal int RecursiveReads { get; set; }
 
         private sealed class DebugView

@@ -101,6 +101,18 @@ public sealed class SqlSelectExpression : SqlQueryBodyExpression
 
     private static int GroupDepth(SqlRelationReference reference)
     {
+        if (reference is not SqlJoinedTableReference group) { return RelationDepth(reference); }
+        int depth = 0;
+        foreach (var (table, join, level) in group.Members())
+        {
+            int member = System.Math.Max(RelationDepth(table), SqlExpression.DepthOf(join?.Condition));
+            depth = System.Math.Max(depth, level + member);
+        }
+        return depth;
+    }
+
+    private static int RelationDepth(SqlRelationReference reference)
+    {
         if (reference is SqlDerivedTableReference derived) { return 1 + derived.Query.ExpressionDepth; }
         if (reference is SqlTableFunctionReference function) { return function.Call.Depth; }
         if (reference is SqlValuesReference values)
@@ -109,14 +121,7 @@ public sealed class SqlSelectExpression : SqlQueryBodyExpression
             foreach (var row in values.Rows) { rowDepth = System.Math.Max(rowDepth, SqlExpression.DepthOf(row)); }
             return rowDepth;
         }
-        if (reference is not SqlJoinedTableReference group) { return 0; }
-        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
-        int depth = GroupDepth(group.Item.Table);
-        foreach (var join in group.Item.Joins)
-        {
-            depth = System.Math.Max(depth, System.Math.Max(GroupDepth(join.Table), SqlExpression.DepthOf(join.Condition)));
-        }
-        return depth + 1;
+        return 0;
     }
 
     /// <summary>

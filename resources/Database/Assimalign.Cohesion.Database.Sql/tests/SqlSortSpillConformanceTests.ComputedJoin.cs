@@ -400,12 +400,16 @@ public sealed partial class SqlSortSpillConformanceTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Unmatched child rows keep their buffer charges when used as computed build inputs (#1850)")]
-    public async Task ExecuteAsync_ComputedJoinNestedBuild_ShouldPreserveChildRows()
+    [Theory(DisplayName = "Cohesion Test [Sql] - Unmatched child rows keep their buffer charges when used as computed build inputs (#1850)")]
+    [InlineData("LEFT")]
+    [InlineData("FULL")]
+    public async Task ExecuteAsync_ComputedJoinNestedBuild_ShouldPreserveChildRows(string kind)
     {
-        // Arrange
-        const string sql = "SELECT a.id,b.id,c.id FROM a LEFT JOIN (b LEFT JOIN c ON b.id=c.id) " +
-            "ON RPAD(CAST(a.id AS TEXT),512,'abc')=RPAD(CAST(b.id AS TEXT),512,'abc')";
+        // Arrange. Both kinds compute the group once and build on its extended
+        // rows. Keep the unmatched build rows of FULL out of the result.
+        string sql = $"SELECT a.id,b.id,c.id FROM a {kind} JOIN (b LEFT JOIN c ON b.id=c.id) " +
+            "ON RPAD(CAST(a.id AS TEXT),512,'abc')=RPAD(CAST(b.id AS TEXT),512,'abc')" +
+            (kind == "FULL" ? " WHERE COALESCE(a.id,-1)>=0" : "");
         foreach (long grant in new long[] { 67108864, 262144 })
         {
             await using var engine = await Create("nested-computed-" + grant, grant);

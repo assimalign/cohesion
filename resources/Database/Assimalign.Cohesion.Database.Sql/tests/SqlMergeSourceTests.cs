@@ -23,6 +23,9 @@ public sealed class SqlMergeSourceTests
     [InlineData("INFORMATION_SCHEMA.TABLES AS b")]
     [InlineData("s AS b JOIN s AS c ON b.id=c.id")]
     [InlineData("s AS b LEFT JOIN s AS c USING(id)")]
+    [InlineData("s AS b RIGHT JOIN s AS c USING(id)")]
+    [InlineData("s AS b FULL JOIN s AS c USING(id)")]
+    [InlineData("s AS b LEFT JOIN (s AS c JOIN s AS d ON c.id=d.id) ON b.id=c.id")]
     [InlineData("s AS b CROSS JOIN s AS c")]
     [InlineData("s AS b JOIN s AS c ON b.id=c.id CROSS JOIN s AS d")]
     [InlineData("s AS b CROSS JOIN s AS c JOIN s AS d ON c.id=d.id")]
@@ -58,6 +61,40 @@ public sealed class SqlMergeSourceTests
             reparsed.Diagnostics.ShouldNotContain(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
             Render(reparsed.SqlExpression).ShouldBe(rendered);
         }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - MERGE counts an extended row as a present source")]
+    [InlineData("a FULL JOIN b USING(id)")]
+    [InlineData("b RIGHT JOIN a USING(id)")]
+    [InlineData("a LEFT JOIN (b JOIN b AS c USING(id)) USING(id)")]
+    public async Task Execute_JoinedSource_ShouldDistinguishUnmatchedTargets(string source)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("merge-presence", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        foreach (string sql in new[] { "CREATE TABLE t(k INT,v INT)", "CREATE TABLE a(id INT)",
+            "CREATE TABLE b(id INT)", "INSERT INTO t VALUES(1,0),(2,0),(3,0)",
+            "INSERT INTO a VALUES(1),(2)", "INSERT INTO b VALUES(2)" })
+        {
+            await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None);
+        }
+
+        // Act
+        var changed = await session.ExecuteAsync("MERGE INTO t USING " + source +
+            " ON t.k = id WHEN MATCHED THEN UPDATE SET v = id WHEN NOT MATCHED BY SOURCE THEN DELETE",
+            cancellationToken: CancellationToken.None);
+
+        // Assert
+        changed.AffectedCount.ShouldBe(3);
+        await using var result = (await session.ExecuteAsync("SELECT k,v FROM t ORDER BY k",
+            cancellationToken: CancellationToken.None)).ShouldBeAssignableTo<DatabaseResultSet>();
+        var rows = new List<object?[]>();
+        await foreach (var row in result.GetRowsAsync(CancellationToken.None))
+        {
+            rows.Add([row.GetValue(0), row.GetValue(1)]);
+        }
+        rows.ShouldBe(new object?[][] { [1, 1], [2, 2] });
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - MERGE: unsupported read sources retain UPDATE FROM parser codes (#1715)")]

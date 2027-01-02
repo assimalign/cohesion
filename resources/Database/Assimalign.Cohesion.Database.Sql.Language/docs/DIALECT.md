@@ -218,11 +218,9 @@ INTERSECT ALL keeps the first min(m,n) left copies; EXCEPT ALL keeps the copies 
 first n. NULL keys compare equal. ORDER BY, DISTINCT, LIMIT, CTAS and CTE consumers retain
 their existing semantics. Ordered DISTINCT over a spilled result can also spill its seen set.
 
-Nested-loop inners spool their pushed-filter rows once and reread in the same order for
-each outer row. Filters, volatile calls, sequences, ON pair order and stored-record visit
-counts are unchanged. RIGHT joins retain their existing loop direction. FULL requires its
-existing safe hash key; its nested-loop subtrees may spool, with charged match state and
-unchanged unmatched-row order. A non-equi FULL retains CS05070.
+Nested-loop inners can spool filtered rows once and reread them for each outer row.
+RIGHT preserves its written right input. FULL requires a hash key and accounts for
+matches on both sides. A FULL join without a mandatory equality reports CS05070.
 
 File engines use their configured temporary space; in-memory engines need an explicit
 TempDirectory. Fitting statements keep their original charges and allocations. Internal
@@ -1866,10 +1864,10 @@ INSERT SELECT, UPDATE and DELETE without applying the write or evaluating the pr
 The parser and canonical renderer accept
 `UPDATE t [AS alias] SET ... FROM s1, s2 ... WHERE ... RETURNING ...`
 and `DELETE FROM t [AS alias] USING s1, s2 ... WHERE ... RETURNING ...`.
-Sources can be stored tables, views, system relations, CTEs and aliased derived queries
-with INNER, LEFT and CROSS joins. RIGHT, FULL or parenthesized joins directly in these
-lists fail with CS05069 before reads or writes. A derived SELECT can contain RIGHT or FULL.
-These forms execute and are advertised as UPDATE FROM and DELETE USING in the SQL profile.
+Sources can be stored tables, views, system relations, CTEs and aliased derived queries.
+Each source list accepts INNER, LEFT, RIGHT, FULL and CROSS joins, including parenthesized
+groups. A direct FULL source needs a mandatory hash equality and a non-throwing ON condition.
+Direct NATURAL joins and LATERAL sources report CK00001. A derived SELECT uses SELECT rules.
 Plain EXPLAIN describes the target/source association plan without applying the mutation.
 
 The target participates in join order search alongside the sources of UPDATE FROM,
@@ -1885,7 +1883,7 @@ remain target columns. An alias hides the original relation name; self-joins req
 visible names. Unknown or ambiguous columns use located CS01015, absent tables CS01014, and
 duplicate visible relation names CS01019. Each source JOIN ON sees only its own comma item's
 join tree, excluding the target and other comma items. Derived source bodies cannot reference
-the target or sibling inputs. Direct LATERAL mutation sources receive CK00001. Source columns in RETURNING
+the target or sibling inputs. Source columns in RETURNING
 retain type, length, collation and outer-join nullability. Bare RETURNING * follows PostgreSQL
 (`src/backend/parser/parse_target.c:1301-1321`): target columns first, then each visible source's
 columns in FROM/USING order. JOIN USING preserves its visible output order (merged keys first,
@@ -3499,7 +3497,7 @@ in another order.
   checked for every pair of rows when it stands in WHERE. As the only condition of an ON it uses a
   hash.
 - An INNER or CROSS step independent of the nullable side of a LEFT join can run before it.
-  A parenthesized tree with an outer join retains its boundaries.
+  Parentheses preserve the meaning of an outer join, including which rows it extends.
 
 `LATERAL (query) [AS] alias [(column, ...)]` can start a SELECT's FROM list,
 follow a comma, or supply a join input. Its body sees its own tables first,
@@ -3629,19 +3627,21 @@ covers stored-table query clauses and the CHECK declaration/reopen contract (#11
 PostgreSQL anchors: doc/src/sgml/queries.sgml:217-227 and
 src/backend/parser/parse_clause.c:370-386 (the ON scope contains only its join inputs).
 
-Unparenthesized joins associate left to right. Parenthesized groups preserve that explicit
-association and expose their constituent namespaces. An alias on a group hides those namespaces
-and lowers to an aliased SELECT * derived relation, including optional complete column-alias lists and the existing 32-level derived-query binding limit.
+Unparenthesized joins associate left to right. Parentheses specify the association and
+expose the group's constituent namespaces. An alias on a group hides those namespaces
+and lowers to an aliased SELECT * derived relation, including optional complete column-alias
+lists and the 32-level derived-query binding limit.
 Groups may begin with an aliased derived query for INNER, LEFT, RIGHT, FULL or CROSS JOIN,
 including nested groups. Their canonical text remains parseable when group aliases introduce
 derived SELECTs, so CREATE VIEW and reopening the view preserve the same association.
-RIGHT swaps physical children and executes LEFT null extension; its written left subtree
-becomes nullable, while its written right side is preserved. Written SELECT * ordinals and
-qualified references remain left-then-right. EXPLAIN identifies "normalized RIGHT to LEFT"
-and the chosen hash, index or buffered path. Grouped or RIGHT trees keep all predicates at
-their written level, except a safe WHERE condition between inputs of one INNER or CROSS join; safe
-mandatory hash keys still qualify, and a two-leaf RIGHT can seek
-into its written left input. No first-pair reorder crosses an outer boundary.
+The engine reads a RIGHT join as a LEFT join with its inputs exchanged. The written left
+side becomes nullable. SELECT * and qualified references keep their written order, and a
+RIGHT USING key takes the value on the right.
+
+In `a LEFT JOIN (b JOIN c ON b.k = c.k) ON a.k = b.k`, the group can look up b by a.k
+and c by b.k. If no complete pair matches a row of a, that row appears once with NULL
+for every column of b and c. A WHERE condition on those columns tests the extended row.
+The same rules apply to groups in UPDATE FROM, DELETE USING and MERGE USING.
 
 FULL uses a hash join with both written inputs preserved. It requires a mandatory equality
 between the two inputs. In SELECT a single equality may use typed expressions
@@ -3649,16 +3649,16 @@ that can fail or call an application function. Each operand must reference only
 its own input. Compound conditions still require the non-throwing proof.
 CS05070 refuses unsupported physical conditions before either input is read.
 Inequality-only or OR-only conditions and subqueries are excluded. Safe merged
-USING COALESCE keys and widening casts can join later inputs. The written right
-subtree builds even when the left is empty. Every
-build row, including NULL keys and duplicates, has its own match flag; only TRUE ON marks it.
+USING COALESCE keys and widening casts can join later inputs. A join that remains FULL
+builds its written right input even when the left is empty. Each build row, including
+NULL keys and duplicates, has a match flag. Only a TRUE ON condition marks it.
 Unmatched rows from both sides receive NULL for all columns of the opposite subtree.
-WHERE filters after null extension. EXPLAIN JoinStep names FullHashJoin and unmatched=both;
-ANALYZE counts tested candidate pairs, excluding emitted unmatched rows. All retained hash
-rows and match flags share StatementMemoryBudget (default 64 MiB), including nested builds;
-Eligible root hash joins hand off to temp storage; other exhaustion retains CS05067. Reservations unwind on success, failure and
-cancellation. Joined DML also charges retained outer/intermediate inputs and associations as
-described in the statement-memory contract below. Plain SELECT result materialization also shares that grant, as described below.
+WHERE filters after null extension. EXPLAIN JoinStep names FullHashJoin and unmatched=both.
+ANALYZE counts tested candidate pairs, excluding emitted unmatched rows. Retained hash rows,
+match flags, nested builds and materialized SELECT results share StatementMemoryBudget
+(default 64 MiB). Eligible builds can spill to temporary files. A statement that cannot fit
+reports CS05067. Reservations unwind on success, failure and cancellation. Joined DML
+also charges retained inputs, intermediate rows and associations.
 PostgreSQL anchors: optimizer/path/joinrels.c:1157-1180, executor/nodeHashjoin.c:578-592,634-679,729-756.
 
 For flat joins of up to 64 inputs the engine considers the same orders for inner equalities
@@ -3668,10 +3668,18 @@ inputs. The other steps can follow in their relative order. The engine compares 
 plan with the written order, including a possible swap of its first INNER or CROSS pair.
 It can keep a short sequence of indexed lookups without a search.
 
-A LEFT step requires a match if WHERE or a later INNER condition cannot be TRUE with the
-added columns set to NULL. The engine can then treat the step as INNER. This rule applies
-through chains of joins. It preserves unmatched rows needed by MERGE. A locking SELECT
-uses the nullable sides of the written join to decide which tables it may lock.
+A safe term of WHERE or a later INNER ON can rule out an unmatched row. For example,
+`a LEFT JOIN b ON a.k = b.k WHERE b.k = 5` can run as INNER because the filter cannot be
+TRUE when all columns of b are NULL. The ON of an outer join can do the same for joins
+inside the side it extends. In a FULL join, a term that rules out NULLs on one side
+keeps that side and allows null extension only on the other. Ruling out NULLs on both
+sides makes the join INNER. These rules apply through chains of joins. EXPLAIN shows
+the resulting join kind. Output nullability and which tables a SELECT can lock follow
+the written joins. MERGE preserves the unmatched rows its actions require.
+
+The merged key of `a FULL JOIN b USING(k)` is `COALESCE(a.k,b.k)`. Filtering it with
+`WHERE k = 5` permits unmatched rows from either side. When the key types and comparison
+collations agree, each input can use its own index to find rows with k equal to 5.
 
 EXPLAIN shows `chosen_order` for all inputs. The search considers every order of a group
 of up to eight tables (`exact_dp`) and uses a bounded search for more (`greedy_connected`).

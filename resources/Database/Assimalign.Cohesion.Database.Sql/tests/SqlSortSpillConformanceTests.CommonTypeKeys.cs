@@ -64,7 +64,9 @@ public sealed partial class SqlSortSpillConformanceTests
             string source = $"a {kind} JOIN b ON a.k=b.n";
             string sql = $"SELECT a.id,b.id FROM {(normalized ? "(" + source + ")" : source)} ORDER BY a.id NULLS FIRST,b.id NULLS FIRST";
             var plan = new SqlPlanner(session.Database.Catalog, null).Plan(SqlQueryRequest.FromSql(sql).Statement.SqlExpression);
-            (((SqlJoinPlan)plan).Tree is not null).ShouldBe(normalized && kind == "LEFT" || kind is "RIGHT" or "FULL");
+            var join = (SqlJoinPlan)plan;
+            (join.Tree is not null).ShouldBe(kind == "FULL");
+            if (kind == "RIGHT") { join.Bindings[join.FirstBinding].Source.Name.ShouldBe("b"); }
             int handoffs = 0;
             SqlPlanExecutor.ObserveHashSpill = (phase, _) => { if (phase == "join-handoff") { handoffs++; } };
             try

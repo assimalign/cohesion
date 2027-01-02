@@ -774,6 +774,7 @@ internal sealed partial class SqlPlanExecutor
         IReadOnlySet<int>? completed = null, int projectionStart = 0)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (projections is SqlFrameInterval interval && completed is null) { return interval.Copy(row, evaluator); }
         using var rowScope = SqlSequenceExecution.Current?.BeginRow();
         var output = new object?[projections.Count];
         long largeLength = 0;

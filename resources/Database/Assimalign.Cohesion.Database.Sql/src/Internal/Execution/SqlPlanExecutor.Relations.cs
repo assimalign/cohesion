@@ -13,6 +13,11 @@ internal sealed partial class SqlPlanExecutor
     private sealed class WindowOutputRows : List<object?[]> { }
 
     private RelationRows? _materializedRelations;
+
+    // Nobody else holds the rows of a window or of a joined operand.
+    private static List<object?[]>? PrivateRows(SqlDerivedRelation relation, DatabaseResultSet result)
+        => result is not SqlMaterializedResultSet { Rows: List<object?[]> rows } ? null
+            : relation is SqlJoinOperand ? rows : relation.IsCorrelated ? null : rows as WindowOutputRows;
     private DateTimeOffset? ViewTransactionStart => _materializedRelations?.TransactionStart;
 
     private async Task<List<object?[]>> MaterializeRelationAsync(SqlDerivedRelation relation,
@@ -43,16 +48,17 @@ internal sealed partial class SqlPlanExecutor
             else
             {
                 resultBytes = AdmitSelectResult(result, cancellationToken);
-                var window = relation.IsCorrelated ? null : (result as SqlMaterializedResultSet)?.Rows as WindowOutputRows;
+                var taken = PrivateRows(relation, result);
                 bool spills = statement.Session?.Database.Engine.TempSpace is not null;
-                if (window is not null && (!spills || resultBytes <= _definitions.StatementMemoryBudget - statement.Metrics.HashMemoryBytes))
+                if (taken is not null && (!spills || relation.IsCorrelated ||
+                    resultBytes <= _definitions.StatementMemoryBudget - statement.Metrics.HashMemoryBytes))
                 {
                     // The result is private until it enters this cache, so the relation takes its rows.
-                    rows = window;
+                    rows = taken;
                     retainedBytes.Bytes = resultBytes;
                     resultBytes = 0;
                 }
-                else if (window is not null && statement.MembershipSession is null)
+                else if (taken is not null && statement.MembershipSession is null)
                 {
                     // Rows that leave less memory free than they take go to a file, as the rows of
                     // every other relation do: a later operator may have no file to use.

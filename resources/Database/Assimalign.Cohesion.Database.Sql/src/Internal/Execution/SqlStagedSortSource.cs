@@ -48,10 +48,10 @@ internal sealed class SqlStagedSortSource : IDisposable
     }
     // Rows that still wait for their projection leave the ledger one by one after the first
     // write. The file counts on their bytes as it counts on those of the rows that it takes.
-    internal static void Add(List<object?[]> rows, object?[] row, ref SqlSelectMemory memory,
+    internal static void Add(List<object?[]> rows, object?[]? row, ref SqlSelectMemory memory,
         SqlStatementMetrics metrics, long budget, SqlDatabaseSession owner, CancellationToken token, bool sequential = false, long waiting = 0)
     {
-        if (memory.Spool is SqlStagedSortSource existing) { existing.Append(row, token); return; }
+        if (memory.Spool is SqlStagedSortSource existing) { if (row is not null) { existing.Append(row, token); } return; }
         var source = new SqlStagedSortSource(owner, metrics, budget, budget - metrics.HashMemoryBytes + memory.Bytes + waiting, sequential);
         try
         {
@@ -64,7 +64,7 @@ internal sealed class SqlStagedSortSource : IDisposable
             rows.Clear(); rows.Capacity = 0; memory.Clear();
             source.ReserveWriter();
             SqlRowCollector.ObserveSpill?.Invoke("staged-drained");
-            source.Append(row, token);
+            if (row is not null) { source.Append(row, token); }
             memory.Spool = source;
         }
         catch (Exception exception) { source.DisposeAfterFailure(exception); throw; }

@@ -33,6 +33,11 @@ internal record SqlSearchedJoinPlan : SqlJoinPlan
     internal double[]? InputSizes { get; init; }
 
     /// <summary>
+    /// Gets the price of the chosen order when all the rows that it keeps fit in memory.
+    /// </summary>
+    internal double FittingCost { get; init; }
+
+    /// <summary>
     /// Gets the rows that the search expects the join to return, before DISTINCT, OFFSET and LIMIT.
     /// </summary>
     internal double JoinedRows { get; init; }

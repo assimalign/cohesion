@@ -218,7 +218,7 @@ public sealed class SqlFlatJoinTests
     [Theory(DisplayName = "Cohesion Test [Sql] - A failing condition waits for the whole written prefix")]
     [InlineData("a JOIN b ON a.id=b.k AND 1/(a.id-3)>0 JOIN c ON c.id=a.id", false, "((b,a),c)", 7)]
     [InlineData("a JOIN b ON a.id=b.k JOIN c ON c.id=a.id AND 1/(a.id-3)>0", false, "((c,a),b)", 9)]
-    [InlineData("a JOIN (b JOIN c ON c.id=b.k) ON a.id=c.id AND 1/(a.id-3)>0", false, "((c,b),a)", 107)]
+    [InlineData("a JOIN (b JOIN c ON c.id=b.k) ON a.id=c.id AND 1/(a.id-3)>0", false, "((c,b),a)", 9)]
     [InlineData("a JOIN b ON a.id=b.k AND 1/(a.id-2)>0 JOIN c ON c.id=a.id", true, "((b,a),c)", 7)]
     [InlineData("a JOIN b ON a.id=b.k JOIN c ON c.id=a.id AND 1/(a.id-2)>0", true, "((c,a),b)", 7)]
     [InlineData("a LEFT JOIN b ON a.id=b.k JOIN c ON c.id=a.id AND 1/COALESCE(b.id,0)>0", true, "((a,b),c)", 10)]

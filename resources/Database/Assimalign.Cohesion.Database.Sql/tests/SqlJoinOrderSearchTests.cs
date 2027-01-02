@@ -154,7 +154,7 @@ public sealed class SqlJoinOrderSearchTests
             "a LEFT JOIN b USING(k) JOIN c ON b.k=c.k JOIN d ON c.k=d.k",
         ];
         for (int seed = 0; seed < 4; seed++)
-        { for (int i = 0; i < from.Length; i++) { yield return [seed, from[i], i is < 8 or 12 or 13 or 14 or 20 or 22]; } }
+        { for (int i = 0; i < from.Length; i++) { yield return [seed, from[i], i is not (10 or 11 or 21)]; } }
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Exact join search: a lateral input follows both dependencies (#1792)")]

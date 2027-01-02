@@ -22,6 +22,8 @@ internal sealed partial class SqlPlanner
         {
             read.Clear();
             if (!JoinRestrictionColumns(term, read, plan.Columns) || JoiningStep(plan, ref ranges, term, read) is not { } joining) { continue; }
+            // A step following a block can already carry this dependency.
+            if (ReferenceEquals(joining.Step.Condition, term)) { continue; }
             List<int>? text = null;
             foreach (int ordinal in read)
             {
@@ -134,7 +136,9 @@ internal sealed partial class SqlPlanner
     internal static int InputOf(IReadOnlyList<SqlRelationBinding> bindings, int ordinal)
     {
         int input = bindings.Count - 1;
-        while (bindings[input].Offset > ordinal) { input--; }
+        // RIGHT can place an input with higher column ordinals first.
+        while (bindings[input].Offset > ordinal || ordinal >= bindings[input].Offset + bindings[input].FrameWidth)
+        { input--; }
         return input;
     }
 }
