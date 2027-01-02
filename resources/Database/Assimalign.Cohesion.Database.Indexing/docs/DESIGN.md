@@ -109,13 +109,20 @@ a run against StatementMemoryBudget (256 MiB for a raw catalog unless the engine
 configured value). Existing budget refusals apply; no diagnostic identity is added. KeyValuePair
 only bootstraps an empty primary tree, so it has no row backfill loop.
 
-`IndexEntryRun` collects entries of any order for ordinary inserts. It copies each key and payload
-into one byte array and keeps a 32-byte record with the reference, the stamps and the position. The
-two arrays grow to half of the model's memory budget, in the proportion of the entries so far. A
-full run refuses the next entry. The model sorts its step-zero entries by key, reference and
-writer, inserts the run in its own brackets and empties it. An empty run takes every entry
-that the budget allows. The tree accepts the runs one after the other, and
-within a run consecutive entries meet in one leaf. `BulkBuild` needs the whole input in order.
+`IndexEntryRun` collects entries in any order. It copies each key and payload into one byte array.
+A 32-byte record holds the reference, writer, offset and lengths, and room for eight bytes of the
+key as an unsigned big-endian number. A complemented offset marks an extra step and deleter
+immediately before the key. The two arrays grow to half of the model's memory budget, in the
+proportion of the entries so far. A full run refuses the next entry. An empty run takes every
+entry that the budget allows. Ordinary inserts accept several runs one after the other. Within a
+run consecutive entries meet in one leaf. `BulkBuild` needs the whole input in order.
+
+The sort of a run looks at eight bytes of each key in a pass. It skips the bytes that all keys
+share, puts the next eight into the records and sorts the records by these numbers, so a
+comparison reads no key. Records that are still equal and whose keys go on get a pass of their
+own, which starts behind these bytes. A key that ends within them comes before the longer ones.
+Equal keys are ordered by reference, writer and step. A key has at most 1,024 bytes, so at most
+128 passes nest.
 
 `PostingBuildInput` brings the input of a posting build into that order. It holds documents and
 postings in memory while the model's budget admits them. The first refusal hands all of them to one
@@ -153,7 +160,14 @@ source, so it can reuse their memory. The size checks match `InsertVersionAsync`
 that does not follow its predecessor raises CK06108. A tree that holds entries raises CK06109
 at the first advance and again before installation.
 
-Batches and installation commit without waiting for the disk, as the posting build does.
+The overload that takes an entry bound lets the caller admit and commit the storage transactions.
+It yields the count and a write operation for every batch, including the one that installs the root.
+This separates reading a sorted merge from holding the apply gate. The caller writes each batch
+once and commits before advancing. A short batch can leave its entire input in the unfinished
+leaf until further entries arrive.
+
+The eight-leaf batches and installation commit without waiting for the disk, as the posting
+build does.
 `Storage.ConfirmPendingCommits` waits after a batch only while 16 MiB of the journal is not on the
 disk. The commit that publishes the index waits and covers the rest. After a crash before that
 commit, or a build that failed or stopped early, the pages belong to an object that no definition
