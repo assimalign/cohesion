@@ -68,7 +68,8 @@ public sealed class SqlTypeModifierTests
             error.ShouldContainMessage(type, Case.Sensitive);
             var builder = SqlDatabaseEngine.CreateBuilder("script");
             builder.AddDatabase("app", declaration => declaration.Script("001", sql));
-            var scriptError = await Should.ThrowAsync<DatabaseParseException>(async () => await builder.BuildAsync(CancellationToken.None));
+            var scriptError = await Should.ThrowAsync<SqlScriptException>(async () => await builder.BuildAsync(CancellationToken.None));
+            scriptError.InnerException.ShouldBeOfType<DatabaseParseException>();
             scriptError.Message.ShouldContain("CK00001", Case.Sensitive);
             scriptError.ShouldContainMessage(subject, Case.Sensitive);
             scriptError.ShouldContainMessage(type, Case.Sensitive);
@@ -224,7 +225,8 @@ public sealed class SqlTypeModifierTests
             }
             else
             {
-                var error = await Should.ThrowAsync<DatabaseParseException>(async () => await builder.BuildAsync(CancellationToken.None));
+                var error = await Should.ThrowAsync<SqlScriptException>(async () => await builder.BuildAsync(CancellationToken.None));
+                error.InnerException.ShouldBeOfType<DatabaseParseException>();
                 error.Message.ShouldContain("CS00005", Case.Sensitive);
                 error.ShouldContainMessage(subject, Case.Sensitive);
             }

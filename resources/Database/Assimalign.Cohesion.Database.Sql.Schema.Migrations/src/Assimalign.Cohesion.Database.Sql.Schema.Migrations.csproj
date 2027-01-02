@@ -6,4 +6,7 @@
     <CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql" />
     <CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Schema" />
   </ItemGroup>
+  <ItemGroup>
+    <CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Language" Module="Scripts" />
+  </ItemGroup>
 </Project>

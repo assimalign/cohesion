@@ -29,7 +29,8 @@ public sealed class SqlTypeModifierWireTests
         typedError.Message.ShouldContain($"items.columns.{member}", Case.Sensitive);
         var scriptBuilder = SqlDatabaseEngine.CreateBuilder("temporal-script-wire");
         scriptBuilder.AddDatabase("app", database => database.Script("001", $"CREATE TABLE scripted (value {type})"));
-        var scriptError = await Should.ThrowAsync<DatabaseParseException>(async () => await scriptBuilder.BuildAsync(CancellationToken.None));
+        var scriptError = await Should.ThrowAsync<SqlScriptException>(async () => await scriptBuilder.BuildAsync(CancellationToken.None));
+        scriptError.InnerException.ShouldBeOfType<DatabaseParseException>();
         scriptError.Message.ShouldContain("CK00001", Case.Sensitive);
         scriptError.Message.ShouldContain("Column 'value'", Case.Sensitive);
         scriptError.Message.ShouldContain(type, Case.Sensitive);
@@ -112,7 +113,8 @@ public sealed class SqlTypeModifierWireTests
             typedError.Message.ShouldContain($"items.columns.{member}", Case.Sensitive);
             var scriptBuilder = SqlDatabaseEngine.CreateBuilder("invalid-script-wire");
             scriptBuilder.AddDatabase("app", database => database.Script("001", $"CREATE TABLE scripted (value {type})"));
-            var scriptError = await Should.ThrowAsync<DatabaseParseException>(async () => await scriptBuilder.BuildAsync(CancellationToken.None));
+            var scriptError = await Should.ThrowAsync<SqlScriptException>(async () => await scriptBuilder.BuildAsync(CancellationToken.None));
+            scriptError.InnerException.ShouldBeOfType<DatabaseParseException>();
             scriptError.Message.ShouldContain("CS00005", Case.Sensitive);
             scriptError.Message.ShouldContain("Column 'value'", Case.Sensitive);
             return;

@@ -880,7 +880,7 @@
   <data name="ScriptSupplierInvalidName" xml:space="preserve"><value>Database '{0}', script supplier {1}, entry {2} requires a nonblank name of at most {4} characters.</value></data>
   <data name="ScriptSupplierInvalidBody" xml:space="preserve"><value>Database '{0}', script supplier {1}, entry {2} ('{3}') requires nonblank SQL.</value></data>
   <data name="ScriptSupplierDuplicateName" xml:space="preserve"><value>Database '{0}', script supplier {1}, entry {2} duplicates the declared script name '{3}'.</value></data>
-  <data name="ScriptSupplierParseFailure" xml:space="preserve"><value>Database '{0}' could not parse supplied script '{1}'. {2}</value></data>
+  <data name="ScriptParseFailure" xml:space="preserve"><value>Database '{0}' could not parse script '{1}'. {2}</value></data>
   <data name="DatabaseValidateScriptsAsyncFailure" xml:space="preserve"><value>CS03201: Declared script '{0}' has a different body from its recorded SHA-256. Use a new name for forward-only changes.</value></data>
   <data name="DatabaseValidateScriptsAsyncFailure2" xml:space="preserve"><value>CS03201: Declared script '{0}' has an inconsistent recorded statement count or target list.</value></data>
   <data name="DatabaseValidateScriptsAsyncFailure3" xml:space="preserve"><value>CS03201: Declared script '{0}', statement {1} targets '{2}' but its receipt records '{3}'.</value></data>
@@ -892,7 +892,7 @@
   <data name="DatabaseApplyScriptsAsyncFailure3" xml:space="preserve"><value>CS03204: Script '{0}', statement {1} failed.</value></data>
   <data name="DatabaseApplyScriptsAsyncFailure4" xml:space="preserve"><value>CS03201: Script '{0}', statement {1} did not publish its expected receipt.</value></data>
   <data name="DeclaredDatabaseScriptTargetFailure" xml:space="preserve"><value>CS03201: Script '{0}', statement {1}: cannot resolve type '{2}' while validating its function target.</value></data>
-  <data name="SqlDeclaredScriptDatabase" xml:space="preserve"><value>CS03203: Declared scripts own statement transactions; transaction-control statements are not allowed.</value></data>
+  <data name="SqlDeclaredScriptDatabase" xml:space="preserve"><value>CS03203: Script '{0}' cannot contain transaction-control statements. Each statement runs in its own transaction.</value></data>
   <data name="SqlCastConverterConvertInvalidCast" xml:space="preserve"><value>Unsupported source/target pair.</value></data>
   <data name="ConverterApplyModifiersInvalidCast" xml:space="preserve"><value>Binary length exceeds {0}; truncation is not supported.</value></data>
   <data name="CastConverterNumericScaleSqlPlanning" xml:space="preserve"><value>Invalid decimal precision or scale.</value></data>
@@ -1197,7 +1197,7 @@
   <data name="UserMissing" xml:space="preserve"><value>The database has no user named '{0}'.</value></data>
   <data name="UserDeclared" xml:space="preserve"><value>The program declares user '{0}'. Change its declaration in the program.</value></data>
   <data name="UserWithoutPassword" xml:space="preserve"><value>User '{0}' signs in through an external provider and cannot have a password.</value></data>
-  <data name="UserScript" xml:space="preserve"><value>A declared script cannot create, alter or drop a user.</value></data>
+  <data name="UserScript" xml:space="preserve"><value>Script '{0}' cannot create, alter or drop a user.</value></data>
   <data name="ReadColumnsClosed" xml:space="preserve"><value>A column was bound after its reader opened.</value></data>
   <data name="ClusteredRowMissing" xml:space="preserve">
     <value>Index entry refers to missing row {1} of clustered index '{0}'.</value>

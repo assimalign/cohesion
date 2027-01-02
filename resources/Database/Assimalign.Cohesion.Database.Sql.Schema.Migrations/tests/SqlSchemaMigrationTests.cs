@@ -80,8 +80,8 @@ public sealed partial class SqlSchemaMigrationTests : IDisposable
         // Assert
         (await ValuesAsync(engine, revisions)).ShouldBe([schema.Compile().Hash]);
         (await ValuesAsync(engine, indexes)).ShouldBe(["PK_items"]);
-        (await ValuesAsync(engine, tables)).ShouldBe(["__cohesion_schema", "items"], ignoreOrder: true);
-        (await ValuesAsync(engine, tables, "other")).ShouldBe(["__cohesion_schema", "other_items"], ignoreOrder: true);
+        (await ValuesAsync(engine, tables)).ShouldBe(["__cohesion_schema", "__cohesion_changes", "items"], ignoreOrder: true);
+        (await ValuesAsync(engine, tables, "other")).ShouldBe(["__cohesion_schema", "__cohesion_changes", "other_items"], ignoreOrder: true);
         (await ValuesAsync(engine, "SELECT OWNER FROM COHESION_SCHEMA.OBJECT_OWNERSHIP WHERE OBJECT_NAME='__cohesion_schema' AND OBJECT_TYPE='TABLE'"))
             .ShouldBe(["Schema"]);
     }
@@ -183,6 +183,8 @@ public sealed partial class SqlSchemaMigrationTests : IDisposable
         (await ValuesAsync(upgraded, columns)).ShouldBe(["Id", "Note", "Detail"]);
         (await ValuesAsync(upgraded, "SELECT Detail FROM items ORDER BY Id")).ShouldBe([null, "appended"]);
         (await ValuesAsync(upgraded, revisions)).ShouldBe([first.Compile().Hash, reordered.Compile().Hash, middle.Compile().Hash]);
+        (await ValuesAsync(upgraded, "SELECT id FROM dbo.__cohesion_changes ORDER BY position")).ShouldBe(["schema:1", "schema:3"]);
+        (await ValuesAsync(upgraded, "SELECT run FROM dbo.__cohesion_changes ORDER BY position")).ShouldBe([1L, 2L]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - Named ADD PRIMARY KEY validates existing rows")]
@@ -230,7 +232,7 @@ public sealed partial class SqlSchemaMigrationTests : IDisposable
 
         // Assert
         (await ValuesAsync(removed, domains)).ShouldBeEmpty();
-        (await ValuesAsync(removed, tables)).ShouldBe(["__cohesion_schema"]);
+        (await ValuesAsync(removed, tables)).ShouldBe(["__cohesion_schema", "__cohesion_changes"], ignoreOrder: true);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - Both columns of an unchanged FK can widen on populated tables")]

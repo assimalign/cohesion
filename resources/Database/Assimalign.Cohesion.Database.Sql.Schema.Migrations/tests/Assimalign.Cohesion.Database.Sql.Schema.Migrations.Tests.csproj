@@ -4,6 +4,12 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="$(CohesionRepositoryDirectory)build\TestSupport\EventSourceRecorder.cs" Link="Shared\EventSourceRecorder.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="TestObjects/FullName.csql" />
+  </ItemGroup>
+  <ItemGroup>
     <CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />
     <CohesionPackageReference Include="coverlet.collector" />
     <CohesionPackageReference Include="xunit" />

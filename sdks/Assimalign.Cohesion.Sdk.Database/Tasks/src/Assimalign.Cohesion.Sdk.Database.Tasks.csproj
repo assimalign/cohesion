@@ -7,6 +7,7 @@
 		<IsAotCompatible>true</IsAotCompatible>
 	</PropertyGroup>
 	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Language" Module="Scripts" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="DatabaseNames" />
 	</ItemGroup>
 	<ItemGroup>

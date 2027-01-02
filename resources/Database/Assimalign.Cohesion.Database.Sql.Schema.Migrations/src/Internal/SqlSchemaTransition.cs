@@ -42,7 +42,7 @@ internal readonly record struct SqlSchemaTransition(long Revision, string? Sourc
 
     internal static SqlSchemaMigrationException Failure(string code, string format, params object[] values)
     {
-        string message = string.Format(CultureInfo.CurrentCulture, format, values);
+        string message = values.Length == 0 ? format : string.Format(CultureInfo.CurrentCulture, format, values);
         return new SqlSchemaMigrationException(message,
             [new Diagnostic { Code = code, Message = message, Severity = DiagnosticSeverity.Error }]);
     }

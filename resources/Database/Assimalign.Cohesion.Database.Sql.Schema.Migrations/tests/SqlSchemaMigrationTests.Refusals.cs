@@ -20,6 +20,7 @@ public sealed partial class SqlSchemaMigrationTests
     [InlineData("sequence", "CS03074", "Count")]
     [InlineData("conversion", "CS02064", "Id")]
     [InlineData("reserved", "CS03101", "__cohesion_schema")]
+    [InlineData("changes", "CS03101", "__cohesion_changes")]
     [InlineData("native", "CS03204", "Money")]
     [InlineData("native mismatch", "CS03204", "Money")]
     [InlineData("unknown column", "CS03101", "schemas.Sales.tables.Items.constraints.Positive.expression")]
@@ -39,7 +40,7 @@ public sealed partial class SqlSchemaMigrationTests
         SqlSchema? initial = scenario switch
         {
             "domain" => MoneySchema(10),
-            "reserved" or "collision" or "native" or "native mismatch" or "built-in storage" or "bad check" or "invalid declaration"
+            "reserved" or "changes" or "collision" or "native" or "native mismatch" or "built-in storage" or "bad check" or "invalid declaration"
                 or "unknown column" => null,
             _ => basic,
         };
@@ -70,7 +71,8 @@ public sealed partial class SqlSchemaMigrationTests
                         });
                         return;
                     }
-                    s.Table(scenario == "reserved" ? "__cohesion_schema" : "items", t =>
+                    string table = scenario switch { "reserved" => "__cohesion_schema", "changes" => "__COHESION_CHANGES", _ => "items" };
+                    s.Table(table, t =>
                     {
                         if (scenario == "built-in storage") { t.Column("Id").CustomType("BIGINT"); }
                         else { t.Column("Id").IntType().NotNull(); }

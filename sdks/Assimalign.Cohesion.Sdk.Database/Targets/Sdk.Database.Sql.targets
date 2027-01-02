@@ -2,7 +2,52 @@
 	<PropertyGroup>
 		<_CohesionDatabaseModelTargetsLoaded>true</_CohesionDatabaseModelTargetsLoaded>
 		<_CohesionDatabaseModelCompileTarget>_CohesionCompileSqlDatabaseSchema</_CohesionDatabaseModelCompileTarget>
+		<_CohesionSqlFileList>$(IntermediateOutputPath)cohesion/sql.inputs</_CohesionSqlFileList>
+		<_CohesionSqlFileStamp>$(IntermediateOutputPath)cohesion/sql.checked</_CohesionSqlFileStamp>
 	</PropertyGroup>
+
+	<!-- Preserve RecursiveDir from the original glob for external files. -->
+	<ItemGroup>
+		<CohesionSqlFile Update="@(CohesionSqlFile)">
+			<CohesionSqlFilePath>%(RecursiveDir)%(Filename)%(Extension)</CohesionSqlFilePath>
+			<CohesionSqlFilePath
+				Condition="$([MSBuild]::ValueOrDefault('%(FullPath)', '').StartsWith($([MSBuild]::EnsureTrailingSlash('$(MSBuildProjectDirectory)'))))">$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '%(FullPath)'))</CohesionSqlFilePath>
+			<CohesionSqlFilePath Condition="'%(Link)' != ''">%(Link)</CohesionSqlFilePath>
+		</CohesionSqlFile>
+	</ItemGroup>
+	<ItemGroup>
+		<!-- Roslyn reads # and ; as comments in editorconfig values. Both become
+			 underscores in C# identifiers, so replace them in the compiler metadata only. -->
+		<AdditionalFiles Include="@(CohesionSqlFile)" Visible="false">
+			<CohesionSqlFilePath>$([MSBuild]::ValueOrDefault('%(CohesionSqlFilePath)', '').Replace('#', '_').Replace(';', '_'))</CohesionSqlFilePath>
+		</AdditionalFiles>
+	</ItemGroup>
+	<ItemGroup>
+		<CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="CohesionSqlFilePath" />
+	</ItemGroup>
+
+	<!-- A newly included file can predate the last successful check. Track membership
+		 as well as timestamps. Record an empty list when the last file goes away
+		 so bringing it back with an old timestamp also triggers a check. -->
+	<Target Name="_CohesionCollectSqlFiles">
+		<WriteLinesToFile File="$(_CohesionSqlFileList)" Lines="@(CohesionSqlFile->'%(FullPath)')"
+			Overwrite="true" WriteOnlyWhenDifferent="true" />
+		<ItemGroup>
+			<FileWrites Include="$(_CohesionSqlFileList);$(_CohesionSqlFileStamp)" />
+		</ItemGroup>
+	</Target>
+
+	<Target
+		Name="_CohesionCheckSqlFiles"
+		BeforeTargets="CoreCompile"
+		Condition="'$(DesignTimeBuild)' != 'true' and ('@(CohesionSqlFile)' != '' or Exists('$(_CohesionSqlFileList)'))"
+		DependsOnTargets="_CohesionCollectSqlFiles"
+		Inputs="$(_CohesionSqlFileList);@(CohesionSqlFile);$(_CohesionDatabaseTaskAssembly)"
+		Outputs="$(_CohesionSqlFileStamp)">
+		<Delete Files="$(_CohesionSqlFileStamp)" />
+		<CheckSqlFilesTask SqlFiles="@(CohesionSqlFile)" Condition="'@(CohesionSqlFile)' != ''" />
+		<Touch Files="$(_CohesionSqlFileStamp)" AlwaysCreate="true" />
+	</Target>
 
 	<!--
 		One artifact pair per declared database lands in the output directory, so the

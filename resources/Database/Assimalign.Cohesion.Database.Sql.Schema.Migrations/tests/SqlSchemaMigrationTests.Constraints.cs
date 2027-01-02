@@ -18,7 +18,9 @@ public sealed partial class SqlSchemaMigrationTests
     {
         var step = new SqlSchemaTransition(source is null ? 0 : 1, source?.Hash, desired.Hash);
         var script = SqlSchemaSupplier.Compile(step, source, desired, CancellationToken.None, out _);
-        return Builder().AddDatabase("app", db => db.Script(script.Name, script.Sql)).BuildAsync();
+        return Builder().AddDatabase("app", db => db
+            .Script(SqlChangeLogHistory.CreateTableScript, SqlChangeLogHistory.CreateTable)
+            .Script(script.Name, script.Sql)).BuildAsync();
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - Cyclic references are enforced after both tables exist")]

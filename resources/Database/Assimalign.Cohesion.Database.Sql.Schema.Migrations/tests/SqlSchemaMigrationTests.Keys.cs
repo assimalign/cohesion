@@ -9,7 +9,8 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations.Tests;
 
 public sealed partial class SqlSchemaMigrationTests
 {
-    private const string keys = "SELECT DISTINCT INDEX_NAME FROM COHESION_SCHEMA.INDEXES WHERE IS_PRIMARY_KEY = 'YES' AND TABLE_NAME <> '__cohesion_schema' ORDER BY INDEX_NAME";
+    private const string keys = "SELECT DISTINCT INDEX_NAME FROM COHESION_SCHEMA.INDEXES WHERE IS_PRIMARY_KEY = 'YES' " +
+        "AND TABLE_NAME <> '__cohesion_schema' AND TABLE_NAME <> '__cohesion_changes' ORDER BY INDEX_NAME";
 
     [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - A key renamed over the same columns is dropped and added again across reopen (#2266)")]
     public async Task BuildAsync_RenameKey_ShouldPublishTheNewName()
@@ -164,7 +165,8 @@ public sealed partial class SqlSchemaMigrationTests
             (await ValuesAsync(repair, nullable)).ShouldBe(["NO", "YES"]);
             await ExecuteAsync(repair, "UPDATE items SET Note = 'c' WHERE Id = 3");
         }
-        await Should.ThrowAsync<SqlConstraintViolationException>(() => ApplyAsync(target));
+        var duplicate = await Should.ThrowAsync<SqlScriptException>(() => ApplyAsync(target));
+        duplicate.InnerException.ShouldBeOfType<SqlConstraintViolationException>().ConstraintName.ShouldBe("PK_items");
         await using (var repair = await Builder().BuildAsync())
         {
             // The column change committed and the duplicate stopped the new key.

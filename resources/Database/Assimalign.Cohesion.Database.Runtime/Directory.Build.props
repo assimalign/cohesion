@@ -129,4 +129,7 @@
         <CohesionFrameworkPrivateAssembly Include="Assimalign.Cohesion.IdentityModel.Token" />
         <CohesionFrameworkPrivateAssembly Include="Assimalign.Cohesion.IdentityModel.Token.JsonWebToken" />
     </ItemGroup>
+    <ItemGroup>
+        <CohesionFrameworkAnalyzer Include="Assimalign.Cohesion.SourceGeneration.Database" />
+    </ItemGroup>
 </Project>

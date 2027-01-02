@@ -90,7 +90,7 @@ object name, position/total, running state, optional processed/total rows, failu
 and model-supplied detail. It carries no SQL executor or schema interface. Hosting can
 report Degraded during a physical SQL table rewrite.
 
-The schema add-on owns its history in dbo.__cohesion_schema. It evaluates any return
+The schema add-on records automatic revisions in `dbo.__cohesion_schema`. It evaluates any return
 to an earlier declaration against the last applied record with the usual destructive-change
 gate. Verify compares the declaration with that record. The SQL catalog stores a script receipt in a kind-12
 header and ordered continuations. The catalog commits all changes to a receipt together.
@@ -99,7 +99,16 @@ An invalid chain reports CS06059. A different format reports CS06041 before muta
 Provisioning.Detail retains full detail. Hosting event and health detail are capped at
 4,096 UTF-16 code units including ellipsis, without splitting surrogate pairs.
 
-A schema supplier returns at most one script. Statements commit independently. Reopening
+A schema supplier can create `dbo.__cohesion_changes` before the transition script.
+With a change log the log supplier checks the declaration in memory and supplies
+the scripts. An older release ordinarily leaves newer change sets in place.
+Both modes refuse a gap if a change declared without `RunOnChange()` first
+ran after an omitted change. A repeatable view can first run later on a
+fresh installation.
+With [rollback enabled](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/DESIGN.md#rolling-back),
+Apply replays the execution history and proposed changes in memory.
+It resupplies the original scripts for the engine to check against its receipts
+before running stored SQL in reverse execution order. Statements commit independently. Reopening
 with the same declaration resumes at the first uncommitted statement. The checkpoint worker
 visits the registered database while the script runs.
 
@@ -455,7 +464,7 @@ their disposal, preserving the embedded/hosted equivalence from R10.
 `Database.Sql.Schema` compiles declarations in one step with `SqlSchema.Compile`
 or retains a snapshot through `SqlSchema.Create` and its instance `Compile()`.
 All `Schema`, `Domain` and `AllowDestructiveChanges` calls on the same database
-contribute to one script. Each table belongs to a SQL namespace, defaulting to
+contribute to one document. Each table belongs to a SQL namespace, defaulting to
 `dbo`. Moving a table across namespaces drops the original and loses the rows.
 The SQL catalog durably records ownership
 and the database name for script-created objects. Session `DROP TABLE`, `ALTER TABLE`,

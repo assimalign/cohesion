@@ -16,4 +16,44 @@
   <data name="SchemaCollision" xml:space="preserve"><value>Cannot {0} '{1}'. A database object or registered type already uses that name.</value></data>
   <data name="SchemaScriptTooLarge" xml:space="preserve"><value>The generated SQL for '{0}' exceeds the supported script length.</value></data>
   <data name="SchemaDropBlocked" xml:space="preserve"><value>Cannot drop schema '{0}' because it holds '{0}.{1}'. The schema declaration does not contain this object.</value></data>
+  <data name="ChangeSetIdInvalid" xml:space="preserve"><value>A change set ID has at most {0} characters and no control characters.</value></data>
+  <data name="ChangeSetDuplicate" xml:space="preserve"><value>Change set '{0}' is already declared.</value></data>
+  <data name="ChangeSetAuthorInvalid" xml:space="preserve"><value>A change set author has at most {0} characters.</value></data>
+  <data name="ChangeSetEmpty" xml:space="preserve"><value>Change set '{0}' has no SQL. Call Sql(...) on it.</value></data>
+  <data name="ChangeLogFailure" xml:space="preserve"><value>SQL engine '{0}', database '{1}', change log. {2}</value></data>
+  <data name="SchemaLogRequired" xml:space="preserve"><value>This database uses a change log. Declare ChangeLog as well as Schema to check the declaration.</value></data>
+  <data name="AutomaticChangeInterrupted" xml:space="preserve"><value>Automatic migration '{0}' was interrupted. Start the program that made it once more in Apply mode before declaring a change log.</value></data>
+  <data name="DeclarationFailed" xml:space="preserve"><value>The schema declaration failed in the rehearsed database. {0}</value></data>
+  <data name="AdoptionFailed" xml:space="preserve"><value>The database matches no point in the change log. Closest after change set '{0}'.&#10;{1}</value></data>
+  <data name="AdoptionFailedAtStart" xml:space="preserve"><value>The database matches no point in the change log. Closest before the first change set.&#10;{0}</value></data>
+  <data name="LogOnly" xml:space="preserve"><value>{0}: only the change log produces it.</value></data>
+  <data name="SchemaOnly" xml:space="preserve"><value>{0}: only the schema declares it.</value></data>
+  <data name="DatabaseOnly" xml:space="preserve"><value>{0}: only the database has it.</value></data>
+  <data name="SchemaDifference" xml:space="preserve"><value>{0}: the change log produces {1}, the schema declares {2}.</value></data>
+  <data name="DatabaseDifference" xml:space="preserve"><value>{0}: the change log produces {1}, the database has {2}.</value></data>
+  <data name="MoreDifferences" xml:space="preserve"><value>{0} more differences.</value></data>
+  <data name="RollbackMissing" xml:space="preserve"><value>Cannot roll back. No rollback SQL is stored for: {0}.</value></data>
+  <data name="RollbackMissingMore" xml:space="preserve"><value>Cannot roll back. No rollback SQL is stored for: {0}, and more.</value></data>
+  <data name="RollbackInterrupted" xml:space="preserve"><value>Rollback of change set '{0}' was interrupted. Start in Apply mode to finish it.</value></data>
+  <data name="RollbackDrift" xml:space="preserve"><value>Verify found pending changes. Apply would undo {0}.</value></data>
+  <data name="RollbackAndApplyDrift" xml:space="preserve"><value>Verify found pending changes. Apply would undo {0}. Apply would run {1}.</value></data>
+  <data name="RollbackScriptInvalid" xml:space="preserve"><value>The rollback SQL of change set '{0}' must leave the final history INSERT intact. Check for an open quote or comment.</value></data>
+  <data name="RollbackRehearsalFailed" xml:space="preserve"><value>The rollback SQL of change set '{0}' failed. {1}</value></data>
+  <data name="AfterRollbackFailed" xml:space="preserve"><value>Change set '{0}' cannot run again after its rollback SQL. {1}</value></data>
+  <data name="HistoryReplayFailed" xml:space="preserve"><value>Cannot replay recorded change set '{0}' before rollback. {1}</value></data>
+  <data name="ChangeReplayFailed" xml:space="preserve"><value>Change set '{0}' failed in execution order before anything was changed. {1}</value></data>
+  <data name="RollbackFailed" xml:space="preserve"><value>Cannot roll back change set '{0}'. {1}</value></data>
+  <data name="ChangeHistoryInvalid" xml:space="preserve"><value>Invalid change history for '{0}'. Check the run and ID in dbo.__cohesion_changes and the matching script receipt.</value></data>
+  <data name="ChangeSetChanged" xml:space="preserve"><value>Change set '{0}' has changed. Restore its original SQL and add a new change set, or mark it RunOnChange.</value></data>
+  <data name="ChangeSetMissing" xml:space="preserve"><value>Change set '{0}' ran on this database, but this log does not have it, and change set '{1}' comes after it. Restore '{0}' to the log before '{1}'.</value></data>
+  <data name="ChangeSetInterrupted" xml:space="preserve"><value>Change set '{0}' was interrupted. Finish it in Apply mode with the original declaration.</value></data>
+  <data name="ChangeSetInterruptedMissing" xml:space="preserve"><value>Change set '{0}' started but did not finish. It is missing from this program's change log. The program that declares it must finish it first. Start that program in Apply mode.</value></data>
+  <data name="ChangeLogTableInterrupted" xml:space="preserve"><value>Creation of the change log table 'dbo.__cohesion_changes' was interrupted. Start in Apply mode to finish creating it.</value></data>
+  <data name="ChangeLogDrift" xml:space="preserve"><value>Verify found pending change sets. Run in Apply mode to finish {0}.</value></data>
+  <data name="ChangeScriptInvalid" xml:space="preserve"><value>Change set '{0}' must contain a statement and leave the final history INSERT intact. Check for an open quote or comment.</value></data>
+  <data name="ChangeRehearsalFailed" xml:space="preserve"><value>The change log failed on an empty database before anything was changed. Check the SQL and its prerequisites. {0}</value></data>
+  <data name="ChangeRepeatFailed" xml:space="preserve"><value>Change set '{0}' must be able to run again because RunOnChange() repeats it. For example, use CREATE OR REPLACE VIEW. {1}</value></data>
+  <data name="ChangeTableReserved" xml:space="preserve"><value>Table 'dbo.__cohesion_changes' is reserved for the change log. Choose another table name.</value></data>
+  <data name="ChangeTableUnowned" xml:space="preserve"><value>This library did not create table 'dbo.__cohesion_changes'. Rename or drop the table before starting again.</value></data>
+  <data name="ChangeRunExhausted" xml:space="preserve"><value>Cannot assign a new run to change set '{0}'. Check the run numbers in dbo.__cohesion_changes and the script receipts.</value></data>
 </root>

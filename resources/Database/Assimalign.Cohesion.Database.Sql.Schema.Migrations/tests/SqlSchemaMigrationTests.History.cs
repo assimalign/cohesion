@@ -104,6 +104,7 @@ public sealed partial class SqlSchemaMigrationTests
 
     [Theory(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - Unexplained history tables and reserved receipts are refused")]
     [InlineData("adhoc", "CREATE TABLE dbo.__cohesion_schema (n INT)")]
+    [InlineData("cl1.log", "SELECT 1")]
     [InlineData("cs1.0.-.fake", "SELECT 1")]
     [InlineData("cs1.0.-.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "SELECT 1")]
     public async Task BuildAsync_UnexplainedHistory_ShouldRefuseBootstrap(string name, string sql)
@@ -118,8 +119,43 @@ public sealed partial class SqlSchemaMigrationTests
         failure.Diagnostics[0].Code.ShouldBe("CS03201");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - Document identity and deterministic LF bytes survive repeated transitions")]
-    public void Compile_SameDocuments_ShouldKeepBytesAcrossCulturesAndRevisions()
+    [Theory(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - BuildAsync: Should explain how to free the change table name for either supplier")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task BuildAsync_UnownedChangesTable_ShouldExplainHowToProceed(bool fromScript, bool withLog)
+    {
+        // Arrange
+        const string create = "CREATE TABLE dbo.__cohesion_changes (n INT)";
+        var setup = Builder().AddDatabase("app", db =>
+        {
+            if (fromScript) { db.Script("adhoc", create); }
+        });
+        await using (var seed = await setup.BuildAsync(CancellationToken.None))
+        {
+            if (!fromScript) { await ExecuteAsync(seed, create); }
+        }
+        var schema = SqlSchema.Create("app", db => db.Schema(s => s.Table("T", t => t.Column("Id").IntType())));
+        var builder = Builder().AddDatabase("app", db =>
+        {
+            if (withLog) { db.ChangeLog(log => log.ChangeSet("t").Sql("CREATE TABLE T (Id INT)")); }
+            else { db.Schema(schema); }
+        });
+
+        // Act
+        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await builder.BuildAsync(CancellationToken.None));
+
+        // Assert
+        const string reason = "This library did not create table 'dbo.__cohesion_changes'. Rename or drop the table before starting again.";
+        string context = withLog ? "change log" : $"schema - to {schema.Compile().Hash}";
+        failure.Diagnostics[0].Code.ShouldBe("CS03201");
+        failure.Diagnostics[0].Message.ShouldBe(reason);
+        failure.Message.ShouldBe($"SQL engine 'migrations', database 'app', {context}. " + reason);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - Compile: Should change only the revision in the change ID across repeated transitions")]
+    public void Compile_SameDocuments_ShouldUseRevisionInTheChangeId()
     {
         // Arrange
         var source = Padded(3072).Compile();
@@ -131,16 +167,19 @@ public sealed partial class SqlSchemaMigrationTests
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ar-EG");
             var first = SqlSchemaSupplier.Compile(new(1, source.Hash, desired.Hash), source, desired, CancellationToken.None, out _);
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
-            var second = SqlSchemaSupplier.Compile(new(3, source.Hash, desired.Hash),
+            var retry = SqlSchemaSupplier.Compile(new(1, source.Hash, desired.Hash),
                 SqlCompiledSchemaSerializer.Deserialize(source.CanonicalDocument),
                 SqlCompiledSchemaSerializer.Deserialize(desired.CanonicalDocument), CancellationToken.None, out _);
+            var second = SqlSchemaSupplier.Compile(new(3, source.Hash, desired.Hash), source, desired, CancellationToken.None, out _);
 
             // Assert
             first.Name.ShouldStartWith("cs1.1.");
             first.Name.Length.ShouldBeLessThanOrEqualTo(128);
             SqlSchemaTransition.Parse(first.Name).ShouldBe(new SqlSchemaTransition(1, source.Hash, desired.Hash));
+            retry.ShouldBe(first);
             second.Name.ShouldNotBe(first.Name);
-            second.Sql.ShouldBe(first.Sql);
+            first.Sql.ShouldContain("'schema:2'", Case.Sensitive);
+            second.Sql.ShouldBe(first.Sql.Replace("'schema:2'", "'schema:4'"));
             first.Sql.ShouldNotContain("\r");
             first.Sql.ShouldEndWith(";\n");
             first.Sql.ShouldContain("COALESCE(MAX(revision), 0) + 1");

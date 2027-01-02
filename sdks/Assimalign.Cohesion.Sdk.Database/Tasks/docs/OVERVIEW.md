@@ -102,15 +102,87 @@ the tables. Moving a table between schemas drops the source and loses its rows.
 
 Surviving columns keep their physical positions and new columns append. Use explicit
 column lists in SELECT and INSERT. A pure reorder yields no migration or baseline
-(`COHDBSDK204`). The add-on still records that revision. Only runtime provisioning
+(`COHDBSDK204`). Automatic migration still records that revision. Only runtime provisioning
 manages `dbo.__cohesion_schema` and resumes from statement receipts.
 
 Both `database.Script(name, sql)` and `database.Scripts(supply)` depend on runtime receipts.
-A project with `CohesionDatabaseProject` set refuses both with `COHDBSDK110`. To use scripts with SDK migrations, declare them in a separate executable that
+A project with `CohesionDatabaseProject=true` refuses both with `COHDBSDK110`.
+To use scripts with SDK migrations, declare them in a separate executable that
 declares the same database and runs once in Apply mode during deployment, then start the
 application in Verify mode ([DESIGN.md](DESIGN.md#e4-script-artifact-decision);
 [#1504](https://github.com/assimalign/cohesion/issues/1504) tracks script-aware migrations).
 
+## SQL files
+
+In a Database SDK project with the default `Sql` model, put whole statements in
+`.csql` files. No project entry is needed. For example, save the following in
+`Changes/FullName.csql`.
+
+```sql
+ALTER TABLE Users ADD COLUMN FullName TEXT;
+UPDATE Users SET FullName = First || ' ' || Last;
+```
+
+Put `ALTER TABLE Users DROP COLUMN FullName;` in `Changes/FullName.rollback.csql`.
+The compiler knows both names and their text. A wrong name is a C# error.
+
+```csharp
+log.ChangeSet("2027-02-full-name")
+   .Sql(SqlFiles.Changes.FullName)
+   .Rollback(SqlFiles.Changes.FullName_rollback);
+```
+
+The [change log](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md#change-log)
+can adopt existing objects and runs pending changes when the program starts. You can also pass a file
+such as `Seed/Countries.csql` to an existing script registration.
+
+```csharp
+database.Script("seed", SqlFiles.Seed.Countries);
+```
+
+SQL files work with or without C# schema compilation. Leave
+`CohesionDatabaseProject` off for the `Script` example. Its existing
+`COHDBSDK110` rule still applies.
+
+Each folder becomes a class inside `SqlFiles`. The file name without its last
+extension becomes a string constant.
+
+| Path | Name in C# | Rule |
+| --- | --- | --- |
+| `Changes/Users.rollback.csql` | `SqlFiles.Changes.Users_rollback` | Replace invalid characters with `_`. |
+| `0001_initial.csql` | `SqlFiles._0001_initial` | Prefix `_` if the first character cannot start a name. |
+| `class/return.csql` | `SqlFiles.@class.@return` | Escape keywords with `@`. |
+| `Changes/Changes.csql` | `SqlFiles.Changes.Changes_` | Append `_` to a member named like its enclosing class. |
+
+Folders that give the same name share a class. If two files, or a file and a
+folder, need the same name, `COHDB0001` gives both paths. Rename one or set a
+`Link`. Use either slash style. The SDK uses the link first, then the path
+within the project. For an outside file without a link, it uses the folders
+matched by `**` and the file name.
+
+The usual .NET exclusions apply, including `bin`, `obj` and dot folders.
+`EnableDefaultItems=false` turns off the glob. To leave out a folder and add
+one shared file, put these items in the project.
+
+```xml
+<ItemGroup>
+  <CohesionSqlFile Remove="Scratch/**" />
+  <CohesionSqlFile Include="../Shared/Common.csql" Link="Shared/Common.csql" />
+</ItemGroup>
+```
+
+Save files as UTF-8, or use a byte order mark for UTF-16 or UTF-32. Invalid
+UTF-8 gives `COHDBSDK112`. CRLF and lone CR become LF. The build checks each
+statement and reports syntax errors at the file, line and column with
+`COHDBSDK111`. It allows a missing final semicolon. It neither resolves tables
+nor executes SQL. Parameters, transactions and user statements can pass this
+check even when a particular caller would refuse them.
+
+Keep fragments for `Check`, `Where` and `DefaultSql` in C# strings. The
+`Schema` compiler runs before source generation. It cannot see `SqlFiles`
+and reports its usual constant argument error. Keep large data out of these
+files too. In measurements, about eight million characters of string text
+used by one program exhausted the compiler's string space (`CS8103`).
 
 ## Error message producers and catalog carriers
 

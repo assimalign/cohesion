@@ -179,6 +179,57 @@ internal static class Program
             [[schema.Compile().Hash]]);
     }
 
+    private static async Task RunChangeLogAsync(CancellationToken cancellationToken = default)
+    {
+        string root = Directory.CreateTempSubdirectory("cohesion-changelog-").FullName;
+        SqlDatabaseEngineBuilder Builder(bool upgraded)
+        {
+            var builder = SqlDatabaseEngine.CreateBuilder("aot-changelog");
+            builder.Options.RootPath = root;
+            builder.AddDatabase("legacy", database =>
+            {
+                const string create = "CREATE TABLE products (id INT)";
+                if (!upgraded) { database.Script("products", create); }
+                else { database.ChangeLog(log => log.ChangeSet("products").Sql(create)); }
+            });
+            return builder.AddDatabase("store", database => database.Schema(schema => schema.Table("items", table =>
+            {
+                table.Column("id").IntType().NotNull();
+                table.Constraint("PK_items").PrimaryKey("id");
+            })).ChangeLog(log =>
+            {
+                log.ChangeSet("items").Sql("CREATE TABLE items (id INT, CONSTRAINT PK_items PRIMARY KEY (id))");
+                log.ChangeSet("seed").Sql("INSERT INTO items VALUES (1)");
+                if (upgraded)
+                { log.ChangeSet("more").Sql("INSERT INTO items VALUES (2)").Rollback("DELETE FROM items WHERE id = 2"); }
+                else { log.AllowRollback(); }
+            }));
+        }
+        try
+        {
+            await using (var first = await Builder(upgraded: false).BuildAsync(cancellationToken)) { }
+            await using (var restarted = await Builder(upgraded: true).BuildAsync(cancellationToken))
+            {
+                var database = await restarted.OpenDatabaseAsync("store", cancellationToken);
+                await using var session = await database.CreateSessionAsync(cancellationToken);
+                Check("change log after restart", await RowsAsync(session,
+                    "SELECT id, run FROM dbo.__cohesion_changes ORDER BY position", cancellationToken),
+                    [["items", 1L], ["seed", 1L], ["schema", 1L], ["more", 2L], ["schema", 2L]]);
+                var legacy = await restarted.OpenDatabaseAsync("legacy", cancellationToken);
+                await using var adopted = await legacy.CreateSessionAsync(cancellationToken);
+                Check("adopt an existing table", await RowsAsync(adopted,
+                    "SELECT id, outcome FROM dbo.__cohesion_changes", cancellationToken), [["products", "Adopted"]]);
+            }
+            await using var earlier = await Builder(upgraded: false).BuildAsync(cancellationToken);
+            var store = await earlier.OpenDatabaseAsync("store", cancellationToken);
+            await using var restored = await store.CreateSessionAsync(cancellationToken);
+            Check("roll back newer rows", await RowsAsync(restored, "SELECT id FROM items", cancellationToken), [[1]]);
+            Check("record the rollback", await RowsAsync(restored,
+                "SELECT id, run FROM dbo.__cohesion_changes WHERE outcome = 'RolledBack'", cancellationToken), [["more", 3L]]);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     private static async Task RunScriptsAsync()
     {
         await using var engine = await SqlDatabaseEngine.CreateBuilder("aot-scripts")
@@ -211,6 +262,7 @@ internal static class Program
             await listener.DisposeAsync();
             await RunScriptsAsync();
             await RunSchemaScriptsAsync();
+            await RunChangeLogAsync();
             await RunMigrationAsync();
             await RunTempSpaceAsync();
             await RunSpilledOrderAsync();

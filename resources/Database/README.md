@@ -62,11 +62,16 @@ serializer and migration planner without referencing the SQL engine or transport
 
 [Database.Sql.Schema.Migrations](Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md)
 adds the `Schema`, `Domain` and `AllowDestructiveChanges` builder extensions.
-Its supplier reads `dbo.__cohesion_schema` and
-returns one script for a changed declaration. The last statement records the new
-document. The SQL engine runs declared scripts in order during Build. Each statement
+Automatic migrations read `dbo.__cohesion_schema` and record the new document
+last. They also log the SQL in `dbo.__cohesion_changes` when the plan has work. The SQL engine runs declared scripts in order during Build. Each statement
 commits independently. After interruption, supply the same declaration to resume
 after the committed prefix. Verify checks the recorded state without executing scripts.
+For authored SQL, choose a [change log](Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md#change-log)
+to adopt existing objects and run pending changes. A schema alongside the log
+checks its result in memory. Both use `dbo.__cohesion_changes` for history.
+An older release can [roll back newer changes](Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md#roll-back-to-an-older-release)
+by enabling `AllowRollback()` for one start. A missing change blocks startup
+if a change still declared without `RunOnChange()` first ran after it.
 
 [Database.Graph.Schema](Assimalign.Cohesion.Database.Graph.Schema/docs/OVERVIEW.md)
 turns named nodes, edges, properties and indexes into GQL statements. Choose each
@@ -211,7 +216,7 @@ architecture test is deferred until implementation.
 | SQL language | `Assimalign.Cohesion.Database.Sql.Language` | [Declared SQL dialect](Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md), parser, AST and diagnostics |
 | TCP composition | `Assimalign.Cohesion.Database.Tcp` | Plain TCP and TLS listeners for all five engines through Connections.Tcp and Connections.Security |
 | SQL schema | `Assimalign.Cohesion.Database.Sql.Schema` | Thin SQL schema declarations, compiled relational object shapes, canonical serialization, validation, and migration planning; shared by the migrations add-on and SDK Tasks, with direct references only to the area root, `Database.Sql.Language` (parsing stored DEFAULT text) and `Database.Types` |
-| SQL schema migrations | `Assimalign.Cohesion.Database.Sql.Schema.Migrations` | [Builder extensions](Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md) that apply compiled schemas through SQL scripts and record each applied document |
+| SQL schema migrations | `Assimalign.Cohesion.Database.Sql.Schema.Migrations` | [Builder extensions](Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md) that apply compiled schemas or authored change sets through resumable SQL scripts |
 | Documents | `Assimalign.Cohesion.Database.Documents` | Session-bound JSON document engine, OQL query/index-DDL planning and execution, collection ownership, transactional index management and a database-bound wire server; includes its Catalog and Storage components |
 | Documents client | `Assimalign.Cohesion.Database.Documents.Client` | NuGet-only pooled OQL rows/documents, versioned CRUD, collection commands and coded diagnostics |
 | Documents ORM | `Assimalign.Cohesion.Database.Documents.Orm` | Queries and saves an application's [entity classes](Assimalign.Cohesion.Database.Documents.Orm/docs/OVERVIEW.md) through a context, over the Documents client and the shared [`Assimalign.Cohesion.Orm`](../../libraries/Orm/README.md); NuGet-only |

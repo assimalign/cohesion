@@ -11,6 +11,7 @@ using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -280,6 +281,7 @@ public sealed class SqlScriptSupplierTests
     [InlineData("other supplier", "CS03206", "another")]
     [InlineData("same batch", "CS03206", "valid")]
     [InlineData("transaction", "CS03203", "transaction")]
+    [InlineData("user", "CS03204", "cannot create, alter or drop a user")]
     [InlineData("nesting", "CS00006", "invalid")]
     [InlineData("syntax", null, "invalid")]
     public async Task BuildAsync_InvalidSupply_ShouldRefuseBeforeAnyStatement(string scenario, string? code, string detail)
@@ -306,6 +308,7 @@ public sealed class SqlScriptSupplierTests
                     "other supplier" => new("another", "SELECT 1"),
                     "same batch" => new("valid", "SELECT 1"),
                     "transaction" => new("invalid", "SELECT 1; BEGIN;"),
+                    "user" => new("invalid", "SELECT 1; DROP USER reader;"),
                     "nesting" => new("invalid", "SELECT " + new string('(', 64) + "1" + new string(')', 64)),
                     _ => new("invalid", "SELECT 1; CREATE TABLE ("),
                 };
@@ -322,7 +325,15 @@ public sealed class SqlScriptSupplierTests
         if (scenario is "syntax" or "nesting")
         {
             var cause = failure.InnerException.ShouldBeOfType<DatabaseParseException>();
+            failure.Message.ShouldBe($"Database 'app' could not parse script 'invalid'. {cause.Message}");
             failure.Diagnostics[0].ShouldBeSameAs(cause.Diagnostics[0]);
+        }
+        if (scenario is "transaction" or "user")
+        {
+            failure.Message.ShouldContain("Script 'invalid'", Case.Sensitive);
+            failure.Diagnostics[0].Location.ShouldBe(DiagnosticLocation.Absolute);
+            failure.Diagnostics[0].Start.ShouldNotBeNull();
+            failure.Diagnostics[0].End.ShouldNotBeNull();
         }
         await AssertUnstartedAsync(storage);
     }
