@@ -160,7 +160,7 @@ internal sealed class SqlPlanCache
             SqlWindowAggregatePlan aggregate => aggregate.Input,
             _ => relation
         };
-        if (input is SqlSelectPlan single) { single.Source.Reads?.Close(); }
+        if (input is SqlSelectPlan single) { single.Source.Reads?.Close(rebind: source is not null); }
         if (input is SqlJoinPlan joined)
         {
             for (int i = 0; i < joined.Bindings.Count; i++) { joined.Bindings[i].Source.Reads?.Close(); }

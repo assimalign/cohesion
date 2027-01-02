@@ -1649,6 +1649,12 @@ internal sealed partial class SqlExpressionEvaluator
             throw SqlEvaluationException.DivisionByZero(OperatorText(op));
         }
 
+        return ApplyDecimal(op, x, y);
+    }
+
+    // Both operands are decimal and any divisor has already passed the zero check.
+    internal static decimal ApplyDecimal(SqlBinaryOperator op, decimal x, decimal y)
+    {
         try
         {
             return op switch

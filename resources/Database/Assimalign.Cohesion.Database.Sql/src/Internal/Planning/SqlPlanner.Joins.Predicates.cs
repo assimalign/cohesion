@@ -374,7 +374,7 @@ internal sealed partial class SqlPlanner
     internal static bool IsTextCheckable(SqlDerivedRelation derived)
         => derived.Query is not SqlRowScanPlan { JsonTable: not null };
 
-    private static bool Comparable(DatabaseType? left, DatabaseType? right, SqlBoundCollation collation)
+    internal static bool Comparable(DatabaseType? left, DatabaseType? right, SqlBoundCollation collation)
     {
         if (left is null || right is null || !collation.IsFixed) { return false; }
         if (TextOrNull(left) && TextOrNull(right)) { return true; }

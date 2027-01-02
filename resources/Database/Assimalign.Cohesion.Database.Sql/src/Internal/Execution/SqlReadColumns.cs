@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Threading;
 
 using Assimalign.Cohesion.Database.Sql.Language;
 
@@ -57,17 +58,27 @@ internal struct SqlColumnMask
 internal sealed class SqlReadColumns
 {
     private SqlColumnMask _columns;
+    private object _binding;
+
+    // A source owns the WHERE and FILTER preparations of its plan. Keep a bare
+    // reference until needed so a point lookup has no extra field or allocation.
+    private sealed record FilterBinding(SqlRelationReference Reference, SqlBoundExpression? Expression,
+        SqlStoredPredicate? Predicate, FilterBinding? Previous);
     // Complementing the count closes the binding without enlarging a single-table lookup.
     private int _count;
 
     internal SqlReadColumns(SqlCatalogTable table, SqlRelationReference reference)
     {
         Table = table;
-        Reference = reference;
+        _binding = reference;
     }
 
     internal SqlCatalogTable Table { get; }
-    internal SqlRelationReference Reference { get; }
+    internal SqlRelationReference Reference => Volatile.Read(ref _binding) switch
+    {
+        FilterBinding binding => binding.Reference,
+        var reference => (SqlRelationReference)reference,
+    };
     internal int Count => _count >= 0 ? _count : ~_count;
     internal int End { get; private set; }
 
@@ -84,9 +95,29 @@ internal sealed class SqlReadColumns
         End = Math.Max(End, ordinal + 1);
     }
 
-    internal void Close()
+    internal void Close(bool rebind = false)
     {
         if (_count >= 0) { _count = ~_count; }
+        // A cache template shared by different parameter values must never
+        // retain a substituted predicate. It has no correlated consumer.
+        if (rebind) { Volatile.Write(ref _binding, new FilterBinding(Reference, null, null, null)); }
+    }
+
+    internal SqlStoredPredicate? Predicate(SqlBoundExpression? expression)
+    {
+        if (expression is null or SqlBoundConstant) { return null; }
+        object head = Volatile.Read(ref _binding);
+        var top = head as FilterBinding;
+        if (top is { Expression: null }) { return SqlStoredPredicate.Prepare(expression, this); }
+        for (var item = top; item is not null; item = item.Previous)
+        {
+            if (ReferenceEquals(item.Expression, expression)) { return item.Predicate; }
+        }
+        var prepared = SqlStoredPredicate.Prepare(expression, this);
+        // Racing readers can use their own immutable preparation.
+        var binding = new FilterBinding(Reference, expression, prepared, top);
+        Interlocked.CompareExchange(ref _binding, binding, head);
+        return prepared;
     }
 
     private sealed class DebugView

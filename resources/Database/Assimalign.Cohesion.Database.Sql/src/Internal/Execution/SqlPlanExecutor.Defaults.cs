@@ -272,7 +272,7 @@ internal sealed partial class SqlPlanExecutor
     /// <param name="cancellationToken">The statement's cancellation token.</param>
     /// <param name="transactionStart">The transaction-start instant for datetime functions.</param>
     /// <returns>The value.</returns>
-    private static object? DefaultValue(SqlBoundExpression bound, CancellationToken cancellationToken = default, DateTimeOffset? transactionStart = null)
+    internal static object? DefaultValue(SqlBoundExpression bound, CancellationToken cancellationToken = default, DateTimeOffset? transactionStart = null)
     {
         try
         {

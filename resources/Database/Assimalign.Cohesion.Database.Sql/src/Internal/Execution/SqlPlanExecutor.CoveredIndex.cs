@@ -242,9 +242,9 @@ internal sealed partial class SqlPlanExecutor
 
     private object?[] DecodeClustered(SqlCatalogTable table, SqlIndexColumns layout, SqlRowId row,
         ReadOnlySpan<byte> key, ReadOnlySpan<byte> payload, SqlReadColumns? reads, CancellationToken token,
-        TransactionSequence? targetWriter = null)
+        TransactionSequence? targetWriter = null, bool counted = false)
     {
-        _metrics?.RecordRowRead();
+        if (!counted) { _metrics?.RecordRowRead(); }
         try
         {
             var reader = new DatabaseKeyReader(payload);

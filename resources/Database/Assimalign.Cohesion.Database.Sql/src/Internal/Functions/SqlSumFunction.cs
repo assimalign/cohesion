@@ -42,9 +42,10 @@ internal sealed class SqlSumFunction : SqlAggregateFunction
 
         private bool Average => ((SqlSumFunction)Function)._average;
 
-        protected override void AddCore(scoped in SqlArguments arguments)
+        protected override void AddCore(scoped in SqlArguments arguments) => AddStored(arguments[0]);
+
+        internal void AddStored(in SqlValue value)
         {
-            var value = arguments[0];
             T number = value.Type == DatabaseType.Float32 ? T.CreateChecked(value.AsSingle()) : T.CreateChecked(value.AsDouble());
             // The first input supplies the sign of zero for SUM. AVG starts with a zero double sum.
             T next = RowCount == 0 && !Average ? number : _sum + number;
@@ -66,6 +67,15 @@ internal sealed class SqlSumFunction : SqlAggregateFunction
         }
     }
 
+    // The three native states accept a plain stored number directly. Widening
+    // an integer to NUMERIC and a REAL to DOUBLE is exact.
+    internal static void AddStored(SqlAggregateAccumulator state, in SqlValue value)
+    {
+        if (state is Accumulator exact) { exact.AddStored(value); }
+        else if (state is FloatingAccumulator<double> wide) { wide.AddStored(value); }
+        else { ((FloatingAccumulator<float>)state).AddStored(value); }
+    }
+
     // A direct decimal input can keep its running value in the ordered group
     // frame. Both it and the ordinary accumulator use the same arithmetic.
     internal decimal AddExact(decimal sum, decimal number)
@@ -83,7 +93,7 @@ internal sealed class SqlSumFunction : SqlAggregateFunction
     /// <summary>One group's count and decimal sum.</summary>
     [global::System.Diagnostics.DebuggerDisplay("Accumulator")]
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlSumFunction.Accumulator.DebugView))]
-    private sealed class Accumulator : SqlAggregateAccumulator
+    internal sealed class Accumulator : SqlAggregateAccumulator
     {
         private decimal _sum;
 
@@ -92,12 +102,13 @@ internal sealed class SqlSumFunction : SqlAggregateFunction
         /// <inheritdoc />
         /// <exception cref="SqlEvaluationException">The sum or the count overflowed (<c>CS02002</c>).</exception>
         /// <exception cref="DatabaseException">The value is not a number.</exception>
-        protected override void AddCore(scoped in SqlArguments arguments)
-        {
-            var value = arguments[0];
-            try { CountRow(); }
-            catch (OverflowException exception) { throw Sum.Overflow(exception); }
-            _sum = Sum.AddExact(_sum, value.Type switch
+        protected override void AddCore(scoped in SqlArguments arguments) => AddStored(arguments[0]);
+
+        internal void AddStored(in SqlValue value)
+            => AddDecimal(Number(value));
+
+        internal decimal Number(in SqlValue value)
+            => value.Type switch
             {
                 DatabaseType.Int8 => value.AsSByte(),
                 DatabaseType.Int16 => value.AsInt16(),
@@ -106,7 +117,13 @@ internal sealed class SqlSumFunction : SqlAggregateFunction
                 DatabaseType.Decimal => value.AsDecimal(),
                 _ => throw DatabaseException.CreateEngineFailure(SqlExecutionException.DatatypeMismatchCode,
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AccumulatorAddCoreDatabase, Function.Name)),
-            });
+            };
+
+        internal void AddDecimal(decimal number)
+        {
+            try { CountRow(); }
+            catch (OverflowException exception) { throw Sum.Overflow(exception); }
+            _sum = Sum.AddExact(_sum, number);
         }
 
         /// <summary>Decimal division keeps a fractional mean, rounding to even at the last digit.</summary>

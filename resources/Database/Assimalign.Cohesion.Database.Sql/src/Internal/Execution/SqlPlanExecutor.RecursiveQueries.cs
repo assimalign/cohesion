@@ -120,7 +120,8 @@ internal sealed partial class SqlPlanExecutor
             SqlJoinPlan p => (p.Projections, p.Where, p.OrderBy, p.Limit, p.Offset, p.IsDistinct, p.OrderByProjections),
             _ => throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.QuerySourceRequired),
         };
-        var sources = plan is SqlSelectPlan stored ? ReadRecursiveStoredAsync(stored, frame, statement, out parts.OrderBy, cancellationToken)
+        var sources = plan is SqlSelectPlan stored ? ReadRecursiveStoredAsync(stored, frame,
+            statement, ref parts.Where, out parts.OrderBy, cancellationToken)
             : ReadRecursiveSourcesAsync(plan, frame, statement, cancellationToken);
         await foreach (var row in ReadRecursiveSelectAsync(plan, sources, parts.Projections, parts.Where, parts.OrderBy, parts.Limit, parts.Offset, parts.IsDistinct, parts.OrderByProjections,
             frame, statement, cancellationToken).ConfigureAwait(false)) { yield return row; }
@@ -405,7 +406,8 @@ internal sealed partial class SqlPlanExecutor
 
     // A path that reads the rows in the order of the query leaves no keys to sort by.
     private IAsyncEnumerable<object?[]> ReadRecursiveStoredAsync(SqlSelectPlan plan, SqlSubqueryValues? frame,
-        SqlStatementContext statement, out IReadOnlyList<SqlBoundOrdering> ordering, CancellationToken cancellationToken)
+        SqlStatementContext statement, ref SqlBoundExpression? where,
+        out IReadOnlyList<SqlBoundOrdering> ordering, CancellationToken cancellationToken)
     {
         ordering = [];
         if (plan.Access is SqlOrderedIndexPath ordered && TryResolveOrderedTree(plan, ordered, statement, out var tree))
@@ -423,6 +425,12 @@ internal sealed partial class SqlPlanExecutor
             return Read(closest);
         }
         ordering = plan.OrderBy;
+        if (FrameFilter(plan, statement) is { Complete: true } filter)
+        {
+            where = null;
+            return Read(FilteredRows(plan, filter, ExecutionEvaluator(frame, cancellationToken),
+                statement, cancellationToken));
+        }
         return Read(RowValues(EnumerateRows(plan.Source, plan.Access, frame, statement, cancellationToken)));
 
         async IAsyncEnumerable<object?[]> Read(IEnumerable<object?[]> rows)

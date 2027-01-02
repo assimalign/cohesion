@@ -10,6 +10,9 @@ internal sealed partial class SqlPlanExecutor
     private const int sampleThreshold = 1000;
     internal const double ScanMiss = 100, FetchMiss = 100;
     internal const double AdjacentFetch = 10, ScatteredFetch = 18;
+    // On a hot heap a filtered global total breaks even near one row in six for
+    // adjacent fetches and one in eight for scattered ones. Miss prices still apply.
+    private const double storedAggregateScan = 2;
 
     // Fitting owners are assumed hot. Otherwise the first distinct pages fill
     // the share, after which visits evict pages at the steady-state rate.
@@ -74,9 +77,9 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private ReadPrice ScanWork(SqlCatalogTable table, double rows, double cache,
-        SqlRelationSource source, CancellationToken token)
+        SqlRelationSource source, CancellationToken token, bool storedAggregate = false)
     {
-        double cost = rows * SqlLinearJoinSearch.ScanCost;
+        double cost = rows * (storedAggregate ? storedAggregateScan : SqlLinearJoinSearch.ScanCost);
         if (rows < sampleThreshold && !double.IsFinite(cache)) { return new(cost); }
         var index = double.IsFinite(cache) ? FindCoveredAccess(source, null, token)?.Seek.Index : null;
         int pages = OwnerPages(table, index);
