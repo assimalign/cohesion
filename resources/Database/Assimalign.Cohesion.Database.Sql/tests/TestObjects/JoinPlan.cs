@@ -84,7 +84,7 @@ internal static class JoinPlan
             "KeyedTableScan" => "by value",
             "IndexOnlyScan" when node[5].Contains("keeps_rows=", StringComparison.Ordinal) => "by value",
             "IndexOnlyScan" when node[5].Length == 0 || node[5][0] == ';' => "scan",
-            "IndexOnlyScan" or "IndexSeek" => "by " + (node[4].StartsWith("PrimaryKey_", StringComparison.Ordinal) ? "key" : node[4]),
+            "IndexOnlyScan" or "IndexSeek" or "OrderedIndexScan" => "by " + (node[4].StartsWith("PrimaryKey_", StringComparison.Ordinal) ? "key" : node[4]),
             _ => "rows",
         };
     }

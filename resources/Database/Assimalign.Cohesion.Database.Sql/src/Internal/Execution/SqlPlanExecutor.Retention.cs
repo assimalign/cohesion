@@ -102,7 +102,7 @@ internal sealed partial class SqlPlanExecutor
     // does a frame that holds each value: its rows need no preparation, whatever stage reads them.
     private bool PreparesSubqueries => _subqueryValues is { HoldsEveryValue: false };
 
-    private bool InspectGroupInput(SqlGroupPlan plan)
+    private bool InspectGroupInput(SqlGroupPlan plan, bool ordered = false)
     {
         try
         {
@@ -121,7 +121,8 @@ internal sealed partial class SqlPlanExecutor
                 for (int i = 0; i < aggregate.ArgumentCollations.Count; i++)
                 { if (!aggregate.ArgumentCollations[i].IsFixed) { return false; } }
                 downstreamVolatile |= RetentionHasVolatileCall(aggregate.Filter) || aggregate.Function is not
-                    (SqlCountFunction or SqlSumFunction or SqlExtremumFunction or SqlStringAggregateFunction or SqlStatisticsFunction);
+                    (SqlCountFunction or SqlSumFunction or SqlExtremumFunction or SqlStringAggregateFunction or SqlStatisticsFunction)
+                    && !(ordered && aggregate.Function is SqlArrayAggregateFunction or SqlJsonAggregateFunction);
                 foreach (var argument in aggregate.Arguments) { downstreamVolatile |= RetentionHasVolatileCall(argument); }
                 foreach (var order in aggregate.OrderBy)
                 {
@@ -551,10 +552,12 @@ internal sealed partial class SqlPlanExecutor
                     RetainSelectRow(ref seenBytes, output, overhead: 64);
                     RetainSelectRow(ref retainedBytes, output);
                     seen.Add(output); rows.Add(output);
+                    if (DriverStrategy(plan) is RunningRead distinctProgress) { distinctProgress.Found++; }
                     if (rows.Count - skip >= remaining) { break; }
                 }
                 else
                 {
+                    if (DriverStrategy(plan) is RunningRead progress) { progress.Found++; }
                     if (skip > 0) { skip--; continue; }
                     if (hashInput is null)
                     {

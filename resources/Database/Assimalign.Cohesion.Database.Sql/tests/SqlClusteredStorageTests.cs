@@ -187,7 +187,7 @@ public sealed class SqlClusteredStorageTests
         error.Diagnostics.ShouldContain(item => item.Code == "CS05042");
         error.Message.ShouldContain($"size {limit + 1} bytes, maximum size {limit} bytes");
         await Execute(session, $"INSERT INTO t (k,lastcol) VALUES ('{key.Replace('k','a')}','{new string('v', limit - 4)}')");
-        db.DataStorage.HasOwnerPages(SqlStorage.LargeValueOwner(db.Catalog.Tables.Single().ObjectId)).ShouldBeTrue();
+        db.DataStorage.GetOwnerPageCount(SqlStorage.LargeValueOwner(db.Catalog.Tables.Single().ObjectId)).ShouldBeGreaterThan(0);
         (await Rows(session, "SELECT lastcol FROM t ORDER BY k")).First()[0].ShouldBe(new string('v', limit - 4));
     }
 
@@ -287,7 +287,7 @@ public sealed class SqlClusteredStorageTests
             {
                 var table = db.Catalog.Tables.Single();
                 table.ClusteredIndex.ShouldNotBeNull();
-                db.DataStorage.HasOwnerPages(table.ObjectId).ShouldBeFalse();
+                db.DataStorage.GetOwnerPageCount(table.ObjectId).ShouldBe(0);
                 int count = (await Rows(session, "SELECT * FROM t ORDER BY k")).Length;
                 states.Add(count);
                 (await NumbersAsync(db)).Length.ShouldBe(count);

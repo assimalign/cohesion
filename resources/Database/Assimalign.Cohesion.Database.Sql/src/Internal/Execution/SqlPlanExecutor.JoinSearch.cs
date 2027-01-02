@@ -78,7 +78,7 @@ internal sealed partial class SqlPlanExecutor
 
     private SqlCatalogIndex[] IndexesByName(SqlRelationBinding binding)
     {
-        var indexes = _catalog.GetIndexes(binding.Source.Table!.ObjectId).CopyToArray();
+        var indexes = _catalog.GetPlanningIndexes(binding.Source.Table!.ObjectId).CopyToArray();
         Array.Sort(indexes, static (left, right) =>
         {
             int order = string.Compare(left.Name, right.Name, StringComparison.OrdinalIgnoreCase);

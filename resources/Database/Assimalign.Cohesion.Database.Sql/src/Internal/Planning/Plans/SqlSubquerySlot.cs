@@ -31,6 +31,7 @@ internal sealed class SqlSubquerySlot
     }
 
     internal int Id { get; }
+    internal bool Independent { get; init; }
     internal SqlSubqueryKind Kind { get; }
     private readonly SqlProjection? _output;
 

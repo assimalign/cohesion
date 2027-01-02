@@ -391,9 +391,10 @@ public sealed class BTreeLookupTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Lookup: a hit and an estimate allocate their page handles only")]
-    [InlineData(false, 2)]
-    [InlineData(true, 12)]
-    public async Task TryFindVisible_RepeatedLookups_ShouldAllocatePageHandlesOnly(bool estimate, int pages)
+    [InlineData(false, false, 2)]
+    [InlineData(true, false, 11)]
+    [InlineData(true, true, 2)]
+    public async Task TryFindVisible_RepeatedLookups_ShouldAllocatePageHandlesOnly(bool estimate, bool point, int pages)
     {
         // Arrange: the tree has a root over its leaves.
         await using var harness = new IndexTestHarness();
@@ -405,7 +406,7 @@ public sealed class BTreeLookupTests
 
         // Act: the smallest of several rounds leaves out tiered compilation.
         long smallest = long.MaxValue;
-        for (int round = 0; round < 5; round++) { smallest = Math.Min(smallest, Measure(index, reader.Snapshot, estimate)); }
+        for (int round = 0; round < 5; round++) { smallest = Math.Min(smallest, Measure(index, reader.Snapshot, estimate, point)); }
 
         // Assert
         smallest.ShouldBeLessThanOrEqualTo(pages * 48);
@@ -432,12 +433,14 @@ public sealed class BTreeLookupTests
     // The value that IndexKey.FromInt64 encoded.
     private static long Number(IndexKey key) => (long)(BinaryPrimitives.ReadUInt64BigEndian(key.Encoded.Span) ^ 0x8000_0000_0000_0000UL);
 
-    private static long Measure(BTreeIndex index, TransactionSnapshot snapshot, bool estimate)
+    private static long Measure(BTreeIndex index, TransactionSnapshot snapshot, bool estimate, bool point)
     {
         const int rounds = 200;
         Span<byte> key = stackalloc byte[IndexKey.FromInt64(2_500).Length];
         IndexKey.FromInt64(2_500).Encoded.Span.CopyTo(key);
-        var range = new IndexKeyRange(IndexKey.FromInt64(10), IndexKey.FromInt64(4_000));
+        var range = point
+            ? new IndexKeyRange(IndexKey.FromInt64(2_500), IndexKey.FromInt64(2_500), true, true)
+            : new IndexKeyRange(IndexKey.FromInt64(10), IndexKey.FromInt64(4_000));
         int answered = 0;
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < rounds; i++)

@@ -123,8 +123,8 @@ public sealed partial class SqlAlterColumnTypeConversionTests
             await Should.ThrowAsync<DatabaseException>(() => ExecAsync(session, $"INSERT INTO t VALUES(66,{key})"));
             await ReclamationWait.WaitDoneAsync(database, [converted ? old : prepared], timeout.Token);
             database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
-            database.DataStorage.HasOwnerPages(converted ? old : prepared).ShouldBeFalse();
-            database.DataStorage.HasOwnerPages(table.ObjectId).ShouldBeTrue();
+            database.DataStorage.GetOwnerPageCount(converted ? old : prepared).ShouldBe(0);
+            database.DataStorage.GetOwnerPageCount(table.ObjectId).ShouldBeGreaterThan(0);
         }
         retained.ShouldBeGreaterThan(0);
         if (cancel) { replaced.ShouldBe(0); }

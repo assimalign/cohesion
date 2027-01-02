@@ -309,7 +309,7 @@ public sealed partial class SqlSortSpillConformanceTests
             {
                 absent++;
                 await ReclaimTableAsAsync(database, [owner], guard.Token);
-                database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+                database.DataStorage.GetOwnerPageCount(owner).ShouldBe(0);
                 await using (var source = (DatabaseResultSet)await session.ExecuteAsync("SELECT COUNT(*) FROM t", cancellationToken: guard.Token))
                 { (await Rows(source, guard.Token)).ShouldHaveSingleItem().Cells[0].ShouldBe(180L); }
                 (await session.ExecuteAsync(query, cancellationToken: guard.Token)).AffectedCount.ShouldBe(count);

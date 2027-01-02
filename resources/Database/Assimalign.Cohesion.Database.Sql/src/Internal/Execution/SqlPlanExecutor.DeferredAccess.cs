@@ -117,8 +117,11 @@ internal sealed partial class SqlPlanExecutor
         if (bytes != 0 && !TryReserveKeys()) { bound = input; }
         // The readers of a recursive query are counted for the bound order. The join of a write keeps all the rows that it reads.
         bool keepsOrder = access.IsRepeated || RecursiveState is not null && input is SqlRelationPlan;
+        bool singlePass = false;
+        foreach (var query in frame.Queries.Values) { singlePass |= ObservableChild(query); }
         return access.Keep(CostCore(bound, statement, token, relations: null, access.CanSpill,
-            queryKeys: keepsOrder ? QueryKeys.FixedOrder : QueryKeys.Unbound), frame.StatementValues);
+            queryKeys: (keepsOrder ? QueryKeys.FixedOrder : QueryKeys.Unbound) |
+                (singlePass ? QueryKeys.SinglePass : QueryKeys.Unbound)), frame.StatementValues);
 
         // Keys take at most a sixteenth of the memory. Without room for them the level reads as without its subqueries.
         bool TryReserveKeys()
@@ -168,9 +171,17 @@ internal sealed partial class SqlPlanExecutor
             return seek;
         }
 
+        SqlAccessPath SelectKeys(SqlSelectPlan scan)
+        {
+            var path = Keys(scan.Table, scan.Access, scan.Where, source: scan.Source);
+            return scan.Access is SqlOrderedIndexPath && path is SqlIndexSeekPath { IsUniqueEquality: false } &&
+                !ReferenceEquals(path, scan.Access)
+                ? planner.OrderCandidates(scan.Table, path, scan.Projections, scan.OrderBy, scan.Where) : path;
+        }
+
         SqlPlan Bind(SqlPlan plan) => plan switch
         {
-            SqlSelectPlan p => p with { Access = Keys(p.Table, p.Access, p.Where, source: p.Source) },
+            SqlSelectPlan p => p with { Access = SelectKeys(p) },
             SqlUpdatePlan { Source: null } p => p with { Access = Keys(p.Table, p.Access, p.Where) },
             SqlDeletePlan { Source: null } p => p with { Access = Keys(p.Table, p.Access, p.Where) },
             SqlUpdatePlan { Source: { } source } p => p with { Source = source with { Associations = Join(source.Associations) } },

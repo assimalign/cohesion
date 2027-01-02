@@ -131,7 +131,7 @@ public sealed class SqlPerObjectChainTests : IDisposable
         // Act
         await session.ExecuteAsync("DROP TABLE victim");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        while (instance.DataStorage.HasOwnerPages(victimId))
+        while (instance.DataStorage.GetOwnerPageCount(victimId) != 0)
         {
             await Task.Delay(5, timeout.Token);
         }

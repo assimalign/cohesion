@@ -57,8 +57,12 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private SqlCoveredIndexPath? FindCoveredAccess(SqlSelectPlan select, CancellationToken token)
-        => select.Access is SqlIndexSeekPath || select.Access.GetType() == typeof(SqlScanPath)
-            ? FindCoveredAccess(select.Source, select.Access as SqlIndexSeekPath, token) : null;
+    {
+        if (select.Access is not SqlIndexSeekPath && select.Access.GetType() != typeof(SqlScanPath)) { return null; }
+        var leaf = FindCoveredAccess(select.Source, select.Access as SqlIndexSeekPath, token);
+        return leaf is not null && select.Access is SqlScanPath { Cost: PageCost cost }
+            ? leaf with { Seek = leaf.Seek with { Cost = cost } } : leaf;
+    }
 
     private SqlIndexColumns? Cover(SqlRelationSource source, SqlCatalogIndex index, CancellationToken token, out BTreeIndex tree)
     {

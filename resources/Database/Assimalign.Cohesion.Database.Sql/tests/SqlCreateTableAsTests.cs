@@ -197,7 +197,7 @@ public sealed partial class SqlCreateTableAsTests
         database.Catalog.TryGetTable("dbo", "copy", out _).ShouldBeFalse();
         await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
         database.TableReclamation.CaptureOpenContextsForTesting().ShouldBeEmpty();
-        database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+        database.DataStorage.GetOwnerPageCount(owner).ShouldBe(0);
         await ExecAsync(session, "CREATE TABLE copy AS SELECT id FROM src", timeout.Token);
         (await RowsAsync(session, "SELECT * FROM copy", timeout.Token)).Count.ShouldBe(65);
     }

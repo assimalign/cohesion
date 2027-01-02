@@ -379,7 +379,7 @@ public sealed partial class SqlSortSpillConformanceTests
         injected.ShouldBeTrue(); if (phase == "copy") { copied.ShouldBeGreaterThan(0); }
         database.Catalog.TryGetTable("dbo", "archive", out _).ShouldBeFalse(); database.IsOffline.ShouldBeFalse();
         await ReclaimTableAsAsync(database, [owner], guard.Token);
-        database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+        database.DataStorage.GetOwnerPageCount(owner).ShouldBe(0);
         TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
         session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0); session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
         (await session.ExecuteAsync("CREATE TABLE archive AS SELECT * FROM t ORDER BY id DESC")).AffectedCount.ShouldBe(4000);

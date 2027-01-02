@@ -81,7 +81,7 @@ public sealed partial class SqlSortSpillConformanceTests
             {
                 absent++;
                 await ReclaimTableAsAsync(database, [owner], guard.Token);
-                database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+                database.DataStorage.GetOwnerPageCount(owner).ShouldBe(0);
                 (await session.ExecuteAsync(query, cancellationToken: guard.Token)).AffectedCount.ShouldBe(192);
             }
             await using var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT id,note FROM archive ORDER BY id", cancellationToken: guard.Token);

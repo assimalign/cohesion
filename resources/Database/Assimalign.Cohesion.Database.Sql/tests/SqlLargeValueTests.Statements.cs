@@ -141,6 +141,44 @@ public sealed partial class SqlLargeValueTests
         database.Chunks("gone").ShouldBe(ChunksOf(large));
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database] - Large values: Should free what a clustered table replaces or deletes")]
+    [InlineData("UPDATE {0} SET big = 'short' WHERE id > 1", 1)]
+    [InlineData("UPDATE {0} SET id = id + 10", 3)]
+    [InlineData("UPDATE {0} SET big = s.big FROM s WHERE {0}.id = s.id", 3)]
+    [InlineData("DELETE FROM {0} WHERE id > 1", 1)]
+    [InlineData("DELETE FROM {0} USING s WHERE {0}.id = s.id", 1)]
+    [InlineData("MERGE INTO {0} USING s ON {0}.id = s.id WHEN MATCHED AND s.id = 3 THEN DELETE WHEN MATCHED THEN UPDATE SET big = s.big", 2)]
+    [InlineData("INSERT INTO {0} SELECT id, 1, big FROM s ON CONFLICT(id) DO UPDATE SET big = EXCLUDED.big", 3)]
+    [InlineData("UPDATE p SET id = id + 10", 3)]
+    [InlineData("DELETE FROM p WHERE id > 1", 1)]
+    public async Task Execute_ClusteredTable_ShouldFreeOldValuesAsync(string sql, int values)
+    {
+        // Arrange
+        await using var database = await LargeValueDatabase.CreateAsync();
+        await database.ExecuteAsync("CREATE TABLE p(id INT PRIMARY KEY)");
+        await database.ExecuteAsync("INSERT INTO p VALUES(1), (2), (3)");
+        await database.ExecuteAsync("CREATE TABLE s(id INT PRIMARY KEY, big TEXT)");
+        foreach (int id in new[] { 2, 3 }) { await database.ExecuteAsync($"INSERT INTO s VALUES({id}, @v)", ("v", LargeValueDatabase.Text(large, 90 + id))); }
+        string[] tables = ["clustered", "plain"];
+        foreach (string table in tables)
+        {
+            await database.ExecuteAsync($"CREATE TABLE {table}(id INT PRIMARY KEY {(table == "plain" ? "" : "CLUSTERED")}, " +
+                "pid INT REFERENCES p(id) ON DELETE CASCADE ON UPDATE CASCADE, big TEXT)");
+            for (int id = 1; id <= 3; id++) { await database.ExecuteAsync($"INSERT INTO {table} VALUES({id}, {id}, @v)", ("v", LargeValueDatabase.Text(large, id))); }
+        }
+
+        // Act
+        foreach (string statement in tables.Select(table => sql.Replace("{0}", table, StringComparison.Ordinal)).Distinct())
+        {
+            await database.ExecuteAsync(statement);
+        }
+        database.Purge();
+
+        // Assert
+        Same(await database.RowsAsync("SELECT * FROM clustered ORDER BY id"), [.. await database.RowsAsync("SELECT * FROM plain ORDER BY id")]);
+        foreach (string table in tables) { database.Chunks(table).ShouldBe(values * ChunksOf(large), table); }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database] - Large values: Should compute generated columns from them and store large results")]
     public async Task Update_GeneratedFromLargeValue_ShouldFollowTheValueAsync()
     {

@@ -66,8 +66,8 @@ public sealed class SqlDmlSourceDifferentialTests
     {
         "plain" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;3;;EB25F86DEE16EACBCCB3CBB794E55D2543B6BB0EEABD48FE193358F6A1DF2726",
         "ordered" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;3;;99EE0C2B7289420996081801C02C153E7434A58B0E2983D2FD21BF285A3B915E",
-        "distinct" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;3;;4E0F3048940B1E2A371A5E0522B03E6EE23D072FE2A6C339415DCB96516223D5",
-        "group" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;3;;C5B88500666C9F526E1ECE14E3FCDD7774E27054C926E4828DF6C53FA4FFC071",
+        "distinct" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;3;;4A0E310D532E918D6243D380ACDC1B8146E12C2EB1E7D34E5295EE0453881EFA",
+        "group" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;3;;1A5F92D4436C41B9B559798709FA06FA92F4728195B438FFB5B10A0A16B0751E",
         "hash" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;5;;991E6D0D49FC1E198EDAC8A3AB2C6988C49037951D08DA7B92A01AA5275DBB12",
         "loop" => "3;;Int32=1,String=1xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=3xxxxxxx;;Int64=1;5;;AE7EA768F67823F91EA4E3A05B2DCC4592A1ACBE6B838143DD5C18EF58D9FE5E",
         "window-projection" => "3;;Int32=1,String=3xxxxxxx|Int32=2,String=2xxxxxxx|Int32=3,String=1xxxxxxx;;Int64=1;3;;63861A178B61350EB857030629F7FF01435DF4842DDCE52844E0DA41B01657A6",

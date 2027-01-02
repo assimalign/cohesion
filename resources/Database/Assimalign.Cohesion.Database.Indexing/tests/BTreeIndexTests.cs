@@ -95,6 +95,34 @@ public class BTreeIndexTests
         await harness.RollbackAsync(final);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Reference lookup takes and retains the unique key lock")]
+    public async Task FindLiveReferenceAsync_LiveKey_ShouldWaitForItsOwnerAndKeepTheLock()
+    {
+        // Arrange
+        var (harness, index) = await CreateIndexAsync(unique: true);
+        await using var lifetime = harness;
+        var key = IndexKey.FromInt64(42);
+        var writer = await harness.BeginAsync();
+        var reader = await harness.BeginAsync();
+        await index.InsertAsync(writer, key, 100, new byte[1000]);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        // Act
+        var pending = index.FindLiveReferenceAsync(reader, key, timeout.Token);
+        pending.IsCompleted.ShouldBeFalse();
+        await harness.CommitAsync(writer);
+        (await pending).ShouldBe(100UL);
+
+        // Assert
+        var other = await harness.BeginAsync();
+        harness.LockManager.TryAcquire(other.Sequence, LockResource.Entry(1, key.Hash()), LockMode.Exclusive).ShouldBeFalse();
+        await index.DeleteAsync(reader, key, 100);
+        (await index.FindLiveReferenceAsync(reader, key)).ShouldBeNull();
+        await harness.RollbackAsync(reader);
+        (await index.FindLiveReferenceAsync(other, key, timeout.Token)).ShouldBe(100UL);
+        await harness.RollbackAsync(other);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - BTree: latest live lookup refuses a nonunique index")]
     public async Task FindLiveEntryAsync_NonUniqueIndex_ShouldRefuse()
     {
@@ -106,6 +134,8 @@ public class BTreeIndexTests
         // Act / Assert
         await Should.ThrowAsync<InvalidOperationException>(async () =>
             await index.FindLiveEntryAsync(reader, IndexKey.FromInt64(1), CancellationToken.None));
+        await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await index.FindLiveReferenceAsync(reader, IndexKey.FromInt64(1), CancellationToken.None));
         await harness.RollbackAsync(reader);
     }
 

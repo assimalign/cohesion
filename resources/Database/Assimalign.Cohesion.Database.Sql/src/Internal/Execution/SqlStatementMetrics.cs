@@ -309,6 +309,57 @@ internal sealed class SqlStatementMetrics
         if (_accessPath is JoinWork work) { work.CandidatePairs++; }
     }
 
+    private sealed class ReadWork : WindowFrameWork
+    {
+        internal long Descents;
+        internal SqlPlanExecutor.IndexLoop? Head;
+        internal HashSet<SqlPlanExecutor.ReadTrial>? Abandoned;
+    }
+
+    internal long IndexLoopDescents => ((_accessPath as JoinWork)?.ObservationState as ReadWork)?.Descents ?? 0;
+
+    // No progress lives in a cached plan. Only an abandoned read needs
+    // a statement-local record for the following outer rows.
+    internal bool Abandoned(SqlPlanExecutor.ReadTrial trial)
+        => ((_accessPath as JoinWork)?.ObservationState as ReadWork)?.Abandoned?.Contains(trial) == true;
+
+    internal void Abandon(SqlPlanExecutor.ReadTrial trial)
+        => (ReadState().Abandoned ??= new(ReferenceEqualityComparer.Instance)).Add(trial);
+
+    private ReadWork ReadState()
+    {
+        if (_accessPath is not JoinWork state) { state = new([]) { ScalarPath = _accessPath as string }; _accessPath = state; }
+        if (state.ObservationState is not ReadWork work)
+        {
+            work = new() { Visits = WindowFrameWorkVisits, Analysis = state.Operators };
+            state.ObservationState = work;
+        }
+        return work;
+    }
+
+    internal void StartLoop(SqlPlanExecutor.IndexLoop loop)
+    {
+        var work = ReadState();
+        loop.Previous = work.Head;
+        work.Head = loop;
+    }
+
+    internal void EndLoop(SqlPlanExecutor.IndexLoop loop)
+    {
+        var work = (ReadWork)((JoinWork)_accessPath).ObservationState!;
+        if (ReferenceEquals(work.Head, loop)) { work.Head = loop.Previous; }
+        else
+        {
+            for (var item = work.Head; item is not null; item = item.Previous)
+            {
+                if (ReferenceEquals(item.Previous, loop)) { item.Previous = loop.Previous; break; }
+            }
+        }
+        loop.Previous = null;
+    }
+
+    internal void DescendLoop() => ((ReadWork)((JoinWork)_accessPath).ObservationState!).Descents++;
+
     private long _memoryBytes;
     internal long PlainSelectMemoryBytes { get; private set; }
     private long _peakMemoryBytes;
@@ -497,6 +548,14 @@ internal sealed class SqlStatementMetrics
 
     private void MakeRoom(long bytes, long budget)
     {
+        if ((_accessPath as JoinWork)?.ObservationState is ReadWork loops)
+        {
+            for (var item = loops.Head; item is not null; item = item.Previous)
+            {
+                item.Evict();
+                if (bytes <= budget - _memoryBytes) { return; }
+            }
+        }
         // The input stays admitted in every frame sharing a membership lookup.
         if (Spill?.MembershipSets is { Count: > 0 } sets)
         {
@@ -529,6 +588,10 @@ internal sealed class SqlStatementMetrics
     internal long AvailableWithMembership(long budget)
     {
         long available = budget - _memoryBytes;
+        if ((_accessPath as JoinWork)?.ObservationState is ReadWork loops)
+        {
+            for (var item = loops.Head; item is not null; item = item.Previous) { available += item.OptionalBytes; }
+        }
         if (Spill?.MembershipSets is { } sets)
         {
             foreach (var pair in sets) { if (pair.Value.IsOptional) { available += pair.Value.ReservedBytes; } }
@@ -652,7 +715,7 @@ internal sealed class SqlStatementMetrics
 
     [global::System.Diagnostics.DebuggerDisplay("WindowFrameWork")]
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(WindowFrameWork.DebugView))]
-    private sealed class WindowFrameWork
+    private class WindowFrameWork
     {
         internal long Visits;
         internal AnalysisState? Analysis;

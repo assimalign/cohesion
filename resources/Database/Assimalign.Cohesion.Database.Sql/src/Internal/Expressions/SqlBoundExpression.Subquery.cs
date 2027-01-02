@@ -20,6 +20,7 @@ internal sealed class SqlBoundSubquery : SqlBoundExpression
 
     /// <summary>Gets the subquery's slot in the statement.</summary>
     internal int Slot { get; }
+    internal bool Independent { get; init; }
 
     private sealed class DebugView
     {

@@ -200,7 +200,7 @@ public sealed class SqlCatalogBarrierTests
             // Assert while the reader still protects the abandoned pages.
             owner.ShouldBeGreaterThan(0UL);
             database.Catalog.GetPendingTableReclamations().ShouldHaveSingleItem().ShouldBe(owner);
-            (database.DataStorage.HasOwnerPages(owner) || database.DataStorage.GetOwnerIndexPageCount(owner) > 0).ShouldBeTrue();
+            (database.DataStorage.GetOwnerPageCount(owner) != 0 || database.DataStorage.GetOwnerIndexPageCount(owner) > 0).ShouldBeTrue();
             database.Catalog.CaptureSnapshot().Tables.Single().ObjectId.ShouldBe(original.ObjectId);
             database.Catalog.GetIndexes(original.ObjectId).ShouldBeEmpty();
             database.Catalog.GetIndexRegistrations().ShouldBeEmpty();
@@ -217,7 +217,7 @@ public sealed class SqlCatalogBarrierTests
         }
         await ReclamationWait.DrainReclamationAsync(database, token);
         await ReclamationWait.WaitDoneAsync(database, [owner], token);
-        database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+        database.DataStorage.GetOwnerPageCount(owner).ShouldBe(0);
         database.DataStorage.GetOwnerIndexPageCount(owner).ShouldBe(0);
         await JournalAdmissionPauseTests.ReadRowsAsync(writer, "SELECT v FROM items", 1, token);
     }

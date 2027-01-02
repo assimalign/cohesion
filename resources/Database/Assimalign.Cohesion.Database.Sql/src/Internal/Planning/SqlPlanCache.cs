@@ -34,11 +34,35 @@ internal sealed class SqlPlanCache
 
     internal readonly record struct Parameter(string Name, DatabaseType Type, DatabaseType ElementType = DatabaseType.Null);
 
-    internal readonly record struct Key(string Text, Parameter[] Parameters,
-        (ulong Definition, ulong Storage) Generation, SqlFunctionEnvironment Functions)
+    internal readonly record struct Key
     {
+        // Only the test oracle needs a different signature. Keep the key copied
+        // into every execution frame the size of the ordinary four fields.
+        private sealed record Unordered(Parameter[] Values);
+        private readonly object _signature;
+        internal string Text { get; }
+        internal (ulong Definition, ulong Storage) Generation { get; init; }
+        internal SqlFunctionEnvironment Functions { get; init; }
+        internal Parameter[] Parameters => _signature is Unordered other ? other.Values : (Parameter[])_signature;
+        private bool DisableReadOrder => _signature is Unordered;
+
+        internal Key(string text, Parameter[] parameters, (ulong Definition, ulong Storage) generation,
+            SqlFunctionEnvironment functions)
+        {
+            Text = text;
+            Generation = generation;
+            Functions = functions;
+            _signature = parameters;
+        }
+
+        internal Key(string text, Parameter[] parameters, (ulong Definition, ulong Storage) generation,
+            SqlFunctionEnvironment functions, bool disabled) : this(text, parameters, generation, functions)
+        {
+            if (disabled) { _signature = new Unordered(parameters); }
+        }
+
         internal bool Matches(in Key other)
-            => Generation.Definition == other.Generation.Definition &&
+            => DisableReadOrder == other.DisableReadOrder && Generation.Definition == other.Generation.Definition &&
                 Generation.Storage == other.Generation.Storage &&
                 ReferenceEquals(Functions, other.Functions) &&
                 Parameters.AsSpan().SequenceEqual(other.Parameters) &&
@@ -87,7 +111,7 @@ internal sealed class SqlPlanCache
                 signature[i++] = new(pair.Key, type, elementType);
             }
         }
-        key = new(text, signature, generation, functions);
+        key = new(text, signature, generation, functions, catalog.DisableReadOrder);
         return true;
     }
 

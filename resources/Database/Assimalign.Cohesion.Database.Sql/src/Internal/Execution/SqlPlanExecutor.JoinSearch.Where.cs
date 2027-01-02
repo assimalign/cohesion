@@ -16,13 +16,16 @@ internal sealed partial class SqlPlanExecutor
     // A join that runs for each enclosing row keeps the hash of a whole table from run to run, and it builds none while no row
     // reaches the step. So one run pays this part of the build.
     private const double repeatedBuild = 0.1;
+    // Without a sort to save, a walk needs more probes to pay for a search.
+    private const int walkSearchRows = 64;
 
     // The group may change order. The other steps keep their complete conditions and
     // follow the group in written order. All masks use the original binding ordinals.
     private SqlJoinPlan? SearchFlatJoin(SqlJoinPlan plan,
-        Func<SqlRelationSource, SqlAccessPath, SqlAccessPath> choose,
+        Func<SqlRelationSource, SqlAccessPath, double, SqlAccessPath> choose,
         Func<SqlCatalogTable, SqlIndexSeekPath?, BTreeRangeCount?> probe,
-        Func<SqlJoinInput[], BTreeRangeCount?[], SqlJoinPlan> costBound, bool canSpill, CancellationToken cancellationToken)
+        Func<SqlJoinInput[], BTreeRangeCount?[], SqlJoinPlan> costBound, bool canSpill, CancellationToken cancellationToken,
+        SqlGroupPlan? grouping, bool allowOrder, SqlStatementContext statement)
     {
         int count = plan.Bindings.Count;
         var terms = new List<(SqlBoundExpression Expression, ulong Inputs)>();
@@ -85,10 +88,21 @@ internal sealed partial class SqlPlanExecutor
 
         var inputs = plan.Inputs.CopyToArray();
         var estimates = new BTreeRangeCount?[count];
+        double cache = CachePages;
         var sizes = new double[count];
+        Span<double> pages = stackalloc double[count];
+        bool trackPages = false;
+        for (int i = 0; i < count; i++)
+        {
+            var table = plan.Bindings[i].Source.Table;
+            pages[i] = table is null ? 0 : OwnerPages(table);
+            trackPages |= pages[i] > 1;
+        }
+        cache = CacheShare(cache, pages);
         var indexes = new SqlCatalogIndex[count][];
         var known = new Cardinalities();
         ulong few = 0;
+        SqlReadOrder? shortOrder = null;
         // The rows that reach a step in the written order, while a key or a count limits every step before it.
         // Only the search puts a condition on the enclosing row at the step of its table.
         double reached = plan.FirstBinding == 0 && outer is null && Unique(inputs[0].Access) ? 1 : double.PositiveInfinity;
@@ -113,7 +127,7 @@ internal sealed partial class SqlPlanExecutor
                 { return plan with { Inputs = inputs, InputEstimates = estimates }; }
                 continue;
             }
-            var access = choose(source, inputs[input].Access);
+            var access = choose(source, inputs[input].Access, cache);
             if (!ReferenceEquals(access, inputs[input].Access)) { inputs[input] = inputs[input] with { Access = access }; }
             estimates[input] = access switch
             {
@@ -129,7 +143,11 @@ internal sealed partial class SqlPlanExecutor
                 // With two tiny scans even the hash build can cost less than
                 // the probes. Compare the methods when both inputs are that small.
                 if (access is SqlIndexSeekPath || small.Count <= 4 || IsLong(1 - input))
-                { return plan with { Inputs = inputs, InputEstimates = estimates }; }
+                {
+                    if (allowOrder && access is not SqlIndexSeekPath { Keys.IsAll: false, Index.IsClustered: false })
+                    { shortOrder = JoinOrder(plan, grouping, false); }
+                    if (shortOrder is null) { return plan with { Inputs = inputs, InputEstimates = estimates }; }
+                }
             }
             if (position > 0 && !isUnique)
             { reached *= access is SqlIndexSeekPath && estimates[input] is { IsComplete: true } counted ? Math.Max(1, counted.Count) : double.PositiveInfinity; }
@@ -138,6 +156,11 @@ internal sealed partial class SqlPlanExecutor
             indexes[input] = IndexesByName(plan.Bindings[input]);
         }
 
+        if (trackPages)
+        {
+            Array.Resize(ref sizes, count * 2);
+            pages.CopyTo(sizes.AsSpan(count));
+        }
         var boundInputs = inputs.CopyToArray();
         var filters = new List<SqlBoundExpression>[count];
         for (int input = 0; input < count; input++)
@@ -195,7 +218,7 @@ internal sealed partial class SqlPlanExecutor
         var candidates = new List<(SqlCatalogIndex Index, int[] Ordinals, string? Proof)>[count];
         var described = new SqlLinearJoinInput[count];
         bool isRepeated = Array.Exists(inputs, static input => IsOuterKey(input.Access));
-        for (int input = 0; input < count; input++) { described[input] = Describe(input); }
+        for (int input = 0; input < count; input++) { described[input] = Describe(input, cache, statement, pages[input]); }
 
         bool exists = ReferenceEquals(plan.Limit, SqlRowCount.FirstRow);
         double limit = plan.OrderBy.Count == 0 && !plan.IsDistinct
@@ -232,6 +255,183 @@ internal sealed partial class SqlPlanExecutor
         }
         bool accepted = found.Cost < boundCost * (1 - 1e-9) &&
             (canSpill || KeptBytes(found.Steps) <= Math.Max(memory / 2, KeptBytes(written)));
+        bool considerLoops = allowOrder && !isRepeated &&
+            described[(accepted ? found.Steps : written)[0].Input].Kept >= walkSearchRows &&
+            Array.Exists(described, static input => input.Indexes.Length != 0 && input.Kept >= walkSearchRows);
+        var facts = shortOrder ?? (allowOrder ? JoinOrder(plan, grouping, considerLoops) : null);
+        if (facts is not null)
+        {
+            var ordering = grouping?.OrderBy ?? plan.OrderBy;
+            double joined = SqlLinearJoinSearch.JoinedRows(graph);
+            double bound = CostCount(grouping?.Limit ?? plan.Limit, double.PositiveInfinity) +
+                CostCount(grouping?.Offset ?? plan.Offset, 0);
+            int keys = grouping?.Keys.Count ?? (plan.IsDistinct ? plan.Projections.Count : 0);
+            double best = (accepted ? found.Cost : boundCost) +
+                (keys > 0 || grouping is not null ? HashWork(joined, keys) : 0);
+            var normalSteps = accepted ? found.Steps : written;
+            double normalCost = best, fullPrice = best;
+            var fullSteps = normalSteps;
+            SqlAccessPath? driverPath = null, fullPath = null;
+            double perRow = 0;
+            bool uncertain = double.IsFinite(bound) && bound > 0 && (grouping?.Having is not null ||
+                plan.Where is not null || Array.Exists(inputs, static i => i.Filter is not null) ||
+                plan.Steps.Exists(step => step.Kind == SqlJoinType.Inner));
+            bool safe = !uncertain && !plan.IsDistinct || Repeatable(plan, grouping);
+            if (!safe) { bound = double.PositiveInfinity; }
+            // Cap extra searches for a walk, independent of the number of
+            // equalities. Prefer the largest eligible drivers.
+            ulong drivers = 0;
+            // Build the equality-to-inner-input map once. A star can have
+            // many indexes with the same leading column on every arm.
+            var leading = considerLoops ? new HashSet<int>() : null;
+            var partnersByKey = considerLoops ? new Dictionary<int, ulong>() : null;
+            if (partnersByKey is not null)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    var binding = plan.Bindings[i];
+                    foreach (var inner in candidates[i])
+                    {
+                        int column = facts.Leading(binding.Source.Table!, binding.Offset, inner.Index);
+                        partnersByKey[column] = partnersByKey.GetValueOrDefault(column) | (1ul << i);
+                    }
+                }
+                ulong eligible = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    if ((group >> i & 1) == 0 || described[i].Kept < walkSearchRows) { continue; }
+                    FindWalks(i, leading!, partnersByKey, facts);
+                    if (leading!.Count != 0) { eligible |= 1ul << i; }
+                }
+                for (int next = 0; next < 4 && eligible != 0; next++)
+                {
+                    int largest = BitOperations.TrailingZeroCount(eligible);
+                    for (ulong bits = eligible & (eligible - 1); bits != 0; bits &= bits - 1)
+                    {
+                        int i = BitOperations.TrailingZeroCount(bits);
+                        if (sizes[i] > sizes[largest]) { largest = i; }
+                    }
+                    drivers |= 1ul << largest;
+                    eligible &= ~(1ul << largest);
+                }
+            }
+
+            void FindWalks(int first, HashSet<int> keys, Dictionary<int, ulong> byKey, SqlReadOrder facts)
+            {
+                keys.Clear();
+                var binding = plan.Bindings[first];
+                ulong others = ~(1ul << first);
+                foreach (var index in indexes[first])
+                {
+                    if (index.Posting is not null) { continue; }
+                    int column = facts.Leading(binding.Source.Table!, binding.Offset, index);
+                    if ((byKey.GetValueOrDefault(column) & others) != 0) { keys.Add(column); }
+                    if ((byKey.GetValueOrDefault(-column) & others) != 0) { keys.Add(-column); }
+                }
+            }
+
+            for (int driver = 0; driver < count; driver++)
+            {
+                if ((group & 1ul << driver) == 0 || inputs[driver].Access is SqlEmptyPath) { continue; }
+                var binding = plan.Bindings[driver];
+                bool walks = (drivers >> driver & 1) != 0;
+                if (walks) { FindWalks(driver, leading!, partnersByKey!, facts); }
+                if (!walks && grouping is null && plan.OrderBy.Count == 0 && !plan.IsDistinct) { continue; }
+                foreach (var candidate in ReadChoices(facts, driver, binding.Source, binding.Offset,
+                    plan.Inputs[driver].Access, inputs[driver].Access, sizes[driver], described[driver].Kept,
+                    described[driver].ReadCost, known, statement, cache, cancellationToken, walks ? leading : null))
+                {
+                    var strategy = candidate.Strategy;
+                    bool sort = ordering.Count != 0 && !strategy.SortRemoved;
+                    if (sort && grouping is not null && grouping.Projections.Exists(p => RetentionHasVolatileCall(p.Value)))
+                    { continue; }
+                    double outputs = strategy.Slots is null ? joined : Math.Min(joined, Math.Max(1, candidate.Groups));
+                    // Give Fraction a row bound equivalent to the requested number of groups.
+                    double target = sort || grouping is { IsDistinct: true } || grouping is { Keys.Count: 0 } ||
+                        grouping is not null && strategy.Slots is null || uncertain && Strategy(candidate.Path) is null
+                        ? double.PositiveInfinity : bound * (joined / outputs);
+                    var adjusted = described.AsSpan().ToArray();
+                    adjusted[driver] = adjusted[driver] with { ReadCost = candidate.Work };
+                    if (walks && candidate.Path is SqlOrderedIndexPath walkPath)
+                    {
+                        int column = facts.Leading(binding.Source.Table!, binding.Offset, walkPath.Index);
+                        if (walkPath.Reverse) { column = -column; }
+                        for (int i = 0; i < count; i++)
+                        {
+                            if (i == driver) { continue; }
+                            var other = plan.Bindings[i];
+                            for (int j = 0; j < candidates[i].Count; j++)
+                            {
+                                var index = candidates[i][j].Index;
+                                if (facts.Leading(other.Source.Table!, other.Offset, index) != column) { continue; }
+                                if (ReferenceEquals(adjusted[i].Indexes, described[i].Indexes))
+                                { adjusted[i] = adjusted[i] with { Indexes = described[i].Indexes.AsSpan().ToArray() }; }
+                                adjusted[i].Indexes[j] = adjusted[i].Indexes[j] with { InStep = true };
+                            }
+                        }
+                    }
+                    var compared = graph with { Inputs = adjusted, Limit = target };
+                    // Equal columns in a star can put every tree of every arm first.
+                    // Price a move in the winning order instead of enumerating all
+                    // subsets or running the greedy search again for every such tree.
+                    SqlLinearJoinResult attempt;
+                    if (length > 4)
+                    {
+                        var movedSteps = new SqlLinearJoinStep[count];
+                        movedSteps[0] = new(driver, SqlLinearJoinSearch.Loop);
+                        int at = 1;
+                        foreach (var step in normalSteps) { if (step.Input != driver) { movedSteps[at++] = step; } }
+                        double movedCost = SqlLinearJoinSearch.Price(compared, movedSteps.AsSpan(0, 1), movedSteps.AsSpan(1), exists);
+                        attempt = found with { Steps = movedSteps, Cost = movedCost };
+                    }
+                    else { attempt = Search(compared, driver); }
+                    // An order that saves a sort may keep no more rows in memory than the join needs without it.
+                    if (!canSpill && KeptBytes(attempt.Steps) > Math.Max(memory / 2, KeptBytes(normalSteps))) { continue; }
+                    double price = attempt.Cost;
+                    if (strategy.Adjacent is { } adjacent)
+                    { foreach (bool matches in adjacent) { if (matches) { price -= HashWork(joined, 1); } } }
+                    if (strategy.SortRemoved)
+                    { price -= SqlLinearJoinSearch.ScanCost * SortWork(outputs, bound, outputs <= 512); }
+                    if ((grouping is not null || plan.IsDistinct) && strategy.Slots is null) { price += HashWork(joined, keys); }
+                    double total = !double.IsFinite(target) || target >= joined ? attempt.Cost :
+                        SqlLinearJoinSearch.Price(compared with { Limit = double.PositiveInfinity }, attempt.Steps, [], exists);
+                    double full = total + (price - attempt.Cost);
+                    if (full <= fullPrice)
+                    { fullPrice = full; fullPath = candidate.Path; fullSteps = attempt.Steps; }
+                    if (price > best || price == best && Strategy(candidate.Path) is null) { continue; }
+                    best = price;
+                    perRow = total / Math.Max(1, candidate.Visits);
+                    found = attempt;
+                    driverPath = candidate.Path;
+                    accepted = true;
+                }
+            }
+            if (driverPath is not null)
+            {
+                int first = found.Steps[0].Input;
+                var active = Strategy(driverPath);
+                bool needsSet = plan.IsDistinct && active?.Slots is null;
+                bool trial = uncertain && !ReferenceEquals(driverPath, fullPath) && perRow > 0;
+                if (active is not null && safe && (trial || needsSet))
+                {
+                    // Build the alternative before replacing the first path. Its inputs
+                    // own a separate vector, with the same pushed restrictions.
+                    var steps = needsSet ? normalSteps : fullSteps;
+                    var alternative = Build(steps) with { Inputs = inputs.CopyToArray() };
+                    if (outer is not null) { alternative = alternative with { Steps = CheckOuterRow(alternative, outer) }; }
+                    if (!needsSet && fullPath is not null)
+                    {
+                        int start = steps[0].Input;
+                        ((SqlJoinInput[])alternative.Inputs)[start] = inputs[start] with { Access = fullPath };
+                    }
+                    var other = new SqlSearchedJoinPlan(alternative, 0, 0, normalCost, "", false);
+                    var progress = new ReadTrial(active, other, trial ? Math.Max(1, fullPrice) / perRow : double.PositiveInfinity,
+                        trial ? bound : 0);
+                    driverPath = WithStrategy(driverPath, progress);
+                }
+                inputs[first] = inputs[first] with { Access = driverPath };
+            }
+        }
         var selected = Build(accepted ? found.Steps : written);
         if (outer is not null) { selected = selected with { Steps = CheckOuterRow(selected, outer) }; }
         var order = new StringBuilder().Append('(', count - 1).Append(Name(selected.FirstBinding));
@@ -263,9 +463,9 @@ internal sealed partial class SqlPlanExecutor
 
         bool IsLong(int input) => plan.Bindings[input].Source.Table is not { } table || TableSize(table, null) > SqlOuterSeekPath.AssumedRows;
 
-        SqlLinearJoinResult Search(SqlLinearJoinGraph graph)
+        SqlLinearJoinResult Search(SqlLinearJoinGraph graph, int driver = -1)
         {
-            var result = SqlLinearJoinSearch.Find(graph, isGreedy, cancellationToken, exists);
+            var result = SqlLinearJoinSearch.Find(graph, isGreedy, cancellationToken, exists, driver);
             if (length == count) { return result; }
             var all = new SqlLinearJoinStep[count];
             result.Steps.CopyTo(all, 0);
@@ -455,7 +655,7 @@ internal sealed partial class SqlPlanExecutor
                     equality.Collation.Resolve(null) == (column.Collation ?? _catalog.DefaultCollation));
         }
 
-        SqlLinearJoinInput Describe(int input)
+        SqlLinearJoinInput Describe(int input, double cache, SqlStatementContext statement, double pagesInTable)
         {
             bool Covered(SqlCatalogIndex index) => Cover(plan.Bindings[input].Source, index, cancellationToken, out _) is not null;
             candidates[input] = [];
@@ -468,7 +668,8 @@ internal sealed partial class SqlPlanExecutor
             }
             var definition = _definitions.Get(table, cancellationToken);
             int offset = plan.Bindings[input].Offset;
-            double rows = sizes[input], cost = rows * SqlLinearJoinSearch.ScanCost;
+            var scan = ScanWork(table, sizes[input], cache, plan.Bindings[input].Source, cancellationToken);
+            double rows = sizes[input], cost = scan.Work;
             ReadOnlySpan<int> counted = [];
             bool isFiltered = false;
             switch (inputs[input].Access)
@@ -498,10 +699,15 @@ internal sealed partial class SqlPlanExecutor
                     break;
                 case SqlIndexSeekPath seek:
                     rows = Unique(seek) ? 1 : estimates[input]?.Count ?? EstimateEntries(table, seek, cancellationToken);
-                    cost = KeyWork(seek, rows, Covered(seek.Index));
+                    cost = RangeWork(table, seek, rows, Covered(seek.Index), statement, cancellationToken, cache).Work;
                     counted = Counted(seek);
                     break;
                 default:
+                    // The default row count of an unindexed input is no evidence
+                    // of a large range. An in-memory scan has no page cost here.
+                    if (pagesInTable > 1 && (double.IsFinite(cache) || estimates[input] is not null) &&
+                        inputs[input].Access is SqlScanPath heap && scan.Misses is not null)
+                    { inputs[input] = inputs[input] with { Access = heap with { Cost = scan.Evidence(heap.Cost?.Estimate) } }; }
                     // A seek that finds too large a part of the table is not used, but its range says how many rows are left.
                     if (plan.Inputs[input].Access is SqlIndexSeekPath refused)
                     {
@@ -559,7 +765,17 @@ internal sealed partial class SqlPlanExecutor
                     }
                 }
                 candidates[input].Add((index, ordinals, proof));
-                paths.Add(new(given, fetched, Covered(index)));
+                bool covered = Covered(index);
+                SqlLoopRead? read = null;
+                if (!_catalog.DisableReadOrder && !isRepeated && (sizes[input] >= walkSearchRows || double.IsFinite(cache)))
+                {
+                    double pages = OwnerPages(table, covered ? index : null);
+                    double density = Math.Min(1, pages / Math.Max(1, sizes[input]));
+                    double changes = covered ? density : sizes[input] < sampleThreshold ? 1 :
+                        Math.Max(density, ObserveRange(table, new(index, SqlKeySet.All), false, 0, statement, cancellationToken, sample).Changes);
+                    read = new(sizes[input], pages, cache, changes);
+                }
+                paths.Add(new(given, fetched, covered) { Read = read });
             }
             return new(cost, rows, isSmall, JoinBuildBytes(rows, plan.Bindings[input].EstimatedRowBytes), partners[input], [.. paths])
             { BuildShare = isRepeated && inputs[input].Access.GetType() == typeof(SqlScanPath) ? repeatedBuild : 1 };

@@ -52,7 +52,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             database.TableReclamation.HasWork.ShouldBeFalse();
             await ReclamationWait.WaitDoneAsync(database, [table.ObjectId], guard.Token);
             database.TableReclamation.ReclaimedPages.ShouldBe(reclaimed + 96);
-            database.DataStorage.HasOwnerPages(table.ObjectId).ShouldBeFalse();
+            database.DataStorage.GetOwnerPageCount(table.ObjectId).ShouldBe(0);
             database.IsOffline.ShouldBeFalse();
         });
     }

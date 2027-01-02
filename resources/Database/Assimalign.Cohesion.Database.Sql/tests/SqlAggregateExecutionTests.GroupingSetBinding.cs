@@ -93,6 +93,6 @@ public sealed partial class SqlAggregateExecutionTests
         repeatedDetail.ShouldContain("grouping_sets=4; set_keys=[(),(),(0,1),(0,1)]", Case.Sensitive);
         cubeDetail.ShouldNotBe(repeatedDetail);
         ((string)plain.Single(row => Equals(row[2], "Group"))[5]!).ShouldBe(
-            "keys=2; aggregates=1; having=False; filter=False; order_keys=0; order_by=[]; distinct=False; limit=; offset=");
+            "keys=2; aggregates=1; having=False; filter=False; order_keys=0; order_by=[]; distinct=False; limit=; offset=; group_method=hash");
     }
 }

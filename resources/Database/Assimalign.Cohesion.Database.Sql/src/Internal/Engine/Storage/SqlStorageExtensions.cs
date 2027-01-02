@@ -67,7 +67,7 @@ internal static class SqlStorageExtensions
             TransactionSequence deleter, RecordSpaceVersionStore versions)
         {
             // Constant time for a table whose rows all fit.
-            if (!storage.HasOwnerPages(SqlStorage.LargeValueOwner(tableObjectId)) || SqlRowCodec.ReadPointers(record) is not { } pointers) { return; }
+            if (storage.GetOwnerPageCount(SqlStorage.LargeValueOwner(tableObjectId)) == 0 || SqlRowCodec.ReadPointers(record) is not { } pointers) { return; }
             storage.TombstoneLargeValues(transaction, tableObjectId, pointers,
                 replacement is null ? null : SqlRowCodec.ReadPointers(SqlStagedRow.GetRecord(replacement)), deleter, versions);
         }

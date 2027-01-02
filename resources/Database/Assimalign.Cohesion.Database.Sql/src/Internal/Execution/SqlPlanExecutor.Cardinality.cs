@@ -356,5 +356,10 @@ internal sealed partial class SqlPlanExecutor
     private sealed record KeySample(BTreeIndex Tree, double TableRows, double Entries, List<IndexKey> Keys, double[] Groups)
     {
         public int Searches { get; set; }
+
+        // Whole-tree observations expire with the same keys. Never share
+        // observations of a restricted range or values from its snapshot.
+        internal double FirstRun { get; set; } = double.NaN;
+        internal double PageChanges { get; set; } = double.NaN;
     }
 }

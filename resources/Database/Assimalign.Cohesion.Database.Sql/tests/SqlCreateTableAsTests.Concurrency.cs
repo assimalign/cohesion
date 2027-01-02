@@ -72,7 +72,7 @@ public sealed partial class SqlCreateTableAsTests
             {
                 copying.Set();
                 examined.Wait(timeout.Token);
-                database.DataStorage.HasOwnerPages(owner).ShouldBeTrue();
+                database.DataStorage.GetOwnerPageCount(owner).ShouldBeGreaterThan(0);
             }
             Thread.Yield();
         };

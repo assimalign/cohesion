@@ -252,7 +252,7 @@ public sealed class SqlClusteredTests
         await Execute(session, "ALTER TABLE t RENAME TO u");
         await Execute(session, "INSERT INTO u VALUES(1,2,3)");
         var table = db.Catalog.Tables.Single();
-        db.DataStorage.HasOwnerPages(table.ObjectId).ShouldBeFalse();
+        db.DataStorage.GetOwnerPageCount(table.ObjectId).ShouldBe(0);
         string name = table.ClusteredIndex!.Name;
         await CheckPublished(name);
         await Refuses(session, "CREATE CLUSTERED INDEX other ON u(k)", "CS03098");
@@ -323,7 +323,7 @@ public sealed class SqlClusteredTests
         db.Catalog.Tables.Single().RowNumberIndex.ShouldNotBeNull();
         await Execute(session, "INSERT INTO t(k) VALUES(42)");
         (await Rows(session, "SELECT k FROM t")).Single()[0].ShouldBe(42L);
-        db.DataStorage.HasOwnerPages(db.Catalog.Tables.Single().ObjectId).ShouldBeFalse();
+        db.DataStorage.GetOwnerPageCount(db.Catalog.Tables.Single().ObjectId).ShouldBe(0);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Clustered parent keys and child rows enforce foreign keys for stored rows")]

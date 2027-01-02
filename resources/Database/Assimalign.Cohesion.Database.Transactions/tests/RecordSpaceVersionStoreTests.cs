@@ -48,7 +48,7 @@ public partial class RecordSpaceVersionStoreTests
         versions.TrackedVersionCount.ShouldBe(0);
         await versions.AppendVersionAsync(137, location, record, writer.Sequence, CancellationToken.None);
         await coordinator.RollbackAsync(writer, CancellationToken.None);
-        storage.HasOwnerPages(137).ShouldBeFalse();
+        storage.GetOwnerPageCount(137).ShouldBe(0);
     }
 
     /// <summary>
@@ -413,10 +413,10 @@ public partial class RecordSpaceVersionStoreTests
 
         // Assert
         deletes.ShouldBe(64);
-        storage.HasOwnerPages(ulong.MaxValue).ShouldBeFalse();
-        storage.HasOwnerPages(1).ShouldBeTrue();
+        storage.GetOwnerPageCount(ulong.MaxValue).ShouldBe(0);
+        storage.GetOwnerPageCount(1).ShouldBeGreaterThan(0);
         coordinator.VersionStore.ScrubRecovered(writers, CancellationToken.None).ShouldBe(1);
-        storage.HasOwnerPages(1).ShouldBeFalse();
+        storage.GetOwnerPageCount(1).ShouldBe(0);
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Version decoding: a present short record is corruption with its location (#1372)")]

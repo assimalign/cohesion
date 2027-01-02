@@ -394,6 +394,7 @@ internal sealed partial class SqlPlanExecutor
             cancellationToken.ThrowIfCancellationRequested();
             await PrepareSubqueriesAsync(where, source, statement, cancellationToken).ConfigureAwait(false);
             if (!evaluator.Matches(where, source)) { continue; }
+            if (matches is TrialRows trial) { trial.Found(); }
             using var rowScope = SqlSequenceExecution.Current?.BeginRow();
             var output = await ProjectCorrelatedRowAsync(source, projections, evaluator, statement, sequences: false,
                 cancellationToken).ConfigureAwait(false);

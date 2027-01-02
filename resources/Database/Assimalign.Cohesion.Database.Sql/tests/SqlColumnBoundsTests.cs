@@ -348,6 +348,9 @@ public sealed class SqlColumnBoundsTests
         await ExecuteAsync(session, "CREATE TABLE bounded_values (id INT, v VARCHAR(1) COLLATE case_accent_insensitive)");
         await ExecuteAsync(session, "INSERT INTO probes VALUES (1, 'e\u0301'), (2, 'EE'), (3, 'E')");
         await ExecuteAsync(session, "INSERT INTO bounded_values VALUES (10, 'e'), (20, 'x')");
+        // Enough other keys that three seeks cost less than one read of the table.
+        await ExecuteAsync(session, "INSERT INTO bounded_values VALUES " +
+            string.Join(',', Enumerable.Range(0, 200).Select(i => $"({100 + i}, '{(char)('\u4e00' + i)}')")));
         const string sql = "SELECT p.id, b.id FROM probes p JOIN bounded_values b ON p.v = b.v ORDER BY p.id";
         var scanned = await RowsAsync(session, sql);
         session.LastStatementMetrics.ShouldNotBeNull().JoinAccessPaths.ShouldBe(["join-hash"]);

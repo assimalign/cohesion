@@ -190,6 +190,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// Gets the engine options, for the engine's background workers.
     /// </summary>
     internal SqlDatabaseEngineOptions EngineOptions => _options;
+    internal bool UsesBufferPool => _strategy is not InMemorySqlStorageStrategy;
 
     /// <summary>Gets this engine's disposable query space, or null for an in-memory engine without
     /// an explicit directory.</summary>

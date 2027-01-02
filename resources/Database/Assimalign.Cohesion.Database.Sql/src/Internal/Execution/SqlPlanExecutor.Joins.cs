@@ -124,6 +124,8 @@ internal sealed partial class SqlPlanExecutor
     private async ValueTask<(Dictionary<SqlDerivedRelation, List<object?[]>>? Rows, long Bytes)> PrepareJoinInputsAsync(SqlJoinPlan plan,
         SqlStatementContext statement, CancellationToken cancellationToken, bool locking = false)
     {
+        if (plan.Inputs.Count != 0 && plan.Inputs[plan.FirstBinding] is OpenDriver { Rows: not null })
+        { return (null, 0); }
         long derivedBytes = 0;
         try
         {
@@ -167,6 +169,8 @@ internal sealed partial class SqlPlanExecutor
         IReadOnlyDictionary<SqlDerivedRelation, List<object?[]>>? derivedRows,
         bool streamRoot = false, SqlDatabaseSession? spillOwner = null)
     {
+        if (plan.Inputs.Count != 0 && plan.Inputs[plan.FirstBinding] is OpenDriver { Rows: not null } open)
+        { return open.RemainingAsync(); }
         plan = CheckDerivedText(plan, statement, derivedRows, cancellationToken);
         return CanStartAgain(plan)
             ? EnumerateJoinRowsWithRestartAsync(plan, statement, sharedColumns, cancellationToken, derivedRows, streamRoot, spillOwner)
@@ -223,7 +227,7 @@ internal sealed partial class SqlPlanExecutor
             yield break;
         }
         var accesses = new SqlJoinIndexPath?[plan.Steps.Count];
-        var indexes = new BTreeIndex?[plan.Steps.Count];
+        var indexes = new object?[plan.Steps.Count];
         var paths = new string[plan.Steps.Count];
         for (int i = 0; i < plan.Steps.Count; i++)
         {
@@ -240,7 +244,7 @@ internal sealed partial class SqlPlanExecutor
         if (accesses[^1] is { } last)
         {
             var fresh = plan.Bindings[last.InnerBinding];
-            Array.Fill(sharedColumns, false, fresh.Offset, fresh.Source.Columns.Count);
+            if (!CanContinue(plan, last)) { Array.Fill(sharedColumns, false, fresh.Offset, fresh.Source.Columns.Count); }
         }
         var buffered = new (List<object?[]>? Rows, SqlSelectMemory Memory)[plan.Steps.Count];
         var hashes = new SqlHashJoinTable?[plan.Steps.Count];
@@ -326,11 +330,26 @@ internal sealed partial class SqlPlanExecutor
                                     : ReadNestedLoopInner(buffered[level].Rows!, buffered[level].Memory, cancellationToken);
                             }
                         }
+                        else if (indexes[level] is IndexLoop || CanContinue(plan, access))
+                        {
+                            var loop = indexes[level] as IndexLoop;
+                            if (loop is null)
+                            {
+                                loop = new IndexLoop(this, inner.Source, access, (BTreeIndex)indexes[level]!, statement,
+                                    cancellationToken, UniqueDriverKey(plan, access, level));
+                                indexes[level] = loop;
+                            }
+                            var probe = loop.Probe(outer);
+                            cursors[level] = plan.Inputs[innerBinding].Filter is null && !statement.Metrics.IsAnalyzing
+                                ? probe : FilterInput(ProbeRows(probe), innerBinding).GetEnumerator();
+                            matched[level] = false;
+                            continue;
+                        }
                         else
                         {
                             var values = JoinProbeValues(access, outer);
                             candidates = values is null ? [] : FilterInput(RowValues(SeekRows(inner.Source,
-                                new SqlIndexSeekPath(access.Index, values), indexes[level]!, statement, cancellationToken,
+                                new SqlIndexSeekPath(access.Index, values), (BTreeIndex)indexes[level]!, statement, cancellationToken,
                                 target: inner.IsTarget)), innerBinding);
                         }
                         cursors[level] = candidates.GetEnumerator();
@@ -371,14 +390,22 @@ internal sealed partial class SqlPlanExecutor
         finally
         {
             foreach (var cursor in cursors) { cursor?.Dispose(); }
+            for (int i = indexes.Length - 1; i >= 0; i--) { (indexes[i] as IndexLoop)?.Close(); }
             foreach (var hash in hashes) { hash?.Dispose(); }
             for (int index = 0; index < buffered.Length; index++)
             { buffered[index].Memory.Spool?.Dispose(); ReleaseSelectMemory(ref buffered[index].Memory); }
         }
 
+        static IEnumerable<object?[]> ProbeRows(IEnumerator<object?[]> probe)
+        {
+            using (probe) { while (probe.MoveNext()) { yield return probe.Current; } }
+        }
+
         IEnumerable<object?[]> ReadInput(int binding)
         {
             if (plan.Inputs[binding].Access is SqlEmptyPath) { return []; }
+            if (binding == plan.FirstBinding && plan.Inputs[binding] is OpenDriver opened)
+            { opened.Used = inputIndexes[binding] is not null || opened.Access is SqlGroupedScanPath; }
             var source = plan.Bindings[binding].Source;
             bool target = plan.Bindings[binding].IsTarget;
             var rows = inputIndexes[binding] is { } tree && plan.Inputs[binding].Access is SqlIndexSeekPath seek
@@ -390,6 +417,8 @@ internal sealed partial class SqlPlanExecutor
                     : plan.Inputs[binding].Access is SqlKeyedRowsPath keyed
                     ? RowValues(ReadKeyedRows(source, keyed, true, _subqueryValues, statement, cancellationToken, target))
                     : ReadRelation(source, statement, cancellationToken, derivedRows, target);
+            if (binding == plan.FirstBinding && plan.Inputs[binding] is OpenDriver { Used: true } start &&
+                Strategy(start.Access) is RunningRead progress) { rows = progress.Watch(rows); }
             return FilterInput(rows, binding);
         }
 

@@ -29,7 +29,7 @@ public sealed class SqlDeferredForeignKeySnapshotTests
 
     public static IEnumerable<object[]> ParentTouchCases()
     {
-        foreach (string shape in new[] { "single", "pair", "unique", "self" })
+        foreach (string shape in new[] { "single", "pair", "unique", "self", "clustered single", "clustered pair", "clustered unique", "clustered self" })
         {
             foreach (string isolation in new[] { RepeatableRead, ReadCommitted })
             {
@@ -46,7 +46,7 @@ public sealed class SqlDeferredForeignKeySnapshotTests
 
     public static IEnumerable<object[]> RefusalCases()
     {
-        foreach (string shape in new[] { "single", "pair" })
+        foreach (string shape in new[] { "single", "pair", "clustered single", "clustered pair" })
         {
             foreach (string isolation in new[] { RepeatableRead, ReadCommitted })
             {
@@ -63,7 +63,7 @@ public sealed class SqlDeferredForeignKeySnapshotTests
 
     public static IEnumerable<object[]> ReinsertCases()
     {
-        foreach (string shape in new[] { "single", "pair", "unique", "self" })
+        foreach (string shape in new[] { "single", "pair", "unique", "self", "clustered single", "clustered pair", "clustered unique", "clustered self" })
         {
             foreach (string isolation in new[] { RepeatableRead, ReadCommitted })
             {
@@ -121,6 +121,10 @@ public sealed class SqlDeferredForeignKeySnapshotTests
     [InlineData("pair", RepeatableRead, Commit)]
     [InlineData("unique", RepeatableRead, Immediate)]
     [InlineData("self", RepeatableRead, Commit)]
+    [InlineData("clustered single", RepeatableRead, Commit)]
+    [InlineData("clustered single", ReadCommitted, Immediate)]
+    [InlineData("clustered unique", RepeatableRead, Immediate)]
+    [InlineData("clustered self", RepeatableRead, Commit)]
     public async Task ExecuteAsync_ParentUpdateInProgress_ShouldWaitAndAcceptReference(string shape, string isolation, string validate)
     {
         // Arrange
@@ -158,8 +162,12 @@ public sealed class SqlDeferredForeignKeySnapshotTests
     [InlineData("pair", "touch")]
     [InlineData("unique", "touch")]
     [InlineData("self", "touch")]
+    [InlineData("clustered single", "touch")]
+    [InlineData("clustered unique", "touch")]
+    [InlineData("clustered self", "touch")]
     [InlineData("single", "delete")]
     [InlineData("pair", "delete")]
+    [InlineData("clustered single", "delete")]
     public async Task ExecuteAsync_SingleStatementWhileParentChanges_ShouldCheckLiveParent(string shape, string change)
     {
         // Arrange
@@ -307,12 +315,25 @@ public sealed class SqlDeferredForeignKeySnapshotTests
 
     /// <summary>
     /// The statements of one table shape. The parent's key is 10 (with 11 in the two-column key); its
-    /// other column <c>v</c> starts at 0, an update adds 1 and a parent inserted again has 5.
+    /// other column <c>v</c> starts at 0, an update adds 1 and a parent inserted again has 5. A shape
+    /// named "clustered" has the same tables with their rows in the order of the primary key.
     /// </summary>
     private sealed record Statements(string[] Create, string Parent, string ParentAgain, string Child, string ChildSelect,
         string Touch, string Delete, string Rekey, string Count, string Version)
     {
-        internal static Statements For(string shape) => shape switch
+        private const string clustered = "clustered ";
+
+        internal static Statements For(string shape)
+        {
+            if (!shape.StartsWith(clustered, StringComparison.Ordinal)) { return ForRecords(shape); }
+            var records = ForRecords(shape[clustered.Length..]);
+            return records with
+            {
+                Create = [.. records.Create.Select(static table => table.Replace("PRIMARY KEY", "PRIMARY KEY CLUSTERED", StringComparison.Ordinal))],
+            };
+        }
+
+        private static Statements ForRecords(string shape) => shape switch
         {
             "single" => new(
                 ["CREATE TABLE p(id INT PRIMARY KEY, v INT)",

@@ -18,6 +18,63 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(SqlUpsertConcurrencyCollection.Name)]
 public sealed class SqlMergeConcurrencyTests
 {
+    [Fact(DisplayName = "Cohesion Test [Sql] - MERGE holds the row lock while reading a newer clustered payload")]
+    public async Task RecheckNumber_ChangedTarget_ShouldHoldExclusiveLockThroughDecode()
+    {
+        // Arrange: let a second session replace the selected row before MERGE locks it.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var release = new ManualResetEventSlim();
+        var selected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var engine = SqlDatabaseEngine.Create("clustered-recheck", new());
+        var database = await engine.CreateDatabaseAsync("db", timeout.Token);
+        await using var writer = await database.CreateSessionAsync(timeout.Token);
+        await using var merger = await database.CreateSessionAsync(timeout.Token);
+        await using var observer = await database.CreateSessionAsync(timeout.Token);
+        await ExecuteAsync(writer, "CREATE TABLE t(id INT PRIMARY KEY CLUSTERED,v INT,note VARCHAR(1200))", timeout.Token);
+        await ExecuteAsync(writer, "INSERT INTO t VALUES(1,10,'first')", timeout.Token);
+        var table = database.Catalog.Tables.Single();
+        var resource = LockResource.Entry(table.ObjectId, 1);
+        await using var probe = await observer.BeginTransactionAsync(IsolationLevel.ReadCommitted, timeout.Token);
+        await using var transaction = await merger.BeginTransactionAsync(IsolationLevel.ReadCommitted, timeout.Token);
+        SqlPlanExecutor.MergeActionsSelected = _ => { selected.TrySetResult(); release.Wait(timeout.Token); };
+        var pending = Task.Run(async () => await merger.ExecuteAsync(
+            "MERGE INTO t USING (SELECT 1 AS id) s ON t.id=s.id WHEN MATCHED THEN UPDATE SET v=t.v+1 RETURNING t.v,t.note",
+            cancellationToken: timeout.Token));
+        try
+        {
+            await selected.Task.WaitAsync(timeout.Token);
+            await ExecuteAsync(writer, "UPDATE t SET v=20,note=RPAD('new',1000,'x')", timeout.Token);
+
+            // Act: a shared grant to an independent reader would expose an unlocked recheck.
+            int decoded = 0;
+            bool shared = false;
+            SqlPlanExecutor.RowDecoded = values =>
+            {
+                if (values.Length != 3 || !Equals(values[1], 20)) { return; }
+                decoded++;
+                shared |= database.Coordinator.LockManager.TryAcquire(probe.Context.Sequence, resource, LockMode.Shared);
+                if (shared) { throw new InvalidOperationException("The MERGE target lost its exclusive lock."); }
+            };
+            release.Set();
+            var rows = await RowsAsync(await pending, timeout.Token);
+
+            // Assert
+            decoded.ShouldBe(1);
+            shared.ShouldBeFalse();
+            rows.ShouldHaveSingleItem().ShouldBe([21, "new".PadRight(1000, 'x')]);
+            await transaction.CommitAsync(timeout.Token);
+            database.Coordinator.LockManager.TryAcquire(probe.Context.Sequence, resource, LockMode.Shared).ShouldBeTrue();
+        }
+        finally
+        {
+            release.Set();
+            SqlPlanExecutor.MergeActionsSelected = null;
+            SqlPlanExecutor.RowDecoded = null;
+            timeout.Cancel();
+            await ((Task)pending).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - MERGE: gated target changes follow PostgreSQL EPQ or Snapshot refusal (#1715)")]
     [InlineData(false, "joined")]
     [InlineData(true, "joined")]

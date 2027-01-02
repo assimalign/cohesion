@@ -169,6 +169,8 @@ internal sealed partial class SqlPlanExecutor
             // create a fresh execution copy on every correlated invocation.
             var initialized = InitializeWindow(plan, cancellationToken);
             if (EmptyWindow(initialized, cancellationToken) is { } empty) { return empty; }
+            if (TrialOf(initialized) is { } trial)
+            { return await ExecuteReadTrialAsync(initialized, trial, statement, cancellationToken, statement.MembershipSession).ConfigureAwait(false); }
             switch (initialized)
             {
                 case SqlLockRowsPlan locking:
@@ -217,15 +219,15 @@ internal sealed partial class SqlPlanExecutor
                             systemView.IsDistinct, statement, cancellationToken).ConfigureAwait(false)
                         : ExecuteSystemView(systemView, statement, cancellationToken, plan, statement.MembershipSession);
                 case SqlSelectPlan select:
-                    return _subqueryValues is { HasCorrelatedQueries: true }
-                        ? await ExecuteCorrelatedSelectAsync(RowValues(EnumerateRows(select.Source, select.Access, statement, cancellationToken)),
-                            select.Projections, select.Where, select.OrderBy, select.Limit, select.Offset, select.IsDistinct,
-                            statement, cancellationToken).ConfigureAwait(false)
+                    return _subqueryValues is { HasCorrelatedQueries: true } || select.IsDistinct && Strategy(select.Access)?.Slots is not null
+                        ? await OrderedCorrelatedScanAsync(select, statement, cancellationToken, statement.MembershipSession).ConfigureAwait(false)
                         : ExecuteSelect(select, statement, cancellationToken, retainRows: null, retentionPlan: plan, spillOwner: statement.MembershipSession);
                 case SqlJoinPlan join:
                     // Keep this dispatcher Task-based: a new ValueTask awaiter would grow
                     // its state machine even for ordinary DML with exact allocation guards.
-                    return await (CanPipelineJoinOutput((SqlJoinPlan)plan)
+                    return await (DriverStrategy(join) is not null
+                        ? ExecuteOrderedJoinAsync(join, null, statement, cancellationToken, null)
+                        : CanPipelineJoinOutput((SqlJoinPlan)plan)
                         ? ExecutePipelinedJoinAsync(join, statement, cancellationToken).AsTask()
                         : ExecuteJoinAsync(join, statement, cancellationToken)).ConfigureAwait(false);
                 case SqlInsertPlan insert:
@@ -317,7 +319,11 @@ internal sealed partial class SqlPlanExecutor
         // scan results by construction.
         return MaterializeSelect(Matches(), plan.Projections, plan.OrderBy, plan.Limit, plan.Offset,
             plan.IsDistinct, evaluator, plan.OrderByProjections, cancellationToken,
-            incrementalDistinct: CanPipelinePlainDistinct(retentionPlan ?? plan), retainRows: retainRows, spillOwner: spillOwner, hashInput: hashInput);
+            incrementalDistinct: CanPipelinePlainDistinct(retentionPlan ?? plan), retainRows: retainRows,
+            spillOwner: spillOwner, hashInput: hashInput, pricedPage: plan.Limit is not null && plan.OrderBy.Count != 0 &&
+                (plan.Access is SqlScanPath { Cost: not null } or SqlIndexSeekPath { Cost: not null } ||
+                 // Binding can exclude an observable projection before the cost comparison.
+                 plan.Where is not null && _catalog.GetPlanningIndexes(plan.Table.ObjectId).Count != 0));
 
         IEnumerable<object?[]> Matches()
         {
@@ -358,7 +364,16 @@ internal sealed partial class SqlPlanExecutor
             foreach (var (_, values) in plan.Access is SqlCoveredIndexPath leaf
                 ? ReadCoveredAccess(plan.Source, leaf, statement, cancellationToken)
                 : SeekRows(plan.Source, path, tree, statement, cancellationToken))
-            { if (evaluator.Matches(plan.Where, values)) { yield return values; } }
+            {
+                var progress = path.Strategy as RunningRead;
+                if (progress is not null) { progress.Read++; }
+                if (evaluator.Matches(plan.Where, values))
+                {
+                    if (progress is not null) { progress.Found++; }
+                    yield return values;
+                }
+                progress?.Check();
+            }
         }
     }
 
@@ -368,13 +383,13 @@ internal sealed partial class SqlPlanExecutor
         bool isDistinct, SqlExpressionEvaluator evaluator,
         IReadOnlyDictionary<SqlExpression, int>? orderByProjections, CancellationToken cancellationToken,
         bool incrementalDistinct = false, int? retainRows = null, SqlDatabaseSession? spillOwner = null, SqlGroupPlan? hashInput = null,
-        bool orderedInput = false)
+        bool orderedInput = false, bool pricedPage = false)
     {
         if (isDistinct && incrementalDistinct)
         { return ProjectUnorderedDistinct(matches, projections, limit, offset, evaluator, cancellationToken, spillOwner, orderedInput); }
         var memory = SqlWindowMemory.TakeOutput(_metrics, projections) ?? RecursiveScratch;
         var projected = ProjectAndSortRows(memory, matches, projections, orderBy, evaluator, orderByProjections, cancellationToken,
-            out var spilled, isDistinct ? null : limit, isDistinct ? null : offset, retainRows, spillOwner, isDistinct, limit, offset, hashInput);
+            out var spilled, isDistinct ? null : limit, isDistinct ? null : offset, retainRows, spillOwner, isDistinct, limit, offset, hashInput, pricedPage);
         if (spilled is not null) { return spilled; }
 
         return FinishSelect(projected, projections, limit, offset, isDistinct, evaluator, cancellationToken, memory: memory,
@@ -449,7 +464,8 @@ internal sealed partial class SqlPlanExecutor
         IReadOnlyList<SqlProjection> projections, IReadOnlyList<SqlBoundOrdering> orderBy,
         SqlExpressionEvaluator evaluator, IReadOnlyDictionary<SqlExpression, int>? outputSlots, CancellationToken cancellationToken,
         out DatabaseResult? spilled, SqlRowCount? limit = null, SqlRowCount? offset = null, int? retainRows = null,
-        SqlDatabaseSession? spillOwner = null, bool isDistinct = false, SqlRowCount? resultLimit = null, SqlRowCount? resultOffset = null, SqlGroupPlan? hashInput = null)
+        SqlDatabaseSession? spillOwner = null, bool isDistinct = false, SqlRowCount? resultLimit = null, SqlRowCount? resultOffset = null, SqlGroupPlan? hashInput = null,
+        bool pricedPage = false)
     {
         spilled = null;
         SqlSelectMemory outputBytes = default, sourceBytes = default, sortedBytes = default;
@@ -541,7 +557,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 return projected;
             }
-            if (orderBy is not SqlDistinctOnOrdering && HasSequenceProjection(projections) &&
+            if (orderBy is not SqlDistinctOnOrdering && DeferProjection(projections, pricedPage ? limit : null) &&
                 !OrderingUsesSequence(projections, outputSlots?.Values))
             {
                 // PostgreSQL planner.c:6703-6763 postpones volatile outputs independent of
@@ -730,6 +746,12 @@ internal sealed partial class SqlPlanExecutor
         if (expression is SqlBoundCoalesce coalesce && coalesce.Arguments.Exists(ContainsSequenceCall)) { return true; }
         return AnyChild(expression, ContainsSequenceCall);
     }
+
+    // A volatile output independent of the sort keys has the same evaluation
+    // boundary as a sequence. OrderingRow computes only referenced slots.
+    private static bool DeferProjection(IReadOnlyList<SqlProjection> projections, SqlRowCount? limit)
+        => HasSequenceProjection(projections) ||
+            limit is not null && projections.Exists(p => RetentionHasVolatileCall(p.Value));
 
     private static bool HasSequenceProjection(IReadOnlyList<SqlProjection>? projections)
     {
